@@ -214,6 +214,28 @@ d=$(k_dir)
 expect_pass "K1 and K2 pass" "$d"
 grep -q "^PASS k1-signature: " "$work/out" || { echo "FAIL k1-signature not judged"; fail=1; }
 grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not judged"; fail=1; }
+# The K1 files as the procedure writes them: ele_client probe over the
+# success double (no enclave), which returns the openssl-made signature and
+# public key; the signature, the public key and the trace are the CLI's own.
+cli_src="$root/secure-key-handling/client"
+if cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -I"$cli_src" -o "$work/ele_cli_ok" \
+	"$cli_src/ele_hsm_cli_double.c" "$cli_src/ele_client.c" "$cli_src/ele_cli_args.c" \
+	"$cli_src/ele_client_cli.c" "$cli_src/ele_trace.c" 2>"$work/cc.err"; then
+	d=$(k_dir)
+	rm "$d/k1-sig.bin" "$d/k1-pub.bin" "$d/k1-trace.jsonl"
+	printf '1234\n' >"$work/nonce"
+	ulimit -S -l "$(ulimit -H -l)" 2>/dev/null || true
+	if ELE_DBL_PROBE_SIG="$k1/k1-sig.bin" ELE_DBL_PROBE_PUB="$k1/k1-pub.bin" "$work/ele_cli_ok" --trace-fd 8 \
+		5 3 probe ecdsa-p384 6 4 7 3<"$work/nonce" 6<"$d/k1-msg.bin" 4>"$d/k1-sig.bin" 7>"$d/k1-pub.bin" \
+		8>"$d/k1-trace.jsonl" 2>"$work/probe.err"; then
+		expect_pass "K1 from ele_client probe passes" "$d"
+		grep -q "^PASS k1-signature: " "$work/out" || { echo "FAIL k1-signature of the probe not judged"; fail=1; }
+	else
+		echo "FAIL ele_client probe over the double: $(cat "$work/probe.err")"; fail=1
+	fi
+else
+	echo "FAIL the success-double ele_client does not compile: $(cat "$work/cc.err")"; fail=1
+fi
 d=$(k_dir); python3 -I -c 'import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[95] ^= 1; open(p, "wb").write(bytes(b))' "$d/k1-sig.bin"
 expect_fail "an altered K1 signature" k1-signature "$d" "does not verify"
 d=$(k_dir); echo "another message" >"$d/k1-msg.bin"

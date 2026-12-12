@@ -374,6 +374,98 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	cli 0 --split-confirmed 5 3 gen "ecdsa-p256 "
 	check "gen with a trailing space in the key parameter refused" 2 "usage"
 	no_hsm_call "gen with a trailing space in the key parameter"
+	# probe <key-params> <msg-fd> <sig-fd> <pub-fd> (K1): over the shipped
+	# backend and the fake, one store opened with CREATE only (no strict, no
+	# counter flag), one volatile generate with no flags, one sign, one public
+	# key read, one store close; the signature and X||Y go to fds 4 and 7.
+	probe() { # probe ARGS...: the shipped-backend CLI, nonce fd 3, message fd 6, outputs fds 4 and 7
+		rm -f "$tmp/hsm.log" "$tmp/p.sig" "$tmp/p.pub"
+		ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg" \
+			4>"$tmp/p.sig" 7>"$tmp/p.pub"
+	}
+	probe 5 3 probe ecdsa-p384 6 4 7
+	check "probe ecdsa-p384 over the fake exits 0" 0
+	[ "$(wc -c <"$tmp/p.sig" | tr -d ' ')" = 96 ] && [ "$(wc -c <"$tmp/p.pub" | tr -d ' ')" = 96 ] ||
+		fail "probe did not write a 96-byte signature and a 96-byte public key"
+	[ "$(od -An -tx1 -v "$tmp/p.pub" | tr -d ' \n')" = "$(pub_hex 96 7)" ] || fail "probe wrote other public key bytes"
+	want_probe='open_session dumpable=0
+key_store id=5 flags=0x1
+open_key_management
+generate flags=0x0 bits=384 algo=0x600060a
+close_key_management
+open_sign_gen
+sign key=7 len=7
+close_sign_gen
+pub key=7 size=96
+close_key_store
+close_session'
+	if [ "$(sed 's/ pid=.*//' "$tmp/hsm.log")" = "$want_probe" ]; then
+		pass "probe: one CREATE-only store, volatile generate with no flags, sign, public key, one close"
+	else
+		fail "probe made other library calls" "$(cat "$tmp/hsm.log")"
+	fi
+	for bad in "6 4" "6 4 7 8" "6 6 7" "6 4 4" "6 4 6" "3 4 7" "6 3 7" "6 4 3" "6 4 1024" "x 4 7"; do
+		# shellcheck disable=SC2086
+		probe 5 3 probe ecdsa-p384 $bad
+		check "probe ecdsa-p384 $bad refused" 2 "usage"
+		no_hsm_call "probe ecdsa-p384 $bad"
+	done
+	for opt in --raw --split-confirmed; do
+		probe "$opt" 5 3 probe ecdsa-p384 6 4 7
+		check "$opt probe refused" 2 "usage"
+		no_hsm_call "$opt probe"
+	done
+	probe --trace-fd 7 5 3 probe ecdsa-p384 6 4 7
+	check "probe with the trace on <pub-fd> refused" 2 "usage"
+	probe 5 3 probe ecdsa-p521 6 4 7
+	check "probe ecdsa-p521 refused" 2 "usage"
+	probe 5 3 probe ml-dsa-65 6 4 7
+	check "probe ml-dsa-65 refused as unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "probe ml-dsa-65"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" 6<"$tmp/msg" 4</dev/null 7>"$tmp/p.pub"
+	check "probe with <sig-fd> open for reading only is refused" 2 "not open for writing"
+	no_hsm_call "probe with a read-only <sig-fd>"
+	head -c 65537 /dev/zero >"$tmp/probe.big"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" 6<"$tmp/probe.big" \
+		4>"$tmp/p.sig" 7>"$tmp/p.pub"
+	check "probe of a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
+	no_hsm_call "probe of a 65537-byte message"
+	head -c 65536 /dev/zero >"$tmp/probe.max"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 probe ecdsa-p384 6 4 7 \
+		3<"$tmp/nonce" 6<"$tmp/probe.max" 4>"$tmp/p.sig" 7>"$tmp/p.pub"
+	check "probe of a 65536-byte message exits 0" 0
+	grep -qx 'sign key=7 len=65536' "$tmp/hsm.log" || fail "probe of a 65536-byte message: the library was not given 65536 bytes"
+	# The trace: one line per step run, on the probe's key; the volatile key
+	# is never committed, and no strict or counter flag is sent.
+	tr_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":0}'
+	tr_sign='{"api":"hsm","op":"sign","key_id":7,"exit":0}'
+	tr_pub='{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}'
+	rm -f "$tmp/tr_probe.jsonl"
+	probe --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 8>"$tmp/tr_probe.jsonl"
+	check "probe with --trace-fd exits 0" 0
+	[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n'"$tr_sign"$'\n'"$tr_pub" ] ||
+		fail "the probe trace differs" "$(cat "$tmp/tr_probe.jsonl")"
+	run python3 "$ROOT/scripts/skh-policy-check.py" "$tmp/tr_probe.jsonl"
+	check "make skh-policy-check accepts the probe trace" 0
+	# A step that fails ends the probe: its record carries exit 1 and no later
+	# step is traced; the outputs stay empty.
+	for step in gen sign pub; do
+		rm -f "$tmp/tr_probe.jsonl" "$tmp/p.sig" "$tmp/p.pub"
+		ELE_DBL_PROBE_FAIL=$step run "$tmp/ele_cli_ok" --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" \
+			6<"$tmp/msg" 4>"$tmp/p.sig" 7>"$tmp/p.pub" 8>"$tmp/tr_probe.jsonl"
+		case $step in
+		gen) want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}' what=generate ;;
+		sign) want_tr="$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' what=sign ;;
+		*) want_tr="$tr_gen"$'\n'"$tr_sign"$'\n''{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' what="public key recovery" ;;
+		esac
+		check "probe failing at $step exits 1" 1 "probe failed at $what"
+		[ "$(cat "$tmp/tr_probe.jsonl")" = "$want_tr" ] || fail "the trace of a probe failing at $step differs" \
+			"$(cat "$tmp/tr_probe.jsonl")"
+		[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a probe failing at $step wrote output bytes"
+	done
 	# Each key parameter reaches the library as its size and permitted algorithm.
 	for kp in ecdsa-p256 ecdsa-p384; do
 		case $kp in

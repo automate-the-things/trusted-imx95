@@ -13,7 +13,7 @@
 
 #include "ele_client.h"
 
-enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET, ELE_CLI_PUB };
+enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET, ELE_CLI_PUB, ELE_CLI_PROBE };
 
 struct ele_cli_cmd {
 	bool split_confirmed;	/* --split-confirmed: the caller confirmed the counter split on the device */
@@ -27,7 +27,12 @@ struct ele_cli_cmd {
 	const struct ele_key_params *params;
 	uint32_t key_id;
 	uint32_t data_id; /* put, get: the data object's id */
-	int msg_fd; /* sign: the message, put: the data, is read from this descriptor */
+	int msg_fd; /* sign, probe: the message, put: the data, is read from this descriptor */
+	/* probe <key-params> <msg-fd> <sig-fd> <pub-fd>: the signature and the
+	 * public key (X then Y) are written, raw, to these two descriptors; -1
+	 * for every other command. All four descriptors differ. */
+	int sig_fd;
+	int pub_fd;
 	/* attest (no store, no nonce): the challenge, 4 or 16 bytes, given as
 	 * 8 or 32 hex digits; it is public, so it may come from argv. */
 	uint8_t challenge[16];
@@ -48,7 +53,8 @@ struct ele_cli_cmd {
  * character, no overflow, at most UINT32_MAX. Returns 0 or -1. */
 int ele_parse_u32(const char *s, uint32_t *out);
 
-/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>.
+/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>
+ * | probe <key-params> <msg-fd> <sig-fd> <pub-fd> (no option but --trace-fd).
  * <key-params> is ecdsa-p256 or ecdsa-p384; gen or sign without it or with another name is refused.
  * --raw is for sign only. Both descriptors are at most 1023 and differ; the
  * message is never an argument. Returns 0 or -1; nothing is opened here. */

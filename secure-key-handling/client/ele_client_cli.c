@@ -44,6 +44,10 @@ static int usage(void)
 			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id> | pub <key-params> <key-id>\n"
 			"       pub prints the key's public coordinates, X then Y (64 bytes for ecdsa-p256, 96 for ecdsa-p384),\n"
 			"       as hex, or exactly with --raw\n"
+			"       ele_client <store-id> <nonce-fd> probe <key-params> <msg-fd> <sig-fd> <pub-fd>\n"
+			"       probe opens the key store without strict or counter flags, generates one volatile key, signs\n"
+			"       the message from <msg-fd> (at most 65536 bytes) and reads the key's public coordinates, then closes\n"
+			"       the store once: the key is never committed. The raw signature goes to <sig-fd>, X then Y to <pub-fd>\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
@@ -317,7 +321,27 @@ static int attest(const struct ele_cli_cmd *cmd)
 /* The parsed command, from the attest dispatch to the key-store operation's
  * report. The updates go through the trace recorder (ele_trace.h), which
  * forwards every call to ele_hsm_ops; *id and *st are what was reported. */
-static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, uint32_t *idp, enum ele_commit *stp)
+static int trace_fd_writable(int fd);
+
+/* Every byte of buf to fd, retried on EINTR and short writes. 0 or -1. */
+static int write_fd(int fd, const uint8_t *buf, size_t len)
+{
+	size_t off = 0;
+	ssize_t w;
+
+	while (off < len) {
+		w = write(fd, buf + off, len - off);
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			return -1;
+		off += (size_t)w;
+	}
+	return 0;
+}
+
+static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, uint32_t *idp, enum ele_commit *stp,
+		       unsigned int *donep)
 {
 	struct ele_cli_cmd cmd = *c;
 	struct ele_hsm_ctx ctx;
@@ -354,8 +378,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	 * (ML-DSA): refused first, before the split check, the message, the
 	 * nonce and any HSM call. Exit 4, distinct from a usage error (2, an
 	 * unknown name) and a failure (1); the trace line has nothing sent. */
-	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN || cmd.op == ELE_CLI_PUB) && cmd.params &&
-	    !cmd.params->listed) {
+	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN || cmd.op == ELE_CLI_PUB || cmd.op == ELE_CLI_PROBE) &&
+	    cmd.params && !cmd.params->listed) {
 		fprintf(stderr, "ele_client: unsupported %s\n", cmd.params->name);
 		return 4;
 	}
@@ -367,9 +391,17 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	}
 	/* The message to sign comes from its descriptor, never from argv, and is
 	 * read whole before the credential and before any HSM call. */
-	if (cmd.op == ELE_CLI_SIGN && ele_cli_read_msg(cmd.msg_fd, msg, sizeof(msg), &msg_len) != 0) {
+	if ((cmd.op == ELE_CLI_SIGN || cmd.op == ELE_CLI_PROBE) &&
+	    ele_cli_read_msg(cmd.msg_fd, msg, sizeof(msg), &msg_len) != 0) {
 		fprintf(stderr, "ele_client: cannot read the message from fd %d (a file or pipe, not a terminal; at most %d bytes)\n",
 			cmd.msg_fd, ELE_MSG_MAX);
+		return 2;
+	}
+	/* The probe's two output descriptors are open for writing, or nothing
+	 * is sent to the enclave. */
+	if (cmd.op == ELE_CLI_PROBE && (!trace_fd_writable(cmd.sig_fd) || !trace_fd_writable(cmd.pub_fd))) {
+		fprintf(stderr, "ele_client: <sig-fd> %d or <pub-fd> %d is not open for writing; nothing was sent to the enclave\n",
+			cmd.sig_fd, cmd.pub_fd);
 		return 2;
 	}
 	/* Locked storage first: when the process memory cannot be locked
@@ -503,6 +535,28 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		if (rc == 1 && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the public key to stdout\n");
 		break;
+	case ELE_CLI_PROBE: {
+		/* One volatile key, generated, used and read back in this one
+		 * key-store lifetime; nothing reaches NVM, so nothing is
+		 * committed and the key is gone when the store closes. */
+		struct ele_probe_out po;
+
+		rc = ele_probe(&cl, cmd.params, msg, msg_len, &po) == 0 ? 0 : 1;
+		id = po.key_id;
+		*donep = po.done;
+		if (rc == 0 && (write_fd(cmd.sig_fd, po.sig, po.sig_len) != 0 ||
+				write_fd(cmd.pub_fd, po.pub, po.pub_len) != 0)) {
+			fprintf(stderr, "ele_client: cannot write the signature or the public key of probe key %u\n", id);
+			rc = 1;
+		} else if (rc != 0) {
+			fprintf(stderr, "ele_client: probe failed at %s\n",
+				!(po.done & ELE_PROBE_GENERATED) ? "generate" :
+				!(po.done & ELE_PROBE_SIGNED)	 ? "sign" :
+								   "public key recovery");
+		}
+		ele_secure_zero(&po, sizeof(po));
+		goto done;
+	}
 	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
 		break;
 	}
@@ -550,8 +604,37 @@ done:
 /* --trace-fd: one line for the run, after the operation's own report and
  * before the exit. A trace that cannot be written turns a success into
  * exit 1 and keeps any other status. */
+/* The probe's trace: one line per step it ran, in order. key_generate
+ * always (no strict and no counter flag is sent, and the volatile key is
+ * never committed), then sign once the key exists, then pub_key_recovery
+ * once the signature exists, each on the probe's key. A step that ran and
+ * failed carries the exit status; a step that succeeded exits 0. */
+static int trace_probe(int fd, uint32_t id, int rc, unsigned int done)
+{
+	static const enum ele_trace_op ops[] = { ELE_TRACE_GENERATE, ELE_TRACE_SIGN, ELE_TRACE_PUB_KEY };
+	static const unsigned int bits[] = { ELE_PROBE_GENERATED, ELE_PROBE_SIGNED, ELE_PROBE_PUB };
+	struct ele_trace_line l;
+	size_t i;
+
+	for (i = 0; i < 3; i++) {
+		memset(&l, 0, sizeof(l));
+		l.op = ops[i];
+		l.has_key_id = (done & ELE_PROBE_GENERATED) != 0;
+		l.key_id = id;
+		l.claimed = i == 0 ? ele_commit_name(ELE_NOT_COMMITTED) : NULL;
+		l.exit_code = (done & bits[i]) ? 0 : rc != 0 ? rc : 1;
+		if (ele_trace_write(fd, &l) != 0) {
+			fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", fd);
+			return rc == 0 ? 1 : rc;
+		}
+		if (!(done & bits[i]))
+			break;
+	}
+	return rc;
+}
+
 static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec *tr, uint32_t id, enum ele_commit st,
-		      int rc)
+		      int rc, unsigned int done)
 {
 	struct ele_trace_line l;
 
@@ -559,6 +642,8 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		return rc;
 	memset(&l, 0, sizeof(l));
 	l.exit_code = rc;
+	if (cmd->op == ELE_CLI_PROBE)
+		return trace_probe(cmd->trace_fd, id, rc, done);
 	switch (cmd->op) {
 	case ELE_CLI_GEN:
 		l.op = ELE_TRACE_GENERATE;
@@ -598,6 +683,8 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		l.has_key_id = true;
 		l.key_id = cmd->key_id;
 		break;
+	case ELE_CLI_PROBE:	/* traced by trace_probe */
+		break;
 	}
 	if (ele_trace_write(cmd->trace_fd, &l) != 0) {
 		fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", cmd->trace_fd);
@@ -629,6 +716,7 @@ int main(int argc, char **argv)
 	struct ele_trace_rec tr;
 	enum ele_commit st = ELE_NOT_COMMITTED;
 	uint32_t id = 0;
+	unsigned int done = 0;
 	int rc;
 
 	/* No core file and no ptrace may carry the credential; the one copy of
@@ -661,6 +749,6 @@ int main(int argc, char **argv)
 	}
 	/* Nothing sent until an update call goes through the recorder. */
 	ele_trace_wrap(&tr, NULL, NULL);
-	rc = run_command(&cmd, &tr, &id, &st);
-	return trace_exit(&cmd, &tr, id, st, rc);
+	rc = run_command(&cmd, &tr, &id, &st, &done);
+	return trace_exit(&cmd, &tr, id, st, rc, done);
 }
