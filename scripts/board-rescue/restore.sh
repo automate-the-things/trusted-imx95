@@ -363,19 +363,35 @@ EOS
 	step modules
 	# The rescue system runs this kernel (/boot/Image), so this system's own
 	# modules match it: the board collects the modules that drive the
-	# interface the rescue system will use (the device's and the PHY's drivers
-	# and every driver above them in sysfs, with their modules.dep
-	# dependencies) and appends them to a copy of the initramfs as one more
-	# newc archive under lib/modules/rescue, with an order file (dependencies
-	# first) that init's load_modules follows. A driver that is built in has no
-	# module: nothing to carry, and zero modules appends nothing. It refuses a
-	# needed module it cannot carry (no modules.dep for this kernel, a
-	# compressed file without its decompressor), so the kexec never starts a
-	# rescue system that cannot reach the network for want of a driver.
+	# interface the rescue system will use (the device's and the PHY's drivers,
+	# every driver above them in sysfs and every driver of their suppliers,
+	# with their modules.dep dependencies) and appends them to a copy of the
+	# initramfs as one more newc archive under lib/modules/rescue, with an
+	# order file (dependencies first) that init's load_modules follows. Every
+	# driver of net-drivers.txt must be in the running kernel, built in or as
+	# a module that is carried whether or not it is bound. A driver that is
+	# built in has no module: nothing to carry, and zero modules appends
+	# nothing. It refuses an interface without a PHY attached, a listed driver
+	# the kernel lacks and a needed module it cannot carry (no modules.dep for
+	# this kernel, a compressed file without its decompressor), so the kexec
+	# never starts a rescue system that cannot reach the network for want of a
+	# driver.
 	mod_if=${ifc:-${b_if:-eth0}}
 	case $mod_if in '' | *[!A-Za-z0-9_.:@-]*) die "bad interface name '$mod_if'" ;; esac
+	nd_file=$here/net-drivers.txt
+	[[ -f $nd_file && -r $nd_file ]] || die "cannot read $nd_file"
+	nd_list=""
+	while IFS= read -r nd_l || [[ -n $nd_l ]]; do
+		case $nd_l in '' | '#'*) continue ;; esac
+		nd_s="" nd_m="" nd_x=""
+		read -r nd_s nd_m nd_x <<<"$nd_l"
+		[[ $nd_s =~ ^[A-Z0-9_]+$ && $nd_m =~ ^([a-z0-9_]+|-)$ && -z $nd_x ]] || die "bad line in $nd_file: $nd_l"
+		[[ $nd_m == - ]] || nd_list="$nd_list $nd_s:$nd_m"
+	done <"$nd_file"
+	[[ -n $nd_list ]] || die "$nd_file names no driver"
 	modout=$({
 		printf '%s\n' "$newc_sh"
+		printf "drivers='%s'\n" "${nd_list# }"
 		cat <<'EOS'
 set -f
 umask 077
@@ -384,39 +400,53 @@ lib=${RESCUE_MOD_LIB:-/lib/modules}
 in=/tmp/rescue.cpio.gz
 out=/tmp/rescue-modules.img
 work=/tmp/rescue-modules.d
+cfgtmp=/tmp/rescue-modules.config
 ifc=$2
-err() { echo "ERR $*"; rm -rf "$out" "$work"; exit 0; }
-rm -rf "$out" "$work"
+err() { echo "ERR $*"; rm -rf "$out" "$work" "$cfgtmp"; exit 0; }
+rm -rf "$out" "$work" "$cfgtmp"
 [ -e "$sys/class/net/$ifc" ] || err "no network interface $ifc on the running system: cannot tell which drivers the rescue system needs"
+[ -e "$sys/class/net/$ifc/phydev" ] || err "$ifc has no phydev link on the running system: no PHY is attached to it, so its PHY driver cannot be checked"
 sysr=$(cd "$sys" && pwd -P) || err "cannot read $sys"
-need=""
-# walk <sysfs path>: the loadable module of every driver bound to the device
-# there and to every device above it, up to $sys/devices. A driver whose
-# module link leads to a /sys/module entry without initstate is built in.
-walk() {
-	p=$(cd "$1" 2>/dev/null && pwd -P) || return 0
-	while :; do
-		case $p in "$sysr"/devices/*) ;; *) return 0 ;; esac
-		if m=$(cd "$p/driver/module" 2>/dev/null && pwd -P) && [ -e "$m/initstate" ]; then
-			m=${m##*/}
-			case " $need " in *" $m "*) ;; *) need="$need $m" ;; esac
-		fi
-		p=${p%/*}
-	done
-}
-walk "$sys/class/net/$ifc/device"
-walk "$sys/class/net/$ifc/phydev"
-if [ -z "$need" ]; then
-	echo "modules=0"
-	exit 0
-fi
 rel=$(uname -r) || err "uname -r failed"
 dir=$lib/$rel
-[ -f "$dir/modules.dep" ] || err "the drivers of $ifc need modules (${need# }) and there is no $dir/modules.dep"
-# key_of <module name>: its modules.dep key (a path under $dir); a module
-# name has _ where its file name may have -.
-key_of() {
-	pat="" r=$1
+need="" seen=""
+# need_add <module name>: one more module to carry, once.
+need_add() { case " $need " in *" $1 "*) ;; *) need="$need $1" ;; esac; }
+# walk <sysfs path>...: the loadable module of every driver bound to each
+# device, to every device above it up to $sys/devices, and the same for every
+# supplier of those devices (the supplier end of their supplier:* device
+# links: clock, reset, PHY and power-domain providers). A driver whose module
+# link leads to a /sys/module entry without initstate is built in.
+walk() {
+	wq=$*
+	while [ -n "$wq" ]; do
+		set -- $wq
+		wx=$1
+		shift
+		wq=$*
+		p=$(cd "$wx" 2>/dev/null && pwd -P) || continue
+		while :; do
+			case $p in "$sysr"/devices/*) ;; *) break ;; esac
+			case " $seen " in *" $p "*) break ;; esac
+			seen="$seen $p"
+			if wm=$(cd "$p/driver/module" 2>/dev/null && pwd -P) && [ -e "$wm/initstate" ]; then
+				need_add "${wm##*/}"
+			fi
+			set +f
+			for ws in "$p"/supplier:*; do
+				[ -d "$ws/supplier" ] && wq="$wq $ws/supplier"
+			done
+			set -f
+			p=${p%/*}
+		done
+	done
+}
+walk "$sys/class/net/$ifc/device" "$sys/class/net/$ifc/phydev"
+# key_in <file> <module name>: the key (a path under $dir) of the module in a
+# modules.dep or modules.builtin file; a module name has _ where its file name
+# may have -.
+key_in() {
+	pat="" r=$2
 	while [ -n "$r" ]; do
 		c=${r%"${r#?}"}
 		r=${r#?}
@@ -427,9 +457,61 @@ key_of() {
 		b=${k##*/}
 		# shellcheck disable=SC2254 # $pat is the pattern
 		case ${b%%.ko*} in $pat) echo "$k"; return 0 ;; esac
-	done <"$dir/modules.dep"
+	done <"$1"
 	return 1
 }
+key_of() { key_in "$dir/modules.dep" "$1"; }
+# The drivers of net-drivers.txt ($drivers, SYMBOL:module words): each is
+# =y or =m in the running kernel's config (/proc/config.gz, else
+# /boot/config-<release>); an =m module is carried. Without a config,
+# modules.builtin says what is built in and modules.dep what is a module.
+cfg=${RESCUE_MOD_CONFIG:-}
+if [ -z "$cfg" ]; then
+	if [ -e /proc/config.gz ]; then cfg=/proc/config.gz; else cfg=/boot/config-$rel; fi
+fi
+bltin=${RESCUE_MOD_BUILTIN:-$dir/modules.builtin}
+havecfg=0
+if [ -f "$cfg" ]; then
+	case $cfg in
+	*.gz)
+		command -v gzip >/dev/null || err "the running kernel's config is $cfg and the board has no gzip to read it"
+		gzip -dc "$cfg" >"$cfgtmp" || err "cannot read $cfg"
+		;;
+	*) cat "$cfg" >"$cfgtmp" || err "cannot read $cfg" ;;
+	esac
+	havecfg=1
+elif [ ! -f "$bltin" ]; then
+	err "neither the running kernel's config ($cfg) nor $bltin is readable: cannot tell whether the kernel has the rescue system's network drivers"
+fi
+for d in $drivers; do
+	s=${d%%:*} m=${d#*:} v=""
+	if [ "$havecfg" = 1 ]; then
+		while IFS= read -r l; do
+			case $l in "CONFIG_$s="*) v=${l#*=} ;; esac
+		done <"$cfgtmp"
+		case $v in
+		y) echo "driver=CONFIG_$s=y built in" ;;
+		m)
+			echo "driver=CONFIG_$s=m module $m"
+			need_add "$m"
+			;;
+		*) err "the running kernel lacks CONFIG_$s (${v:-not set} in $cfg): the rescue system would have no $m driver" ;;
+		esac
+	elif key_in "$bltin" "$m" >/dev/null; then
+		echo "driver=CONFIG_$s $m built in ($bltin)"
+	elif [ -f "$dir/modules.dep" ] && key_of "$m" >/dev/null; then
+		echo "driver=CONFIG_$s $m module ($dir/modules.dep)"
+		need_add "$m"
+	else
+		err "the running kernel lacks CONFIG_$s: no $cfg, and $m is in neither $bltin nor $dir/modules.dep"
+	fi
+done
+rm -f "$cfgtmp"
+if [ -z "$need" ]; then
+	echo "modules=0"
+	exit 0
+fi
+[ -f "$dir/modules.dep" ] || err "the drivers of $ifc need modules (${need# }) and there is no $dir/modules.dep"
 # deps_of <key>: its dependencies' keys; status 1 when the key has no line.
 deps_of() {
 	while IFS= read -r l; do
@@ -517,6 +599,7 @@ EOS
 	while IFS= read -r l; do
 		case $l in
 		ERR*) die "board modules: ${l#ERR }" ;;
+		driver=*) echo "restore: driver ${l#driver=}" ;;
 		module=*) echo "restore: module ${l#module=}" ;;
 		modules=*) nmods=${l#modules=} ;;
 		esac
