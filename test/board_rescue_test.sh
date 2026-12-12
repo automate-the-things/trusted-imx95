@@ -35,6 +35,103 @@ lacks() { ! has "$1" "$2"; }
 sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
+# --- the rescue's network drivers (scripts/board-rescue/net-drivers.txt) -------
+# netlist_check <net-drivers.txt> <kernel-required.txt> <manifest.lock>: the
+# list names each symbol of the xkmsd node section once and nothing else, each
+# with a module name or "-", at least one driver, and the kernel tag the
+# manifest pins. It prints one line per difference.
+netlist_check() {
+	local l s m x insec=0 rc=0 n=0 tag="" ref=""
+	local -A list=() sect=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# kernel_ref='*) tag=${l#\# kernel_ref=} ;;
+		'' | '#'*) ;;
+		*)
+			s="" m="" x=""
+			read -r s m x <<<"$l"
+			if ! [[ $s =~ ^[A-Z0-9_]+$ && $m =~ ^([a-z0-9_]+|-)$ && -z $x ]]; then
+				echo "bad line in the driver list: $l"
+				rc=1
+			elif [ -n "${list[$s]+x}" ]; then
+				echo "twice in the driver list: $s"
+				rc=1
+			else
+				list[$s]=$m
+				[ "$m" = - ] || n=$((n + 1))
+			fi
+			;;
+		esac
+	done <"$1"
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# xkmsd node '*) insec=1 ;;
+		'# End of the xkmsd node section.') insec=0 ;;
+		'#'* | '') ;;
+		*=*) [ "$insec" = 0 ] || sect[${l%%=*}]=1 ;;
+		esac
+	done <"$2"
+	for s in "${!sect[@]}"; do
+		[ -n "${list[$s]+x}" ] || { echo "not in the driver list: $s"; rc=1; }
+	done
+	for s in "${!list[@]}"; do
+		[ -n "${sect[$s]+x}" ] || { echo "not in the xkmsd node section: $s"; rc=1; }
+	done
+	[ "$n" -gt 0 ] || { echo "the driver list names no driver"; rc=1; }
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in kernel_ref=*) ref=${l#kernel_ref=} ;; esac
+	done <"$3"
+	[ -n "$tag" ] && [ "$tag" = "$ref" ] || { echo "the driver list's kernel_ref '$tag' is not the manifest's '$ref'"; rc=1; }
+	return "$rc"
+}
+# without_line <file> <line>: the file without that exact line
+without_line() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do [ "$l" = "$2" ] || printf '%s\n' "$l"; done <"$1"
+}
+netlist=$root/scripts/board-rescue/net-drivers.txt
+kreq=$root/platform-image/kernel-required.txt
+mlock=$root/platform-image/manifest.lock
+nlout=$(netlist_check "$netlist" "$kreq" "$mlock")
+ok "netlist: the driver list matches the xkmsd node section and the kernel pin" test "$?" -eq 0 -a -z "$nlout"
+for s in NXP_ENETC4 NXP_NETC_BLK_CTRL FSL_ENETC_MDIO MOTORCOMM_PHY; do
+	ok "netlist: $s is a driver of the list" has "$(<"$netlist")" $'\n'"$s "
+done
+# One negative per line of the list: a copy without it fails, naming it.
+while IFS= read -r l; do
+	case $l in '' | '#'*) continue ;; esac
+	without_line "$netlist" "$l" >"$tmp/nl-short.txt"
+	nlout=$(netlist_check "$tmp/nl-short.txt" "$kreq" "$mlock")
+	ok "netlist: a list without ${l%% *} fails" test "$?" -ne 0
+	ok "netlist: a list without ${l%% *} names it" has "$nlout" "not in the driver list: ${l%% *}"
+done <"$netlist"
+# The section gains a driver the list lacks.
+without_line "$kreq" '# End of the xkmsd node section.' >"$tmp/kreq-extra.txt"
+printf '%s\n' NXP_TEST_EXTRA=y '# End of the xkmsd node section.' >>"$tmp/kreq-extra.txt"
+nlout=$(netlist_check "$netlist" "$tmp/kreq-extra.txt" "$mlock")
+ok "netlist: a section symbol the list lacks fails" has "$nlout" "not in the driver list: NXP_TEST_EXTRA"
+# The list gains a symbol the section lacks; a malformed line; a second line
+# for one symbol; no driver at all; another kernel tag.
+{ cat "$netlist"; echo "NXP_TEST_EXTRA nxp_test_extra"; } >"$tmp/nl-extra.txt"
+nlout=$(netlist_check "$tmp/nl-extra.txt" "$kreq" "$mlock")
+ok "netlist: a list symbol the section lacks fails" has "$nlout" "not in the xkmsd node section: NXP_TEST_EXTRA"
+for bad in "MOTORCOMM_PHY" "MOTORCOMM_PHY motor-comm" "MOTORCOMM_PHY motorcomm extra" "motorcomm_phy motorcomm"; do
+	{ without_line "$netlist" "MOTORCOMM_PHY motorcomm"; echo "$bad"; } >"$tmp/nl-bad.txt"
+	nlout=$(netlist_check "$tmp/nl-bad.txt" "$kreq" "$mlock")
+	ok "netlist: the line '$bad' fails" has "$nlout" "bad line in the driver list: $bad"
+done
+{ cat "$netlist"; echo "MOTORCOMM_PHY motorcomm"; } >"$tmp/nl-twice.txt"
+nlout=$(netlist_check "$tmp/nl-twice.txt" "$kreq" "$mlock")
+ok "netlist: a symbol listed twice fails" has "$nlout" "twice in the driver list: MOTORCOMM_PHY"
+while IFS= read -r l; do
+	case $l in '' | '#'*) printf '%s\n' "$l" ;; *) echo "${l%% *} -" ;; esac
+done <"$netlist" >"$tmp/nl-none.txt"
+nlout=$(netlist_check "$tmp/nl-none.txt" "$kreq" "$mlock")
+ok "netlist: a list with no driver fails" has "$nlout" "the driver list names no driver"
+{ without_line "$mlock" "$(while IFS= read -r l; do case $l in kernel_ref=*) echo "$l" ;; esac; done <"$mlock")"; echo kernel_ref=refs/tags/other; } >"$tmp/mlock-other.txt"
+nlout=$(netlist_check "$netlist" "$kreq" "$tmp/mlock-other.txt")
+ok "netlist: another kernel tag in the manifest fails" has "$nlout" "is not the manifest's 'refs/tags/other'"
+
 # --- fixtures ---------------------------------------------------------------
 # init's test switch: on a test host the handler never reboots and never drops
 # the page cache. Only rehearsal_reboots runs a handler without it.
