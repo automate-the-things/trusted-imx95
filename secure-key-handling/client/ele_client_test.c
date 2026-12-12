@@ -214,6 +214,16 @@ static int seen_generate(void *ctx, const struct ele_key_params *kp, uint32_t fl
 	return ele_stub_ops.generate(&k->s, kp, flags, key_id, ack);
 }
 
+static int seen_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		     size_t msg_len, uint8_t *sig, size_t *sig_len)
+{
+	struct kp_seen *k = ctx;
+
+	k->calls++;
+	k->kp = kp;
+	return ele_stub_ops.sign(&k->s, kp, key_id, msg, msg_len, sig, sig_len);
+}
+
 /* The key parameter table, and the parameter carried to the backend as is;
  * a NULL parameter makes no call and leaves no earlier evidence. */
 static void case_key_params(void)
@@ -248,6 +258,46 @@ static void case_key_params(void)
 	      "generate passes the P-256 parameter to the backend");
 	CHECK(ele_generate_key(&c, NULL, &id, &st) != 0 && k.calls == 2 && id == 0 && st == ELE_NOT_COMMITTED,
 	      "a NULL key parameter makes no call: no key id, not committed");
+}
+
+/* The ML-DSA names are known and listed for no firmware: generate and sign
+ * return ELE_OP_UNSUPPORTED before any backend call. */
+static void case_key_params_unlisted(void)
+{
+	static const char *const names[] = { "ml-dsa-44", "ml-dsa-65", "ml-dsa-87" };
+	const struct ele_key_params *ml;
+	struct ele_ops ops = ele_stub_ops;
+	struct kp_seen k;
+	struct ele_client c;
+	enum ele_commit st;
+	uint8_t msg[4] = { 1, 2, 3, 4 }, sig[128];
+	size_t n, i;
+	uint32_t id;
+
+	CHECK(ele_key_params_find("ecdsa-p256")->listed && ele_key_params_find("ecdsa-p384")->listed,
+	      "both ECDSA parameters are listed");
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		ml = ele_key_params_find(names[i]);
+		CHECK(ml && strcmp(ml->name, names[i]) == 0 && !ml->listed && ml->bits == 0 && ml->sig_len == 0,
+		      "an ML-DSA name is known, not listed, with no size");
+	}
+	CHECK(!ele_key_params_find("ml-dsa-66") && !ele_key_params_find("ML-DSA-65") && !ele_key_params_find("ml-dsa"),
+	      "an unknown ML-DSA spelling finds no parameter");
+
+	ml = ele_key_params_find("ml-dsa-65");
+	memset(&k, 0, sizeof(k));
+	k.s = make(true, true, false, true);
+	ops.generate = seen_generate;
+	ops.sign = seen_sign;
+	ele_client_init(&c, &ops, &k);
+	id = 7;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_generate_key(&c, ml, &id, &st) == ELE_OP_UNSUPPORTED && k.calls == 0 && id == 0 &&
+		      st == ELE_NOT_COMMITTED,
+	      "gen ml-dsa-65: unsupported, no backend call, no key id, not committed");
+	n = sizeof(sig);
+	CHECK(ele_sign(&c, ml, 7, msg, sizeof(msg), sig, &n) == ELE_OP_UNSUPPORTED && k.calls == 0,
+	      "sign ml-dsa-65: unsupported, no backend call");
 }
 
 int main(void)
@@ -325,6 +375,7 @@ int main(void)
 
 	case_success_then_failure();
 	case_key_params();
+	case_key_params_unlisted();
 	case_data();
 	CHECK(strcmp(ele_commit_name(ELE_ROLLBACK_PROTECTED), "rollback-protected") == 0, "name");
 

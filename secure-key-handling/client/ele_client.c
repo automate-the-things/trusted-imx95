@@ -55,9 +55,21 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
 	c->flags = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
 }
 
+/* An unlisted entry has no algorithm: a value outside enum ele_key_alg, which
+ * every backend mapping of the algorithm refuses, should one ever be reached. */
+#define ELE_KEY_NO_ALG ((enum ele_key_alg) - 1)
+
+/* The ML-DSA names are known so that a request for one is refused as
+ * unsupported (exit 4), not as an unknown name (exit 2): no firmware the
+ * client supports lists them, and the entry carries no vendor key type and no
+ * size (architecture.md, "Algorithms": a header constant does not show
+ * firmware support). */
 static const struct ele_key_params ele_key_table[] = {
-	{ "ecdsa-p256", ELE_KEY_ECDSA_P256, 256, 64 },
-	{ "ecdsa-p384", ELE_KEY_ECDSA_P384, 384, 96 },
+	{ "ecdsa-p256", ELE_KEY_ECDSA_P256, 256, 64, true },
+	{ "ecdsa-p384", ELE_KEY_ECDSA_P384, 384, 96, true },
+	{ "ml-dsa-44", ELE_KEY_NO_ALG, 0, 0, false },
+	{ "ml-dsa-65", ELE_KEY_NO_ALG, 0, 0, false },
+	{ "ml-dsa-87", ELE_KEY_NO_ALG, 0, 0, false },
 };
 
 const struct ele_key_params *ele_key_params_find(const char *name)
@@ -88,6 +100,9 @@ int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint
 	/* No key parameter, no call: the curve and size are never guessed. */
 	if (!kp)
 		return -1;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed)
+		return ELE_OP_UNSUPPORTED;
 	rc = c->ops->generate(c->ctx, kp, c->flags, &id, &ack);
 	if (rc == ELE_OP_UNKNOWN) {
 		*state = ELE_OUTCOME_UNKNOWN;
@@ -115,6 +130,9 @@ int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key
 {
 	if (!c || !c->ops || !c->ops->sign || !kp || !msg || !sig || !sig_len)
 		return -1;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed)
+		return ELE_OP_UNSUPPORTED;
 	return c->ops->sign(c->ctx, kp, key_id, msg, msg_len, sig, sig_len) == 0 ? 0 : -1;
 }
 

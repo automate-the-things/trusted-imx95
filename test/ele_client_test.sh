@@ -287,6 +287,27 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		check "gen with key parameter '$kp' refused" 2 "usage"
 		no_hsm_call "gen with key parameter '$kp'"
 	done
+	# A known name no firmware lists (ML-DSA): exit 4 before the nonce is
+	# read, with no library call (no fake log line, so no generate or sign
+	# call and no started marker), with or without --split-confirmed.
+	for kp in ml-dsa-44 ml-dsa-65 ml-dsa-87; do
+		cli 0 --split-confirmed 5 3 gen "$kp"
+		check "gen $kp refused as unsupported" 4 "ele_client: unsupported $kp"
+		no_hsm_call "gen $kp"
+	done
+	cli 0 5 3 gen ml-dsa-65
+	check "gen ml-dsa-65 without --split-confirmed: still unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "gen ml-dsa-65 without --split-confirmed"
+	cli 0 5 3 sign ml-dsa-65 7 6
+	check "sign ml-dsa-65 refused as unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "sign ml-dsa-65"
+	case $OUT in
+	*"outcome unknown"* | *failed*) fail "sign ml-dsa-65 reported a failure besides unsupported: $OUT" ;;
+	*) pass "sign ml-dsa-65 reports unsupported only" ;;
+	esac
+	cli 0 5 3 sign ml-dsa-66 7 6
+	check "sign with an unknown ML-DSA name stays a usage error" 2 "usage"
+	no_hsm_call "sign ml-dsa-66"
 	cli 0 --split-confirmed 5 3 gen ""
 	check "gen with an empty key parameter refused" 2 "usage"
 	no_hsm_call "gen with an empty key parameter"
@@ -1139,6 +1160,20 @@ EOF
 	fi
 	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
+
+	# An unlisted key parameter (ML-DSA): exit 4 with a trace line that
+	# carries exit 4 and no flag sent, which the policy check keeps.
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log"
+	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
+	trun 4 --trace-fd 8 5 3 sign ml-dsa-65 7 6
+	[ ! -e "$tmp/hsm.log" ] || fail "an unsupported request over the fake made a library call"
+	for want in '"op":"key_generate","generated_in":"enclave","request_flags":[],' \
+		'{"api":"hsm","op":"sign","key_id":7,"exit":4}'; do
+		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the unsupported trace lacks $want"
+	done
+	grep -qF '"exit":4}' "$tmp/tr_fake.jsonl" || fail "the unsupported generate's trace line lacks exit 4"
+	tr_policy "make skh-policy-check keeps an unsupported request with no flag sent" 0 "$tmp/tr_fake.jsonl" \
+		"OK (2 records"
 
 	# A double changed to claim protection without the counter acknowledgement
 	# (test-only copies: the double withholds the counter acknowledgement and

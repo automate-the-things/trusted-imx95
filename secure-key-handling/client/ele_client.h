@@ -47,6 +47,13 @@ enum ele_commit {
  * ELE_NOT_COMMITTED is only for failures before the started marker. */
 #define ELE_OP_UNKNOWN (-2)
 
+/* ele_generate_key and ele_sign return this (not -1) for a key parameter the
+ * client holds but no firmware it supports lists (struct ele_key_params,
+ * listed false): refused before any ops-table call, so nothing is sent, the
+ * state stays ELE_NOT_COMMITTED and the CLI exits 4 (client.md, "Key
+ * parameters"). */
+#define ELE_OP_UNSUPPORTED (-3)
+
 /* The decision, a pure function: rollback-protected only with both flags sent
  * and acknowledged for this operation, no counter warning and the counter
  * split configured (architecture.md, "Key store rollback protection"). */
@@ -62,9 +69,14 @@ struct ele_key_params {
 	enum ele_key_alg alg;
 	uint32_t bits;	     /* the key size in bits: 256, 384 */
 	size_t sig_len;	     /* the raw r||s signature length in bytes: 64, 96 */
+	bool listed;	     /* a firmware the client supports lists it; false:
+			      * the name is known and every request with it is
+			      * refused (ELE_OP_UNSUPPORTED), alg, bits and
+			      * sig_len carry no value */
 };
 
-/* The entry for a request name, or NULL for a name the client does not hold. */
+/* The entry for a request name, or NULL for a name the client does not hold.
+ * An entry with listed false is returned too: the caller refuses it. */
 const struct ele_key_params *ele_key_params_find(const char *name);
 
 /* The library side. Each call returns 0 or a negative error and fills ack
@@ -98,10 +110,12 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
  * returns -1 and no key id counts. *state is set whenever the call reached
  * the library. No generate succeeds through the shipped backend, which cannot
  * show the counter acknowledgement (fail closed, the owner's decision, client.md).
- * kp is the key parameter (ele_key_params_find); NULL makes no call. */
+ * kp is the key parameter (ele_key_params_find); NULL makes no call, and an
+ * unlisted kp makes none either and returns ELE_OP_UNSUPPORTED. */
 int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,
 		     enum ele_commit *state);
-/* Sign with the key's parameter kp (ele_key_params_find); NULL makes no call. */
+/* Sign with the key's parameter kp (ele_key_params_find); NULL makes no call,
+ * an unlisted kp makes none and returns ELE_OP_UNSUPPORTED. */
 int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
 	     size_t msg_len, uint8_t *sig, size_t *sig_len);
 /* Delete a key. The library's delete has the strict-operation flag and no

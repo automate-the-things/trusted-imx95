@@ -100,7 +100,8 @@ The key-store child writes a one-byte marker to the parent just before the vendo
   failure. If the marker itself cannot be written, the update is not run.
 
 Exit codes: 0 success, 1 failure (including a generate or delete that ran on the device and is reported failed), 2 usage or setup (including a lock or nonce read failure), 3
-outcome unknown (the key store may have changed; check it before retrying). Tests: the backend test splits the
+outcome unknown (the key store may have changed; check it before retrying), 4 unsupported (a key parameter the client
+knows but no firmware it supports lists, refused before any HSM call; see "The key parameter" below). Tests: the backend test splits the
 child-killed, exits-nonzero, short-result, status -1 and vendor-error-code cases into before-marker (plain failure) and
 after-marker (unknown) cases for generate and delete, and `test/ele_client_test.sh` drives exit 3 end to end.
 
@@ -342,6 +343,17 @@ parameter makes no backend call), `ele_hsm_backend_test.c` (the fake receives 25
 P-256, 384 bits and SHA-384 for P-384) and `test/ele_client_test.sh` (the refused names over the CLI, and the size
 and algorithm each name reaches the library fake with).
 
+**Unlisted key parameters.** The client also knows `ml-dsa-44`, `ml-dsa-65` and `ml-dsa-87`, and no firmware it
+supports lists them (architecture.md, "Algorithms": a header constant does not show firmware support). Their entries
+carry no key type and no size. `gen` or `sign` with one of them parses, and is then refused before the split check,
+the nonce read and any HSM call: `ele_client: unsupported <name>` on stderr, exit 4, nothing sent (`ele_generate_key`
+and `ele_sign` return `ELE_OP_UNSUPPORTED` before any backend call). An unknown name stays a usage error (exit 2). The
+trace line carries exit 4 and no flag sent, and `scripts/skh-policy-check.py` fails a record with exit 4 whose
+`request_flags` are not empty. Tests: `ele_client_test.c` and `ele_hsm_backend_test.c` (no backend or library call,
+not committed, no key id), `ele_cli_args_test.c` (the names parse unlisted), `test/ele_client_test.sh` (exit 4 for
+`gen` and `sign` with no library call, the trace line kept by the policy check) and `test/skh_policy_check_test.sh`
+(exit 4 with a flag sent fails, with none passes).
+
 `sign <key-params>` takes the same names and is required too: it is the parameter the key was generated with. The
 backend sends the matching signature scheme (ECDSA over SHA-256 for `ecdsa-p256`, over SHA-384 for `ecdsa-p384`) and
 the signature length (64 bytes for P-256, 96 for P-384, `r||s`), and accepts a reply only when the size the library
@@ -444,7 +456,7 @@ one JSON line to that descriptor, after the operation's own report and before th
   read, never `--split-confirmed`), and `claimed`, the commit state the command reported (`rollback-protected`,
   `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`);
 - the numeric key identifier where there is one (a generate that released no key has none);
-- `exit`, the command's exit status.
+- `exit`, the command's exit status (0 to 4; a line with exit 4, an unsupported key parameter, has no flag sent).
 
 The flags and the acknowledgement come from a recorder around the backend (`ele_trace.c`), so the line holds what was
 sent and returned, not what the command concluded. A refused generate (no `--split-confirmed`) and a setup failure

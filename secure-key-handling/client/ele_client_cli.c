@@ -348,6 +348,14 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		}
 		return attest(&cmd);
 	}
+	/* A key parameter the client knows but no firmware it supports lists
+	 * (ML-DSA): refused first, before the split check, the message, the
+	 * nonce and any HSM call. Exit 4, distinct from a usage error (2, an
+	 * unknown name) and a failure (1); the trace line has nothing sent. */
+	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN) && cmd.params && !cmd.params->listed) {
+		fprintf(stderr, "ele_client: unsupported %s\n", cmd.params->name);
+		return 4;
+	}
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {

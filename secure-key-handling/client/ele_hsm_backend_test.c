@@ -190,7 +190,7 @@ static void isolation(void)
 	/* A key parameter whose algorithm has no request entry: the child sends
 	 * no generate, and the outcome is not committed (before the marker). */
 	{
-		static const struct ele_key_params forged = { "forged", (enum ele_key_alg)99, 521, 132 };
+		static const struct ele_key_params forged = { "forged", (enum ele_key_alg)99, 521, 132, true };
 
 		begin(&x, &c, &nonce, true);
 		st = ELE_ROLLBACK_PROTECTED;
@@ -199,6 +199,29 @@ static void isolation(void)
 			      fake.gen_calls == 0,
 		      "an algorithm without a request entry: no generate call, not committed, no key id");
 		CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused generate");
+		ele_hsm_close(&x);
+	}
+	/* A key parameter no firmware lists (ml-dsa-65): ele_generate_key and
+	 * ele_sign refuse it as unsupported before any fork or library call;
+	 * the backend's own sign refuses its empty signature length too. */
+	{
+		const struct ele_key_params *ml = ele_key_params_find("ml-dsa-65");
+		uint8_t m[4] = { 1, 2, 3, 4 }, s[128];
+		size_t sn = sizeof(s);
+
+		begin(&x, &c, &nonce, true);
+		st = ELE_ROLLBACK_PROTECTED;
+		id = 7;
+		CHECK(ml && !ml->listed && ele_generate_key(&c, ml, &id, &st) == ELE_OP_UNSUPPORTED &&
+			      st == ELE_NOT_COMMITTED && id == 0 && fake.calls == 0 && fake.gen_calls == 0,
+		      "gen ml-dsa-65: unsupported, no library call, not committed, no key id");
+		CHECK(ele_sign(&c, ml, 7, m, sizeof(m), s, &sn) == ELE_OP_UNSUPPORTED && fake.calls == 0 &&
+			      fake.sign_calls == 0,
+		      "sign ml-dsa-65: unsupported, no library call");
+		sn = sizeof(s);
+		CHECK(ele_hsm_ops.sign(&x, ml, 7, m, sizeof(m), s, &sn) != 0 && fake.calls == 0 &&
+			      fake.sign_calls == 0,
+		      "the backend's sign refuses an unlisted parameter before any library call");
 		ele_hsm_close(&x);
 	}
 
