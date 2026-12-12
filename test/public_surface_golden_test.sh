@@ -24,6 +24,15 @@ argval() {
 	done <"$GOLD/v1/$1/d3-args.txt"
 }
 
+# listing <dir>: the names in the directory, dot names included, sorted, each followed by a space.
+listing() {
+	local f
+	for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		printf '%s\n' "${f##*/}"
+	done | LC_ALL=C sort | tr '\n' ' '
+}
+
 # doubles <case>: ele-attest and tpm2_readpublic return the case's own bytes.
 doubles() {
 	local c=$1
@@ -76,7 +85,7 @@ EOF
 
 for c in $CASES; do
 	expect "$c: the case directory holds exactly the six files" \
-		test "$(ls "$GOLD/v1/$c" | tr '\n' ' ')" = "d3-args.txt d3-bundle.json d3-ek.tss d3-nonce.hex fuses-after.txt fuses-before.txt "
+		test "$(listing "$GOLD/v1/$c")" = "d3-args.txt d3-bundle.json d3-ek.tss d3-nonce.hex fuses-after.txt fuses-before.txt "
 	run make -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$GOLD/v1/$c"
 	check "$c: the reader passes the golden" 0 "SUMMARY device-lifecycle-capture-check: PASS"
 done
