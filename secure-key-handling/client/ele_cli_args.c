@@ -145,8 +145,11 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 	if (ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
 		return -1;
 	cmd->nonce_fd = (int)fd;
-	if (!strcmp(argv[3], "gen") && argc == 4) {
+	if (!strcmp(argv[3], "gen") && argc == 5) {
 		cmd->op = ELE_CLI_GEN;
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
 	} else if (!strcmp(argv[3], "sign") && argc == 6) {
 		cmd->op = ELE_CLI_SIGN;
 		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
