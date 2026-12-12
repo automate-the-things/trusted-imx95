@@ -12,7 +12,9 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
   step captured in part fails the check.
 - `ele_client` is the host-built client of [client.md](client.md), copied to a tmpfs on the board and run from there.
   Nothing is installed, and no step writes outside the tmpfs.
-- No step creates a key store, sets a fuse, writes the RPMB or changes the lifecycle.
+- No step sets a fuse, writes the RPMB or changes the lifecycle. Only B4 and K1 create a key store: each run of
+  `ele_client probe` creates one test key store with neither the strict nor the monotonic flag, and no step creates
+  a strict key store.
 
 ## Steps
 
@@ -23,8 +25,8 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
 | B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
 | B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` only when the query itself succeeded with no warning; on an enclave error or a warning nothing is written and the procedure stops before B4 and K1 (below) | `b3-split.txt` | owner question Q5, accepted (below): once, after B1 and B2; [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
-| B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign ecdsa-p256 <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only under the owner's answer to Q6, accepted (below): only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe built outside the image that is never installed |
-| K1 | `head -c 64 /dev/urandom > k1-msg.bin`, then one run of the K1 probe: in one lifetime of a key-store service opened with neither the strict nor the monotonic flag, it generates a volatile P-384 key, signs `k1-msg.bin` with it, recovers its public key, writes the three files and its trace, and only then closes the service | `k1-msg.bin`, `k1-sig.bin`, `k1-pub.bin`, `k1-trace.jsonl` | RAM-only, on the conditions of B4: only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile P-384 key, neither flag; the probe is built outside the image and never installed. The shipped `ele_client` cannot run K1 (below). Waits for the probe and the physical board (owner question Q6) |
+| B4 | `ele_client --trace-fd 3 <store-id> 4 probe ecdsa-p256 6 7 8 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file> 7> b4-sig.bin 8> <pub-file>`: the trace goes to fd 3, the store nonce comes from fd 4, the message from fd 6, the signature to fd 7 and the public key to fd 8, a file on the tmpfs outside the capture directory | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only under the owner's answer to Q6, accepted (below): only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe built outside the image that is never installed |
+| K1 | `head -c 64 /dev/urandom > k1-msg.bin`, then `ele_client --trace-fd 3 <store-id> 4 probe ecdsa-p384 6 7 8 3> k1-trace.jsonl 4< <nonce-file> 6< k1-msg.bin 7> k1-sig.bin 8> k1-pub.bin`: in one lifetime of a key-store service opened with neither the strict nor the monotonic flag, it generates a volatile P-384 key, signs `k1-msg.bin` with it, recovers its public key, and only then closes the service | `k1-msg.bin`, `k1-sig.bin`, `k1-pub.bin`, `k1-trace.jsonl` | RAM-only, on the conditions of B4: only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile P-384 key, neither flag; `ele_client` is built on the host, outside the image, and never installed. Waits for the physical board (owner question Q6) |
 | K2 | `ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>`, from a tmpfs | `k2-trace.jsonl` | RAM-only: the binary runs from a tmpfs and sends nothing to the enclave. Waits for the physical board |
 | B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, accepted (below): never a step here; it waits for a board the owner assigns for it |
 
@@ -55,16 +57,20 @@ written and the procedure stops there: B4 and K1 are not run, and a capture with
 reading `counter_split=unconfigured` fails K1.
 
 **B4.** A signature from a key the enclave holds (RM00284 Rev. 4.5 §3.4): B4 stays a P-256 step (`ecdsa-p256`), so it is 64 bytes, and it is verified off the
-board against the key's public part, not by the capture check. The trace must keep the row and hold a `sign` record
-that exited 0. The key store and key it names exist only under the owner's answer to Q6 of the
+board against the key's public part, not by the capture check. B4 runs `ele_client probe`, as K1 does, in one
+key-store lifetime (below), so it generates its own volatile key rather than naming one: a key from an earlier run
+does not survive that run. The probe writes the public key too; it is not a B4 file, so it goes to `<pub-file>`
+outside the capture directory and is kept there for the verification off the board. The trace must keep the row and
+hold a `sign` record that exited 0; the probe's `key_generate` and `pub_key_recovery` records stay in it. B4 and K1
+name different test store ids, so neither run opens a store the other created. The key store and key it creates exist only under the owner's answer to Q6 of the
 [plan](../plans/380.md#owner-questions), whose recommended answer is accepted (owner decision 1873, queue item 456:
 every recommendation of the board-row plans accepted as written): yes, only after B3 shows no split is configured,
 with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not
 approved, B4 is not run. Without the files the check reports `SKIP`.
 
 **K1.** A P-384 key the enclave holds signs, and the signature verifies off the board (RM00284 Rev. 4.5 §3.2, §3.4,
-§3.21). `k1-sig.bin` is the 96-byte r||s of `sign ecdsa-p384` over `k1-msg.bin`, and `k1-pub.bin` the 96-byte X||Y that
-`pub ecdsa-p384` reads back for the same key. The check verifies the signature as ECDSA P-384 with SHA-384 with
+§3.21). `k1-sig.bin` is the 96-byte r||s the probe's sign step makes over `k1-msg.bin`, and `k1-pub.bin` the 96-byte
+X||Y its public key recovery reads back for the same key. The check verifies the signature as ECDSA P-384 with SHA-384 with
 `openssl dgst -sha384 -verify`: it converts r||s to DER and X||Y to a public key file in a temporary directory on the
 host (the one `TMPDIR` names, when set), and a host without `openssl` or a temporary directory it cannot write fails
 the step, it does not skip it. `k1-msg.bin` is at most 65,536 bytes, the most `ele_client` signs (`ELE_MSG_MAX`); a
@@ -79,11 +85,14 @@ link and without waiting on a FIFO, judged a regular file on the opened descript
 after the first check fails the step, and every check, `scripts/skh-policy-check.py` included (it reads the trace on
 its standard input), judges those same bytes. Without the files the check reports `SKIP`.
 
-The probe is one program, not the two `ele_client` commands. Each `ele_client` run opens and closes its own
-key-store service, and closing the service drops what the enclave holds only in memory (the pinned
-`imx-secure-enclave` library, `hsm_key_store.h`), so a volatile key cannot pass from one run to the next. The shipped
-client also opens every key store with the strict and monotonic flags, and its `gen` asks for a persistent key. The
-probe is not in this repository yet: K1 waits for it.
+The probe is one `ele_client` run, not a `gen`, a `sign` and a `pub` run. Each `ele_client` run opens and closes its
+own key-store service, and closing the service drops what the enclave holds only in memory (the pinned
+`imx-secure-enclave` library, `hsm_key_store.h`), so a volatile key cannot pass from one run to the next. Those
+commands also open every key store with the strict and monotonic flags, and `gen` asks for a persistent key.
+`ele_client probe` instead creates the store with neither flag, generates a volatile key with no flag, signs, recovers
+the public key and closes the store once (`ele_client_cli.c`, `ele_hsm_backend.c`); a step that fails ends the run, and its trace holds
+one record for each step it ran, the `key_generate` record claiming `not-committed`. The message is at most 65,536
+bytes (`ELE_MSG_MAX`), as for `sign`.
 
 **K2.** An ML-DSA request is refused on the board's binary before any enclave call. `gen ml-dsa-65` exits 4: the
 parameter is known but no firmware lists it ([client.md](client.md)). The trace must keep the row and hold exactly one
