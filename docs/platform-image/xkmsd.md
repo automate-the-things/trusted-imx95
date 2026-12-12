@@ -32,8 +32,8 @@ What the production file does:
 - It names no `default_backend`, no `backends:` entry and no `ca:` identity.
   The software and pkcs8 backends and the software CA keystore moved to
   `platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml`, which the recipe
-  does not name in `SRC_URI`, `do_install` or `FILES`, so the image never
-  carries it. `rng` stays `software` in both: that is the entropy source
+  does not name in `SRC_URI`, `do_install` or `FILES`, so the production image
+  never carries it (only the debug image does, §The development profile). `rng` stays `software` in both: that is the entropy source
   (the kernel's `getrandom`), not key custody.
 - The real daemon refuses that file. Run on the binary built from the pin it
   logs `Failed to load configuration ... default_backend must be specified` and
@@ -68,6 +68,46 @@ When go-xkms ships an enclave backend, the production file selects it, the
 `ca:` section comes back with an enclave keystore, and the smoke script's
 refusal check changes to a ready-state check on that file.
 
+## The development profile
+
+The debug image's development xkmsd profile (development keys only) is
+accepted (owner decision 1881, queue item IM-1: plan 204 question 8 answered
+yes).
+
+The debug image (`trusted-imx95-image-debug.bb`, never holding production
+keys) runs xkmsd on software keys that xkmsd generates under `/var/lib/xkms` on
+the device. `platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb`
+(package `trusted-imx95-xkmsd-dev`, which only the debug image installs)
+holds it:
+
+- `dev/xkmsd-dev.yaml` installed as `/etc/xkms/xkmsd-dev.yaml`, 0640
+  root:xkmsd, as `xkmsd_git.bb` installs the production file;
+- the drop-in `dev/50-xkmsd-dev.conf`, installed as
+  `/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf`, which clears
+  `ExecStart=` and starts xkmsd on that file;
+- the `multi-user.target.wants/xkmsd.service` link that enables the unit.
+
+`xkmsd_git.bb` and `xkmsd.service` are unchanged: the production package still
+ships the unit disabled and never names the development file. The recipe
+depends on the `xkmsd` package for the daemon, fetches only those two local
+files and builds nothing. Its name does not start with `xkmsd`, so
+`make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
+`xkmsd*` and `go-xkms*` recipe, does not read it; B5 is unchanged for every
+recipe that fetches or builds xkmsd.
+
+Checks:
+
+- `test/platform_image_xkmsd_test.sh` fails the development recipe when an
+  active line holds a fetch entry that is not a local `file:` one, names go-xkms, `SRCREV`, the
+  build script, `do_compile`, `do_configure` or `${bindir}`, inherits anything
+  but `useradd`, or drops `RDEPENDS` on `xkmsd`. It fails when the debug image
+  does not install `trusted-imx95-xkmsd-dev`, and when any other recipe,
+  class, include or configuration file under `platform-image/` names it.
+- The rootfs audit (docs/platform-image/rootfs-audit.md, check h) requires
+  the configuration, the enabled unit and the drop-in with
+  `--profile debug`, and fails a production rootfs that carries the
+  development configuration.
+
 ## What the smoke script checks
 
 `make platform-image-xkmsd-smoke` builds the pinned go-xkms with the recipe's
@@ -89,6 +129,47 @@ assertion. When `systemd-analyze` is absent (some CI images), or
 `XKMSD_SMOKE_OFFLINE_UNITS=1` is set, it falls back to reading the unit and the
 mount file for the same lines (`RequiresMountsFor=`, `After=`, both Asserts,
 and the mount's `What=` and `Where=`).
+
+## The listener-posture measurement on a host
+
+`make platform-image-xkmsd-netface` runs
+[platform-image-xkmsd-netface.sh](../../scripts/platform-image-xkmsd-netface.sh)
+(slice S4 of [plan 24](../plans/24.md)). Its Makefile help: build the pinned
+xkmsd as the smoke test does, start it on `dev/xkmsd-dev.yaml` with REST and
+gRPC on the loopback address (temp dir), run `scripts/xkms/burnin/netface.sh`
+and `tlsposture.sh` against it through ssh and systemctl stand-ins, and check
+it still answers. It needs network, Go, gcc and libusb headers, so it is not in
+the offline CI tier. Its offline stubbed test is
+`test/platform_image_xkmsd_netface_test.sh`, which runs in `make test`.
+
+What it proves: the go-xkms commit the recipe pins, built with the recipe's own
+build script and started on the development configuration, passes both burn-in
+scripts unchanged. It owns no listener beyond its REST and gRPC ports, nothing
+answers without a valid client certificate, plain HTTP gets no 2xx, the TLS
+posture holds, and after the connection flood and the settle the daemon is the
+same process, answers a TLS-verified `GET /health`, and its descriptors did not
+grow past the limit.
+
+What it does not prove: it is not the board. It measures development key
+custody (software keys in files, never installed in the image), on the
+loopback address only, on the host's kernel. Board step 7 of
+[board-validation.md](../hsm-device-protocol/board-validation.md) is the
+measurement on the ports.
+
+The daemon and both burn-in scripts run in a network, PID and mount namespace
+of their own (unshare, as root of a new user namespace the caller owns; no
+privilege on the host), so the listener inventory sees xkmsd's sockets and no
+other service of the host. xkmsd runs there with every capability dropped.
+Phases that need an initialised, unsealed node and an admin client certificate
+run only when the node could be brought there with secrets made at run time;
+otherwise the summary prints them as `SKIP`, never as a pass.
+
+`integration-test-platform-image` does not run it (deviation (a) of plan 24,
+tracked in #521): at the pinned go-xkms commit the sealed node answers
+503/Unimplemented where `netface.sh` expects 401/403. It goes back in once a
+node initialised and unsealed for the run, or a `netface.sh` change for a sealed
+node, makes it green. This page records no passing run against the pinned
+daemon.
 
 ## Stopping on SIGTERM: an upstream question for go-xkms
 

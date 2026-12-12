@@ -374,8 +374,10 @@ nonce descriptor, no credential, no counter-split read.
   `<sig-out>`, raw, and nothing goes to stdout. Each is written to a new temporary file in its target's directory
   (created exclusively, mode 0600); both are renamed onto their targets only after the call succeeded and both were
   written in full. On any failure the temporary files are removed and an existing target is left as it was; if the
-  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one file of a pair. Nothing is parsed or
-  verified: the verifier holds the enclave's public key.
+  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one
+  file of a pair, with one exception: when the second rename fails and the previous `<sig-out>` cannot be removed, the
+  command exits 1 and says so ("could not be removed"), and no information file is left beside that old signature, so
+  nothing pairs with it. Nothing is parsed or verified: the verifier holds the enclave's public key.
 - One writer per pair. The two-path form takes an exclusive `flock` on `<info-out>.lock` (created mode 0600, a
   symlink refused, left in place afterwards) before it writes either temporary file and holds it until both renames
   are done, so a second `ele_client attest` to the same `<info-out>` waits for the first to finish. A writer that
@@ -427,8 +429,8 @@ sent and returned, not what the command concluded. A refused generate (no `--spl
 write a line too, with nothing sent. The line never holds the nonce, a message, a signature, an attestation challenge
 or response: none of them is passed to the writer. A descriptor that is not open for writing (closed, or open
 read-only) is refused before any enclave call: `ele_client: trace fd N is not open for writing`, exit 2, no line.
-A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
-turns a success into exit 1; any other status is kept.
+A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N`
+after the operation's own report and turns a success into exit 1; any other status is kept.
 
 Tests: `ele_cli_args_test.c` (the option's grammar) and `test/ele_client_test.sh`: the exact lines over the success
 double, traces over the double and over the shipped backend and the fake that `make skh-policy-check SKH_TRACE=<trace>`
@@ -617,15 +619,21 @@ question Q8 of the [plan](../plans/380.md#owner-questions), whose recommended an
 answered; the recipe stays opt-in. Q7, where the key-store blobs live, is accepted by the same decision: (a), as OQ4
 recommends: a directory of its own on `xkms-state`, readable only by the account the library's storage daemon runs
 as (the answer names that account; OQ4 names `xkmsd`). Until the answer no image starts the daemon. Q1 stays open in
-its second half (the choice after B5), so the client stays opt-in. The sysroot's header paths and the daemon's package name are marked `MISSING` in
+its second half (the choice after B5), so the client stays opt-in. The sysroot's header paths and the daemon's
+package name are marked `MISSING` in
 the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
 `make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
 happened, so the recipe is not counted as tested.
 
 ## What is left open
 
-- **Owner:** the delete gap (above); the SE051's role. The calling side and the fail-closed rule are decided.
-  From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
+- **Owner, answered:** accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+  accepted as written). The delete gap (above) is reported as today (deleted, not rollback-protected, exit 1) and put
+  to the vendor; no second deletion route is added. The SE051 stays unused, and is held disabled if UM12527 §2.5 shows
+  J4 can do that without rework. A stored data object needs no two-flag rule: a `put` reports the object as stored and
+  not rollback-protected, and succeeds. The calling side is decided, and fail closed stays the shipped default until B5
+  can run; the counter acknowledgement is then taken from the reply's raw rating surfaced by the library or from a
+  vendor answer, never from a bare success code. From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
   only once the counter is updated, but the exhausted-counter warning reaches the caller as `HSM_NO_ERROR` on a
   success-tagged reply and is otherwise documented on the NVM export path, which the NVM manager handles, not the
   client; a before-and-after read of `chip_monotonic_counter` through `hsm_get_info` would be indirect evidence only
@@ -640,12 +648,15 @@ happened, so the recipe is not counted as tested.
   - **B2:** that `ele_client attest` returns a response of the assumed shape (RM00284 Rev. 4.5 §3.12): a 96-byte
     signature, the challenge once in the signed region, and the response version, which the client does not print
     and the operator records; how it is read on the board is open.
-  - **B3:** the counter split as the device reports it; runs only under owner question Q5 of the
-    [plan](../plans/380.md#owner-questions).
+  - **B3:** the counter split as the device reports it; runs once, after B1 and B2 (Q5 of the
+    [plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456).
   - **B4:** a signature from a key the enclave holds, its size and that it verifies off the board
-    (RM00284 Rev. 4.5 §3.4); runs only under Q6.
+    (RM00284 Rev. 4.5 §3.4); runs only after B3 shows no split is configured, on a test key store on a tmpfs with a
+    probe built outside the image (Q6, owner decision 1873, queue item 456).
   - **B5:** whether the i.MX 95 firmware acknowledges the two flags as the architecture assumes; it stays
     **unconfirmed** ([architecture.md](architecture.md#key-store-rollback-protection)) and needs a configured
-    counter split, a fuse write (Q4), so it is never run here.
+    counter split, a fuse write. It belongs to the provisioning station (`oem-key-provisioning`), on a board the
+    owner assigns for it, never to the development board (Q4, owner decision 1873, queue item 456), so it is never
+    run here.
 - **The TrustZone configuration** is under Missing in [architecture.md](architecture.md#missing).
 - The counter fuse split is provisioning, the `oem-key-provisioning` row's; nothing here sets it.

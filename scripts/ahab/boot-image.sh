@@ -9,8 +9,11 @@
 #                 u-boot.bin, tee.bin, inputs.txt). Default: collect one into the work
 #                 directory with that script's defaults (stand-ins where an
 #                 input is not built).
-#       --out     where boot-image.bin, inputs.txt and SHA256SUMS go (default
-#                 out/boot-image, git-ignored). Never a key.
+#       --out     the BI_OUT the set is published to: boot-image.bin, inputs.txt
+#                 and SHA256SUMS in OUT/current/, a link to a version directory,
+#                 published by one rename as make boot-image publishes
+#                 (bi-out-publish.sh; default out/boot-image, git-ignored).
+#                 Never a key.
 #       --policy-out  also copy the policy file the whole-image check used (the
 #                 test-PKI SRK table hash and values read from the image) to FILE.
 #   boot-image.sh verify <image>
@@ -54,10 +57,12 @@ venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
 nxpcrypto=$venv/bin/nxpcrypto
 py=$venv/bin/python
+# shellcheck source=scripts/ahab/bi-out-publish.sh
+. "$here/bi-out-publish.sh"
 
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; bi_out_cleanup' EXIT
 case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is inside the clone; set TMPDIR outside it" ;; esac
 
 # verify <image> [log]: 0 when nxpimage ahab verify accepts the image.
@@ -337,7 +342,7 @@ if [ -n "$policy_out" ]; then
 	cp "$policy" "$policy_out"
 fi
 
-# 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
+# 2c. The same image read byte by byte, without SPSDK, against the IMX95RM
 # container layout and the profile's named known deviations (rm-layout-check.py,
 # boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
 # expected SRK table hashes, OEM for O1 and O2 and vendor for V1, are the ones
@@ -392,13 +397,18 @@ done <"$work/layout.txt"
 echo "SRK table hash (test PKI only): $(tr -d '[:space:]' <"$hash_file")"
 echo "  This hash belongs to a throwaway test PKI. It is not a value for any device's fuses."
 
-mkdir -p "$out"
-cp "$image" "$out/boot-image.bin"
-cp "$inputs/inputs.txt" "$out/inputs.txt"
-(cd "$out" && sha256sum boot-image.bin inputs.txt >SHA256SUMS)
-echo "image: $out/boot-image.bin"
-n=$(count_in "$out/inputs.txt" STAND-IN)
+# The image, inputs.txt and SHA256SUMS are published as one set under
+# $out/current by one rename, as make boot-image publishes (bi-out-publish.sh).
+bi_out_stage "$out"
+{
+	cp "$image" "$bi_ver/boot-image.bin" &&
+		cp "$inputs/inputs.txt" "$bi_ver/inputs.txt" &&
+		(cd "$bi_ver" && sha256sum boot-image.bin inputs.txt >SHA256SUMS)
+} || die "cannot write the outputs: nothing written to $out"
+bi_out_publish
+echo "image: $bi_out/current/boot-image.bin"
+n=$(count_in "$bi_out/current/inputs.txt" STAND-IN)
 if [ "$n" -gt 0 ]; then
-	echo "STAND-IN payloads in this image: $n (see $out/inputs.txt)"
+	echo "STAND-IN payloads in this image: $n (see $bi_out/current/inputs.txt)"
 fi
 echo "boot-image-test: OK"

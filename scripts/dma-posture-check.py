@@ -86,6 +86,13 @@ class Report:
         print(f"{verdict} {check}: {detail}")
 
 
+class OpenFault(str):
+    """The one dt-master fault of a PCI function named by --open-function that is a
+    named open finding: only its unmapped requester ID (the requester ID is in no
+    iommu-map entry). Printed as INFO open in place of FAIL and not counted in the
+    exit code. Every other fault of that function still fails."""
+
+
 # ---------------------------------------------------------------- device tree
 
 class Node:
@@ -324,13 +331,17 @@ def check_map(node, phandles):
 
 
 def check_function(node, host, phandles):
-    """A PCI function under a host with an iommu-map: its requester ID is mapped."""
+    """A PCI function under a host with an iommu-map: its requester ID is mapped.
+
+    Returns (faults, unmapped): faults are the faults that always fail; unmapped
+    is the fault that its requester ID is in no iommu-map entry, or None. Only
+    that fault can be a named open finding (--open-function)."""
     if "iommu-map" not in host.props:
-        return [f"its PCI host {host.path} has no iommu-map"]
+        return [f"its PCI host {host.path} has no iommu-map"], None
     reg = node.cells("reg")
     entries = parse_iommu_map(host, phandles)
     if not reg:
-        return [f"no reg: its requester ID under {host.path} is unknown"]
+        return [f"no reg: its requester ID under {host.path} is unknown"], None
     mask = host.cell("iommu-map-mask")
     rid = (reg[0] >> 8) & 0xFFFF
     if mask is not None:
@@ -338,10 +349,10 @@ def check_function(node, host, phandles):
     for rid_base, target, ph, _, length in entries:
         if rid_base <= rid < rid_base + length:
             if target is None:
-                return [f"requester ID {rid:#x}: {host.path} iommu-map phandle {ph:#x} resolves to no node"]
+                return [f"requester ID {rid:#x}: {host.path} iommu-map phandle {ph:#x} resolves to no node"], None
             why = smmu_verdict(target)
-            return [f"requester ID {rid:#x}: {why}"] if why else []
-    return [f"requester ID {rid:#x} is in no {host.path} iommu-map entry"]
+            return ([f"requester ID {rid:#x}: {why}"] if why else []), None
+    return [], f"requester ID {rid:#x} is in no {host.path} iommu-map entry"
 
 
 def bus_range(host):
@@ -355,45 +366,51 @@ def bus_range(host):
 
 
 def expected_rids(host, label):
-    """[(requester ID or None, what)] that must be in host's iommu-map.
+    """[(requester ID or None, what, function path or None)] that must be in host's iommu-map.
 
     A PCIe root complex always has its root port (device 0 function 0 on the
     first bus) and, behind the root port's link, a device 0 whose function 0
     every endpoint has. Every function the tree lists under the host (a child
     with a unit address) is expected too; the master classes among them are
     checked on their own lines. Which other functions enumerate is not known
-    offline."""
+    offline. The path is the listed function's node, None for the two the
+    root complex always has."""
     first, last = bus_range(host)
     out = []
     if label == "PCIe host controller":
-        out.append((first << 8, f"the root port (bus {first:#x} device 0 function 0)"))
+        out.append((first << 8, f"the root port (bus {first:#x} device 0 function 0)", None))
         if last > first:
-            out.append(((first + 1) << 8, f"function 0 of the device on the root port's link (bus {first + 1:#x} device 0)"))
+            out.append(((first + 1) << 8, f"function 0 of the device on the root port's link (bus {first + 1:#x} device 0)", None))
     for child in host.children:
         if "@" not in child.path.rsplit("/", 1)[-1] or not child.enabled() or classify(child) is not None:
             continue
         reg = child.cells("reg")
         if not reg:
-            out.append((None, f"no reg on {child.path}: its requester ID is unknown"))
+            out.append((None, f"no reg on {child.path}: its requester ID is unknown", child.path))
         else:
-            out.append(((reg[0] >> 8) & 0xFFFF, child.path))
+            out.append(((reg[0] >> 8) & 0xFFFF, child.path, child.path))
     return out
 
 
-def check_coverage(host, label, phandles):
+def check_coverage(host, label, phandles, open_functions=frozenset()):
     """Faults for each expected requester ID behind host that no iommu-map entry maps,
-    and the requester IDs the map does translate (for an INFO line)."""
+    and the requester IDs the map does translate (for an INFO line). Only the fault
+    that the requester ID of a function named in open_functions is in no iommu-map
+    entry is an OpenFault; its no-reg fault (requester ID unknown) still fails."""
     entries = parse_iommu_map(host, phandles)
     mask = host.cell("iommu-map-mask")
     faults = []
-    for rid, what in expected_rids(host, label):
+    for rid, what, path in expected_rids(host, label):
         if rid is None:
+            # No reg: the requester ID is unknown. This fault always fails.
             faults.append(what)
             continue
         if mask is not None:
             rid &= mask
-        if not any(rid_base <= rid < rid_base + length for rid_base, _, _, _, length in entries):
-            faults.append(f"requester ID {rid:#x} of {what} is in no iommu-map entry: its DMA is not translated")
+        if any(rid_base <= rid < rid_base + length for rid_base, _, _, _, length in entries):
+            continue
+        fault = f"requester ID {rid:#x} of {what} is in no iommu-map entry: its DMA is not translated"
+        faults.append(OpenFault(fault) if path in open_functions else fault)
     spans = ", ".join(f"{b:#x}" if n == 1 else f"{b:#x}-{b + n - 1:#x}" for b, _, _, _, n in entries if n)
     masked = "" if mask is None else f" (after iommu-map-mask {mask:#x})"
     covered = (f"iommu-map maps requester IDs {spans or 'none'}{masked}; a function enumerated at another requester ID "
@@ -401,8 +418,15 @@ def check_coverage(host, label, phandles):
     return faults, covered
 
 
-def check_tree(root, report, dtb=False):
+def check_tree(root, report, dtb=False, open_functions=()):
+    """open_functions: node paths of PCI functions whose unmapped requester ID is a
+    named open finding (--open-function): only its unmapped requester ID (in no
+    iommu-map entry) prints INFO open, not FAIL. Every other fault of that function
+    (no iommu-map on its host, no reg, a map entry to no node or to a disabled or
+    non-SMMUv3 node) still fails, as do the faults of every other node; a path that
+    names no node is a FAIL."""
     nodes, phandles = load_dtb(root) if dtb else load_tree(root)
+    open_set = frozenset(open_functions)
     smmus = [n for n in nodes.values() if n.compatible_matches(re.escape(SMMU_V3))]
     if not smmus:
         report.line("FAIL", "dt-smmu", f"no node is compatible with {SMMU_V3}")
@@ -435,7 +459,7 @@ def check_tree(root, report, dtb=False):
             # the host, not only those of the entries it has.
             if "iommu-map" in node.props:
                 faults.extend(check_map(node, phandles))
-                missing, covered = check_coverage(node, label, phandles)
+                missing, covered = check_coverage(node, label, phandles, open_set)
                 faults.extend(missing)
                 report.line("INFO", "dt-master", f"{path} ({label}): {covered}")
                 via = "iommu-map"
@@ -450,7 +474,10 @@ def check_tree(root, report, dtb=False):
         elif host is not None:
             # A function behind a PCI host is translated by its requester ID
             # in the host's iommu-map; its own iommus is not used for it.
-            faults.extend(check_function(node, host, phandles))
+            own, unmapped = check_function(node, host, phandles)
+            faults.extend(own)
+            if unmapped is not None:
+                faults.append(OpenFault(unmapped) if path in open_set else unmapped)
             via = f"its requester ID in {host.path} iommu-map"
         else:
             # A platform (non-PCI) device is translated only by its own
@@ -471,9 +498,17 @@ def check_tree(root, report, dtb=False):
                 faults.append("no iommus: its DMA is not routed to the SMMU")
         if faults:
             for fault in faults:
-                report.line("FAIL", "dt-master", f"{path} ({label}): {fault}")
+                verdict = "INFO open" if isinstance(fault, OpenFault) else "FAIL"
+                report.line(verdict, "dt-master", f"{path} ({label}): {fault}")
         else:
             report.line("PASS", "dt-master", f"{path} ({label}): behind an enabled {SMMU_V3} by {via}")
+    for path in dict.fromkeys(open_functions):
+        if path in nodes:
+            continue
+        name = path.rsplit("/", 1)[-1]
+        alike = sorted(p for p in nodes if p.rsplit("/", 1)[-1] == name)
+        hint = f"; nodes named {name}: {', '.join(alike)}" if alike else ""
+        report.line("FAIL", "dt-master", f"--open-function {path}: names no node in the tree{hint}")
     if not masters:
         report.line("INFO", "dt-master", "no enabled DMA master of the listed classes (see --list-masters)")
     return nodes
@@ -667,9 +702,19 @@ def parse_args(argv):
     p.add_argument("--cmdline-string", metavar="S", help="kernel command line given inline")
     p.add_argument("--kconfig", metavar="FILE", help="kernel .config")
     p.add_argument("--list-masters", action="store_true", help="print the DMA master table and exit")
+    p.add_argument("--open-function", metavar="PATH", action="append", default=[],
+                   help="node path of a PCI function whose unmapped requester ID is a named open finding: "
+                        "only its unmapped requester ID (in no iommu-map entry) prints INFO open in place of "
+                        "FAIL, every other fault of it still fails; a PATH that names no node "
+                        "fails (repeatable; needs --dt-dir or --dtb)")
     args = p.parse_args(argv)
     if args.list_masters:
         return args
+    for path in args.open_function:
+        if not path.startswith("/") or path == "/" or path.endswith("/") or "//" in path:
+            p.error(f"--open-function {path!r}: not an absolute device tree node path")
+    if args.open_function and args.dt_dir is None and args.dtb is None:
+        p.error("--open-function needs --dt-dir or --dtb")
     if args.cmdline is not None and args.cmdline_string is not None:
         p.error("give --cmdline or --cmdline-string, not both")
     if not any(v is not None for v in (args.dt_dir, args.dtb, args.cmdline, args.cmdline_string, args.kconfig)):
@@ -685,9 +730,9 @@ def main(argv):
     report = Report()
     try:
         if args.dtb is not None:
-            nodes = check_tree(args.dtb, report, dtb=True)
+            nodes = check_tree(args.dtb, report, dtb=True, open_functions=args.open_function)
         elif args.dt_dir is not None:
-            nodes = check_tree(args.dt_dir, report)
+            nodes = check_tree(args.dt_dir, report, open_functions=args.open_function)
         else:
             nodes = {}
         strict_arg, cmdline_checked, loader = None, True, None

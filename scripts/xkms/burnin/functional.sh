@@ -78,7 +78,7 @@ t_aes() {
 	local j ct n tag out
 	j=$(C -o json key encrypt "$pfx-aes" "secret-text") || return 1
 	ct=$(bi_jget "$j" ciphertext) n=$(bi_jget "$j" nonce) tag=$(bi_jget "$j" tag)
-	out=$(C key decrypt "$pfx-aes" "$ct" --nonce "$n" --tag "$tag") && contains "$out" "secret-text" || return 1
+	out=$(C key decrypt "$pfx-aes" "$ct" --nonce "$n" --tag "$tag") && bi_plain_is "$out" "secret-text" || return 1
 	# a tag with one byte changed must not decrypt
 	local bad=A${tag:1}
 	[ "$bad" != "$tag" ] || bad=B${tag:1}
@@ -89,7 +89,13 @@ t_rsa_asym() {
 	local j ct out
 	j=$(C -o json key encrypt-asym "$pfx-rsae" "asym-text" 2>&1) || { echo "$j"; return 1; }
 	ct=$(bi_jget "$j" ciphertext)
-	out=$(C key decrypt "$pfx-rsae" "$ct" 2>&1) && contains "$out" "asym-text" && return 0
+	# the output must be exactly the plaintext or its base64; other bytes FAIL
+	if out=$(C key decrypt "$pfx-rsae" "$ct" 2>/dev/null); then
+		bi_plain_is "$out" "asym-text" && return 0
+		echo "decrypt returned other bytes than the plaintext"
+		return 1
+	fi
+	out=$(C key decrypt "$pfx-rsae" "$ct" 2>&1)
 	# a server whose policy refuses the PKCS#1 v1.5 fallback of decrypt is a skip, not a failure
 	case $out in *"Set padding"*) echo "skipped: $out"; return 0 ;; esac
 	echo "$out"
@@ -102,7 +108,7 @@ t_rotate_old_decrypts() { # a ciphertext made before a rotation still decrypts a
 	j=$(C -o json key encrypt "$pfx-rot" "before-rotate") || return 1
 	ct=$(bi_jget "$j" ciphertext) n=$(bi_jget "$j" nonce) tag=$(bi_jget "$j" tag)
 	C key rotate "$pfx-rot" || return 1
-	out=$(C key decrypt "$pfx-rot" "$ct" --nonce "$n" --tag "$tag") && contains "$out" "before-rotate"
+	out=$(C key decrypt "$pfx-rot" "$ct" --nonce "$n" --tag "$tag") && bi_plain_is "$out" "before-rotate"
 }
 t_copy() { # copy needs an exportable source
 	gen "$pfx-src" --key-type symmetric --algorithm aes-256-gcm --key-size 256 --exportable || return 1

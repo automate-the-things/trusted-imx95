@@ -1,6 +1,6 @@
 # platform-image — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-01
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-08
 > A reference digest for the SPEC row [`platform-image`](../SPEC.md#features), which stays blocked on the owner's approval. Every statement cites a document and
 > section; a fact the documents do not give is under [Missing](#missing), never guessed. Nothing here decides an open
 > question: those are under [Open questions](#open-questions).
@@ -35,6 +35,15 @@ The SPEC row names the board's default boot device and its alternatives, and the
   are the `boot-container` row's, not this row's (docs/SPEC.md, Features, `boot-container`).
 - How each boot device is laid out is in [emmc-layout.md](emmc-layout.md) for the eMMC; the others are under
   [Missing](#missing).
+- How the image reaches a board without writing the eMMC is in [board-boot.md](board-boot.md): started from RAM
+  (route `ram`, the RAM boot bundle of `make platform-image-ram-bundle`, board steps B1 and B2) or booted from a
+  removable microSD (route `media`) that `make platform-image-write-sd` writes
+  (`scripts/platform-image-write-sd.sh`, which refuses an eMMC or any device the kernel does not report removable).
+  Test images "boot from removable microSD or serial download to RAM, observation only; nothing writes the eMMC
+  boot partitions or any fuse" (owner decision 1873, queue item 457).
+- Writing the eMMC, its boot partitions or its user area, is scripted nowhere and waits on the owner (production
+  boot medium, eMMC user-area writes, `boot1` and the U-Boot environment:
+  [emmc-layout.md](emmc-layout.md#open-questions)).
 
 ## Component boundaries
 
@@ -47,12 +56,25 @@ The SPEC row names the board's default boot device and its alternatives, and the
 | Provisioning, enrollment and attestation of the device and its image | go-trusted-platform | docs/SPEC.md, Boundaries; Features, `device-lifecycle` |
 | The Cortex-M7 firmware | trusted-firmware's `imx95` row; the split is open for the owner | docs/SPEC.md, Boundaries; Release criteria |
 
+## The build
+
+The image is built as [build.md](build.md) has it: every choice there is a provisional default pending the owner's
+answer on #14 ([Open questions](#open-questions), question 1), and the inputs are pinned in
+`platform-image/manifest.lock`, which this document does not restate. On a build host, both images, the production
+image and the debug image, have been built ([build-host-check.md](build-host-check.md); build.md, "Verified and not
+verified"), and the two builds of a `--repro` run are identical (build.md, "Reproducibility status"). The checkers'
+results on real builds, with their open findings, are in [real-build-checks.md](real-build-checks.md);
+`make platform-image-audit OUT=<dir>` runs every checker on one output directory
+([build.md](build.md#all-checkers-on-one-output-directory)). The image is unsigned (build.md, "Reproducibility
+status").
+
 ## Data flow
 
 The image reaches the board on one of its boot devices and boots from it, from the default boot device unless the
 boot mode selects another (docs/SPEC.md, Features, `platform-image`). After boot, go-trusted-platform's control plane
-provisions, enrolls and attests the device and its image (docs/SPEC.md, Features, `device-lifecycle`). How the image
-is written to each device and the update path are under [Missing](#missing).
+provisions, enrolls and attests the device and its image (docs/SPEC.md, Features, `device-lifecycle`). The routes
+from RAM and from a removable microSD are in [board-boot.md](board-boot.md#boot-routes); writing the eMMC and the
+update path are under [Missing](#missing).
 
 ## Trust boundaries
 
@@ -111,8 +133,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   tree and initramfs as a FIT configuration, not as single images. The dm-verity
   root hash for the root file system comes from that signed configuration. Both are **unresolved** today (see
   [Trust boundaries](#trust-boundaries)).
-- A board that boots while OEM open is not proof that its signatures are correct: an OEM-open boot continues past an
-  authentication failure and only records it (IMX95RM Rev. 7 §13.17). Verification of a signed image on an open board
+- A board that boots while OEM open is not proof that its signatures are correct: the design assumes an OEM-open
+  boot can go on past an authentication failure (IMX95RM §13.17). Verification of a signed image on an open board
   requires an empty enclave event log.
 - The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
   values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
@@ -132,7 +154,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - The boot script and environment may only choose among images that have been verified; they never select an image
   that skipped verification.
 - The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
-  fallback to a secondary container set (IMX95RM Rev. 7 §13.3.2, §13.12.2, §13.13.10) is part of that design, not
+  fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) is part of that design, not
   an assumed recovery path. Whether and how the boot container is updated in the field is open, owner question 159.
 
 ### Irreversible steps
@@ -141,8 +163,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   at install time, and never automatically or from a script without the owner's explicit approval
   ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
   owner questions 2 and 160).
-- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known (IMX95RM
-  Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
+- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known
+  (IMX95RM §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
   questions 1, 6 and 172).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in this row writes a fuse,
@@ -176,13 +198,17 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - **The NXP Linux BSP documentation** the build needs is not in [references/](../references/README.md)
   (docs/SPEC.md, Features, `platform-image`; Release criteria).
 - **The i.MX 95 Security Reference Manual** is missing ([references/README.md](../references/README.md)). The boot
-  ROM behaviour, including the boot devices and the fallback to the secondary image set, is in IMX95RM Rev. 7, §13.3
-  and §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
+  ROM behaviour the design relies on is cited at IMX95RM §13.3 and IMX95RM §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
 - **The System Manager documentation** is missing (docs/SPEC.md, Features, `system-manager-config`).
 - **The image's partition layout** is put together, region by region and with its sources, in
   [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the user-area part is #140's proposal.
-- **The update and rollback path, and how the image is written to each boot device,** are given by no document in
-  [references/](../references/README.md).
+- **The update and rollback path** is given by no document in [references/](../references/README.md).
+- **Writing the image to the eMMC**, its boot partitions or its user area, is given by no document and scripted
+  nowhere: it waits on the owner's answers ([emmc-layout.md](emmc-layout.md#open-questions)). The RAM and microSD
+  routes are in [board-boot.md](board-boot.md).
+- **A boot on a board**: the image has not yet booted by any route. The on-target check
+  (`make platform-image-target-check`) and the console-log check (`make platform-image-bootlog-check`,
+  [board-boot.md](board-boot.md#the-console-log-check)) have run against fixtures only.
 
 ## Open questions
 

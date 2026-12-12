@@ -37,6 +37,9 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/rescue-build.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$work"' EXIT
 
 deb=${BUSYBOX_DEB:-$out/cache/$BUSYBOX_DEB_NAME}
+# a relative BUSYBOX_DEB names a file from the caller's directory: make it
+# absolute before the unpack changes directory
+case $deb in /*) ;; *) deb=$PWD/$deb ;; esac
 if [ -z "${BUSYBOX_DEB:-}" ] && [ ! -f "$deb" ]; then
 	mkdir -p "$out/cache"
 	echo "build-initramfs: fetching $BUSYBOX_DEB_NAME"
@@ -78,7 +81,7 @@ for i in range(e_phnum):
         sys.exit("busybox is not static")
 
 applets = ("sh mount umount mkdir sleep cat dd head tail wc sha256sum nc ip udhcpc reboot "
-           "sync mkfifo blockdev echo test ls rm tr").split()
+           "sync mkfifo blockdev echo test ls rm tr insmod").split()
 
 S_DIR, S_REG, S_LNK, S_CHR = 0o040000, 0o100000, 0o120000, 0o020000
 entries = {}  # name -> (mode, data, rdev_major, rdev_minor)

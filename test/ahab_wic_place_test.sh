@@ -165,18 +165,72 @@ check "an image that ends inside the extent is refused" 1 "ends inside the u-boo
 
 # A write that fails part way through the extent: the old extent is put back
 # and the image is byte for byte what it was.
-run env WP_TEST_WRITE_FAIL_AFTER=1024 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+run env WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a write that fails part way is refused" 1 "the write stopped after 1024 bytes" \
 	"REFUSED: the write failed (exit 1); the old extent is restored"
 holds "the failed write leaves the image as it was" [ "$(sha "$img")" = "$before" ]
 holds "the failed write prints no restore failure" [ "${OUT/did not restore/}" = "$OUT" ]
 
 # A failed write whose restore fails too: the changed-image exit code, never 1.
-run env WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+run env WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a failed restore exits 3" 3 "the restore failed" \
 	"FAILED and the old extent did not restore: $img is changed"
 holds "a failed restore does not print the restored line" [ "${OUT/old extent is restored/}" = "$OUT" ]
 cp "$TMP_ROOT/orig.img" "$img"
+
+# The seams take effect only with WP_TEST_SEAMS=1. Without it a set seam is
+# named on stderr and ignored: the run places the container as a run with no
+# seam does. Each run places into its own copy of the original image.
+# seamrun <name> <env assignment>...: wic-place.sh ($wp, default $PLACE) on a
+# fresh copy $TMP_ROOT/<name>.img with its record beside it.
+seamrun() {
+	local name=$1
+	shift
+	cp "$TMP_ROOT/orig.img" "$TMP_ROOT/$name.img"
+	run env WP_RECORD="$TMP_ROOT/$name.record" "$@" "${wp:-$PLACE}" "$TMP_ROOT/$name.img" \
+		"$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+}
+seamrun plain
+check "a run with no seam places the container" 0 "wic-place: OK"
+holds "a run with no seam names no ignored seam" [ "${OUT/is ignored/}" = "$OUT" ]
+placed=$(sha "$TMP_ROOT/plain.img")
+holds "a run with no seam changes the image" [ "$placed" != "$before" ]
+# (a) the write seam without the gate.
+seamrun ungated-write WP_TEST_WRITE_FAIL_AFTER=1024
+check "a write seam without WP_TEST_SEAMS=1 is ignored" 0 "wic-place: OK" \
+	"wic-place: WP_TEST_WRITE_FAIL_AFTER is ignored: test seams need WP_TEST_SEAMS=1"
+holds "a write seam without the gate places the image a run with no seam places" \
+	[ "$(sha "$TMP_ROOT/ungated-write.img")" = "$placed" ]
+# (b) the write and restore seams without the gate.
+seamrun ungated-pair WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1
+check "write and restore seams without WP_TEST_SEAMS=1 are ignored" 0 "wic-place: OK" \
+	"wic-place: WP_TEST_WRITE_FAIL_AFTER is ignored" "wic-place: WP_TEST_RESTORE_FAIL is ignored"
+holds "write and restore seams without the gate place the image a run with no seam places" \
+	[ "$(sha "$TMP_ROOT/ungated-pair.img")" = "$placed" ]
+# (c) the same pair with the gate: the restore-failure case above.
+seamrun gated-pair WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1
+check "write and restore seams with WP_TEST_SEAMS=1 take effect" 3 "the restore failed" \
+	"FAILED and the old extent did not restore: $TMP_ROOT/gated-pair.img is changed"
+holds "seams with the gate name no ignored seam" [ "${OUT/is ignored/}" = "$OUT" ]
+# The gate is the switch: a copy of wic-place.sh (in a copy of scripts/ahab, so
+# its siblings resolve) with the gate test removed lets the write seam take
+# effect without WP_TEST_SEAMS=1, and case (a) fails.
+mut="$TMP_ROOT/mut"
+mkdir -p "$mut/scripts"
+cp -R "$ROOT/scripts/ahab" "$mut/scripts/ahab"
+cp "$ROOT/scripts/platform-image-wic-layout.py" "$mut/scripts/"
+gate="if [ \"\${WP_TEST_SEAMS:-}\" != 1 ]; then"
+src=$(<"$PLACE")
+holds "wic-place.sh has the gate test" [ "${src/"$gate"/}" != "$src" ]
+printf '%s\n' "${src/"$gate"/if false; then}" >"$mut/scripts/ahab/wic-place.sh"
+holds "the copy without the gate test differs from wic-place.sh" \
+	[ "$(sha "$mut/scripts/ahab/wic-place.sh")" != "$(sha "$PLACE")" ]
+wp="$mut/scripts/ahab/wic-place.sh" seamrun mutant-write WP_TEST_WRITE_FAIL_AFTER=1024
+check "without the gate test the write seam takes effect (case (a) fails)" 1 \
+	"the write stopped after 1024 bytes"
+holds "without the gate test the image is not the placed one" \
+	[ "$(sha "$TMP_ROOT/mutant-write.img")" != "$placed" ]
+rm -rf "$mut"
 
 # Signals, made deterministic with WP_TEST_PAUSE_DIR: the write and the
 # restore stop at a marker file until the test lets them go on, and the test
@@ -185,11 +239,14 @@ cp "$TMP_ROOT/orig.img" "$img"
 pause="$TMP_ROOT/pause"
 # bgc: the container start_place places.
 bgc="$pki/good.bin"
+# grp: what start_place runs the python shim under; start_group sets it to
+# setsid for one run.
+grp=()
 # start_place <env assignment>...: wic-place.sh in the background, PID in BG.
 start_place() {
 	rm -rf "$pause"
 	mkdir -p "$pause"
-	env WP_TEST_PAUSE_DIR="$pause" "$@" python3 -I -c '
+	env WP_TEST_SEAMS=1 WP_TEST_PAUSE_DIR="$pause" "$@" "${grp[@]}" python3 -I -c '
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execv(sys.argv[1], sys.argv[1:])
@@ -207,6 +264,30 @@ await() {
 	return 1
 }
 go() { touch "$pause/$1.go"; }
+
+# start_group <env assignment>...: start_place with the run in a process group
+# of its own (setsid, which does not fork here: a background job of this
+# non-interactive shell is not a group leader), so BG is the group id and a
+# kill to -BG reaches every child, as a Ctrl-C at a terminal does.
+start_group() {
+	grp=(setsid)
+	start_place "$@"
+	grp=()
+}
+# pgid <pid>: field 5 of /proc/<pid>/stat (the fields after the command name,
+# which is in parentheses and may hold spaces).
+pgid() {
+	local s g
+	s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+	read -r _ _ g _ <<<"${s##*) }"
+	echo "$g"
+}
+# group_kill <signal>: the signal to the whole process group of BG, once the
+# test has seen that BG is the group id.
+group_kill() {
+	holds "the run is in a process group of its own (SIG$1)" [ "$(pgid "$BG")" = "$BG" ]
+	kill -s "$1" -- -"$BG" || fail "kill -s $1 to the process group $BG failed"
+}
 # end_place: wait for the background run; RC and OUT as run sets them.
 end_place() {
 	go write
@@ -216,7 +297,7 @@ end_place() {
 	OUT=$(cat "$TMP_ROOT/bg.out")
 }
 
-for sig in TERM:143 INT:130; do
+for sig in TERM:143 INT:130 HUP:129; do
 	start_place
 	if await write; then
 		kill -s "${sig%:*}" "$BG"
@@ -254,6 +335,43 @@ for want in restored changed; do
 	fi
 	cp "$TMP_ROOT/orig.img" "$img"
 done
+
+# A signal to the whole process group during the write, as a Ctrl-C at a
+# terminal sends it: the python doing the write gets it too, and the script
+# still restores the old extent and exits with the signal's code.
+for sig in INT:130 TERM:143; do
+	start_group
+	if await write; then
+		group_kill "${sig%:*}"
+		go write
+		await restore || true
+	fi
+	end_place
+	check "SIG${sig%:*} to the process group during the write exits ${sig#*:} with the old extent restored" \
+		"${sig#*:}" "REFUSED: the write failed (exit ${sig#*:}); the old extent is restored"
+	holds "SIG${sig%:*} to the process group during the write leaves the image as it was" \
+		[ "$(sha "$img")" = "$before" ]
+	cp "$TMP_ROOT/orig.img" "$img"
+done
+
+# INT and then TERM to the whole process group while the restore runs: the
+# restore's python ignores them as the script does, so the restored line is
+# still printed and the image is as it was.
+start_group
+if await write; then
+	group_kill INT
+	go write
+	if await restore; then
+		group_kill INT
+		group_kill TERM
+	fi
+fi
+end_place
+check "signals to the process group during the restore still print the restored line" 130 \
+	"REFUSED: the write failed (exit 130); the old extent is restored"
+holds "signals to the process group during the restore leave the image as it was" \
+	[ "$(sha "$img")" = "$before" ]
+cp "$TMP_ROOT/orig.img" "$img"
 
 # A read-back that fails: the container file changes while the write is paused
 # (the write has read it already), so the bytes read back are not the file.
@@ -334,6 +452,28 @@ holds "signals after the read-back: the record has the before hash" \
 	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
 holds "signals after the read-back: the record has the after hash" \
 	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
+cp "$TMP_ROOT/orig.img" "$img"
+
+# The same with INT to the whole process group while the hash shim holds the
+# run: the shim and its children ignore it as the script does, and the run
+# ends with OK, the new container in place and a complete record.
+rm -f "$TMP_ROOT/grp.record"
+start_group "${shimenv[@]}" WP_SHIM_MODE=pause WP_RECORD="$TMP_ROOT/grp.record"
+go write
+if await hash; then
+	group_kill INT
+fi
+go hash
+end_place
+check "INT to the process group after the read-back passes does not stop the placement" 0 "wic-place: OK" \
+	"image sha256 before: $before" "image sha256 after: $(sha "$img")"
+read -r _ _ n_cont _ <<<"$(parts "$img")"
+holds "INT to the process group after the read-back leaves the new container in place" \
+	[ "$n_cont" = "$(sha "$pki/good.bin")" ]
+holds "INT to the process group after the read-back: the record has the before hash" \
+	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/grp.record" 2>/dev/null)" = 1 ]
+holds "INT to the process group after the read-back: the record has the after hash" \
+	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/grp.record" 2>/dev/null)" = 1 ]
 cp "$TMP_ROOT/orig.img" "$img"
 
 start_place "${shimenv[@]}" WP_SHIM_MODE=fail WP_RECORD="$TMP_ROOT/fail.record"

@@ -1,6 +1,6 @@
 # 1 GbE port 0 (enetc_port0, ethernet@0,0 on the NETC bus; see
-# docs/secure-world/dma-posture.md section 4.1). Proposed default for R7
-# (docs/plans/24.md, slice S3); no image recipe installs it.
+# docs/secure-world/dma-posture.md section 4.1). R7, owner
+# decision (ruling 1873, queue item 479); docs/plans/24.md, slices S3 and S6.
 #
 # Provisional device path, derived from imx95.dtsi at the kernel pin
 # (platform-image/manifest.lock kernel_commit): netc_bus0 is pcie@4ca00000

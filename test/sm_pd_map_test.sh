@@ -140,7 +140,7 @@ pdc
 check "a duplicate rm_index fails" 1 "pd-map: DUPLICATE power-domains.txt:" "rm_index 3 is also on line" "pd-map: DUPLICATE PD_CAMERA is mapped on lines"
 
 # An index outside 0-22.
-map_with 22 "23 WAKEUP PD_WAKEUP on - - - SM IMX95RM-r7:p619"
+map_with 22 "23 WAKEUP PD_WAKEUP on - - - SM IMX95RM§19.3.1"
 pdc
 check "an rm_index outside 0-22 fails" 1 "pd-map: INDEX power-domains.txt:" "rm_index '23' is not 0-22" "pd-map: MISSING slice 22 (WAKEUP)"
 
@@ -294,9 +294,12 @@ r=$(row 18)
 map_with 18 "${r% *}"
 pdc
 check "a row without a cite fails" 1 "pd-map: CITE power-domains.txt:" "the row has no cite"
-map_with 18 "${r% *} IMX95RM:p398"
+map_with 18 "${r% *} IMX95RM:p1"
 pdc
-check "a malformed cite fails" 1 "pd-map: CITE power-domains.txt:" "cite 'IMX95RM:p398' is not IMX95RM-r7:p<page>"
+check "a malformed cite fails" 1 "pd-map: CITE power-domains.txt:" "cite 'IMX95RM:p1' is not IMX95RM§<section>"
+map_with 18 "${r% *} IMX95RM§19.3.1,p1"
+pdc
+check "a section cite that also gives a page fails" 1 "pd-map: CITE power-domains.txt:" "cite 'IMX95RM§19.3.1,p1' is not IMX95RM§<section>"
 
 # No grants file beside the map: nothing to check the owners against.
 mkdir -p "$TMP_ROOT/lone"

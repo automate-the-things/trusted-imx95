@@ -14,11 +14,24 @@ commits and files are placeholders:
 | `<stamp>` | a backup name the deploy printed |
 | `<stock backup>` | the board's stock eMMC backup directory |
 | `<work>` | the burn-in suite's work directory on the host |
+| `<rehearsal dir>` | B7's rehearsal backup directory on the host; it must not exist or be empty |
 
 No step burns a fuse, changes the life cycle, writes RPMB or a boot
 partition, needs rework or arms tamper detection. A record or a note taken
 from a step names none of the placeholders' values: no address, host name,
 passphrase or key goes into this repository.
+
+Plan 382's question Q1 asks whether a full restore may be run on the real
+board as evidence for this row. Its recommended answer is no, and it is
+accepted (owner decision 1873, queue item 456: every recommendation of the
+board-row plans accepted as written): a full restore (the eMMC user area and
+both boot partitions) is not a step of this run. It returns the board to
+stock, which erases xkmsd, its configuration, the key store and the deploy
+backups (they are on the same eMMC), and a boot-partition write that is
+interrupted leaves a board that starts only from another boot source. The
+row's rescue evidence is the host tests, B6 and B7. A full drill runs only
+when the key-store state is disposable or the owner has exported it, and then
+as its own step that needs the owner's approval.
 
 ## H1: reproducible build (build host, no board)
 
@@ -87,8 +100,12 @@ then B2 again.
 As in `docs/xkms-board/burn-in.md`:
 
     XKMS_BOARD=<target> XKMS_WORK=<work> scripts/xkms/burnin/suite.sh \
-        --ctl scripts/xkms/burnin/board-ctl.sh --ctl-args "--transport rest" \
+        --ctl scripts/xkms/burnin/board-ctl.sh --server /run/xkms/xkms.sock \
         --unseal-file <passphrase file> --soak-hours <hours> --destructive <target>
+
+The board's `xkmsctl` reaches xkmsd over its unix socket, not https: xkmsd's
+listeners are bound to the board's network address only and the name in its
+TLS certificate resolves to loopback on the board (burn-in.md, Board client).
 
 Then check the record on the host:
 
@@ -133,7 +150,10 @@ With xkmsd stopped:
 
 ## B7: rescue write path, rehearsal (board, RAM only)
 
-Needs slice 4 (`restore.sh --rehearse`); not runnable yet.
+On the host, make the rehearsal directory (`scripts/board-rescue/README.md`,
+"Rehearsal"):
+
+    scripts/board-rescue/mk-rehearsal-backup.sh <rehearsal dir>
 
 From Linux on the board, hash `mmcblk0boot0` and `mmcblk0boot1` and read their
 `force_ro`; then
@@ -146,4 +166,5 @@ and the same reads again.
   read-back, the `force_ro` sequence, the reboot), and the reads before and
   after are equal.
 - Leaves on the board: RAM only; one reboot.
-- Put back: unseal after the reboot as in B2.
+- Put back: unseal after the reboot as in B2; remove `<rehearsal dir>` when
+  the run is recorded.

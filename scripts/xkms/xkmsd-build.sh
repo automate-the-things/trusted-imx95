@@ -73,6 +73,9 @@ tags=${XKMSD_TAGS:-codec_cbor codec_json codec_msgpack pkcs8 frost ui}
 ui=0
 case " $tags " in *" ui "*) ui=1 ;; esac
 outroot=${XKMS_OUT:-$root/build/xkms}
+# The build later runs from its own checkout: a relative XKMS_OUT is taken
+# from the directory the script was started in, before any cd.
+case $outroot in /*) ;; *) outroot=$PWD/$outroot ;; esac
 src=${XKMS_SRC:-$root/build/go-xkms/src}
 
 # Every variable that changes the output is set here, and go runs under

@@ -12,7 +12,7 @@
 #    its core and its power domain, and no test grant.
 # 3. The row's documents hold as SPEC.md writes the row: the approval that
 #    follows #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation listed as missing, IMX95RM Rev. 7 as held,
+#    System Manager documentation listed as missing, IMX95RM as held,
 #    and the power-domain map's page (what switching NETC off does and does
 #    not cut).
 #
@@ -388,8 +388,8 @@ expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
 expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
 	"The configuration change is approved by the owner and follows the review of #167"
-expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
-	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
+expect "architecture.md: the four deltas are the accepted configuration" holds "$ARCH" \
+	"are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1"
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -398,19 +398,19 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7: held"
+expect "architecture.md: IMX95RM is held" holds "$ARCH" "- IMX95RM: held"
 expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
-	"are now extracted into
-  [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 |"
+	"are now
+  recorded in [power-domain-map.md](power-domain-map.md)"
+expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
 expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM Rev. 7: held/- (dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM Rev. 7: held"
-check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
+printf '%s\n' "${body//- IMX95RM: held/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM: held"
+check "negative: an architecture.md without the IMX95RM held entry fails the check" 1
 
 # Negative: the document check sees a dropped System Manager documentation Missing entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
@@ -424,9 +424,9 @@ check "negative: an architecture.md without the System Manager documentation und
 PDMAP="$ROOT/docs/system-manager-config/power-domain-map.md"
 for s in "**18 NETC**, \`PD_NETC\`, off." \
 	"## Powering NETC off: what it cuts and what it does not" \
-	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
-    (Fig. 40, p. 398)" \
-	"Its individual reset, IRST_0, belongs to the NETC slice (Table 97, p. 615)" \
+	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail (IMX95RM), so switching the
+    slice off does not remove that supply." \
+	"Its individual reset, IRST_0, belongs to the NETC slice (IMX95RM)" \
 	"is an open owner question
 and is not decided here"; do
 	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
@@ -437,9 +437,9 @@ printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"
 run holds "$TMP_ROOT/pdmap.md" "runs from its own VDD_ETH rail"
 check "negative: a power-domain-map.md without the VDD_ETH fact fails the check" 1
 
-# The hsm-self-defence shutdown path, proposed until owner questions Q4 and Q5.
-SHUTDOWN="The \`hsm-self-defence\` shutdown path is proposed until owner questions Q4 and Q5"
-expect "architecture.md: the hsm-self-defence shutdown path is proposed" holds "$ARCH" "$SHUTDOWN"
+# The hsm-self-defence shutdown path, the owner's answer to Q4 and Q5.
+SHUTDOWN="The \`hsm-self-defence\` shutdown path is the owner's answer to Q4 and Q5"
+expect "architecture.md: the hsm-self-defence shutdown path is the owner's answer" holds "$ARCH" "$SHUTDOWN"
 # Negative: an architecture.md without the shutdown path fails the check.
 body=$(<"$ARCH")
 printf '%s\n' "${body//"$SHUTDOWN"/(dropped)}" >"$TMP_ROOT/arch.md"

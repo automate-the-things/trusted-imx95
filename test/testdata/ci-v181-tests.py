@@ -12,8 +12,8 @@ Nothing reaches the network.
   C  ci.yml's concurrency: a pull request's group carries its number and
      cancels; cancel-in-progress is false on push, merge_group and schedule.
   K  (template only, not carried: see the K banner below.)
-  F  failure issues: ci.yml, nightly.yml and toolchain-image.yml (the
-     template's fuzz.yml and codeql.yml are not in this repository) each have a `failure-issue` job that needs every
+  F  failure issues: ci.yml, nightly.yml, codeql.yml and toolchain-image.yml
+     (the template's fuzz.yml is not in this repository) each have a `failure-issue` job that needs every
      other job, calls failure-issue.yml with `issues: write`, and whose
      `if:` is always() on the workflow's own events (so a green run reaches
      it) and false on pull_request, pull_request_target and merge_group.
@@ -32,6 +32,16 @@ Nothing reaches the network.
      number in its run-name (never by the run's pull_requests list),
      and no push, merge_group, other pull_request_target or own run, and no
      run of another open pull request on the same head sha.
+
+A repository's copy (Tenant Agent order 14:06Z, 2026-12-05): run from any
+directory but the handbook's template directory, the suite checks only the
+optional workflows the repository carries (automerge.yml, docs-ci.yml,
+codeql.yml, fuzz.yml) and prints a skip line for each one it does not; a
+scans.yml whose line 1 says "(customized)" skips the two scans.yml F0 checks;
+and pr-closed.yml may write its empty workflow permissions in block form
+(`contents: none`), which grants the same nothing. In the
+handbook every workflow is required, as before. K4 accepts code-review v5.16.0
+or later.
 
 Run: python3 -I software/templates/github-actions/testdata/ci-v181-tests.py
 
@@ -53,6 +63,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.dirname(HERE)
 FAILS = []
 PASSES = [0]
+IN_HANDBOOK = os.path.normpath(DIR).endswith(os.path.join("software", "templates", "github-actions"))
+OPTIONAL = ("automerge.yml", "docs-ci.yml", "codeql.yml", "fuzz.yml", "code-review-claude.yml")
+SKIPPED = set()
+
+
+def carried(name):
+    """False (with one skip line) for an optional workflow a repository's copy does not carry."""
+    if IN_HANDBOOK or name not in OPTIONAL or os.path.isfile(os.path.join(DIR, name)):
+        return True
+    if name not in SKIPPED:
+        SKIPPED.add(name)
+        print(f"skip {name}: the repository does not carry it")
+    return False
 
 
 def check(cond, msg):
@@ -158,7 +181,8 @@ step = step_block(CI, "govulncheck (go.mod or go.sum changed, v1.81)")
 check(step is not None, "V0 the step `govulncheck (go.mod or go.sum changed, v1.81)` exists")
 check(CI.count("- name: govulncheck (") == 1, "V0 exactly one govulncheck step in ci.yml")
 check(step is not None and step in (job_block(CI, "lint") or ""), "V0 the step is in the lint job")
-check(re.match(r"# ci-template: v1\.81(\.\d+)? ", CI) is not None, "V0 line 1 is ci-template v1.81 or a v1.81.x patch")
+_v = re.match(r"# ci-template: v1\.(\d+)(?:\.\d+)? ", CI)
+check(_v is not None and int(_v.group(1)) >= 81, "V0 line 1 is ci-template v1.81 or later")
 if step:
     check("IN_IMAGE_NETWORK: bridge" in step, "V1 the step has the network for the vulnerability database")
     check("continue-on-error" not in step and "|| true" not in step, "V1 a finding is not swallowed")
@@ -221,9 +245,12 @@ if group:
 CALLERS = {
     "ci.yml": ("schedule", "refs/heads/main"),
     "nightly.yml": ("schedule", "refs/heads/main"),
+    "codeql.yml": ("schedule", "refs/heads/main"),
     "toolchain-image.yml": ("push", "refs/heads/main"),
 }
 for f, (ev, ref) in CALLERS.items():
+    if not carried(f):
+        continue
     t = read(f)
     jb = job_block(t, "failure-issue")
     check(jb is not None, f"F0 {f} has a failure-issue job")
@@ -256,7 +283,7 @@ check("value: ${{ jobs.security-issue.outputs.issue }}" in SC,
 check(SC.count('echo "number=$issue" >> "$GITHUB_OUTPUT"') == 1, "F0 scans.yml: the security issue step writes its number")
 
 FI = read("failure-issue.yml")
-check(FI.startswith("# failure-issue-template: v1 "), "F3 failure-issue.yml line 1 is v1")
+check(FI.startswith("# failure-issue-template: v1.2 "), "F3 failure-issue.yml line 1 is v1.2")
 check(re.search(r"^  workflow_call:\n", FI, re.M) is not None and not re.search(r"^  (pull_request|merge_group|push|schedule)", FI, re.M),
       "F3 failure-issue.yml is reusable only")
 fij = job_block(FI, "issue")
@@ -462,7 +489,7 @@ PC = read("pr-closed.yml")
 check(PC.startswith("# pr-closed-template: v1 "), "P0 pr-closed.yml line 1 is v1")
 check(re.search(r"\non:\n  pull_request_target:\n    branches: \[main\]\n    types: \[closed\]\n\n", PC) is not None,
       "P0 triggered by pull_request_target closed only")
-check("\npermissions: {}\n" in PC and re.search(r"    permissions:\n      actions: write\n    env:", PC) is not None,
+check(("\npermissions: {}\n" in PC or "\npermissions:\n  contents: none\n\n" in PC) and re.search(r"    permissions:\n      actions: write\n    env:", PC) is not None,
       "P0 the token is actions: write on the job only")
 check("actions/checkout" not in PC, "P0 checks out nothing")
 check("PR_NUMBER: ${{ github.event.pull_request.number }}" in PC, "P0 the step reads the PR number")

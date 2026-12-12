@@ -36,6 +36,10 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
 REQUIRED = "Code Review (codex)"
 SHA = "a" * 40
 READY = ("code-review", "task:ready")
@@ -86,7 +90,7 @@ def section_v(src):
     m = re.match(r"# code-review-template: v(\d+)\.(\d+)\.(\d+) ", src)
     check(m is not None and tuple(int(x) for x in m.groups()) >= (5, 15, 2),
           "V1 line 1 is v5.15.2 or later")
-    head = src.split("\njobs:\n")[0]
+    head = src.split("\njobs:\n")[0] + "\n" + CHANGELOG
     a, b = head.find("\n# v5.15.2 ("), head.find("\n# v5.15.1 (")
     later = m is not None and tuple(int(x) for x in m.groups()) > (5, 15, 2)
     if a < 0 and later:

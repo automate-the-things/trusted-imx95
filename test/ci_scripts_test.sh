@@ -557,13 +557,13 @@ check "ci.yml: the pull_request types include ready_for_review beside the others
 
 # --- ci.yml: every event runs the tree secret scan ---------------------------
 #
-# The tree secret scan runs in the lint job's `make gosec` step or in the
-# image job's `make security` step. This evaluates their `if:` conditions
-# (and their jobs') for each tier and for a docs-only change, so a condition
-# that leaves an event with neither fails here.
+# The CST guard and the tree and history secret scans run in the history-scan
+# job's `make security` step. This evaluates its `if:` conditions (and its
+# job's) for the run and proven verdicts and for a docs-only change, so a
+# condition that leaves an event without one of them fails here.
 sel="$TMP_ROOT/scan-selection.py"
 cat >"$sel" <<'EOF'
-import re, sys
+import json, re, sys
 lines = open(sys.argv[1]).read().splitlines()
 
 def cond(found, what):
@@ -603,41 +603,72 @@ def ev(expr, ctx):
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains, "fromJSON": json.loads}))
 
-gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-# v1.80: `make security` left the pull request pipeline (nightly scans.yml),
-# so the image job may have no such step; `make gosec` alone must then run.
-has_security = any(l.strip() == "- name: make security" for l in lines)
-security = (job_if("image"), step_if("make security")) if has_security else None
+def job_step(job, name):
+    head = "  %s:" % job
+    start = lines.index(head) if head in lines else cond(None, "job " + job)
+    for i in range(start + 1, len(lines)):
+        if re.match(r"  \S", lines[i]):
+            break
+        if lines[i].strip() == "- name: " + name:
+            ifs, run = [], ""
+            for m in lines[i + 1:i + 4]:
+                s = m.strip()
+                if s.startswith("- "):
+                    break
+                if s.startswith("if: ${{"):
+                    ifs.append(s.split("if:", 1)[1].strip())
+                if s.startswith("run:"):
+                    run = s
+            return ifs, run
+    return cond(None, "step %s in job %s" % (name, job))
+
+# LOCAL (2026-12-10, #178): the lint job's `make gosec` step left; the
+# history-scan job's `make security` step runs the CST guard, the tree secret
+# scan and the history scan on every event the step ran on, and on `proven`.
+job = job_if("history-scan")
+ifs, run = job_step("history-scan", "make security")
+targets = run.rsplit(" make ", 1)[1].strip("\"'").split() if " make " in run else []
+has = lambda *t: any(x in targets for x in ("security",) + t)
+checks = (("the CST guard", has("check-tracked-cst")),
+          ("the tree secret scan", has("secret-scan-tree")),
+          ("the history secret scan", has("secret-scan-history")))
 bad = 0
-for docs in ("true", "false"):
-    for full in ("true", ""):
-        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
-               "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
-        tier = "full" if full else "PR"
-        if ran:
-            print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))
-        else:
-            print("scan-selection: FAIL %s tier, docs_only=%s: no tree secret scan" % (tier, docs))
-            bad = 1
+for verdict in ("run", "proven"):
+    for docs in ("true", "false"):
+        # v1.85.0: history-scan waits for the toolchain job, which skips on a
+        # registry hit (the status terms in its if:).
+        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "needs.preflight.outputs.verdict": verdict,
+               "needs.preflight.result": "success", "needs.toolchain.result": "skipped",
+               "needs.preflight.outputs.docs_only": docs, "needs.preflight.outputs.mq_skip": ""}
+        ran = ev(job, ctx) and all(ev(c, ctx) for c in ifs)
+        for what, ok in checks:
+            if ran and ok:
+                print("scan-selection: ok   verdict=%s, docs_only=%s: %s runs" % (verdict, docs, what))
+            else:
+                print("scan-selection: FAIL verdict=%s, docs_only=%s: no %s" % (verdict, docs, what))
+                bad = 1
 sys.exit(bad)
 EOF
 run python3 "$sel" "$ROOT/.github/workflows/ci.yml"
-check "ci.yml: the tree secret scan runs on every tier, a docs-only PR included" 0 \
-	"PR tier, docs_only=true: the tree secret scan runs" "full tier, docs_only=true: the tree secret scan runs"
-# The condition before this fix, which skipped a docs-only PR, is caught.
-# v1.54: the gosec step has no tier test (every PR is the full tier), so the
-# old condition is the template's: a step that skips on a docs-only PR.
-gstep=$'      - name: make gosec (PR tier)\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != \'\' }}'
-old_gstep=${gstep/"!= '' }}"/"!= '' && needs.preflight.outputs.docs_only != 'true' }}"}
+check "ci.yml: the CST guard and both secret scans run on run and proven, a docs-only PR included" 0 \
+	"verdict=run, docs_only=true: the CST guard runs" "verdict=run, docs_only=true: the tree secret scan runs" \
+	"verdict=proven, docs_only=true: the CST guard runs" "verdict=proven, docs_only=false: the history secret scan runs"
+# A history-scan condition that skips a docs-only PR fails the selection.
+hif="(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') && "
 yml=$(<"$ROOT/.github/workflows/ci.yml")
-yml=${yml//"$gstep"/"$old_gstep"}
-printf '%s\n' "$yml" >"$TMP_ROOT/ci-old.yml"
+printf '%s\n' "${yml//"$hif"/"$hif needs.preflight.outputs.docs_only != 'true' && "}" >"$TMP_ROOT/ci-old.yml"
 run python3 "$sel" "$TMP_ROOT/ci-old.yml"
-check "ci.yml: a gosec condition that skips docs-only PRs fails the selection" 1 \
-	"FAIL PR tier, docs_only=true: no tree secret scan"
+check "ci.yml: a history-scan condition that skips docs-only PRs fails the selection" 1 \
+	"FAIL verdict=run, docs_only=true: no the CST guard"
+# A step that drops the CST guard fails the selection.
+hrun="\"\$TOOLCHAIN_IMAGE\" make security"
+hnocst="\"\$TOOLCHAIN_IMAGE\" make secret-scan-tree secret-scan-history"
+printf '%s\n' "${yml//"$hrun"/"$hnocst"}" >"$TMP_ROOT/ci-nocst.yml"
+run python3 "$sel" "$TMP_ROOT/ci-nocst.yml"
+check "ci.yml: a history-scan step without the CST guard fails the selection" 1 \
+	"FAIL verdict=run, docs_only=false: no the CST guard"
 
 # --- make docker-run: CST_PATH outside the checkout ---------------------------
 #
@@ -809,10 +840,14 @@ mkdir -p "$TMP_ROOT/tcsrc/sub"
 echo x >"$TMP_ROOT/tcsrc/sub/file"
 run env -u GITHUB_EVENT_NAME PATH="$bbtar:$tstub:$PATH" IN_IMAGE_NETWORK=bridge CI_CACHE=off IN_IMAGE_CPUS=1 IN_IMAGE_MEMORY=1g \
 	GOPRIVATE=example.invalid GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://u:fake@example.invalid/.insteadOf GIT_CONFIG_VALUE_0=https://example.invalid/ \
+	TRIVY_DB_REPOSITORY=mirror.example.invalid/trivy-db TRIVY_JAVA_DB_REPOSITORY=mirror.example.invalid/trivy-java-db TRIVY_INSECURE=true \
 	GITHUB_TOKEN=fake EXAMPLE_TOKEN=fake "$ROOT/scripts/in-toolchain-image.sh" img:test true
 cd "$here" || exit 1
 check "in-toolchain-image: a bridge run with the forge credentials set succeeds" 0
 expect "in-toolchain-image: a bridge run passes GOPRIVATE in" grep -qxF GOPRIVATE "$TC_LOG"
+for v in TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
+	expect "in-toolchain-image: a bridge run passes $v in (template v6)" grep -qxF "$v" "$TC_LOG"
+done
 if grep -qE 'GIT_CONFIG|TOKEN|fake' "$TC_LOG"; then fail "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container" "$(grep -E 'GIT_CONFIG|TOKEN|fake' "$TC_LOG")"; else pass "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container"; fi
 expect "in-toolchain-image: with a BusyBox-style tar, every entry in the tree's stream is owned by uid:gid 10001 and names no user" \
 	python3 -c '
@@ -898,6 +933,9 @@ check "ci.yml: an env-file loop that copies GIT_CONFIG_* fails the check" 1 "a l
 #   IMG_RACE_PUSH   on every call, each daemon tag is moved to $IMG_EVIL
 #   IMG_REG_OVERWRITE  after a buildx push, the registry's tag names $DOLD
 #   IMG_NOBUILDX    the runner has no buildx plugin
+# and the ways a docker build can end:
+#   IMG_BUILD_FAIL  a build prints an error and exits 1, writing no --iidfile
+#   IMG_BUILD_NOID  a build exits 0 but writes no --iidfile
 mkdir -p "$TMP_ROOT/imgbin"
 cat >"$TMP_ROOT/imgbin/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -923,6 +961,7 @@ case "$1 ${2:-}" in
 	*) echo '[]' ;;
 	esac ;;
 "image rm") rm -f "$s/$(key "$3")" "$s/$(key "$3").digests" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "pull -q")
 	[ -d "$r" ] || exit 1
 	ref=$3
@@ -952,6 +991,7 @@ case "$1 ${2:-}" in
 	echo "$id" >"$r/$(key "$d")"
 	echo "${ref%:*}@$d" >"$s/$(key "$ref").digests" ;;
 "build "*)
+	[ -z "${IMG_BUILD_FAIL:-}" ] || { echo "stub docker: the build failed" >&2; exit 1; }
 	iid= tag= target=
 	shift
 	while [ $# -gt 0 ]; do
@@ -965,7 +1005,7 @@ case "$1 ${2:-}" in
 	id=sha256:$(h "$target")
 	echo "$id" >"$s/$(key "$id")"
 	if [ -n "$tag" ]; then echo "$id" >"$s/$(key "$tag")"; rm -f "$s/$(key "$tag").digests"; fi
-	if [ -n "$iid" ]; then printf '%s' "$id" >"$iid"; fi ;;
+	if [ -n "$iid" ] && [ -z "${IMG_BUILD_NOID:-}" ]; then printf '%s' "$id" >"$iid"; fi ;;
 "buildx "*)
 	[ -z "${IMG_NOBUILDX:-}" ] || { echo "docker: unknown command: docker buildx" >&2; exit 1; }
 	case $2 in
@@ -1229,6 +1269,37 @@ sw_seed
 run mk pull_request -s sw-ref SW_IMAGE="$stag"
 check "make sw-ref: a pull request prints the tag" 0 "$stag"
 
+# A trusted build that fails, or that records no image ID, fails its target
+# before scripts/image-proxy-leak-check.sh runs: no image history call reaches
+# the stub. A build that succeeds runs the check once, on the recorded ID.
+it_built=sha256:$(printf '%s' integration | sha256sum | cut -c1-64)
+noleak() { ! grep -q '^image history' "$IMG_LOG"; }
+leak_once() { [ "$(grep -c "^image history .* $1\$" "$IMG_LOG")" = 1 ]; }
+build_end_cases() { # <target> <ID file> <built ID> <verified toolchain ID> [make args...]
+	local tgt=$1 idf=$2 built=$3 tcv=$4
+	shift 4
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build succeeds" 0
+	expect "make $tgt: a trusted build runs the leak check once, on the recorded ID" leak_once "$built"
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_FAIL=1 run mk push "$tgt" "$@"
+	check "make $tgt: a failed trusted build fails the target" nonzero "the build failed"
+	expect "make $tgt: a failed trusted build never reaches the leak check" noleak
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_NOID=1 run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build that records no ID fails, naming the ID file" nonzero "$idf holds no image ID"
+	expect "make $tgt: a trusted build that records no ID never reaches the leak check" noleak
+}
+# docker-build-toolchain with no verified pull rebuilds; docker-build's
+# toolchain step takes the verified pull, so only the integration image builds.
+build_end_cases docker-build-toolchain "$rt/toolchain-image.id" "$tc_built" ""
+build_end_cases docker-build "$rt/it-image.id" "$it_built" "$IMG_GOOD"
+build_end_cases docker-build-sw "$swid" "$sw_built" "" SW_IMAGE="$stag"
+
 # A trusted job end to end, as ci.yml runs it: the pull, the build, the
 # exported reference; then a pull request's job moves both tags, and every
 # container the job starts (the cache trim, each stage, the integration
@@ -1358,17 +1429,18 @@ n_ref=$(grep -c 'ref=$(make -s toolchain-ref)' <<<"$ci" || true)
 n_tag=$(grep -c 'TOOLCHAIN_IMAGE=$(make -s toolchain-image)' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_it=$(grep -cE 'make (integration-test|"\$SOAK_TARGET") .*IT_IMAGE_ID="\$IT_LEASE_ID"' <<<"$ci" || true)
-# The integration, image and soak lease blocks resolve the image through
-# `make -s it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on
-# a trusted run the tag names whatever the daemon holds under it.
+# The integration and soak lease blocks resolve the image through `make -s
+# it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on a
+# trusted run the tag names whatever the daemon holds under it. ci-template
+# v1.85.0: the image job no longer builds or leases the integration image.
 # shellcheck disable=SC2016
 n_itref=$(grep -c 'ref=$(make -s it-ref IT_IMAGE="$IT_IMAGE" 2>/dev/null) || return 1' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_ittag=$(grep -cE "docker image inspect -f '\{\{\.Id\}\}' \"\\\$IT_IMAGE\"" <<<"$ci" || true)
-if [ "$n_itref" = 3 ] && [ "$n_ittag" = 0 ]; then
-	pass "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag"
+if [ "$n_itref" = 2 ] && [ "$n_ittag" = 0 ]; then
+	pass "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag"
 else
-	fail "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
+	fail "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
 fi
 
 # The image job's checkout is the full history while it runs make security,
@@ -1497,15 +1569,55 @@ fi
 # request only when labelled ci:full, never a docs-only one, and CI Gate reads
 # it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
 # v1.76: and a pull request only when its diff touches INTEGRATION_PATTERN.
+# v1.84.0: and not on a pull request under the merge queue whose diff misses
+# CODE_PATTERN (code_paths is false only there; merge_group, push and
+# schedule keep it true, so Integration still runs on every full-tier event).
+# v1.85.0: after the tier terms, the status terms that keep it running when
+# integration-image's toolchain need skips on a registry hit.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && !cancelled() && needs.preflight.result == '"'success'"' && needs.integration-image.result == '"'success'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
 else
 	fail "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full" "if: $it_if"
 fi
+# Issue #701: INTEGRATION_PATTERN names the paths the integration job builds
+# or runs; a docs or unit-test change alone does not start it on a ci:full PR.
+it_pat=
+while IFS= read -r line; do
+	case $line in "  INTEGRATION_PATTERN: '"*"'")
+		it_pat=${line#"  INTEGRATION_PATTERN: '"}
+		it_pat=${it_pat%"'"}
+		break
+		;;
+	esac
+done <<<"$ci"
+if [ -n "$it_pat" ] && [ "$it_pat" != . ]; then
+	pass "ci.yml: INTEGRATION_PATTERN is narrowed from every file"
+else
+	fail "ci.yml: INTEGRATION_PATTERN is narrowed from every file" "pattern: $it_pat"
+fi
+for f in docs/foo.md README.md docs/plans/x.md test/sm_pd_map_test.sh; do
+	if grep -qE -- "$it_pat" <<<"$f"; then
+		fail "ci.yml: INTEGRATION_PATTERN skips $f" "pattern: $it_pat"
+	else
+		pass "ci.yml: INTEGRATION_PATTERN skips $f"
+	fi
+done
+for f in test/integration/make_targets_test.sh .github/workflows/ci.yml Makefile .dockerignore test/lib.sh \
+	test/fixtures/ftpm-capture/ek-differs/device.txt test/device_lifecycle/control_plane.py \
+	scripts/device-lifecycle/collect-evidence.sh scripts/hsm-self-defence-check.py \
+	build/docker/devcontainer/Dockerfile platform-image/manifest.lock secure-world/bsp.lock \
+	system-manager/sm.lock hsm-self-defence/a55/detector_main.c secure-key-handling/ele-lib.lock \
+	boot-container/inputs.lock; do
+	if [ -e "$ROOT/$f" ] && grep -qE -- "$it_pat" <<<"$f"; then
+		pass "ci.yml: INTEGRATION_PATTERN matches $f"
+	else
+		fail "ci.yml: INTEGRATION_PATTERN matches $f" "pattern: $it_pat"
+	fi
+done
 
 # --- reap-stale-ci-stacks.sh v6: the dangling images a rebuild leaves --------
 # (Codex reliability P1: each trusted rebuild moves the content tag to a new
@@ -1524,7 +1636,15 @@ case "$1 ${2:-}" in
 		img=${!#}
 		img=${img#ancestor=}
 		while read -r cid on; do [ "$on" != "$img" ] || echo "$cid"; done <"$RP/containers" ;;
+	# v9: one container outside compose, STUB_CONTAINER, when it is set.
+	*" --filter name=^"*) [ -z "${STUB_CONTAINER:-}" ] || echo "$STUB_CONTAINER ${REAP_PREFIX}bound" ;;
 	esac ;;
+"inspect "*)
+	# v9: STUB_CONTAINER exited at STUB_FINISHED; under STUB_HANG its inspect
+	# blocks, as behind a long `docker cp` on a host under I/O pressure.
+	[ "${!#}" = "${STUB_CONTAINER:-}" ] || exit 1
+	[ -z "${STUB_HANG:-}" ] || exec sleep 30
+	echo "exited ${STUB_FINISHED:?} ${STUB_FINISHED:?}" ;;
 "images "*)
 	case " $* " in
 	*" --filter dangling=true "*)
@@ -1555,7 +1675,7 @@ case "$1 ${2:-}" in
 	ref=${*: -1}
 	while read -r id created _ tag; do
 		if [ "$ref" = "$id" ] || [ "$ref" = "$tag" ]; then
-			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) echo "0001-01-01 00:00:00 +0000 UTC" ;; *) echo "$created" ;; esac ;; esac
+			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) case ${STUB_TAGTIME:-} in hang) exec sleep 30 ;; empty) ;; *) echo "0001-01-01 00:00:00 +0000 UTC" ;; esac ;; *) echo "$created" ;; esac ;; esac
 			exit 0
 		fi
 	done <"$RP/images"
@@ -1568,6 +1688,7 @@ case "$1 ${2:-}" in
 	grep -v "^$id " "$RP/images" >"$RP/images.new"
 	mv "$RP/images.new" "$RP/images"
 	echo "$id" >>"$RP/removed" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "create --pull") echo lock-id ;;
 "rm "*) ;;
 *) echo "stub docker: unexpected $*" >&2; exit 3 ;;
@@ -1670,6 +1791,88 @@ expect "reap-stale-ci-stacks: the current secure-world tag's image is kept, howe
 expect "reap-stale-ci-stacks: a secure-world tag a container uses is kept" grep -q "^$(rid sw-used-tag) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag made within the image age is kept" grep -q "^$(rid sw-fresh-tag) " "$RP/images"
 
+# --- reap-stale-ci-stacks.sh v9 (template reaper v6, ci-template v1.83.1): a
+# bounded reaper. A `docker inspect` that waits on a container's lock blocked
+# the reaper step past its 15-minute timeout and failed CI Gate (go-xkms runs
+# 48243503866, 48242085749, 48270619089). Stub docker: one stale container
+# outside compose, whose inspect blocks for 30 s under STUB_HANG.
+: >"$RP/images" && : >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+t0=$SECONDS
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" STUB_HANG=1 REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+secs=$((SECONDS - t0))
+check "reap-stale-ci-stacks: an inspect that does not answer within REAP_CMD_TIMEOUT keeps the container, with a warning, and exits 0" 0 \
+	"warn  container c-bound kept (inspect failed or did not answer within 1s)"
+if grep -q "^rm -v c-bound" "$RP/log"; then
+	fail "reap-stale-ci-stacks: the container it could not inspect is never asked to go" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: the container it could not inspect is never asked to go"
+fi
+expect "reap-stale-ci-stacks: the reaper ends in ${secs}s, not after the 30 s inspect" test "$secs" -lt 20
+: >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: with its inspect answering, the same container is reaped (it was eligible)" 0 "reap  container ${REAP_PREFIX}bound"
+expect "reap-stale-ci-stacks: the answered container is removed" grep -qx "rm -v c-bound" "$RP/log"
+
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+: >"$RP/removed" && : >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_BUDGET=0 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_BUDGET=0 starts nothing, warns and exits 0" 0 \
+	"::warning::reaper: the 0s budget is spent; what is left goes on the next job's reap" \
+	"keep  every ${REAP_PREFIX}it" "(the image lock was not free within"
+expect "reap-stale-ci-stacks: a spent budget warns once" test "$(printf '%s\n' "$OUT" | grep -c 'budget is spent')" = 1
+if [ -s "$RP/removed" ] || grep -qE '^(rm |create |image rm )' "$RP/log"; then
+	fail "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock"
+fi
+
+run env REAP_CMD_TIMEOUT=0 "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_CMD_TIMEOUT=0 is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 0"
+run env REAP_CMD_TIMEOUT=1s "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_CMD_TIMEOUT that is not a number is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 1s"
+run env REAP_BUDGET=abc "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_BUDGET that is not a number is refused (exit 2)" 2 "REAP_BUDGET must be a number: abc"
+
+# An image's LastTagTime inspect that times out or prints nothing keeps the
+# image: an empty time made date -d give today's midnight, which passed the
+# age check. REAP_IMAGE_MIN_AGE=0 makes that pass at any hour of the day.
+tagtime_run() { # tagtime_run [env...]: the reaper on one old, unused tagged image
+	echo "$(rid tagtime) $old ${REAP_PREFIX}it ${REAP_PREFIX}it:tagtime" >"$RP/images"
+	: >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+	run env PATH="$TMP_ROOT/reapbin:$PATH" REAP_IMAGE_MIN_AGE=0 REAP_CMD_TIMEOUT=1 "$@" \
+		"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+}
+tagtime_run
+check "reap-stale-ci-stacks: an old unused tagged image whose tag time reads is reaped (it is eligible)" 0 "reap  image ${REAP_PREFIX}it:tagtime"
+tagtime_run STUB_TAGTIME=hang
+check "reap-stale-ci-stacks: a LastTagTime inspect that times out keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect timed out is not removed" grep -q "^$(rid tagtime) " "$RP/images"
+tagtime_run STUB_TAGTIME=empty
+check "reap-stale-ci-stacks: a LastTagTime inspect that prints nothing keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect printed nothing is not removed" grep -q "^$(rid tagtime) " "$RP/images"
+
+# --- the toolchain image requires the cpio listing -----------------------------
+# (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM
+# bundle's initramfs with BusyBox's cpio and fails, not skips, without it where
+# REQUIRE_CPIO=1.)
+toolchain_requires_cpio() {
+	python3 -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_CPIO=1$", m.group(1), re.M) else 1)' \
+		"$1"
+}
+expect "Dockerfile: the toolchain stage sets REQUIRE_CPIO=1" \
+	toolchain_requires_cpio "$ROOT/build/docker/devcontainer/Dockerfile"
+mkdir -p "$TMP_ROOT/cpio-gate"
+python3 -I -c 'import sys; open(sys.argv[2], "w").write("".join(l for l in open(sys.argv[1]) if l.rstrip("\n") != "ENV REQUIRE_CPIO=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/cpio-gate/Dockerfile"
+toolchain_requires_cpio "$TMP_ROOT/cpio-gate/Dockerfile"
+expect "Dockerfile: the REQUIRE_CPIO check fails a toolchain stage without it (exit 1)" test "$?" -eq 1
+
 # --- the toolchain image carries ssh-keygen ------------------------------------
 # (Codex P1: git's SSH signature checks below run ssh-keygen -Y; Alpine's
 # git package does not supply it.)
@@ -1682,6 +1885,15 @@ expect "Dockerfile: the toolchain stage installs openssh-keygen" \
 expect "Dockerfile: the toolchain stage installs dtc" \
 	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*(?<![\w-])dtc(?![\w-])", m.group(1)) else 1)' \
 	"$ROOT/build/docker/devcontainer/Dockerfile"
+# The image requires the compile: REQUIRE_DTC=1 turns the case-switch test's skip
+# into a failure. The negative runs the same regex on a copy without that line.
+dtc_require_re='import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_DTC=1$", m.group(1), re.M) else 1)'
+expect "Dockerfile: the toolchain stage sets REQUIRE_DTC=1" \
+	python3 -c "$dtc_require_re" "$ROOT/build/docker/devcontainer/Dockerfile"
+python3 -c 'import sys; t=open(sys.argv[1]).read().split("\n"); open(sys.argv[2], "w").write("\n".join(l for l in t if l != "ENV REQUIRE_DTC=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/Dockerfile.no-require-dtc"
+run python3 -c "$dtc_require_re" "$TMP_ROOT/Dockerfile.no-require-dtc"
+check "Dockerfile: a toolchain stage without ENV REQUIRE_DTC=1 fails the REQUIRE_DTC check" 1
 
 # --- the image carries every tool secure-world-build.sh requires ---------------
 # (Codex round 3 P1: the build test runs tar -cJf, and the image had no xz.)
