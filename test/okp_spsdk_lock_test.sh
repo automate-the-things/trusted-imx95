@@ -194,14 +194,14 @@ scratch uuuver 's = s.replace(" 1.5.243", " 1.5.199", 1)' architecture.md
 run_scratch uuuver
 expect_fail "architecture.md with another libuuu version fails and names document and version" "architecture.md" "1.5.199"
 
-scratch archver 's = s.replace("pinned at 3.14.0", "pinned at 3.15.0", 1)' architecture.md
+scratch archver 's = s.replace("pinned at 3.14.1", "pinned at 3.15.0", 1)' architecture.md
 run_scratch archver
-expect_fail "architecture.md with another SPSDK version fails and names it" "architecture.md" "3.14.0"
+expect_fail "architecture.md with another SPSDK version fails and names it" "architecture.md" "3.14.1"
 
 for page in key-exchange-msg.md key-import-tlv.md; do
-  scratch "page-$page" 's = s.replace("SPSDK 3.14.0", "SPSDK 3.12.9", 1)' "$page"
+  scratch "page-$page" 's = s.replace("SPSDK 3.14.1", "SPSDK 3.12.9", 1)' "$page"
   run_scratch "page-$page"
-  expect_fail "$page with another SPSDK version fails and names the page" "$page" "3.12.9" "3.14.0"
+  expect_fail "$page with another SPSDK version fails and names the page" "$page" "3.12.9" "3.14.1"
 done
 
 scratch nouuu 'import re
