@@ -72,8 +72,10 @@ const struct ele_key_params *ele_key_params_find(const char *name);
 struct ele_ops {
 	int (*generate)(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
 			struct ele_ack *ack);
-	int (*sign)(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-		    uint8_t *sig, size_t *sig_len);
+	/* kp is the parameter the key was generated with: it names the scheme
+	 * and the signature length (kp->sig_len); any other length is refused. */
+	int (*sign)(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		    size_t msg_len, uint8_t *sig, size_t *sig_len);
 	int (*del)(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack);
 	/* Data storage (RM00284 Rev. 4.5 §3.8): data only, never a key. */
 	int (*data_store)(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
@@ -99,8 +101,9 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
  * kp is the key parameter (ele_key_params_find); NULL makes no call. */
 int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,
 		     enum ele_commit *state);
-int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-	     uint8_t *sig, size_t *sig_len);
+/* Sign with the key's parameter kp (ele_key_params_find); NULL makes no call. */
+int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+	     size_t msg_len, uint8_t *sig, size_t *sig_len);
 /* Delete a key. The library's delete has the strict-operation flag and no
  * monotonic-counter flag, so the counter is never acknowledged and *state is
  * never ELE_ROLLBACK_PROTECTED for a delete. Under the owner's fail-closed rule this

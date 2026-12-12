@@ -22,14 +22,15 @@ static int tr_generate(void *ctx, const struct ele_key_params *kp, uint32_t flag
 	return rc;
 }
 
-static int tr_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len)
+static int tr_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		   size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	struct ele_trace_rec *t = ctx;
 
 	/* Passed through: neither the message nor the signature is kept. */
 	if (!t || !t->inner || !t->inner->sign)
 		return -1;
-	return t->inner->sign(t->inner_ctx, key_id, msg, msg_len, sig, sig_len);
+	return t->inner->sign(t->inner_ctx, kp, key_id, msg, msg_len, sig, sig_len);
 }
 
 static int tr_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack)

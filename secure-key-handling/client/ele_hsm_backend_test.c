@@ -112,7 +112,7 @@ static int do_sign(uint32_t *nonce, uint8_t *sig, size_t *n)
 	int rc;
 
 	begin(&x, &c, nonce, true);
-	rc = ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, n);
+	rc = ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, n);
 	ele_hsm_close(&x);
 	return rc;
 }
@@ -327,17 +327,17 @@ static void isolation(void)
 	/* One operation per open: the nonce is spent, a second operation fails. */
 	begin(&x, &c, &nonce, true);
 	n = sizeof(sig);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "first operation");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "first operation");
 	fake.calls = 0;
 	n = sizeof(sig);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
 	      "a second operation on the same open fails without any library call");
 	ele_hsm_close(&x);
 
 	/* A buffer under 64 bytes is refused before any fork. */
 	begin(&x, &c, &nonce, true);
 	n = 63;
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0, "short buffer refused before the call");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0, "short buffer refused before the call");
 	ele_hsm_close(&x);
 }
 
@@ -358,12 +358,130 @@ static void wrong_length(void)
 		fake.sign_exp_size = bad[k];
 		memset(sig, 0xaa, sizeof(sig));
 		n = sizeof(sig);
-		CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "a length other than 64 is refused");
+		CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "a length other than 64 is refused");
 		for (i = 0; i < sizeof(sig); i++)
 			if (sig[i] != 0)
 				clean = 0;
 		CHECK(clean, "no signature bytes are left in the caller's buffer after a refused length");
 		CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused length");
+		ele_hsm_close(&x);
+	}
+}
+
+/* Sign takes the key parameter: the scheme and the size come from it. */
+static void sign_params(void)
+{
+	const struct ele_key_params *p384 = ele_key_params_find("ecdsa-p384");
+	uint8_t sig[128];
+	uint32_t nonce;
+	size_t i, n;
+	int ok;
+
+	/* P-256 is unchanged: SHA-256 scheme, 64 bytes. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		n = sizeof(sig);
+		CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) == 0 && n == 64 &&
+			      fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA256,
+		      "sign ecdsa-p256: the library gets ECDSA with SHA-256, 64 bytes back");
+		ele_hsm_close(&x);
+	}
+	/* P-384 on a P-384 key: SHA-384 scheme, 96 known bytes. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		setenv("ELE_FAKE_KEY_PARAMS", "ecdsa-p384", 1);
+		begin(&x, &c, &nonce, true);
+		memset(sig, 0xaa, sizeof(sig));
+		n = sizeof(sig);
+		CHECK(ele_sign(&c, p384, 7, (const uint8_t *)"m", 1, sig, &n) == 0 && n == 96 &&
+			      fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA384,
+		      "sign ecdsa-p384: the library gets ECDSA with SHA-384, 96 bytes back");
+		ok = 1;
+		for (i = 0; i < 96; i++)
+			if (sig[i] != (uint8_t)(3 * i + 1))
+				ok = 0;
+		CHECK(ok, "the 96 signature bytes reach the parent unchanged");
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after a P-384 sign");
+		ele_hsm_close(&x);
+	}
+	/* A 64-byte (or any other) reply to a P-384 request is refused, the
+	 * caller's buffer zeroed. */
+	{
+		static const uint32_t bad[] = { 64, 0, 95, 97, 128 };
+		size_t k;
+
+		for (k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+			struct ele_hsm_ctx x;
+			struct ele_client c;
+
+			begin(&x, &c, &nonce, true);
+			fake.sign_exp_set = true;
+			fake.sign_exp_size = bad[k];
+			memset(sig, 0xaa, sizeof(sig));
+			n = sizeof(sig);
+			CHECK(ele_sign(&c, p384, 7, (const uint8_t *)"m", 1, sig, &n) != 0,
+			      "a P-384 reply of a length other than 96 is refused");
+			ok = 1;
+			for (i = 0; i < sizeof(sig); i++)
+				if (sig[i] != 0)
+					ok = 0;
+			CHECK(ok, "no signature bytes are left in the caller's buffer after a refused P-384 reply");
+			CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused P-384 reply");
+			ele_hsm_close(&x);
+		}
+	}
+	/* A buffer under 96 bytes for P-384 is refused before any fork. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		n = 95;
+		CHECK(ele_sign(&c, p384, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
+		      "a P-384 sign into a 95-byte buffer is refused before the call");
+		ele_hsm_close(&x);
+	}
+	/* The double refuses a scheme other than the key's: P-256 on the P-384
+	 * key, then P-384 on a P-256 key. Both fail with the buffer zeroed. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		memset(sig, 0xaa, sizeof(sig));
+		n = sizeof(sig);
+		CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0 &&
+			      fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA256,
+		      "sign ecdsa-p256 on a P-384 key is refused");
+		ok = 1;
+		for (i = 0; i < sizeof(sig); i++)
+			if (sig[i] != 0)
+				ok = 0;
+		CHECK(ok, "no bytes are left in the caller's buffer after a refused scheme");
+		ele_hsm_close(&x);
+		unsetenv("ELE_FAKE_KEY_PARAMS");
+
+		begin(&x, &c, &nonce, true);
+		n = sizeof(sig);
+		CHECK(ele_sign(&c, p384, 7, (const uint8_t *)"m", 1, sig, &n) != 0 &&
+			      fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA384,
+		      "sign ecdsa-p384 on a P-256 key is refused");
+		ele_hsm_close(&x);
+	}
+	/* No key parameter: refused before any fork or library call. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		n = sizeof(sig);
+		CHECK(ele_hsm_ops.sign(&x, NULL, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
+		      "sign without a key parameter: refused, no library call");
 		ele_hsm_close(&x);
 	}
 }
@@ -409,7 +527,7 @@ static void child_failures(void)
 			fake.ks_mode = cases[k].mode;
 			ele_hsm_result_len_override = cases[k].short_len;
 			if (o == 0)
-				rc = ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n);
+				rc = ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n);
 			else if (o == 1)
 				rc = ele_generate_key(&c, P256, &id, &st);
 			else
@@ -439,7 +557,7 @@ static void nonce_erasure(void)
 	ele_hsm_wipe_hook = wipe_hook;
 	begin(&x, &c, &nonce, true);
 	CHECK(nonce == NONCE, "the slot still holds the nonce until the operation forks");
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "sign for the erasure test");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "sign for the erasure test");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after a successful operation");
 	CHECK(ks_seen->hook_calls == 1 && ks_seen->hook_nonzero == 0,
 	      "the child's authentication_nonce copy is zero after a successful open");
@@ -448,7 +566,7 @@ static void nonce_erasure(void)
 	begin(&x, &c, &nonce, true);
 	fake.ks_err = OTHER_ERR;
 	n = sizeof(sig);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "the operation fails when the key store refuses");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "the operation fails when the key store refuses");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after a failed key store open");
 	CHECK(ks_seen->hook_calls == 1 && ks_seen->hook_nonzero == 0,
 	      "the child's authentication_nonce copy is zero after a failed key store open");
@@ -459,7 +577,7 @@ static void nonce_erasure(void)
 	begin(&x, &c, &nonce, true);
 	fake.session_err = OTHER_ERR;
 	n = sizeof(sig);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "the operation fails when the session does not open");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "the operation fails when the session does not open");
 	CHECK(nonce == 0, "nonce zero after a failed session open");
 	CHECK(ks_seen->calls == 0, "the key store is never reached without a session");
 	CHECK(ks_seen->scrubs >= 1, "the stack is scrubbed after a failed session open");
@@ -486,7 +604,7 @@ static void lock_failures(void)
 	ele_hsm_lockall_override = lock_ok;
 	begin(&x, &c, &nonce, true);
 	ele_hsm_lockall_override = lock_fails;
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0 && fake.calls == 0,
 	      "a child that cannot lock its memory fails closed before any library call");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after a child lock failure");
 	ele_hsm_lockall_override = lock_ok;
@@ -538,7 +656,7 @@ static void nonce_order(void)
 
 	ele_hsm_event_hook = event_hook;
 	begin(&x, &c, &nonce, true);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "sign for the ordering test");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) == 0, "sign for the ordering test");
 	CHECK(ks_seen->ev_n == 3 && strcmp(ks_seen->ev[0], "child_locked") == 0 &&
 		      strcmp(ks_seen->ev[1], "nonce_sending") == 0 && strcmp(ks_seen->ev[2], "nonce_received") == 0,
 	      "event order: child locked, parent sends the nonce, child receives it");
@@ -550,7 +668,7 @@ static void nonce_order(void)
 	begin(&x, &c, &nonce, true);
 	ele_hsm_lockall_override = lock_fails;
 	n = sizeof(sig);
-	CHECK(ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "a child that cannot lock fails the operation");
+	CHECK(ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n) != 0, "a child that cannot lock fails the operation");
 	CHECK(ks_seen->ev_n == 0 && fake.calls == 0 && ks_seen->nonce == 0,
 	      "the nonce is never sent to a child that did not lock, and never reached the library");
 	CHECK(nonce == 0, "the parent's slot is zero after the refused send");
@@ -661,7 +779,7 @@ static void read_form_only(void)
 					else if (o == 1)
 						(void)ele_hsm_ops.del(&x, flags[f], 7, &ack);
 					else
-						(void)ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n);
+						(void)ele_sign(&c, P256, 7, (const uint8_t *)"m", 1, sig, &n);
 					snprintf(msg, sizeof(msg),
 						 "%s flags 0x%x split mode %u asserted %u: only the read form, %s",
 						 o == 0 ? "generate" : o == 1 ? "delete" : "sign", (unsigned)flags[f],
@@ -851,6 +969,7 @@ int main(void)
 
 	isolation();
 	wrong_length();
+	sign_params();
 	child_failures();
 	nonce_erasure();
 	lock_failures();
