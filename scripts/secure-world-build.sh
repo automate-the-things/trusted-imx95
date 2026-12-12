@@ -7,7 +7,7 @@
 # with the OP-TEE dispatcher, and OP-TEE OS with the fTPM TA and the PKCS#11
 # TA linked in as early TAs, secure storage as TRUSTED_IMX95_FTPM_NV selects
 # (reefs by default; the flag sets are the platform image's
-# optee-ftpm-flags.inc, owner ruling 1234). It writes
+# optee-ftpm-flags.inc, the owner's decision). It writes
 # bl31.bin, tee.bin, SHA256SUMS and build-info.txt to the output directory.
 #
 # The build runs twice, each in its own clean directory under the work
@@ -113,8 +113,7 @@ done
 [ "${#wheels[@]}" -gt 0 ] || die "$lock: no PYWHEEL line"
 
 # The secure DRAM window of BL31 and OP-TEE is one pair, passed to both builds.
-# Each value is a hand-kept pin (docs/secure-world/memory-protection-survey.md,
-# section 5): size nonzero, both 2 MiB aligned, base+size within 64 bits.
+# Each value is a hand-kept pin (secure-world/bsp.lock): size nonzero, both 2 MiB aligned, base+size within 64 bits.
 bl32_base=$((pin[BL32_BASE]))
 bl32_size=$((pin[BL32_SIZE]))
 [ "$bl32_size" -gt 0 ] || die "$lock: BL32_SIZE must be nonzero, not ${pin[BL32_SIZE]}"
@@ -153,7 +152,7 @@ ddr_base_s=${BASH_REMATCH[1]} ddr_end_s=${BASH_REMATCH[2]}
 [ "$sm_base" -le "$bl32_base" ] && [ $((bl32_base + bl32_size - 1)) -le "$sm_end" ] ||
 	die "$lock: BL32 window (BL32_BASE ${pin[BL32_BASE]}, BL32_SIZE ${pin[BL32_SIZE]}) is not inside the SM secure window (SM_SECURE_BASE ${pin[SM_SECURE_BASE]} to SM_SECURE_END ${pin[SM_SECURE_END]})"
 
-# BL31's own window (pinned from survey section 5) must be sane and inside the
+# BL31's own window (a hand-kept pin) must be sane and inside the
 # SM window, and the BL32 window must not intersect it: OP-TEE's secure memory
 # may not cover resident EL3 firmware. Half-open ranges [base, base+size).
 bl31_base=$((pin[BL31_BASE]))
@@ -212,8 +211,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
-# Owner ruling 1234 (superseding the part of ruling 771 that excluded imx-atf):
-# BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
+# By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
 case "${pin[TFA_REPO]}" in
@@ -230,7 +228,7 @@ esac
 	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
 
 # --- The fTPM NV storage -------------------------------------------------------
-# One selector for the platform image and this build (owner ruling 1234):
+# One selector for the platform image and this build (the owner's decision):
 # TRUSTED_IMX95_FTPM_NV, reefs or rpmb, its default the platform image's. The
 # OP-TEE flag set of each value is read from optee-ftpm-flags.inc and the fTPM
 # TA's storage ID from the optee-ftpm recipe, so the tee.bin the boot container
@@ -272,6 +270,56 @@ nv=$ftpm_nv
 [[ "$nv_sid" =~ ^TEE_STORAGE_PRIVATE_[A-Z]+$ ]] ||
 	die "$nv_bb: the $nv storage ID is not TEE_STORAGE_PRIVATE_*: $nv_sid"
 read -ra nv_flags <<<"$nv_set"
+# CFG_INSECURE follows the selection (the inc says why, from the pinned
+# tree): without RPMB the REE FS has no rollback counter and refuses every
+# object unless CFG_INSECURE=y, so reefs is y; rpmb keeps the counter in the
+# RPMB and is n. TRUSTED_IMX95_FTPM_NV_CONF[$nv] is what conf.mk must show.
+nv_conf=$(nv_value "$nv_inc" "TRUSTED_IMX95_FTPM_NV_CONF[$nv]") ||
+	die "$nv_inc: no TRUSTED_IMX95_FTPM_NV_CONF[$nv] line, the conf.mk the $nv storage needs"
+[[ "$nv_conf" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
+	die "$nv_inc: TRUSTED_IMX95_FTPM_NV_CONF[$nv] is not NAME=value words: $nv_conf"
+read -ra optee_nv_conf <<<"$nv_conf"
+# nv_last <name> <words>: the last name= word, the one make keeps.
+nv_last() {
+	local w got=
+	for w in $2; do [[ "$w" == "$1="* ]] && got=$w; done
+	printf '%s\n' "$got"
+}
+nv_ins=$(nv_last CFG_INSECURE "$nv_set")
+if [ "$(nv_last CFG_RPMB_FS "$nv_set")" = CFG_RPMB_FS=y ]; then
+	[ "$nv_ins" = CFG_INSECURE=n ] ||
+		die "$nv_inc: the $nv flag set must carry CFG_INSECURE=n, a production OP-TEE (#306): $nv_set"
+else
+	[ "$nv_ins" = CFG_INSECURE=y ] ||
+		die "$nv_inc: the $nv flag set must carry CFG_INSECURE=y: without RPMB the REE FS has no rollback counter and refuses every object otherwise (docs/secure-world/build.md): $nv_set"
+fi
+[ "$(nv_last CFG_INSECURE "$nv_conf")" = "$nv_ins" ] ||
+	die "$nv_inc: TRUSTED_IMX95_FTPM_NV_CONF[$nv] must require $nv_ins, as its flag set: $nv_conf"
+# The production OP-TEE set (#306) and the conf.mk gate's flags come from the
+# same file, so the image's OP-TEE and this tee.bin are hardened alike. Neither
+# may drop the production flags: an inc that does stops the build here.
+for hv in HARDENING CONF_REQUIRED; do
+	hs=$(nv_value "$nv_inc" "TRUSTED_IMX95_OPTEE_$hv") ||
+		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
+	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
+		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
+	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n"
+	if [ "$hv" = HARDENING ]; then
+		read -ra optee_hardening <<<"$hs"
+	else
+		read -ra optee_conf_required <<<"$hs"
+		hfloor+=" CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
+	fi
+	[[ " $hs " == *" CFG_INSECURE="* ]] &&
+		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv must not carry CFG_INSECURE, the NV selection sets it: $hs"
+	for hw in $hfloor; do
+		# The last NAME= word is the one make keeps.
+		hgot=
+		for ha in $hs; do [[ "$ha" == "${hw%%=*}="* ]] && hgot=$ha; done
+		[ "$hgot" = "$hw" ] ||
+			die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv must carry $hw, a production OP-TEE (#306): $hs"
+	done
+done
 
 if [ "$check_only" = 1 ]; then
 	echo "secure-world-build: $lock OK (${pin[LF_RELEASE]}, TF-A ${pin[TFA_TAG]} ${pin[TFA_COMMIT]:0:12}, OP-TEE ${pin[OPTEE_COMMIT]:0:12}, fTPM ${pin[FTPM_COMMIT]:0:12}, toolchain ${pin[TOOLCHAIN_VERSION]})"
@@ -480,6 +528,16 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 # and -fstack-protector-strong for the core and the TAs
 # (CFG_CORE_STACK_PROTECTOR_STRONG at :363, CFG_TA_STACK_PROTECTOR_STRONG at
 # :369). plat-imx/conf.mk sets none of these.
+# The hardening set is TRUSTED_IMX95_OPTEE_HARDENING of optee-ftpm-flags.inc,
+# the one the image's OP-TEE takes; it holds the following.
+# Production, not a developer configuration (#306): CFG_INSECURE is the NV
+# selection's (above; n for rpmb, y for reefs, whose REE FS needs it) and
+# CFG_ENABLE_EMBEDDED_TESTS=n (plat-imx/conf.mk:744 sets it y; it
+# turns on the core's internal test PTAs and the TA bget test,
+# mk/config.mk:589,595). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
+# (core/drivers/crypto/ele/crypto.mk:26), stated: its seed comes from the ELE
+# TRNG. The ELE runtime RNG (=n) does not link with CFG_INSECURE=n at this pin
+# and NXP warns it clashes with the Linux ELE driver (docs/secure-world/build.md).
 optee_flags=(
 	PLATFORM="${pin[OPTEE_PLATFORM]}" CFG_ARM64_core=y
 	CROSS_COMPILE="$cross" CROSS_COMPILE64="$cross"
@@ -488,8 +546,7 @@ optee_flags=(
 	CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n
 	CFG_PKCS11_TA=y
 	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
-	CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y
-	CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y
+	"${optee_hardening[@]}"
 )
 # The TA dev kit the fTPM TA builds against.
 step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
@@ -501,6 +558,37 @@ step ftpm vmake -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
 step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_EARLY_TA=y EARLY_TA_PATHS="$bld/ftpm/$ftpm_uuid.stripped.elf" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
+
+# The production gate (#306): the conf.mk OP-TEE generated, after its platform
+# and upstream defaults, must show no test code built in and the NV
+# selection's storage set (its CFG_INSECURE included), for the dev kit the TAs
+# build against and for tee.bin. A pin or platform that forces another value
+# stops the build here.
+# optee_conf_required is TRUSTED_IMX95_OPTEE_CONF_REQUIRED of $nv_inc (read
+# above), the set the image's optee-os and optee-os-tadevkit check as well.
+optee_conf_check() {
+	local conf=$1/conf.mk want name l v
+	[ -f "$conf" ] || die "${conf#"$bld"/}: OP-TEE wrote no conf.mk; nothing published"
+	for want in "${optee_conf_required[@]}"; do
+		name=${want%%=*} v=
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "$name="* ]] && v=${l#*=}
+		done <"$conf"
+		[ "$name=$v" = "$want" ] ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>}, a production OP-TEE needs $want; nothing published"
+	done
+	for want in "${optee_nv_conf[@]}"; do
+		name=${want%%=*} v=
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "$name="* ]] && v=${l#*=}
+		done <"$conf"
+		[ "$name=$v" = "$want" ] ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>}, the $nv NV storage needs $want; nothing published"
+	done
+}
+optee_conf_check "$bld/optee-devkit"
+optee_conf_check "$bld/optee"
+echo "secure-world-build: optee conf.mk: ${optee_conf_required[*]} ${optee_nv_conf[*]}"
 
 # --- The artefacts -----------------------------------------------------------
 
@@ -526,7 +614,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
-	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"

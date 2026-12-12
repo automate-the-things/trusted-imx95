@@ -63,13 +63,43 @@ ASSIGN = re.compile(
     r"""(?P<ovr>(?::[A-Za-z0-9_${}.~+-]+)*)(?:\[(?P<flag>[^\]]*)\])?"""
     r"""\s*(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*"""
     r"""(?P<q>["'])(?P<val>.*)(?P=q)\s*$""")
-FUNC = re.compile(r"^\s*(?:fakeroot\s+)?(?:python\s+)?[\w.${}:-]*\s*\(\s*\)\s*\{\s*$")
+# BitBake's function header: python and fakeroot in either order, a name of
+# word characters and . - + { } $ :.
+FUNC = re.compile(r"^\s*(?:(?:python(?=[\s(])|fakeroot(?=\s))\s*)*[\w.+${}:-]*\s*\(\s*\)\s*\{\s*$")
 DEF = re.compile(r"^def\s+\w+\s*\(")
+# A FUNC line that opens a Python function (a shell function sets no variable).
+PYFUNC = re.compile(r"\s*(?:fakeroot\s+)*python(?=[\s(])")
 INCLUDE = re.compile(r"^\s*(require|include|include_all)\s+(\S.*?)\s*$")
 DIRECTIVE = re.compile(r"^\s*(inherit|inherit_defer|addtask|deltask|addhandler|"
                        r"EXPORT_FUNCTIONS|addpylib)(\s|$)")
 VAR_REF = re.compile(r"\$\{([A-Za-z0-9_+./~-]+)\}")
 LHS = re.compile(r"^\s*(?:export\s+)?(\S+?)\s*(?:\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)")
+
+# A configuration file (a .conf, a class, anything under conf/ or classes*/,
+# and every layer file one of them includes) is read for every recipe, the
+# library's included. A pin variable set there with no override, under any
+# override but another recipe's pn-<name> (SRCREV:fsl, which the distro's
+# DISTROOVERRIDES enables, beats the recipe's plain SRCREV), or under a
+# suffix (SRCREV_<name> for a named fetcher, SRCREV_FORMAT) can move the pin.
+CONF_PIN_VARS = ("SRCREV", "SRCBRANCH", "BRANCH", "SRC_URI", "PV", "PLAT")
+CONF_PREFERRED = ("PREFERRED_VERSION", "PREFERRED_PROVIDER", "PREFERRED_RPROVIDER",
+                  "PREFERRED_PROVIDERS")
+CONF_EXTS = (".conf", ".bbclass")
+CONF_DIRS = ("conf", "classes", "classes-global", "classes-recipe")
+UNSET = re.compile(r"^\s*unset\s+(\S+)\s*$")
+# The datastore calls a class or an inline ${@...} can make: the first argument
+# is the variable (renameVar's second is too, so any renameVar is a hit).
+SETVAR = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVarFlag|"
+                    r"setVarFlags|appendVarFlag|prependVarFlag|delVarFlag|delVarFlags)"
+                    r"\s*\(\s*(['\"]?)([^'\",)\s]*)(['\"]?)")
+WRITE_WORD = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVarFlag|"
+                        r"setVarFlags|appendVarFlag|prependVarFlag|delVarFlag|delVarFlags)\b")
+# Python that reaches a method or code by a name the check cannot read:
+# getattr(d, "set" + "Var"), exec of a built string, an import by name, a
+# namespace dictionary.
+DYNAMIC = re.compile(r"\b(?:exec|eval|compile|getattr|setattr|delattr|globals|locals|vars|"
+                     r"__import__)\s*\(|\b(?:importlib|methodcaller|__dict__|__getattribute__|"
+                     r"__setattr__|__setitem__|__builtins__)\b")
 
 
 class InputError(Exception):
@@ -78,6 +108,60 @@ class InputError(Exception):
 
 def word(name):
     return re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
+
+
+def inline_python(text):
+    """The Python of each ${@...} in <text>, which BitBake runs when it
+    expands the text; an unclosed one runs to the end of the text."""
+    out, i = [], text.find("${@")
+    while i >= 0:
+        depth, j = 0, i + 1
+        while j < len(text):
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        out.append(text[i + 3:j])
+        i = text.find("${@", j)
+    return out
+
+
+def datastore_writes(text):
+    """(call, shown, name, known) for each datastore write in Python <text>.
+    known is True when <name> is the whole target name; False when only its
+    head is (a concatenation, a % format, an escape or an expansion follows
+    it); None when nothing of it is (a name held in a variable, an f-string or
+    other prefixed literal, any renameVar, a write method taken without a
+    call by name, as in sv = d.setVar)."""
+    out = []
+    for w in WRITE_WORD.finditer(text):
+        call = w.group(1)
+        s = SETVAR.match(text, w.start())
+        if not s:
+            out.append((call, f"{call} (not called by name)", "", None))
+            continue
+        _, q, name, q2 = s.groups()
+        shown = f"{call}({q}{name}{q2})"
+        cut = re.search(r"[\\${}%]", name)
+        if call == "renameVar" or not q or q != q2:
+            out.append((call, shown, name, None))
+        elif cut:
+            out.append((call, shown, name[:cut.start()], False))
+        elif not text[s.end():].lstrip().startswith((",", ")")):
+            out.append((call, shown, name, False))
+        else:
+            out.append((call, shown, name, True))
+    return out
+
+
+def dynamic_code(text):
+    """The first construct in Python <text> that reaches a method or code by
+    a name the check cannot read (see DYNAMIC), or None."""
+    m = DYNAMIC.search(text)
+    return m.group(0).rstrip("( ") if m else None
 
 
 # --- in-tree files -----------------------------------------------------------
@@ -187,32 +271,199 @@ def logical_lines(raw):
     return out
 
 
+def other_recipe(suffix):
+    """True when an override or suffix names another recipe's pn-<name>."""
+    return suffix.startswith("pn-") and suffix != "pn-" + RECIPE
+
+
+def conf_pin(lhs):
+    """Why a configuration-file assignment to <lhs> can move the library's
+    pin, or None when it cannot. A name the check cannot establish (an
+    expansion in it) is a hit: it fails closed."""
+    name = lhs.split("[", 1)[0]
+    if "$" in name or "%" in name or "{" in name:
+        head = re.split(r"[${%]", name, maxsplit=1)[0]
+        if any(v.startswith(head) or head.startswith(v)
+               for v in CONF_PIN_VARS + CONF_PREFERRED):
+            return "names a pin variable through an expansion the check does not resolve"
+        return None
+    base, *ovrs = name.split(":")
+    if any(other_recipe(o) for o in ovrs):
+        return None
+    for v in CONF_PIN_VARS:
+        if base == v or base.startswith(v + "_"):
+            return None if other_recipe(base[len(v) + 1:]) else "sets a pin variable"
+    if base == "PREFERRED_VERSION":
+        # BitBake reads it with pn-<pn> and <pn> in OVERRIDES: bare or under
+        # any override, it applies to the library.
+        return "sets PREFERRED_VERSION"
+    m = re.fullmatch(r"PREFERRED_(?:VERSION|R?PROVIDER)_(?:pn-)?(.+)", base)
+    if m and m.group(1) == RECIPE:
+        return "prefers a version or provider of the library"
+    return None
+
+
+# Variables that decide which recipe and append files BitBake parses. A mask
+# can drop the library's bbappend (BitBake then builds meta-freescale's older
+# base values) or its recipe; BBFILES_DYNAMIC, and a BBFILES or BBPATH entry
+# outside the layer, reach files the check does not read; a BBFILES that
+# replaces or removes entries can drop another layer's bbappend.
+FILESET_VARS = ("BBMASK", "BBFILES_DYNAMIC", "BBFILES", "BBPATH")
+FILESET_ENTRY = {"BBFILES": re.compile(r"\$\{LAYERDIR\}/[^${}\s]*"),
+                 "BBPATH": re.compile(r"\$\{(?:LAYERDIR|TOPDIR)\}")}
+ASSIGN_OP = re.compile(r"\s*(\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)(.*)$")
+
+
+def conf_fileset(lhs, assign=None):
+    """Why a configuration-file write to <lhs> can change which recipe or
+    append files BitBake parses for the library, or None when it cannot.
+    <assign> is the line's text after <lhs> (the operator and the value);
+    None for an unset or a datastore call, whose value the check does not
+    read. What the check cannot establish is a hit: it fails closed."""
+    name = lhs.split("[", 1)[0]
+    if "$" in name or "%" in name or "{" in name:
+        head = re.split(r"[${%]", name, maxsplit=1)[0]
+        if any(v.startswith(head) or head.startswith(v) for v in FILESET_VARS):
+            return ("names a recipe-file variable (BBMASK, BBFILES, BBFILES_DYNAMIC, "
+                    "BBPATH) through an expansion the check does not resolve")
+        return None
+    base, *ovrs = name.split(":")
+    if base not in FILESET_VARS:
+        return None
+    if base == "BBMASK":
+        return ("a mask can drop the library's bbappend or recipe from the files "
+                "BitBake parses; the check does not resolve masks")
+    if base == "BBFILES_DYNAMIC":
+        return "adds recipe and append files from other layers, which the check does not read"
+    m = ASSIGN_OP.match(assign) if assign is not None and "[" not in lhs else None
+    v = m and re.fullmatch(r"\s*(?:\"([^\"]*)\"|'([^']*)')\s*", m.group(2))
+    if not v:
+        return f"sets {base} to a value the check does not read"
+    op, value = m.group(1), v.group(1) if v.group(1) is not None else v.group(2)
+    if base == "BBFILES":
+        adds = op in ("+=", "=+", ".=", "=.") and not ovrs or \
+            op == "=" and ovrs in (["append"], ["prepend"])
+        if not adds and not (op in ("?=", "??=") and not ovrs and not value.strip()):
+            return ("replaces or removes BBFILES entries, which can drop another layer's "
+                    "bbappend of the library")
+    for e in re.split(r"[\s:]+" if base == "BBPATH" else r"\s+", value):
+        if e and (not FILESET_ENTRY[base].fullmatch(e) or ".." in e.split("/")):
+            return (f"{base} entry {e} is not inside the layer (${{LAYERDIR}}"
+                    f"{' or ${TOPDIR}' if base == 'BBPATH' else '/...'}): BitBake reads "
+                    f"files there the check does not")
+    return None
+
+
+def config_files(top, paths):
+    """The configuration files among <paths> (see CONF_EXTS, CONF_DIRS) and the
+    layer files they include, and a hit for each include path the check
+    cannot resolve."""
+    conf, hits = set(), []
+    for path in paths:
+        parts = os.path.relpath(path, top).split(os.sep)
+        if path.endswith(CONF_EXTS) or any(p in CONF_DIRS for p in parts[:-1]):
+            conf.add(path)
+    queue = sorted(conf)
+    while queue:
+        path = queue.pop(0)
+        rel = os.path.relpath(path, os.path.dirname(top))
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = logical_lines(f.read().split("\n"))
+        for n, line in lines:
+            m = INCLUDE.match(line)
+            if not m or line.lstrip().startswith("#"):
+                continue
+            for p in m.group(2).split():
+                if "$" in p:
+                    hits.append(f"{rel}:{n}: {m.group(1)} {p} is not resolved; "
+                                f"a configuration file it names can set the pin")
+                    continue
+                for cand in (p, os.path.join(top, p), os.path.join(os.path.dirname(path), p)):
+                    cand = os.path.normpath(cand)
+                    inside = cand.startswith(os.path.normpath(top) + os.sep)
+                    if inside and os.path.isfile(cand) and cand not in conf:
+                        conf.add(cand)
+                        queue.append(cand)
+    return conf, hits
+
+
+def conf_hits(rel, n, line, in_python=False):
+    """The hits on one logical line of a configuration file; <in_python> when
+    the line is in a Python function or def."""
+    out = []
+    m = LHS.match(line)
+    u = UNSET.match(line)
+    lhs = m.group(1) if m else (u.group(1) if u else None)
+    if lhs:
+        why = conf_pin(lhs) or conf_fileset(lhs, line[m.end(1):] if m else None)
+        if why:
+            out.append(f"{rel}:{n}: {'sets' if m else 'unsets'} {lhs} in a configuration "
+                       f"file ({why})")
+        elif m and lhs.split(":")[0] == "PREFERRED_PROVIDERS" and (
+                RECIPE_WORD.search(line[m.end():]) or "$" in line[m.end():]):
+            out.append(f"{rel}:{n}: sets {lhs} naming {RECIPE} in a configuration file")
+    for call, shown, name, known in datastore_writes(line):
+        if call == "renameVar":
+            why = "renames a variable"
+        elif known is None:
+            why = "on a name the check does not resolve"
+        elif known is False:
+            # "SRCREV:" + o, "PREFERRED_VERSION_%s" % pn: only the head is known.
+            why = conf_pin(name + "${") or conf_fileset(name + "${")
+        else:
+            why = conf_pin(name) or conf_fileset(name)
+        if why:
+            out.append(f"{rel}:{n}: {shown} in a configuration file ({why})")
+    for py in inline_python(line) + ([line] if in_python else []):
+        dyn = dynamic_code(py)
+        if dyn:
+            out.append(f"{rel}:{n}: {dyn} in configuration-file Python (it reaches a "
+                       f"method or code by a name the check does not resolve)")
+            break
+    return out
+
+
 def layer_overrides(root):
     """Every line under platform-image/ that sets an override variable for the
     recipe, every imx-secure-enclave*.bbappend there, every replacement
     recipe (imx-secure-enclave.bb or imx-secure-enclave_<version>.bb, which
-    the layer's priority puts ahead of meta-freescale's) and every line that
-    makes another recipe provide the library or prefers a provider for it."""
+    the layer's priority puts ahead of meta-freescale's), every line that
+    makes another recipe provide the library or prefers a provider for it,
+    and every pin assignment in a configuration file that can reach the
+    library (conf_pin, conf_hits)."""
     top = os.path.join(root, LAYER_TREE)
     if not os.path.isdir(top):
         raise InputError(f"{LAYER_TREE}/ is not a directory")
-    hits, count = [], 0
-    for path in walk(top):
-        count += 1
+    paths = list(walk(top))
+    conf, hits = config_files(top, paths)
+    for path in paths:
         rel = os.path.relpath(path, root)
         base = os.path.basename(path)
-        is_append = base.startswith(RECIPE) and base.endswith(".bbappend")
+        is_append = may_append(base)
         is_recipe = bool(REPLACEMENT_BB.fullmatch(base))
+        is_conf = path in conf
         if is_append:
             hits.append(f"{rel}: an {RECIPE} bbappend")
         if is_recipe:
             hits.append(f"{rel}: a replacement {RECIPE} recipe")
         with open(path, encoding="utf-8", errors="replace") as f:
+            py = None   # "func" or "def" inside a Python function
             for n, line in logical_lines(f.read().split("\n")):
+                if py == "def" and line != "" and line[:1] not in " \t":
+                    py = None
+                if py == "func" and line.rstrip() == "}":
+                    py = None
+                    continue
+                if py is None and DEF.match(line):
+                    py = "def"
+                elif py is None and FUNC.match(line) and PYFUNC.match(line):
+                    py = "func"
                 if line.lstrip().startswith("#"):
                     continue
+                found = conf_hits(rel, n, line, py is not None) if is_conf else []
+                hits.extend(found)
                 m = LHS.match(line)
-                if not m:
+                if found or not m:
                     continue
                 lhs = m.group(1)
                 var = next((v for v in OVERRIDE_VARS
@@ -223,9 +474,15 @@ def layer_overrides(root):
                 elif PROVIDES_LHS.match(lhs) and RECIPE in re.split(
                         r"[\s\"']+", line[m.end():]):
                     hits.append(f"{rel}:{n}: {lhs} names {RECIPE}")
+                elif lhs.split(":")[0] == "PN" and (RECIPE_WORD.search(line[m.end():])
+                                                     or "$" in line[m.end():]):
+                    # A recipe that names itself the library replaces it, whatever
+                    # its file name; a PN the check cannot expand fails closed.
+                    hits.append(f"{rel}:{n}: sets {lhs} to {RECIPE} or to a value the "
+                                f"check does not resolve")
                 elif PROVIDER_SUFFIX.match(lhs):
                     hits.append(f"{rel}:{n}: sets {lhs}")
-    return hits, count
+    return hits, len(paths)
 
 
 # --- the BitBake subset reader -----------------------------------------------
@@ -266,16 +523,21 @@ class Recipe:
                     body.append(raw[i])
                     i += 1
                 i += 1
-                # A shell function sets no BitBake variable; a Python one can.
-                if re.match(r"\s*(?:fakeroot\s+)?python(\s|\()", line):
-                    self.opaque.append((where, "a Python function", "\n".join(body)))
+                # A shell function sets no BitBake variable; a Python one can,
+                # and so can a ${@...} BitBake expands in a shell function.
+                text = "\n".join(body)
+                if PYFUNC.match(line):
+                    self.opaque.append((where, "a Python function", text, [text]))
+                else:
+                    self._inline(where, "a shell function", text)
                 continue
             if DEF.match(line):
                 body = [line]
                 while i < len(raw) and (raw[i] == "" or raw[i][:1] in " \t"):
                     body.append(raw[i])
                     i += 1
-                self.opaque.append((where, "a Python def", "\n".join(body)))
+                text = "\n".join(body)
+                self.opaque.append((where, "a Python def", text, [text]))
                 continue
             m = INCLUDE.match(line)
             if m:
@@ -283,14 +545,27 @@ class Recipe:
                               label, where)
                 continue
             if DIRECTIVE.match(line):
+                # inherit ${@...} runs Python as the recipe is parsed.
+                self._inline(where, "a directive", line)
                 continue
             m = ASSIGN.match(line)
             if m:
                 ovr = tuple(x for x in m.group("ovr").split(":") if x)
                 self.stmts.append(Stmt(where, m.group("name"), ovr, m.group("flag"),
                                        m.group("op"), m.group("val")))
+                # Any variable's ${@...} (in its value, flag or name) can write
+                # the datastore when BitBake expands it (at once for :=).
+                self._inline(where, f"the line setting {m.group('name')}", line)
                 continue
-            self.opaque.append((where, "a line the reader does not parse", line))
+            # Text the reader does not parse may be Python BitBake runs.
+            self.opaque.append((where, "a line the reader does not parse", line, [line]))
+
+    def _inline(self, where, what, text):
+        """Records the ${@...} Python in <text> for _check_opaque's datastore
+        checks; the text itself is not opaque (it may mention a variable)."""
+        pys = inline_python(text)
+        if pys:
+            self.opaque.append((where, f"a ${{@...}} in {what}", None, pys))
 
     def _include(self, kind, arg, cur, layer_dir, layer_real, label, where):
         if kind == "include_all":
@@ -311,16 +586,43 @@ class Recipe:
                          f"the check reads no file outside DIR")
 
     def _check_opaque(self, name):
+        """Fails closed on recipe text the reader does not resolve that can
+        set <name>: a Python function, def or unparsed line naming it, and in
+        any Python the recipe runs (functions, defs, every ${@...}) a datastore
+        write on <name> (bare, under an override or suffixed <name>_...) or on
+        a target name the check cannot establish, and a method or code reached
+        by a name the check cannot read."""
         pat = word(name)
-        for where, what, text in self.opaque:
-            if pat.search(text):
+        for where, what, text, pys in self.opaque:
+            if text is not None and pat.search(text):
                 raise InputError(f"{where}: {name} appears in {what}; "
                                  f"the check resolves only =, ?= and :=")
+            for py in pys:
+                dyn = dynamic_code(py)
+                if dyn:
+                    raise InputError(f"{where}: {what} uses {dyn}, which reaches a method "
+                                     f"or code by a name the check does not resolve")
+                for _, shown, target, known in datastore_writes(py):
+                    if known is not True:
+                        raise InputError(f"{where}: {shown} in {what} writes a variable "
+                                         f"whose name the check does not resolve; it may "
+                                         f"be {name}, and the check does not guess")
+                    base = target.split(":", 1)[0]
+                    if base == name or base.startswith(name + "_"):
+                        raise InputError(f"{where}: {shown} in {what} sets {target}; "
+                                         f"the check resolves only =, ?= and :=")
 
     def raw(self, name, upto=None, overrides_ok=False):
         """(value, Stmt, override) before stmts[upto], or (None, None, None)."""
         self._check_opaque(name)
         stmts = self.stmts if upto is None else self.stmts[:upto]
+        for s in stmts:
+            # BitBake expands a ${...} in a variable name when it finalises
+            # the recipe: SRC${X} may be SRCREV.
+            if s.flag is None and "$" in s.name and name.startswith(s.name.split("$", 1)[0]):
+                raise InputError(f"{s.where}: {s.name} is a variable name the check does "
+                                 f"not resolve; it may be {name}, and the check does "
+                                 f"not guess")
         plain, by_ovr = None, {}
         for idx, s in enumerate(stmts):
             if s.name != name or s.flag is not None:
@@ -387,6 +689,15 @@ class Recipe:
         return self.expand_text(value, s.where, name), s, key
 
 
+def may_append(base):
+    """Whether a file named <base> is a bbappend that names the library or can
+    apply to a recipe of it: a % in the name matches any rest of the
+    recipe's name, so imx-%.bbappend and %.bbappend apply to it too."""
+    if not base.endswith(".bbappend"):
+        return False
+    return base.startswith(RECIPE) or ("%" in base and RECIPE.startswith(base[:base.index("%")]))
+
+
 def append_applies(append_base, recipe_base):
     """BitBake's rule: a bbappend applies to the recipe of the same file name; a
     % in the append's name matches any rest of the recipe's name."""
@@ -397,16 +708,89 @@ def append_applies(append_base, recipe_base):
 
 
 def normalise_repo(url):
-    """host (lower case) and path of a URL, without scheme, user, port,
-    ;parameters, trailing slash or .git."""
+    """host (lower case), port when given, and path of a URL, without scheme,
+    user, ;parameters (src_uri_checks reads those), trailing slash or .git."""
     url = url.split(";", 1)[0]
-    m = re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?(/.*)?", url)
+    m = re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(:\d+)?(/.*)?", url)
     if not m:
         return None
-    path = (m.group(2) or "").rstrip("/")
+    path = (m.group(3) or "").rstrip("/")
     if path.endswith(".git"):
         path = path[:-4]
-    return m.group(1).lower() + path
+    return m.group(1).lower() + (m.group(2) or "") + path
+
+
+# The git URL parameters the check resolves. Any other parameter (subpath=,
+# destsuffix=, usehead=, bareclone=, nocheckout=, lfs=, user=, ...) changes
+# what is fetched or where it lands in ways the check does not follow: FAIL.
+GIT_PARAMS = ("protocol", "branch", "name", "rev", "tag", "nobranch")
+
+
+def src_uri_checks(value, where, lock, rep):
+    """The repo, srcrev and srcbranch rules on the library's SRC_URI: exactly
+    one entry, a git:// URL naming ELE_REPO's host and path over its scheme,
+    on branch=ELE_BRANCH, with no parameter that selects another revision."""
+    entries = value.split()
+    gits = [u for u in entries if re.match(r"git://", u)]
+    for u in entries:
+        if u not in gits:
+            rep.add("FAIL", "repo", f"SRC_URI at {where} has {u}, not a git:// URL: the "
+                    f"lock pins one git commit, and a patch, archive, file or submodule "
+                    f"fetch beside it changes the source the build compiles")
+    if len(gits) != 1:
+        rep.add("FAIL", "repo", f"SRC_URI at {where} has {len(gits)} git URLs, not one: "
+                f"{' '.join(gits) or 'none'}")
+        return
+    url = gits[0]
+    params, bad = {}, []
+    for p in url.split(";")[1:]:
+        if not p:
+            continue
+        k, eq, v = p.partition("=")
+        if not eq:
+            bad.append(f"{p} (no value)")
+        elif k in params:
+            bad.append(f"{k}= given twice")
+        elif k not in GIT_PARAMS:
+            bad.append(f"{p} (a parameter the check does not resolve)")
+        params[k] = v
+    for b in bad:
+        rep.add("FAIL", "repo", f"SRC_URI at {where}: {b} in {url}")
+
+    want = normalise_repo(lock["ELE_REPO"])
+    got = normalise_repo(url)
+    scheme = lock["ELE_REPO"].split("://", 1)[0].lower()
+    proto = params.get("protocol", "git")
+    if got != want:
+        rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} names {want}, SRC_URI at "
+                f"{where} names {got} ({url})")
+    elif proto != scheme:
+        rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} is fetched over {scheme}, "
+                f"SRC_URI at {where} over protocol={proto} ({url})")
+    elif not bad:
+        rep.add("PASS", "repo", f"ELE_REPO {lock['ELE_REPO']} and SRC_URI at {where} name "
+                f"{want} over {scheme}")
+
+    if "name" in params:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} names its fetcher ({params['name']}): "
+                f"BitBake takes the revision from SRCREV_<name>; the check compares "
+                f"SRCREV only")
+    if "tag" in params:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} has tag={params['tag']}: BitBake "
+                f"resolves the tag at fetch time, not ELE_COMMIT {lock['ELE_COMMIT']}")
+    if "rev" in params and params["rev"] != lock["ELE_COMMIT"]:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} has rev={params['rev']}: BitBake "
+                f"fetches it in place of SRCREV; ELE_COMMIT is {lock['ELE_COMMIT']}")
+    if "nobranch" in params:
+        rep.add("FAIL", "srcbranch", f"SRC_URI at {where} has nobranch={params['nobranch']}: "
+                f"BitBake does not check that the revision is on ELE_BRANCH "
+                f"{lock['ELE_BRANCH']}")
+    if "branch" not in params:
+        rep.add("FAIL", "srcbranch", f"SRC_URI at {where} has no branch=: BitBake takes "
+                f"its default branch, not ELE_BRANCH {lock['ELE_BRANCH']}")
+    elif params["branch"] != lock["ELE_BRANCH"]:
+        rep.add("FAIL", "srcbranch", f"ELE_BRANCH is {lock['ELE_BRANCH']}, SRC_URI at "
+                f"{where} has branch={params['branch']}")
 
 
 # --- the checks ----------------------------------------------------------------
@@ -483,12 +867,25 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
                                                        for p in recipes))
         base_files = recipes
         recipe_base = os.path.basename(recipes[0])
+        # BitBake applies every bbappend of the recipe, in any layer; the
+        # check reads meta-imx's only.
+        for p in walk(meta_freescale):
+            base = os.path.basename(p)
+            if base.endswith(".bbappend") and append_applies(base, recipe_base):
+                rep.add("FAIL", "bbappend-count", f"meta-freescale has a bbappend of "
+                        f"{recipe_base}, which the check does not read: "
+                        f"{os.path.relpath(p, meta_freescale)}")
 
     appends = []
     if meta_imx:
-        candidates = [p for p in walk(meta_imx)
-                      if os.path.basename(p).startswith(RECIPE)
-                      and p.endswith(".bbappend")]
+        # A recipe of the library in meta-imx (a higher-priority layer) can be
+        # built in place of meta-freescale's, which the check reads as the base.
+        replaced = [os.path.relpath(p, meta_imx) for p in walk(meta_imx)
+                    if REPLACEMENT_BB.fullmatch(os.path.basename(p))]
+        if replaced:
+            raise InputError(f"meta-imx has an {RECIPE} recipe the check does not read as "
+                             f"the base (it reads meta-freescale's): " + ", ".join(replaced))
+        candidates = [p for p in walk(meta_imx) if may_append(os.path.basename(p))]
         appends = [p for p in candidates if append_applies(os.path.basename(p), recipe_base)]
         names = ", ".join(os.path.relpath(p, meta_imx) for p in appends) or "none"
         for p in candidates:
@@ -541,23 +938,7 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
             rep.add("INFO", "repo", "SRC_URI is not set in the meta-imx bbappend; give "
                     "--meta-freescale to read the base recipe's")
         else:
-            gits = [u for u in value.split() if re.match(r"(git|gitsm)://", u)]
-            want = normalise_repo(lock["ELE_REPO"])
-            names = [p[len("name="):] for g in gits for p in g.split(";")[1:]
-                     if p.startswith("name=")]
-            if names:
-                rep.add("FAIL", "srcrev", f"SRC_URI at {s.where} names its fetcher "
-                        f"({', '.join(names)}): BitBake takes the revision from "
-                        f"SRCREV_<name>; the check compares SRCREV only")
-            if len(gits) != 1:
-                rep.add("FAIL", "repo", f"SRC_URI at {s.where} has {len(gits)} git URLs, "
-                        f"not one: {' '.join(gits) or 'none'}")
-            elif normalise_repo(gits[0]) == want:
-                rep.add("PASS", "repo", f"ELE_REPO {lock['ELE_REPO']} and SRC_URI at "
-                        f"{s.where} name {want}")
-            else:
-                rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} names {want}, SRC_URI "
-                        f"at {s.where} names {normalise_repo(gits[0])} ({gits[0]})")
+            src_uri_checks(value, s.where, lock, rep)
 
     if meta_freescale:
         value, s, key = rec.get("PLAT", overrides_ok=True)

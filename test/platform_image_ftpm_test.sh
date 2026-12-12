@@ -185,7 +185,7 @@ expect "README keeps the no-rollback-protection caveat" has "$ROOT/docs/ftpm/REA
 expect "README has no automatic wipe" none "$wname" "$ROOT/docs/ftpm/README.md"
 expect "build.md has no automatic wipe" none "$wname" "$doc"
 
-# The boot ordering point for TPM users (docs/secure-world/ta-options-survey.md item 6).
+# The boot ordering point for TPM users (docs/ftpm/README.md, component 7).
 tpmt=$nvf/trusted-imx95-tpm.target
 expect "the TPM target requires dev-tpmrm0.device" ncstr "$tpmt" 'Requires=dev-tpmrm0.device'
 expect "the TPM target is ordered after dev-tpmrm0.device" ncstr "$tpmt" 'After=dev-tpmrm0.device'
@@ -196,22 +196,22 @@ expect "the recipe installs the TPM target" ncstr "$nv" 'trusted-imx95-tpm.targe
 expect "the recipe enables the TPM target from multi-user.target" ncstr "$nv" 'multi-user.target.wants/trusted-imx95-tpm.target'
 expect "the TPM target is wanted by multi-user.target" ncstr "$tpmt" 'WantedBy=multi-user.target'
 
-# SPEC row ftpm (owner, 2026-11-25): the NV is kept on tee-data and erased by a full-image flash.
+# SPEC row ftpm: the NV is kept on tee-data and erased by a full-image flash.
 # shellcheck disable=SC2016 # the backquotes are SPEC text, not an expansion
 expect "SPEC row ftpm carries the owner's NV lifecycle clause" ncstr "$ROOT/docs/SPEC.md" 'the NV is kept on the `tee-data` partition and erased by a full-image flash (owner, 2026-11-25);'
 expect "SPEC row ftpm no longer says a reflash loses the NV" none 'loses the NV when the root file system is reflashed' "$ROOT/docs/SPEC.md"
 expect "README says the NV cannot live on the read-only root" ncstr "$ROOT/docs/ftpm/README.md" 'why the NV cannot live on it'
 
-# The owner accepted the EULA on 2026-11-24 (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
+# The EULA is accepted (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
 expect "the image keeps imx-boot in the wks dependencies" none 'WKS_FILE_DEPENDS:remove' "$img"
 expect "the boot partition lists no imx-m7-demos binary" ncstr "$img" 'IMAGE_BOOT_FILES:remove = "mcore-demos/'
 expect "the image depends on optee-os:do_deploy (the firmware with the fTPM TA)" ncstr "$img" 'do_image_complete[depends] += "optee-os:do_deploy"'
 expect "optee-os depends on the fTPM TA deploy" ncstr "$os_app" 'do_compile[depends] += "optee-ftpm:do_deploy"'
-expect "the layer carries the owner's EULA acceptance of 2026-11-24 (#14)" ncstr "$ROOT/platform-image/conf/local.conf.template" 'ACCEPT_FSL_EULA = "1"'
-# NV storage selector (owner ruling 1234): reefs by default, rpmb for production.
+expect "the layer carries the EULA acceptance (#14)" ncstr "$ROOT/platform-image/conf/local.conf.template" 'ACCEPT_FSL_EULA = "1"'
+# NV storage selector (docs/ftpm/README.md, question 1): reefs by default, rpmb for production.
 sel=TRUSTED_IMX95_FTPM_NV
 expect "the selector defaults to reefs" ncstr "$flags" "$sel ?= \"reefs\""
-expect "the reefs set holds REE FS on" ncstr "$flags" "${sel}_FLAGS[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n\""
+expect "the reefs set holds REE FS on" ncstr "$flags" "${sel}_FLAGS[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y\""
 rpset=$(git -C "$ROOT" grep -h "^${sel}_FLAGS\[rpmb\]" -- platform-image || true)
 expect "the rpmb set holds RPMB FS on" has_in "$rpset" 'CFG_RPMB_FS=y'
 expect "the rpmb set keeps REE FS on" has_in "$rpset" 'CFG_REE_FS=y'
@@ -232,6 +232,119 @@ expect "the debug image never calls bb.fatal (production must still parse)" no_f
 expect "the debug image tests the selector for rpmb" ncstr "$dbg" "d.getVar('$sel') == 'rpmb'"
 expect "optee-os takes the shared flags" ncstr "$os_app" 'optee-ftpm-flags.inc'
 expect "the TA dev kit takes the shared flags" ncstr "$kit_app" 'optee-ftpm-flags.inc'
+
+# The image's OP-TEE is production (#306) as the boot container's tee.bin is:
+# the shared flags carry the hardening set scripts/secure-world-build.sh reads,
+# and both recipes stop unless the conf.mk OP-TEE generated shows the gate's
+# flags. The check function is run here on conf.mk fixtures, as bitbake would
+# run it after do_compile (B and the gate's value given, bbfatal stubbed).
+# incval NAME: the quoted value of `NAME = "..."` in the shared flags.
+incval() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in "$1 = \""*\") l=${l#*\"}; printf '%s\n' "${l%\"}"; return 0 ;; esac
+	done <"$flags"
+	return 1
+}
+hard=$(incval TRUSTED_IMX95_OPTEE_HARDENING || true)
+gate=$(incval TRUSTED_IMX95_OPTEE_CONF_REQUIRED || true)
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
+	expect "the shared hardening set carries $w" has_in " $hard " " $w "
+done
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n; do
+	expect "the shared conf.mk gate requires $w" has_in " $gate " " $w "
+done
+expect "the shared flags pass the hardening set to make" nc "$flags" '^EXTRA_OEMAKE \+= "\$\{TRUSTED_IMX95_OPTEE_HARDENING\}"$'
+expect "the conf.mk check runs after do_compile" nc "$flags" '^do_compile\[postfuncs\] \+= "trusted_imx95_optee_conf_check"$'
+# REE FS storage under CFG_INSECURE (pinned OP-TEE, core/tee/tee_ree_fs.c:626-632
+# and :665-675; the i.MX tree has only the weak NV counter of
+# core/kernel/nv_counter.c, TEE_ERROR_NOT_IMPLEMENTED): without RPMB the REE FS
+# opens and commits objects only with CFG_INSECURE=y. The make line holds the
+# selection's set, then the hardening set; make keeps the last CFG_INSECURE.
+# nv_make_insecure SEL: the CFG_INSECURE make gets for selection SEL.
+nv_make_insecure() {
+	local w got='' fset
+	fset=$(incval "${sel}_FLAGS[$1]" || true)
+	for w in $fset $hard; do [[ "$w" == CFG_INSECURE=* ]] && got=$w; done
+	printf '%s\n' "${got:-CFG_INSECURE=<unset>}"
+}
+expect "reefs: make gets CFG_INSECURE=y, so the REE FS opens and commits objects without an RPMB counter" \
+	test "$(nv_make_insecure reefs)" = CFG_INSECURE=y
+expect "rpmb: make gets CFG_INSECURE=n, a production OP-TEE" test "$(nv_make_insecure rpmb)" = CFG_INSECURE=n
+expect "the shared hardening set carries no CFG_INSECURE" test "${hard/CFG_INSECURE/}" = "$hard"
+expect "the shared conf.mk gate carries no CFG_INSECURE" test "${gate/CFG_INSECURE/}" = "$gate"
+expect "the reefs conf.mk gate requires REE FS without RPMB integrity and CFG_INSECURE=y" ncstr "$flags" \
+	"${sel}_CONF[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y\""
+expect "the rpmb conf.mk gate requires RPMB integrity for the REE FS and CFG_INSECURE=n" ncstr "$flags" \
+	"${sel}_CONF[rpmb] = \"CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n\""
+# conf_check DIR [SEL]: the inc's trusted_imx95_optee_conf_check on DIR/conf.mk,
+# for the NV selection SEL (reefs by default).
+conf_check() {
+	local l body='' on=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		[ "$l" = 'trusted_imx95_optee_conf_check() {' ] && on=1
+		[ "$on" = 1 ] && body+="$l"$'\n'
+		[ "$on" = 1 ] && [ "$l" = '}' ] && break
+	done <"$flags"
+	[ -n "$body" ] || return 2
+	(
+		# The body reads both through eval, and calls bbfatal.
+		# shellcheck disable=SC2329
+		bbfatal() { echo "bbfatal: $*"; exit 1; }
+		# shellcheck disable=SC2034
+		B=$1 TRUSTED_IMX95_OPTEE_CONF_REQUIRED=$gate TRUSTED_IMX95_FTPM_NV=${2:-reefs}
+		# shellcheck disable=SC2034
+		TRUSTED_IMX95_OPTEE_NV_CONF=$(incval "${sel}_CONF[${2:-reefs}]" || true)
+		eval "$body"
+		trusted_imx95_optee_conf_check
+	)
+}
+ck=$(mktemp -d)
+mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
+	local d=$ck/$1
+	shift
+	mkdir -p "$d"
+	printf '%s\n' "$@" >"$d/conf.mk"
+}
+reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
+gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_WITH_SOFTWARE_PRNG=y"
+# shellcheck disable=SC2086
+{
+	mkconf ok $reefs_conf $gate_ok
+	mkconf rpmb-ok $rpmb_conf $gate_ok
+	mkconf reefs-secure ${reefs_conf/CFG_INSECURE=y/CFG_INSECURE=n} $gate_ok
+	mkconf reefs-rpmb-integrity ${reefs_conf/INTEGRITY_RPMB=n/INTEGRITY_RPMB=y} $gate_ok
+	mkconf rpmb-insecure ${rpmb_conf/CFG_INSECURE=n/CFG_INSECURE=y} $gate_ok
+	mkconf rpmb-late $rpmb_conf $gate_ok CFG_INSECURE=y
+	mkconf tests $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
+	mkconf unset $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=n
+}
+mkdir -p "$ck/none"
+conf_ok() { conf_check "$1" >/dev/null; }
+conf_refused() {
+	local o r=0
+	o=$(conf_check "$1") || r=$?
+	[ "$r" = 1 ] && [[ $o == "bbfatal: "*"$2"* ]]
+}
+conf_refused_sel() { # conf_refused_sel DIR SEL TEXT
+	local o r=0
+	o=$(conf_check "$1" "$2") || r=$?
+	[ "$r" = 1 ] && [[ $o == "bbfatal: "*"$3"* ]]
+}
+expect "the recipes' conf.mk check passes the reefs conf.mk" conf_ok "$ck/ok"
+expect "the recipes' conf.mk check passes the rpmb conf.mk" conf_check "$ck/rpmb-ok" rpmb
+expect "reefs: a conf.mk with CFG_INSECURE=n, whose REE FS refuses every object, stops the build" \
+	conf_refused "$ck/reefs-secure" "CFG_INSECURE=n, the reefs NV storage needs CFG_INSECURE=y"
+expect "reefs: a conf.mk with REE FS integrity in RPMB stops the build" \
+	conf_refused "$ck/reefs-rpmb-integrity" "CFG_REE_FS_INTEGRITY_RPMB=y, the reefs NV storage needs CFG_REE_FS_INTEGRITY_RPMB=n"
+expect "rpmb: the recipes' conf.mk check stops on CFG_INSECURE=y" \
+	conf_refused_sel "$ck/rpmb-insecure" rpmb "CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
+expect "rpmb: the recipes' conf.mk check takes the last CFG_INSECURE line" conf_refused_sel "$ck/rpmb-late" rpmb "CFG_INSECURE=y"
+expect "the recipes' conf.mk check stops on embedded tests" conf_refused "$ck/tests" "CFG_ENABLE_EMBEDDED_TESTS=y"
+expect "the recipes' conf.mk check stops on an unset gate flag" conf_refused "$ck/unset" "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=<unset>"
+expect "the recipes' conf.mk check stops when OP-TEE wrote no conf.mk" conf_refused "$ck/none" "OP-TEE wrote no conf.mk"
+rm -rf "$ck"
 expect "measured boot stays off" none CFG_TA_MEASURED_BOOT=y "$ftpm_bb" "$os_app" "$flags"
 
 # No RPMB key option is assigned anything but n, in the layer or its docs: OP-TEE
@@ -244,7 +357,7 @@ for o in "$wk" "$tk"; do
 	expect "no ?= or += of a RPMB key option in platform-image" tree_none "$o ?=" platform-image
 done
 # CFG_RPMB_FS=y only inside the rpmb set (exactly one line carries it).
-rpfs=$(git -C "$ROOT" grep -h 'CFG_RPMB_FS=y' -- platform-image || true)
+rpfs=$(git -C "$ROOT" grep -h 'CFG_RPMB_FS=y' -- platform-image | grep -v "^${sel}_CONF\[rpmb\] = " || true)
 expect "CFG_RPMB_FS=y occurs only in the rpmb set" test "$rpfs" = "$rpset"
 
 # tpm2-tools: the debug image only.
@@ -263,11 +376,21 @@ expect "docs/ftpm/build.md names the NV selector" has "$doc" "$sel"
 expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
-expect "docs/ftpm/build.md cites ruling 1234" has "$doc" 'ruling 1234'
+expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions-for-the-owner)'
 # shellcheck disable=SC2016 # markdown backticks, literal
-expect "docs/ftpm/build.md says nothing was built with rpmb" has "$doc" 'Nothing was parsed or built with `rpmb`'
+expect "docs/ftpm/build.md says no Yocto build used rpmb" has "$doc" 'no Yocto build parsed or built the image with `rpmb`'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
+
+# The measured-boot gaps read at the pinned sources (issue #298): a proposal,
+# linked from the README and build.md, with no local path in it.
+mbdoc=$ROOT/docs/ftpm/measured-boot.md
+expect "docs/ftpm/measured-boot.md exists" test -s "$mbdoc"
+expect "docs/ftpm/measured-boot.md says PROPOSED" has "$mbdoc" '**Status: PROPOSED**'
+expect "docs/ftpm/measured-boot.md marks board-only items" has "$mbdoc" '**unconfirmed (board)**'
+expect "docs/ftpm/README.md links measured-boot.md" has "$ROOT/docs/ftpm/README.md" '(measured-boot.md#'
+expect "docs/ftpm/build.md links measured-boot.md" has "$doc" '(measured-boot.md)'
+expect "docs/ftpm/measured-boot.md names no /home path" none '/home/' "$mbdoc"
 
 # IMA measurement policy (issue #284, docs/hsm-self-defence/ima.md): shipped in
 # the image, loaded by systemd, its three measure rules present, no appraise

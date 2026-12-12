@@ -43,16 +43,16 @@ In-tree checks, always run (alone with `--tree-only`):
 | `lock-form` | ele-lib.lock parses with `ele-lib-build.sh`'s `parse_lock` rules (NAME=value, each name once, no unknown name, no empty or `UNREAD` value) and `--check-lock`'s value shapes. A malformed lock exits 2. The script reads the file itself; it never sources or calls the shell script. | The lock is the file the build reads. |
 | `release` | ELE_BRANCH `lf-<ver>` and manifest.lock's `layer_meta_imx_ref` `refs/tags/rel_imx_<ver>` name the same `<ver>`. | The lock names the library branch of the BSP release the image pins. |
 | `header-meta-imx`, `header-meta-freescale` | In the lock's header comment, the first commit prefix (7 to 40 lower-case hex digits, at least one a decimal digit) after each mention of the word meta-imx (meta-freescale), before the next mention of either, is a prefix of manifest.lock's `layer_meta_imx_commit` (`layer_meta_freescale_commit`). A stale prefix FAILs naming both; none found is INFO. | The comment that says where the values were read still names the layer commits the image builds. |
-| `layer-overrides` | No file under `platform-image/` is an `imx-secure-enclave*.bbappend`, and no line there assigns SRCREV, SRCBRANCH, SRC_URI, PV, PLAT or PREFERRED_VERSION for `imx-secure-enclave` (for example `SRCREV:pn-imx-secure-enclave` or `PREFERRED_VERSION_imx-secure-enclave`). A replacement recipe there (`imx-secure-enclave.bb` or `imx-secure-enclave_<version>.bb`, which `conf/layer.conf` includes at priority 9, ahead of meta-freescale's) FAILs, as does each SRCREV, SRCBRANCH, SRC_URI, PV or PLAT line in it, a PROVIDES or RPROVIDES naming `imx-secure-enclave`, and a `PREFERRED_PROVIDER_imx-secure-enclave` (or `PREFERRED_RPROVIDER_`) line. A line ending in a backslash is joined with the next, as BitBake reads it. Each hit is a FAIL naming file and its first line. | The project's own layer does not move the library away from the BSP layers' pin. |
+| `layer-overrides` | No file under `platform-image/` is an `imx-secure-enclave*.bbappend`, and no line there assigns SRCREV, SRCBRANCH, SRC_URI, PV, PLAT or PREFERRED_VERSION for `imx-secure-enclave` (for example `SRCREV:pn-imx-secure-enclave` or `PREFERRED_VERSION_imx-secure-enclave`). A replacement recipe there (`imx-secure-enclave.bb` or `imx-secure-enclave_<version>.bb`, which `conf/layer.conf` includes at priority 9, ahead of meta-freescale's) FAILs, as does each SRCREV, SRCBRANCH, SRC_URI, PV or PLAT line in it, a PROVIDES or RPROVIDES naming `imx-secure-enclave`, and a `PREFERRED_PROVIDER_imx-secure-enclave` (or `PREFERRED_RPROVIDER_`) line. A configuration file (a `.conf`, a `.bbclass`, any file under `conf/` or `classes*/`, and every layer file one of them requires or includes) is read for every recipe, so there each SRCREV, SRCBRANCH, BRANCH, SRC_URI, PV or PLAT assignment FAILs, bare, suffixed (`SRCREV_<name>`, `SRCREV_FORMAT`) or under any override (`SRCREV:fsl`, which the distro's `DISTROOVERRIDES = "fsl"` puts ahead of the recipe's plain SRCREV), unless an override or suffix is another recipe's `pn-<name>`; so do a bare or overridden `PREFERRED_VERSION`, a `PREFERRED_VERSION_pn-imx-secure-enclave`, a `PREFERRED_PROVIDERS` entry naming the library, an `unset` of any of these, a `setVar`-family call on any of them, any `renameVar`, and, failing closed, a variable name, a datastore-call argument (a concatenation, `%` format, escape or expansion in it, or a name held in a variable) or a require/include path the check cannot resolve (an expansion in it), a write method taken without a call (`sv = d.setVar`), and `getattr`, `exec`, `eval` or similar in a Python function, `def` or `${@...}`. A configuration file also decides which recipe and append files BitBake parses, so there any `BBMASK` or `BBFILES_DYNAMIC` write FAILs (a mask can drop meta-imx's bbappend, and BitBake then builds meta-freescale's older base values; the check does not resolve masks), as does a `BBFILES` entry other than `${LAYERDIR}/...` inside the layer, a `BBFILES` assignment that replaces or removes entries rather than adding them (an empty `?=` default passes), a `BBPATH` entry other than `${LAYERDIR}` or `${TOPDIR}`, and an `unset`, datastore call or expanded name on any of them. A bbappend whose `%` matches the library's name (`imx-%.bbappend`, `%.bbappend`) is a library bbappend, and a recipe that sets `PN` to `imx-secure-enclave`, or to a value with an expansion, FAILs as a replacement. A line ending in a backslash is joined with the next, as BitBake reads it. Each hit is a FAIL naming file and its first line. | The project's own layer does not move the library away from the BSP layers' pin. |
 
 Recipe checks, each enabled by its layer checkout:
 
 | Check | Needs | Rule |
 |---|---|---|
-| `bbappend-count` | `--meta-imx` | Exactly one bbappend in meta-imx applies to the library recipe, by BitBake's rule (same file name; a `%` matches any rest of the recipe's name). Zero or more than one FAILs, naming the files. bbappends of other recipes (`imx-secure-enclave-prime`) are listed as INFO. |
-| `srcrev` | `--meta-imx` | ELE_COMMIT is the SRCREV the bbappend sets. BitBake takes a fetcher's revision from `SRCREV_<name>` before SRCREV (the name is `default` when SRC_URI gives none), and the check compares SRCREV only, so any `SRCREV_<name>` in the files read, or a `name=` parameter on the git URL in SRC_URI, FAILs naming it. |
-| `srcbranch` | `--meta-imx` | ELE_BRANCH is the SRCBRANCH the bbappend sets. |
-| `repo` | `--meta-imx`, and `--meta-freescale` where the bbappend does not set SRC_URI | ELE_REPO and the recipe's one git URL in SRC_URI name the same host and path, once the scheme, user, `;` parameters (`;protocol=`, `;branch=`), a trailing `.git` and the host's case are removed. The organisation and path are compared exactly; a difference FAILs naming both. Without meta-freescale and with no SRC_URI in the bbappend, INFO. With both checkouts and no SRC_URI in the files read (a class, which the reader skips, may set it), FAIL: the repository the image builds is not established. |
+| `bbappend-count` | `--meta-imx` | Exactly one bbappend in meta-imx applies to the library recipe, by BitBake's rule (same file name; a `%` matches any rest of the recipe's name). Zero or more than one FAILs, naming the files. bbappends of other recipes (`imx-secure-enclave-prime`) are listed as INFO. With `--meta-freescale`, a bbappend there that applies to the recipe FAILs (BitBake applies it; the check reads meta-imx's only). With `--meta-imx`, a recipe of the library there (`imx-secure-enclave.bb` or `imx-secure-enclave_<version>.bb`) exits 2: BitBake may build it in place of meta-freescale's, which the check reads as the base. |
+| `srcrev` | `--meta-imx` | ELE_COMMIT is the SRCREV the bbappend sets. BitBake takes a fetcher's revision from `SRCREV_<name>` before SRCREV (the name is `default` when SRC_URI gives none), and the check compares SRCREV only, so any `SRCREV_<name>` in the files read, or a `name=` parameter on the git URL in SRC_URI, FAILs naming it. A `tag=` on the git URL FAILs (BitBake resolves the tag when it fetches), and so does a `rev=` other than ELE_COMMIT (BitBake fetches it in place of SRCREV). |
+| `srcbranch` | `--meta-imx` | ELE_BRANCH is the SRCBRANCH the bbappend sets. Where SRC_URI is read, its git URL's `branch=` is ELE_BRANCH: a different `branch=`, none, or any `nobranch=` (BitBake then does not check that the revision is on the branch) FAILs. |
+| `repo` | `--meta-imx`, and `--meta-freescale` where the bbappend does not set SRC_URI | SRC_URI is exactly one entry, a URL of the `git` scheme: any other entry (a patch of the `file` scheme, an archive, a second URL, a URL of the `gitsm` scheme, which also fetches the submodules' repositories) FAILs, because the lock pins one git commit and the check allows no other source. ELE_REPO and that URL name the same host, port and path, once the scheme, user, `;` parameters, a trailing `.git` and the host's case are removed; the organisation and path are compared exactly, and a difference FAILs naming both. The URL's `protocol=` (`git` when absent) is ELE_REPO's scheme. Its parameters are `protocol=`, `branch=`, `rev=`, `tag=`, `name=` and `nobranch=`, each at most once and each with a value; any other (`subpath=`, `destsuffix=`, `usehead=`, `bareclone=`, `lfs=`, `user=`, ...) FAILs, because it changes what is fetched or where it lands in a way the check does not follow. Without meta-freescale and with no SRC_URI in the bbappend, INFO. With both checkouts and no SRC_URI in the files read (a class, which the reader skips, may set it), FAIL: the repository the image builds is not established. |
 | `plat` | `--meta-freescale` | ELE_PLAT is the PLAT the recipe sets for the i.MX 95 machine override the lock's comment names (`mx95` or `mx9-nxp-bsp`), or its plain PLAT when it sets none; the detail says which it used. |
 
 With both checkouts, the reader takes meta-freescale's recipe and its
@@ -69,9 +69,20 @@ variables set in the files it reads. Any other construct on a variable a check
 needs exits 2 and names it: `+=`, `.=`, `=+`, `=.`, `??=`, `${@...}`, an
 override other than the named machine override, a `require` outside the
 directory, a `${VAR}` no file read sets, or a Python function or a line it
-cannot parse that names the variable. It never guesses a value. Shell
-functions and `inherit` are skipped: a shell function sets no BitBake
-variable, and classes are not read.
+cannot parse that names the variable. Python the recipe runs (a Python
+function or `def`, however `python` and `fakeroot` are ordered in its header,
+every `${@...}` in any variable's value, flag or name, a shell function or an
+`inherit` line, and a line the reader does not parse) also exits 2 when it writes the datastore
+(`setVar` and its family) on the variable, bare, under an override or
+suffixed (`SRCREV_default`), or on a name the check cannot establish: a name
+built by concatenation or `%`, held in a variable, written with an escape or
+as an f-string, any `renameVar`, a write method taken without a call
+(`sv = d.setVar`), and `getattr`, `exec`, `eval` or similar, which reach a
+method or code by a name the reader does not see. So does an assignment to a
+variable name with a `${...}` in it that may expand to the variable
+(`SRC${X}`). It never guesses a value.
+Shell function text and `inherit` are otherwise skipped: a shell function
+sets no BitBake variable, and classes are not read.
 
 The reader is written in this script and reads only the library recipe, its
 `require`d files and the bbappend.
@@ -137,6 +148,11 @@ Lines 19-20 of the `.inc` are why `srcrev` reads the bbappend and why
 the older library the base recipe names, and the lock would not describe it.
 
 ## What it does not cover
+
+The layer checkouts are sparse (the library's recipe directory only), so
+the check reads no `BBMASK`, `BBFILES` or `BBFILES_DYNAMIC` that meta-imx's
+or meta-freescale's own configuration sets: those layers are pinned by
+manifest.lock, and a change to their commits is read again as above.
 
 `make ele-lib-check` and `scripts/ele-lib-build.sh` do not call this script,
 no `make` target or CI step runs it yet, and [client.md](client.md) does not

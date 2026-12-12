@@ -271,6 +271,153 @@ printf 'PROVIDES += "imx-secure-enclave-tools"\nPREFERRED_PROVIDER_imx-secure-en
 chk --root "$C/root" --tree-only
 check "another recipe of the name's prefix, and providing it, passes" 0 "PASS layer-overrides"
 
+# --- configuration files ----------------------------------------------------------
+# A configuration file is read for every recipe: a pin set there with no
+# override, or under any override but another recipe's pn-<name>, reaches the
+# library (the distro's DISTROOVERRIDES = "fsl" makes SRCREV:fsl beat the
+# recipe's plain SRCREV).
+
+# conf_fail <case> <file under platform-image/> <text> <expected output>
+conf_fail() {
+	new_case "$1"
+	mkdir -p "$(dirname "$C/root/platform-image/$2")"
+	printf '%s\n' "$3" >>"$C/root/platform-image/$2"
+	chk --root "$C/root" --tree-only
+	only_fail "$1 FAILs layer-overrides" layer-overrides
+	check "$1 is named" 1 "$4"
+}
+
+D=conf/distro/trusted-imx95.conf
+M=conf/machine/imx95-fixture.conf
+conf_fail conf-distro-fsl "$D" "$(printf 'DISTROOVERRIDES = "fsl"\nSRCREV:fsl = "%s"' "$OLD")" \
+	"platform-image/$D:2: sets SRCREV:fsl in a configuration file"
+conf_fail conf-machine-bare "$M" "SRCREV = \"$OLD\"" "platform-image/$M:1: sets SRCREV in a configuration file"
+conf_fail conf-machine-pn "$M" "SRCREV:pn-imx-secure-enclave = \"$OLD\"" \
+	"platform-image/$M:1: sets SRCREV:pn-imx-secure-enclave"
+conf_fail conf-old-pn "$D" "SRCREV_pn-imx-secure-enclave = \"$OLD\"" "sets SRCREV_pn-imx-secure-enclave"
+conf_fail conf-named-srcrev "$D" "SRCREV_default = \"$OLD\"" "sets SRCREV_default"
+conf_fail conf-src-uri-append "$D" 'SRC_URI:append = " file://pin.patch"' "sets SRC_URI:append"
+conf_fail conf-pv-machine "$M" 'PV:mx95 = "9.9"' "sets PV:mx95"
+conf_fail conf-branch "$D" 'BRANCH = "lf-0.0.1_0.0.0"' "sets BRANCH in"
+conf_fail conf-srcbranch-recipe "$D" 'SRCBRANCH:imx-secure-enclave = "lf-0.0.1_0.0.0"' \
+	"sets SRCBRANCH:imx-secure-enclave"
+conf_fail conf-plat-class "$M" 'PLAT:class-target = "seco"' "sets PLAT:class-target"
+conf_fail conf-preferred-bare "$D" 'PREFERRED_VERSION = "1.0"' "sets PREFERRED_VERSION in"
+conf_fail conf-preferred-fsl "$D" 'PREFERRED_VERSION:fsl = "1.0"' "sets PREFERRED_VERSION:fsl"
+conf_fail conf-preferred-pn "$D" 'PREFERRED_VERSION_pn-imx-secure-enclave = "1.0"' \
+	"sets PREFERRED_VERSION_pn-imx-secure-enclave"
+conf_fail conf-preferred-providers "$D" 'PREFERRED_PROVIDERS += "imx-secure-enclave:demo"' \
+	"sets PREFERRED_PROVIDERS naming imx-secure-enclave"
+conf_fail conf-unset "$D" 'unset SRCREV:fsl' "unsets SRCREV:fsl"
+conf_fail conf-continued "$D" "$(printf 'SRCREV:fsl \\\n\t= "%s"' "$OLD")" "platform-image/$D:1: sets SRCREV:fsl"
+# shellcheck disable=SC2016 # configuration text, not a shell expansion
+conf_fail conf-expansion "$D" 'SRCREV:${FIXTURE_OVR} = "x"' "does not resolve"
+# shellcheck disable=SC2016
+conf_fail conf-expansion-preferred "$D" 'PREFERRED_VERSION_${FIXTURE_PN} = "1.0"' "does not resolve"
+# shellcheck disable=SC2016
+conf_fail conf-inline-setvar "$D" "FIXTURE = \"\${@d.setVar('SRCREV', 'x') or ''}\"" "setVar('SRCREV')"
+# shellcheck disable=SC2016
+conf_fail conf-include-unresolved "$D" 'require conf/distro/include/${FIXTURE}.inc' "is not resolved"
+conf_fail class-bare "classes/fixture.bbclass" 'SRC_URI += "file://x.patch"' \
+	"platform-image/classes/fixture.bbclass:1: sets SRC_URI"
+conf_fail class-setvar "classes/fixture.bbclass" "$(printf 'python () {\n    d.setVar("SRCREV", "x")\n}')" \
+	"classes/fixture.bbclass:2: setVar(\"SRCREV\")"
+conf_fail class-setvar-name "classes/fixture.bbclass" "$(printf 'python () {\n    for v in ("SRCREV",):\n        d.setVar(v, "x")\n}')" \
+	"setVar(v) in a configuration file"
+conf_fail class-setvar-concat "classes/fixture.bbclass" \
+	"$(printf 'python () {\n    d.setVar("PREFERRED_VERSION_" + d.getVar("X"), "1")\n}')" "setVar(\"PREFERRED_VERSION_\")"
+conf_fail class-setvar-alias "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' '    sv = d.setVar' \
+	'    sv("SRC" "REV", "x")' '}')" "classes/fixture.bbclass:2: setVar (not called by name) in a configuration file"
+conf_fail class-setvar-escape "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' \
+	'    d.setVar("SRC\x52EV", "x")' '}')" 'setVar("SRC\x52EV") in a configuration file'
+conf_fail class-getattr "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' \
+	'    getattr(d, "set" + "Var")("SRC" + "REV", "x")' '}')" "classes/fixture.bbclass:2: getattr in configuration-file Python"
+conf_fail class-def-exec "classes/fixture.bbclass" "$(printf '%s\n' 'def fixture(d):' \
+	'    exec(d.getVar("FIXTURE"))')" "classes/fixture.bbclass:2: exec in configuration-file Python"
+conf_fail conf-inline-exec "$D" "FIXTURE = \"\${@exec(d.getVar('FIXTURE_CODE')) or ''}\"" \
+	"exec in configuration-file Python"
+
+# Files BitBake parses: a mask can drop meta-imx's bbappend, so BitBake builds
+# meta-freescale's older base values while the check reads the bbappend.
+MASKED='a mask can drop the library'"'"'s bbappend or recipe'
+conf_fail mask-distro "$D" 'BBMASK += "meta-imx-bsp/recipes-bsp/imx-secure-enclave/"' \
+	"platform-image/$D:1: sets BBMASK in a configuration file ($MASKED"
+conf_fail mask-local-append conf/local.conf 'BBMASK:append = " imx-secure-enclave"' "sets BBMASK:append"
+conf_fail mask-machine-weak "$M" 'BBMASK ?= ".*"' "sets BBMASK in"
+conf_fail mask-unset "$M" 'unset BBMASK' "unsets BBMASK in"
+conf_fail mask-class "classes/fixture.bbclass" "$(printf 'python () {\n    %s\n}' 'd.appendVar("BBMASK", " imx-secure-enclave/")')" \
+	"classes/fixture.bbclass:2: appendVar(\"BBMASK\") in a configuration file ($MASKED"
+# shellcheck disable=SC2016
+conf_fail mask-inline "$D" "FIXTURE = \"\${@d.setVar('BBMASK', 'imx-secure') or ''}\"" "setVar('BBMASK')"
+# shellcheck disable=SC2016
+conf_fail mask-expansion "$D" 'BB${FIXTURE_PART} = "imx-secure-enclave/"' \
+	"names a recipe-file variable (BBMASK, BBFILES, BBFILES_DYNAMIC, BBPATH) through an expansion"
+# shellcheck disable=SC2016
+conf_fail files-dynamic conf/layer.conf 'BBFILES_DYNAMIC += "other:${LAYERDIR}/dynamic-layers/other/*/*/*.bbappend"' \
+	"sets BBFILES_DYNAMIC in a configuration file (adds recipe and append files from other layers"
+# shellcheck disable=SC2016
+conf_fail files-parent conf/layer.conf 'BBFILES += "${LAYERDIR}/../extra/*/*/*.bbappend"' \
+	'BBFILES entry ${LAYERDIR}/../extra/*/*/*.bbappend is not inside the layer'
+conf_fail files-absolute conf/layer.conf 'BBFILES += "/opt/extra/*.bbappend"' \
+	"BBFILES entry /opt/extra/*.bbappend is not inside the layer"
+# shellcheck disable=SC2016
+conf_fail files-other-var conf/layer.conf 'BBFILES += "${FIXTURE_DIR}/*.bbappend"' "is not inside the layer"
+# shellcheck disable=SC2016
+conf_fail files-replace conf/layer.conf 'BBFILES = "${LAYERDIR}/recipes-*/*/*.bb"' \
+	"replaces or removes BBFILES entries"
+conf_fail files-remove "$D" 'BBFILES:remove = "/opt/meta-imx/meta-imx-bsp/recipes-*/*/*.bbappend"' \
+	"sets BBFILES:remove in a configuration file (replaces or removes BBFILES entries"
+# shellcheck disable=SC2016
+conf_fail files-unquoted conf/layer.conf 'BBFILES += ${FIXTURE}' "sets BBFILES to a value the check does not read"
+conf_fail files-setvar "classes/fixture.bbclass" "$(printf 'python () {\n    %s\n}' 'd.appendVar("BBFILES", " /opt/x/*.bbappend")')" \
+	"appendVar(\"BBFILES\") in a configuration file (sets BBFILES to a value the check does not read"
+conf_fail path-other conf/layer.conf 'BBPATH =. "/opt/extra:"' "BBPATH entry /opt/extra is not inside the layer"
+# A recipe that names itself the library replaces it, whatever its file name;
+# so does a bbappend whose % matches the library's name.
+conf_fail pn-rename recipes-core/other/other_1.0.bb 'PN = "imx-secure-enclave"' \
+	"platform-image/recipes-core/other/other_1.0.bb:1: sets PN to imx-secure-enclave"
+# shellcheck disable=SC2016
+conf_fail pn-expansion recipes-core/demo/demo_1.0.bb 'PN = "${FIXTURE_PN}"' "sets PN to imx-secure-enclave or to a value"
+for name in imx-%.bbappend %.bbappend imx-secure-enclave%.bbappend; do
+	new_case "wild-append-$name"
+	mkdir -p "$C/root/platform-image/recipes-bsp/x"
+	printf '# fixture\n' >"$C/root/platform-image/recipes-bsp/x/$name"
+	chk --root "$C/root" --tree-only
+	only_fail "a $name bbappend FAILs layer-overrides" layer-overrides
+	check "the $name bbappend is named" 1 "recipes-bsp/x/$name: an imx-secure-enclave bbappend"
+done
+
+# A layer file a configuration file requires is read as configuration too.
+new_case conf-include
+mkdir -p "$C/root/platform-image/conf/distro"
+printf 'require files/pins.inc\n' >>"$C/root/platform-image/$D"
+mkdir -p "$C/root/platform-image/files"
+printf 'SRCREV:fsl = "%s"\n' "$OLD" >"$C/root/platform-image/files/pins.inc"
+chk --root "$C/root" --tree-only
+only_fail "a pin in a layer file a distro conf requires FAILs layer-overrides" layer-overrides
+check "the required file's line is named" 1 "platform-image/files/pins.inc:1: sets SRCREV:fsl"
+
+# Another recipe's pn-<name>, another recipe's preferred version and a
+# configuration file of another layer pass.
+new_case conf-other-recipes
+mkdir -p "$C/root/platform-image/conf/distro"
+# shellcheck disable=SC2016
+printf '%s\n' 'DISTROOVERRIDES = "fsl"' 'require conf/distro/poky.conf' \
+	"SRCREV:pn-linux-imx = \"$OLD\"" 'SRC_URI:append:pn-linux-imx = " file://x.patch"' \
+	"SRCREV_pn-linux-imx:fsl = \"$OLD\"" 'PREFERRED_VERSION_linux-imx = "6.6%"' \
+	'PREFERRED_VERSION:pn-linux-imx = "6.6%"' 'PREFERRED_PROVIDER_virtual/kernel = "linux-imx"' \
+	'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb"' 'BBFILES ?= ""' 'BBPATH = "${TOPDIR}"' \
+	'BBPATH .= ":${LAYERDIR}"' 'BBFILES:append = " ${LAYERDIR}/recipes-*/*/*.bbappend"' \
+	'PN = "demo-extra"' >"$C/root/platform-image/$D"
+mkdir -p "$C/root/platform-image/classes"
+printf 'python () {\n    d.setVar("FILES:" + d.getVar("PN"), "/x")\n    d.setVar("EXTRA", "1")\n}\n' \
+	>"$C/root/platform-image/classes/ok.bbclass"
+# A shell function's eval is not Python.
+# shellcheck disable=SC2016
+printf '%s\n' 'do_fixture() {' '	eval "$FIXTURE"' '}' >>"$C/root/platform-image/classes/ok.bbclass"
+chk --root "$C/root" --tree-only
+check "configuration lines for other recipes pass" 0 "PASS layer-overrides"
+
 # --- recipe failures -------------------------------------------------------------
 
 new_case srcrev
@@ -314,6 +461,44 @@ both
 only_fail "another organisation FAILs repo" repo
 check "repo names both" 1 "example.org/Org/libenclave" "example.org/Other/libenclave"
 
+# uri_fail <case> <include text> <check> <expected output>: the library's
+# SRC_URI is one git:// URL on ELE_REPO over its scheme, on branch=ELE_BRANCH,
+# with no parameter that selects another revision or tree.
+uri_fail() {
+	new_case "$1"
+	put "$C/mf/$RECIPE_INC" "$2"
+	both
+	only_fail "$1 FAILs $3" "$3"
+	check "$1 is named" 1 "$4"
+}
+# shellcheck disable=SC2016 # recipe text, not a shell expansion
+BR=';branch=${SRCBRANCH}'
+GITURL='git://Example.ORG/Org/libenclave.git;protocol=https'
+uri_fail uri-rev "${INC_T//"$BR"/;rev=@OLD@$BR}" srcrev "has rev=$OLD"
+uri_fail uri-tag "${INC_T//"$BR"/;tag=v1.0$BR}" srcrev "has tag=v1.0"
+uri_fail uri-branch "${INC_T//"$BR"/;branch=lf-0.0.1_0.0.0}" srcbranch \
+	"ELE_BRANCH is lf-$REL, SRC_URI at meta-freescale:$RECIPE_INC:2 has branch=lf-0.0.1_0.0.0"
+uri_fail uri-no-branch "${INC_T//"$BR"/}" srcbranch "has no branch="
+uri_fail uri-nobranch "${INC_T//"$BR"/;nobranch=1$BR}" srcbranch "has nobranch=1"
+uri_fail uri-patch "${INC_T//"$BR"/$BR file://0001-fix.patch}" repo "has file://0001-fix.patch, not a git:// URL"
+uri_fail uri-tarball "${INC_T//"$BR"/$BR https://example.org/libenclave-1.0.tar.gz}" repo \
+	"has https://example.org/libenclave-1.0.tar.gz, not a git:// URL"
+uri_fail uri-gitsm "${INC_T//"git://Example"/gitsm://Example}" repo "has 0 git URLs"
+uri_fail uri-subpath "${INC_T//"$BR"/;subpath=src$BR}" repo "subpath=src (a parameter the check does not resolve)"
+uri_fail uri-destsuffix "${INC_T//"$BR"/;destsuffix=other$BR}" repo "destsuffix=other"
+uri_fail uri-usehead "${INC_T//"$BR"/;usehead=1$BR}" repo "usehead=1"
+uri_fail uri-dup "${INC_T//"$BR"/;branch=lf-0.0.1_0.0.0$BR}" repo "branch= given twice"
+uri_fail uri-no-value "${INC_T//"$BR"/;nocheckout$BR}" repo "nocheckout (no value)"
+uri_fail uri-protocol "${INC_T//protocol=https/protocol=ssh}" repo "over protocol=ssh"
+uri_fail uri-no-protocol "${INC_T//";protocol=https"/}" repo "over protocol=git"
+uri_fail uri-port "${INC_T//"$GITURL"/git://example.org:8443/Org/libenclave.git;protocol=https}" repo \
+	"names example.org:8443/Org/libenclave"
+
+new_case uri-rev-pinned
+put "$C/mf/$RECIPE_INC" "${INC_T//"$BR"/;rev=@SR@$BR}"
+both
+check "rev= equal to ELE_COMMIT passes" 0 "PASS srcrev" "PASS repo" "SUMMARY ele-lib-pins: PASS"
+
 new_case no-src-uri
 put "$C/mf/$RECIPE_INC" "${INC_T//SRC_URI = /DOC_URI = }"
 both
@@ -327,6 +512,25 @@ cp "$C/mi/$APPEND" "$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure
 both
 check "two bbappends FAIL bbappend-count" 1 "FAIL bbappend-count: 2 bbappend(s)" \
 	"imx-secure-enclave_git.bbappend" "imx-secure-enclave%.bbappend"
+
+# BitBake applies a bbappend whose % matches the library's name, in meta-imx
+# or meta-freescale, and may build a meta-imx recipe of the library in place
+# of meta-freescale's: none is silently skipped.
+new_case wild-append-mi
+printf 'SRCREV = "%s"\n' "$OLD" >"$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-%.bbappend"
+both
+check "a meta-imx imx-%.bbappend is counted" 1 "FAIL bbappend-count: 2 bbappend(s)" "imx-%.bbappend"
+new_case append-mf
+printf 'SRCREV = "%s"\n' "$OLD" >"$C/mf/recipes-bsp/imx-secure-enclave/imx-secure-enclave_%.bbappend"
+both
+only_fail "a meta-freescale bbappend of the library FAILs bbappend-count" bbappend-count
+check "the meta-freescale bbappend is named" 1 \
+	"meta-freescale has a bbappend of imx-secure-enclave_git.bb, which the check does not read: recipes-bsp/imx-secure-enclave/imx-secure-enclave_%.bbappend"
+new_case recipe-mi
+printf 'PLAT = "seco"\n' >"$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure-enclave_2.0.bb"
+both
+check "a meta-imx recipe of the library exits 2 naming it" 2 \
+	"meta-imx has an imx-secure-enclave recipe the check does not read" "imx-secure-enclave_2.0.bb"
 
 # --- input the check does not resolve: exit 2 ----------------------------------
 
@@ -346,6 +550,75 @@ new_case other-override
 printf 'SRCREV:mx8ulp = "%s"\n' "$SR" >>"$C/mi/$APPEND"
 both
 check "another override exits 2" 2 "SRCREV:mx8ulp"
+
+# rec_refuse <case> <mi|mf> <text> <expected output>: recipe Python in the
+# bbappend (mi) or the base recipe (mf) that can write the pin under a name
+# the reader does not resolve exits 2 naming it; it is never a PASS.
+rec_refuse() {
+	new_case "$1"
+	case $2 in
+	mi) printf '%s\n' "$3" >>"$C/mi/$APPEND" ;;
+	*) printf '%s\n' "$3" >>"$C/mf/$RECIPE_BB" ;;
+	esac
+	both
+	check "$1 exits 2 naming it" 2 "$4"
+	[[ $OUT != *"PASS srcrev"* ]] || fail "$1 is not a srcrev PASS" "$OUT"
+}
+# pyfn <statement>: an anonymous Python function running it.
+pyfn() { printf 'python __anonymous () {\n    %s\n}' "$1"; }
+UNNAMED='in a Python function writes a variable whose name the check does not resolve'
+rec_refuse py-concat mi "$(pyfn "d.setVar(\"SRC\" + \"REV\", \"$OLD\")")" "setVar(\"SRC\") $UNNAMED"
+rec_refuse py-concat-base mf "$(pyfn "d.setVar(\"SRC\" + \"REV\", \"$OLD\")")" \
+	"meta-freescale:$RECIPE_BB:"
+rec_refuse py-name-var mi "$(printf 'python () {\n    v = "SRC" + "REV"\n    d.setVar(v, "%s")\n}' "$OLD")" \
+	"setVar(v) $UNNAMED"
+rec_refuse py-format mi "$(pyfn "d.setVar(\"%sREV\" % \"SRC\", \"$OLD\")")" "setVar(\"%sREV\") $UNNAMED"
+rec_refuse py-fstring mi "$(pyfn "d.setVar(f\"{'SRC'}REV\", \"$OLD\")")" "$UNNAMED"
+rec_refuse py-escape mi "$(pyfn 'd.setVar("SRC\x52EV", "x")')" 'setVar("SRC\x52EV")'
+rec_refuse py-suffix mi "$(pyfn "d.setVar(\"SRCREV_default\", \"$OLD\")")" \
+	'setVar("SRCREV_default") in a Python function sets SRCREV_default'
+rec_refuse py-alias mi "$(printf 'python () {\n    sv = d.setVar\n    sv("SRC" "REV", "%s")\n}' "$OLD")" \
+	"setVar (not called by name) $UNNAMED"
+rec_refuse py-getattr mi "$(pyfn 'getattr(d, "set" + "Var")("SRC" + "REV", "x")')" 'a Python function uses getattr'
+rec_refuse py-exec mi "$(pyfn "exec(\"d.set\" + \"Var('SRC' + 'REV', 'x')\")")" 'a Python function uses exec'
+rec_refuse py-def mi "$(printf 'def fixture_pin(d):\n    d.setVar("SRC" + "REV", "%s")\n' "$OLD")" \
+	'setVar("SRC") in a Python def'
+rec_refuse py-renamevar mi "$(pyfn 'd.renameVar("FIXTURE", "SRC" + "REV")')" 'renameVar("FIXTURE")'
+# shellcheck disable=SC2016 # recipe text, not shell expansions
+INL='in a ${@...} in'
+rec_refuse inline-immediate mi "FIXTURE := \"\${@d.setVar('SRC' + 'REV', '$OLD') or ''}\"" \
+	"setVar('SRC') $INL the line setting FIXTURE"
+rec_refuse inline-literal mi "FIXTURE = \"\${@d.setVar('SRCREV', '$OLD') or ''}\"" \
+	"setVar('SRCREV') $INL the line setting FIXTURE sets SRCREV"
+# shellcheck disable=SC2016
+rec_refuse inline-shell mf "$(printf 'do_compile() {\n\techo ${@d.setVar("SRC" + "REV", "x")}\n}')" \
+	"setVar(\"SRC\") $INL a shell function"
+# shellcheck disable=SC2016
+rec_refuse inline-inherit mf 'inherit ${@d.setVar("SRC" + "REV", "x") or ""}' \
+	"setVar(\"SRC\") $INL a directive"
+# shellcheck disable=SC2016
+rec_refuse inline-flag mi 'FIXTURE[${@d.setVar("SRC" + "REV", "x") or "doc"}] = "1"' \
+	"setVar(\"SRC\") $INL the line setting FIXTURE"
+# BitBake takes python and fakeroot in either order, and + in a name.
+rec_refuse py-fakeroot-order mi \
+	"$(printf 'python fakeroot do_fixture () {\n    d.setVar("SRC" + "REV", "%s")\n}' "$OLD")" "$UNNAMED"
+rec_refuse py-plus-name mi \
+	"$(printf 'python do_fixture+x () {\n    d.setVar("SRC" + "REV", "%s")\n}' "$OLD")" "$UNNAMED"
+rec_refuse unparsed-write mi "d.setVar(\"SRC\" + \"REV\", \"$OLD\")" \
+	'setVar("SRC") in a line the reader does not parse writes a variable'
+# shellcheck disable=SC2016
+rec_refuse expanded-name mi "$(printf 'FIXTURE_PART = "REV"\nSRC${FIXTURE_PART} = "%s"' "$OLD")" \
+	'SRC${FIXTURE_PART} is a variable name the check does not resolve'
+
+# Python that writes other variables by literal name, a ${@...} that only
+# reads, and a shell eval pass.
+new_case py-other-vars
+# shellcheck disable=SC2016
+printf '%s\n' 'python () {' '    d.setVar("FIXTURE_EXTRA", "1")' '    d.appendVar("DEPENDS", " fixture")' '}' \
+	"FIXTURE_FLAGS = \"\${@bb.utils.contains('DISTRO_FEATURES', 'x', 'a', '', d)}\"" \
+	'do_compile() {' '	eval "$FIXTURE"' '}' >>"$C/mi/$APPEND"
+both
+check "Python writing other variables by name passes" 0 "PASS srcrev" "SUMMARY ele-lib-pins: PASS"
 
 new_case outside-require
 printf 'require ../../../outside.inc\n' >>"$C/mi/$APPEND"
