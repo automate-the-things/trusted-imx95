@@ -1,0 +1,8 @@
+word 0: 0x5a5a0000
+word 1: 0x5a5a0001
+word 2: 0x5a5a0002
+word 3: 0x5a5a0003
+word 4: 0x5a5a0004
+word 5: 0x5a5a0005
+word 6: 0x5a5a0006
+word 7: 0x5a5a0007

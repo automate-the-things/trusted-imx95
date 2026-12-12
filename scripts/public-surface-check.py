@@ -11,6 +11,9 @@ versioned here. Checks:
   L2 vendor pins: the boot container and the enclave's messages each name at
      least one <file>:<key> pin, each file is in the tree and holds the key with
      a value, and neither format is given a version.
+  G1 goldens: test/golden/evidence-bundle/v<evidence_bundle_version>/ is a
+     directory holding at least one case directory and nothing else. Whether
+     the current tools read and write each case is test/public_surface_golden_test.sh.
 
 Usage: public-surface-check.py <tree>. Exit 0 when no check fails, 1 when one
 fails, 2 when the tree or the list cannot be read.
@@ -44,6 +47,12 @@ VENDOR = (
     ("the enclave's messages", "vendor_pin_enclave_messages", ("enclave_messages", "enclave_message")),
 )
 KNOWN = {key for _, keys in SURFACES for key, _, _ in keys} | {key for _, key, _ in VENDOR}
+GOLDEN_ROOT = "test/golden"
+# The surfaces with goldens: the key holding the version, and the folder of
+# test/golden/ whose v<version>/ holds one directory per case.
+GOLDENS = (
+    ("the evidence bundle", "evidence_bundle_version", "evidence-bundle"),
+)
 
 
 def load_list(tree):
@@ -165,6 +174,34 @@ def l2_vendor_pins(tree, entries):
     return faults
 
 
+def g1_goldens(tree, entries):
+    """Each surface of GOLDENS has golden cases of the version the list names."""
+    if entries is None:
+        return [f"{LIST} is not readable as a list: no golden directory is named"]
+    faults = []
+    for surface, key, folder in GOLDENS:
+        version = entries.get(key, "")
+        if not re.fullmatch(r"[1-9][0-9]*", version):
+            faults.append(f"{surface}: {key} names no version, so no golden directory can be named")
+            continue
+        rel = f"{GOLDEN_ROOT}/{folder}/v{version}"
+        path = os.path.join(tree, rel)
+        if not os.path.lexists(path):
+            faults.append(f"{surface}: {rel}/ is missing: no golden of version {version}")
+            continue
+        if os.path.islink(path) or not os.path.isdir(path):
+            faults.append(f"{surface}: {rel} is not a directory")
+            continue
+        entries_here = sorted(os.listdir(path))
+        stray = [name for name in entries_here
+                 if os.path.islink(os.path.join(path, name)) or not os.path.isdir(os.path.join(path, name))]
+        if stray:
+            faults.append(f"{surface}: {rel}/ holds {', '.join(stray)}, not a case directory")
+        if len(entries_here) == len(stray):
+            faults.append(f"{surface}: {rel}/ holds no golden case")
+    return faults
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: public-surface-check.py <tree>", file=sys.stderr)
@@ -178,6 +215,7 @@ def main(argv):
         results = [
             ("L1 surfaces: each public surface listed with its version", l1_surfaces(entries, line_faults)),
             ("L2 vendor pins: the vendor formats pinned, not versioned here", l2_vendor_pins(tree, entries)),
+            ("G1 goldens: each listed version has its golden cases", g1_goldens(tree, entries)),
         ]
     except OSError as err:
         print(f"public-surface-check: {err}", file=sys.stderr)

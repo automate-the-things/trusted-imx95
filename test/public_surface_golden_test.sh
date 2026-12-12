@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# public_surface_golden_test.sh: the golden guard of the public-surface-stability
+# row (docs/public-surface-stability/README.md). Every golden evidence bundle under
+# test/golden/evidence-bundle/v<evidence_bundle_version>/ is a capture of board
+# step D3 with synthetic, patterned bytes. Reader: make
+# device-lifecycle-capture-check passes each case, and its bundle carries the
+# format and version the list names. Writer: the current collector, given the
+# case's nonce and arguments and doubles of the enclave command and
+# tpm2_readpublic that return the case's own bytes, writes the case's
+# d3-bundle.json byte for byte. Negatives: a golden with a key removed, renamed
+# or added fails the reader; a collector that renames a key fails the writer
+# comparison. No board, no TPM, no enclave; writes only under $TMP_ROOT.
+set -uo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+before=$(cd "$ROOT" && git status --porcelain --ignored)
+COLLECT="$ROOT/scripts/device-lifecycle/collect-evidence.sh"
+LIST="$ROOT/public-surface/surfaces.lock"
+W="$TMP_ROOT/w"
+BIN="$W/bin"
+mkdir -p "$BIN"
+
+# listed <key>: the value of <key> in the surface list.
+listed() {
+	python3 -I -c 'import sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    key, sep, value = line.strip().partition("=")
+    if sep and key.strip() == sys.argv[2]:
+        print(value.strip())
+        break' "$LIST" "$1"
+}
+VERSION=$(listed evidence_bundle_version)
+FORMAT=$(listed evidence_bundle_format)
+expect "the list names the bundle's version ($VERSION) and format ($FORMAT)" test -n "$VERSION" -a -n "$FORMAT"
+G="$ROOT/test/golden/evidence-bundle/v$VERSION"
+CASES=()
+for d in "$G"/*/; do
+	[ -d "$d" ] && CASES+=("$(basename "$d")")
+done
+expect "the goldens of version $VERSION hold the cases rsa-ek-v2 and ecc-ek-v3" \
+	test -d "$G/rsa-ek-v2" -a -d "$G/ecc-ek-v3"
+
+# Doubles of the enclave command and tpm2_readpublic: each returns the bytes of
+# the case named by $GOLDEN, and the enclave double refuses a nonce that is not
+# the case's own.
+cat >"$BIN/ele-attest" <<'EOF'
+#!/usr/bin/env bash
+exec python3 -I -c '
+import base64, json, os, sys
+case = os.environ["GOLDEN"]
+nonce = open(os.path.join(case, "d3-nonce.hex")).read().strip()
+if sys.argv[1] != nonce:
+    sys.exit("ele-attest double: the nonce is not the case nonce")
+ele = json.load(open(os.path.join(case, "d3-bundle.json")))["ele_attestation"]
+unb = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+open(sys.argv[2], "wb").write(unb(ele["signed"]))
+open(sys.argv[3], "wb").write(unb(ele["signature"]))
+' "$@"
+EOF
+cat >"$BIN/tpm2_readpublic" <<'EOF'
+#!/usr/bin/env bash
+out=
+while [ $# -gt 0 ]; do
+	[ "$1" != -o ] || out=$2
+	shift
+done
+cp "$GOLDEN/d3-ek.tss" "$out"
+EOF
+for n in tpm2_createek tpm2_clear tpm2_evictcontrol tpm2_nvwrite tpm2_nvdefine; do
+	printf '#!/usr/bin/env bash\necho "FORBIDDEN %s" >&2\nexit 1\n' "$n" >"$BIN/$n"
+done
+chmod +x "$BIN"/*
+
+# arg <case dir> <key>: a value of the case's d3-args.txt.
+arg() {
+	local line
+	while IFS= read -r line; do
+		[[ $line != "$2="* ]] || { printf '%s\n' "${line#*=}"; return; }
+	done <"$1/d3-args.txt"
+}
+
+# write <case dir> <collector> <out>: run the collector as board step D3 did.
+write() {
+	local nonce
+	nonce=$(tr -d '\n' <"$1/d3-nonce.hex")
+	run env PATH="$BIN:$PATH" GOLDEN="$1" ELE_ATTEST_CMD="$BIN/ele-attest" "$2" --nonce "$nonce" \
+		--response-version "$(arg "$1" response_version)" --ek-handle "$(arg "$1" ek_handle)" \
+		--ek-template "$(arg "$1" ek_template)" -o "$3"
+}
+
+for c in "${CASES[@]}"; do
+	case_dir="$G/$c"
+	# Reader.
+	run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$case_dir"
+	check "reader: make device-lifecycle-capture-check passes the golden $c" 0 \
+		"PASS files:" "PASS bundle:" "PASS nonce:" "PASS ek:" "PASS fuses-unchanged:" \
+		"SUMMARY device-lifecycle-capture-check: PASS"
+	run python3 -I -c 'import json, sys
+b = json.load(open(sys.argv[1]))
+print("format=%s version=%s" % (b["format"], b["version"]))' "$case_dir/d3-bundle.json"
+	check "reader: the golden $c carries the format and version the list names" 0 \
+		"format=$FORMAT version=$VERSION"
+	# Writer.
+	write "$case_dir" "$COLLECT" "$W/$c.json"
+	check "writer: the collector runs on the inputs of $c" 0 "collect-evidence: wrote"
+	expect "writer: the collector writes the d3-bundle.json of $c byte for byte" \
+		cmp -s "$W/$c.json" "$case_dir/d3-bundle.json"
+done
+
+# Reader negatives: a copy of a golden whose bundle loses, renames or gains a key.
+# mutate <case> <what>: a scratch copy of the case with its bundle changed.
+mutate() {
+	rm -rf "$W/bad"
+	cp -R "$G/$1" "$W/bad"
+	python3 -I -c 'import json, sys
+path, what = sys.argv[1], sys.argv[2]
+b = json.load(open(path))
+if what == "removed":
+    del b["binding"]
+elif what == "renamed":
+    b["ele_attestation"]["nonce"] = b["ele_attestation"].pop("verifier_nonce")
+elif what == "added":
+    b["issued_at"] = "2026-01-01T00:00:00Z"
+open(path, "w").write(json.dumps(b, sort_keys=True, separators=(",", ":")) + "\n")' "$W/bad/d3-bundle.json" "$2"
+}
+mutate rsa-ek-v2 removed
+run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
+check "reader negative: a golden without the key binding fails" nonzero \
+	"FAIL bundle: keys ['ele_attestation', 'format', 'ftpm_ek', 'version']" "SUMMARY device-lifecycle-capture-check: FAIL"
+mutate ecc-ek-v3 renamed
+run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
+check "reader negative: a golden whose verifier_nonce is renamed fails" nonzero \
+	"FAIL bundle: ele_attestation keys" "FAIL nonce: ele_attestation.verifier_nonce is not unpadded base64url" \
+	"SUMMARY device-lifecycle-capture-check: FAIL"
+mutate rsa-ek-v2 added
+run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
+check "reader negative: a golden with an added key fails" nonzero \
+	"FAIL bundle: keys ['binding', 'ele_attestation', 'format', 'ftpm_ek', 'issued_at', 'version']" \
+	"SUMMARY device-lifecycle-capture-check: FAIL"
+
+# Writer negative: a copy of the collector that renames verifier_nonce.
+python3 -I -c 'import sys
+src = open(sys.argv[1]).read()
+key = chr(34) + "verifier_nonce" + chr(34)
+assert src.count(key) == 1
+open(sys.argv[2], "w").write(src.replace(key, chr(34) + "nonce" + chr(34)))' "$COLLECT" "$W/collect-renamed.sh"
+chmod +x "$W/collect-renamed.sh"
+write "$G/rsa-ek-v2" "$W/collect-renamed.sh" "$W/renamed.json"
+check "writer negative: the renaming collector still runs" 0 "collect-evidence: wrote"
+expect "writer negative: its bundle differs from the golden" \
+	test -s "$W/renamed.json" -a "$(cmp -s "$W/renamed.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+
+after=$(cd "$ROOT" && git status --porcelain --ignored)
+if [ "$before" = "$after" ]; then pass "the clone is unchanged"; else fail "the clone is unchanged" "$after"; fi
+finish
