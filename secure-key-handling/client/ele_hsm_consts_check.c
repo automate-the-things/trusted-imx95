@@ -3,7 +3,7 @@
  * and monotonic-counter flags). Compiled by scripts/ele-lib-build.sh and by
  * test/ele_client_test.sh against the fetched library headers (-fsyntax-only);
  * a mismatch fails the compile. The values are from hsm_key_store.h,
- * hsm_key_generate.h, hsm_delete_key.h and hsm_utils.h at the pinned commit.
+ * hsm_key_generate.h, hsm_key.h, hsm_delete_key.h and hsm_utils.h at the pinned commit.
  */
 #include "hsm_api.h"
 
@@ -22,6 +22,13 @@ _Static_assert(HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER == (1u << 5), "gene
 _Static_assert(HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION == (1u << 7), "generate STRICT_OPERATION");
 
 _Static_assert(HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION == (1u << 7), "delete STRICT_OPERATION");
+
+/* Generate: the size and permitted algorithm of each key parameter
+ * (hsm_key.h at the pinned commit). */
+_Static_assert(HSM_KEY_SIZE_ECC_NIST_256 == 256, "key size ECC NIST 256");
+_Static_assert(HSM_KEY_SIZE_ECC_NIST_384 == 384, "key size ECC NIST 384");
+_Static_assert(PERMITTED_ALGO_ECDSA_SHA256 == 0x06000609, "permitted algorithm ECDSA SHA-256");
+_Static_assert(PERMITTED_ALGO_ECDSA_SHA384 == 0x0600060A, "permitted algorithm ECDSA SHA-384");
 
 /* Data storage (PSA build): the store and retrieve request flags the backend sends. */
 _Static_assert(HSM_OP_DATA_STORAGE_FLAGS_STORE == (1u << 1), "data storage STORE");

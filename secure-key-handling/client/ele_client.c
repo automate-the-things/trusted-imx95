@@ -2,6 +2,8 @@
 #include "ele_client.h"
 #include "ele_secure.h"
 
+#include <string.h>
+
 enum ele_commit ele_classify(uint32_t flags_sent, const struct ele_ack *ack)
 {
 	bool strict = (flags_sent & ELE_REQ_STRICT_OPERATION) && ack && ack->strict_acked;
@@ -53,19 +55,37 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
 	c->flags = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
 }
 
-int ele_generate_key(struct ele_client *c, uint32_t *key_id, enum ele_commit *state)
+static const struct ele_key_params ele_key_table[] = {
+	{ "ecdsa-p256", ELE_KEY_ECDSA_P256, 256, 64 },
+	{ "ecdsa-p384", ELE_KEY_ECDSA_P384, 384, 96 },
+};
+
+const struct ele_key_params *ele_key_params_find(const char *name)
+{
+	size_t i;
+
+	if (!name)
+		return NULL;
+	for (i = 0; i < sizeof(ele_key_table) / sizeof(ele_key_table[0]); i++)
+		if (!strcmp(ele_key_table[i].name, name))
+			return &ele_key_table[i];
+	return NULL;
+}
+
+int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,
+		     enum ele_commit *state)
 {
 	struct ele_ack ack = { 0 };
 	uint32_t id = 0;
 	int rc;
 
-	if (!c || !c->ops || !c->ops->generate || !key_id || !state)
+	if (!c || !c->ops || !c->ops->generate || !kp || !key_id || !state)
 		return -1;
 	/* A failure must never carry the previous operation's evidence: the
 	 * state and the identifier are reset before the backend is called. */
 	*state = ELE_NOT_COMMITTED;
 	*key_id = 0;
-	rc = c->ops->generate(c->ctx, c->flags, &id, &ack);
+	rc = c->ops->generate(c->ctx, kp, c->flags, &id, &ack);
 	if (rc == ELE_OP_UNKNOWN) {
 		*state = ELE_OUTCOME_UNKNOWN;
 		return -1;

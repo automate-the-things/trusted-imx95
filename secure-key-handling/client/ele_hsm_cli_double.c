@@ -32,11 +32,14 @@ static void ack_all(uint32_t flags, bool split, struct ele_ack *ack)
 	ack->split_configured = split;
 }
 
-static int dbl_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int dbl_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			struct ele_ack *ack)
 {
 	struct ele_hsm_ctx *x = ctx;
 
 	(void)x;
+	if (!kp)
+		return -1;
 	ack_all(flags, device_split(), ack);
 	*key_id = 7;
 	return 0;
