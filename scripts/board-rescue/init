@@ -758,7 +758,11 @@ wdog_mark_written() {
 # touches the stamp every WDOG_KEEPALIVE_SECS. The loop is a child of the
 # handler, so the connection watchdog's kill of the handler's tree (tree,
 # watchdog: every descendant, SIGKILL) ends it too, and the stamp then goes
-# stale; the tests kill a handler mid-hash that way.
+# stale. test/board_rescue_test.sh (keepalive_dies_with_handler) stalls a
+# hash with a 1 s keep-alive until the connection watchdog kills the handler,
+# then checks the loop's PID is gone and the stamp unchanged 3 s later; with
+# a watchdog that kills only the handler's PID the loop lives on and the
+# stamp keeps moving.
 wdog_keepalive_start() {
 	wdog_keepalive_stop
 	(

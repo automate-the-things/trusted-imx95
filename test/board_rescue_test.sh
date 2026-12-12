@@ -2140,6 +2140,87 @@ out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/none" sh "$init"
 ok "load_modules: no order file, no insmod call" test ! -e "$lm/log"
 ok "load_modules: no order file is logged" has "$out" "no driver modules to load"
 
+# --- the keep-alive dies with its handler ----------------------------------
+# A hash keeps the stamp fresh with a background loop (wdog_keepalive_start)
+# while it reads. The loop must die with its handler, or a handler killed
+# mid-hash would keep the board's watchdog fed until rescue.deadline. A
+# listener runs the real handler with a 1 s keep-alive and a 4 s connection
+# life; a head stub stalls the hash of mmcblk0 for 30 s, so the connection
+# watchdog kills the handler (by its PID, with its tree) mid-hash. A sleep
+# stub records the loop's PID (the parent of every 1 s sleep).
+# ka_up: the clock's whole seconds.
+ka_up() {
+	local u
+	read -r u _ </proc/uptime
+	echo "${u%%.*}"
+}
+# ka_alive <pid>: <pid> runs (a zombie is dead).
+ka_alive() {
+	local st
+	[ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
+	read -r _ _ st _ <"/proc/$1/stat" 2>/dev/null || return 1
+	[ "$st" != Z ]
+}
+# ka_run <init>: one stalled hash through a listener of <init>. Sets KA_U0
+# (the clock before the request), KA_S1 (the stamp right after the drop),
+# KA_S2 (the stamp 3 s later), KA_LOOP (the loop's PID), KA_LOOP_ALIVE (yes
+# or no, right after the drop) and KA_HEAD (the stalled head's PID).
+ka_run() {
+	local pid p kb=$tmp/kabin rs rh
+	rs=$(command -v sleep) rh=$(command -v head)
+	rm -rf "$kb" "$tmp/ka.ram" "$tmp/ka.active" "$tmp/ka.loop" "$tmp/ka.head" "$tmp/kaport" "$tmp/kaport.rc"
+	mkdir -p "$kb" "$tmp/ka.ram"
+	# shellcheck disable=SC2016 # the stubs' own variables
+	printf '#!/bin/sh\n[ "$1" != 1 ] || echo "$PPID" >>"%s"\nexec "%s" "$@"\n' "$tmp/ka.loop" "$rs" >"$kb/sleep"
+	# shellcheck disable=SC2016 # the stubs' own variables
+	printf '#!/bin/sh\ncase $3 in */mmcblk0) echo "$$" >"%s"; exec "%s" 30 </dev/null ;; esac\nexec "%s" "$@"\n' "$tmp/ka.head" "$rs" "$rh" >"$kb/head"
+	chmod +x "$kb/sleep" "$kb/head"
+	PATH="$kb:$PATH" RESCUE_WDOG_KEEPALIVE_SECS=1 RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=4 \
+		RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ka.ram \
+		RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=$tmp/ka.active \
+		python3 -I "$tmp/listener.py" "$1" "$tmp/kaport" 2>"$tmp/ka.err" &
+	pid=$!
+	KA_U0="" KA_S1="" KA_S2="" KA_LOOP="" KA_LOOP_ALIVE="" KA_HEAD=""
+	if p=$(wait_portfile "$tmp/kaport"); then
+		KA_U0=$(ka_up)
+		rqp "$p" "hash mmcblk0 100000" >/dev/null 2>&1
+		read -r KA_LOOP <"$tmp/ka.loop" 2>/dev/null
+		read -r KA_HEAD <"$tmp/ka.head" 2>/dev/null
+		KA_S1=$(cat "$tmp/ka.active" 2>/dev/null)
+		if ka_alive "$KA_LOOP"; then KA_LOOP_ALIVE=yes; else KA_LOOP_ALIVE=no; fi
+		sleep 3
+		KA_S2=$(cat "$tmp/ka.active" 2>/dev/null)
+	fi
+	# A loop or head left behind (the negative case) is stopped by its PID.
+	if ka_alive "$KA_LOOP"; then kill "$KA_LOOP" 2>/dev/null; fi
+	if ka_alive "$KA_HEAD"; then kill "$KA_HEAD" 2>/dev/null; fi
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	return 0
+}
+keepalive_dies_with_handler() {
+	local src needle
+	ka_run "$init"
+	ok "keep-alive: the listener ran the hash" test -n "$KA_U0"
+	ok "keep-alive: the hash was dropped by the connection watchdog" has "$(<"$tmp/ka.err")" "command still running after 4 s: dropping the connection"
+	ok "keep-alive: the loop ran (its PID was recorded)" test -n "$KA_LOOP"
+	ok "keep-alive: the loop refreshed the stamp while the hash ran" test "${KA_S1:-0}" -ge $((KA_U0 + 2))
+	ok "keep-alive: the loop is gone once the handler is killed" test "$KA_LOOP_ALIVE" = no
+	ok "keep-alive: the stamp goes stale after the kill" test "$KA_S2" = "$KA_S1"
+	# Negative: a watchdog that kills only the handler, not its tree, leaves
+	# the loop running, and the same checks fail.
+	src=$(<"$init")
+	# shellcheck disable=SC2016 # init's text
+	needle='for p in $(tree "$2"); do'
+	# shellcheck disable=SC2016 # init's text
+	printf '%s\n' "${src/"$needle"/'for p in "$2"; do'}" >"$tmp/init-no-tree"
+	ok "negative: the copy without the tree kill differs from init" test "$(<"$tmp/init-no-tree")" != "$src"
+	ka_run "$tmp/init-no-tree"
+	ok "negative: without the tree kill the loop outlives its handler" test "$KA_LOOP_ALIVE" = yes
+	ok "negative: without the tree kill the stamp keeps moving" test "${KA_S2:-0}" -gt "${KA_S1:-0}"
+}
+keepalive_dies_with_handler
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
 	exit 1
