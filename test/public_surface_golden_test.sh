@@ -38,8 +38,8 @@ doubles() {
 	local c=$1
 	cat >"$BIN/ele-attest" <<EOF
 #!/usr/bin/env bash
-cp "$GOLD/v1.inputs/$c/signed.bin" "\$2"
-cp "$GOLD/v1.inputs/$c/sig.bin" "\$3"
+cp "$GOLD/v1.inputs/$c/signed.dat" "\$2"
+cp "$GOLD/v1.inputs/$c/sig.dat" "\$3"
 EOF
 	cat >"$BIN/tpm2_readpublic" <<EOF
 #!/usr/bin/env bash
