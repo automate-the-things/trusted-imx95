@@ -116,6 +116,18 @@ Checks:
 build script and starts the daemon on a scratch state directory. Its offline
 stubbed test is `test/platform_image_xkmsd_test.sh`, which runs in `make test`.
 
+The image's daemon is built with go-xkms's server tags plus `noui`: no web
+console is embedded, so the REST listener serves no `/ui/` (no SPEC row asks
+for that endpoint). The build script (`xkmsd-build.sh`) holds the tag list, and
+the test fails when `noui` is missing.
+
+The build stamps the daemon with `-X main.Version` and `-X main.GitCommit`, and
+Go ignores a `-X` symbol the binary does not have. So the script reads the
+built daemon's own `Version` and `Git Commit` fields and requires them to equal
+`PV` and the full `SRCREV`; a missing, abbreviated or different value fails. The
+stubbed test has a fixture for each (`FAKE_STAMP=wrongcommit`, `shortcommit`,
+`nocommit`, `wrongversion`, `noversion`, `pvonly`).
+
 Unit and mount (`xkmsd.service`, `var-lib-xkms.mount`): the script runs
 `systemd-analyze verify` on both files, and `systemd-analyze condition` on the
 two Assert lines of the service. Both Assert lines are required in the unit:
@@ -182,13 +194,16 @@ never skips. The string is in the binary built from the pin. The stubbed test
 has a fixture for each of the three failures (`FAKE_DAEMON=sigterm-die`,
 `sigterm-nonzero`, `sigterm-silent`).
 
-What the real daemon does at the pin, run on the development config with the
-barrier sealed (how it starts, §Key custody), SIGTERM sent after the ready line,
-three seconds or immediately after it: it exits with status 143 and logs
-nothing after `barrier sealed; sealed-window listener up, waiting for unseal`.
-So **the real smoke run fails at this step** until go-xkms changes, or answers
-that a sealed node should exit this way. This repository keeps the check
-fail-closed rather than accept 143.
+What the real daemon did on go-xkms `v0.64.2-alpha` (commit `9f040cea`), the
+release the recipe pinned when this was observed, run on the development config
+with the barrier sealed (how it starts, §Key custody), SIGTERM sent after the
+ready line, three seconds or immediately after it: it exited with status 143 and
+logged nothing after `barrier sealed; sealed-window listener up, waiting for
+unseal`. This page records no run of the SIGTERM check on `v0.67.0-alpha`, the
+current pin. Until a run on the current pin says otherwise, **the real smoke run
+is expected to fail at this step** until go-xkms changes, or answers that a
+sealed node should exit this way. This repository keeps the check fail-closed
+rather than accept 143.
 
 A failed stop does not hide the two checks that follow it. The script records
 the failure, prints it as a `FAIL` line, and still runs the production-config

@@ -113,8 +113,33 @@ sh "$build" "$src" "$bin" "$pv" "$rev" || die "the recipe's build script failed"
 [ -x "$bin" ] || die "the build left no xkmsd binary"
 ok "the recipe's build script builds ./cmd/xkmsd"
 vout=$("$bin" -version 2>&1) || die "xkmsd -version failed"
-case $vout in *"$pv"*"$rev"* | *"$pv"*) ;; *) die "xkmsd -version does not report $pv: $vout" ;; esac
-ok "xkmsd -version reports $pv"
+# The build script stamps main.Version and main.GitCommit with -X, and Go
+# ignores an -X symbol the binary does not have, so the fields are read back
+# and compared exactly: the version to PV, the commit to the full SRCREV. A
+# missing or other value fails (a version line alone is not enough).
+got_ver= got_rev=
+while IFS= read -r vline; do
+	vline=${vline#"${vline%%[![:space:]]*}"}
+	case $vline in
+	Version:*)
+		vval=${vline#Version:}
+		vval=${vval#"${vval%%[![:space:]]*}"}
+		got_ver=${vval%%[[:space:]]*}
+		;;
+	"Git Commit:"*)
+		vval=${vline#"Git Commit:"}
+		vval=${vval#"${vval%%[![:space:]]*}"}
+		got_rev=${vval%%[[:space:]]*}
+		;;
+	esac
+done <<EOF
+$vout
+EOF
+[ -n "$got_ver" ] || die "xkmsd -version reports no Version field: $vout"
+[ "$got_ver" = "$pv" ] || die "xkmsd -version reports Version $got_ver, not $pv: $vout"
+[ -n "$got_rev" ] || die "xkmsd -version reports no Git Commit field: $vout"
+[ "$got_rev" = "$rev" ] || die "xkmsd -version reports Git Commit $got_rev, not $rev: $vout"
+ok "xkmsd -version reports $pv at commit $rev"
 
 # 2b. The unit and the state mount: they load, and the unit refuses to start
 # without the state mount. Not a boot of the unit (that needs a built image,
