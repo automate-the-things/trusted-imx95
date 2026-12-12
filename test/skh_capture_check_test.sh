@@ -75,6 +75,8 @@ else
 fi
 grep -q "^SKIP counter-split: " "$work/out" || { echo "FAIL counter-split not skipped"; fail=1; }
 grep -q "^SKIP signature: " "$work/out" || { echo "FAIL signature not skipped"; fail=1; }
+grep -q "^SKIP k1-signature: " "$work/out" || { echo "FAIL k1-signature not skipped"; fail=1; }
+grep -q "^SKIP k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not skipped"; fail=1; }
 
 # B3 and B4 present and well formed.
 d=$(case_dir)
@@ -166,6 +168,85 @@ expect_fail "a 63-byte B4 signature" signature "$d"
 d=$(case_dir); binfile "$d/b4-sig.bin" 'bytes(64)'
 printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"plaintext_key":"","exit":0}' >"$d/b4-trace.jsonl"
 expect_fail "a B4 trace that breaks the row" trace "$d"
+
+# K1 and K2. The P-384 key is generated here, in the work directory, and
+# removed with it: no key material is committed. The capture holds r||s and
+# X||Y, as the enclave returns them.
+k1="$work/k1"
+mkdir "$k1"
+openssl ecparam -name secp384r1 -genkey -noout -out "$k1/key.pem" 2>/dev/null
+openssl ec -in "$k1/key.pem" -pubout -outform DER -out "$k1/pub.der" 2>/dev/null
+binfile "$k1/k1-msg.bin" 'b"skh capture check K1 message " + bytes(range(256))'
+openssl dgst -sha384 -sign "$k1/key.pem" -out "$k1/sig.der" "$k1/k1-msg.bin"
+python3 -I - "$k1" <<'EOF'
+import os, sys
+d = sys.argv[1]
+der = open(os.path.join(d, "sig.der"), "rb").read()
+assert der[0] == 0x30 and der[1] == len(der) - 2
+def integer(buf, at):
+    assert buf[at] == 0x02
+    n = buf[at + 1]
+    return int.from_bytes(buf[at + 2:at + 2 + n], "big"), at + 2 + n
+r, at = integer(der, 2)
+s, _ = integer(der, at)
+open(os.path.join(d, "k1-sig.bin"), "wb").write(r.to_bytes(48, "big") + s.to_bytes(48, "big"))
+pub = open(os.path.join(d, "pub.der"), "rb").read()
+assert pub[-97] == 0x04
+open(os.path.join(d, "k1-pub.bin"), "wb").write(pub[-96:])
+EOF
+printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":0}' \
+	'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}' >"$k1/k1-trace.jsonl"
+printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":4}' \
+	>"$k1/k2-trace.jsonl"
+
+k_dir() { # k_dir: the good capture with the K1 and K2 files
+	local d
+	d=$(case_dir)
+	cp "$k1/k1-sig.bin" "$k1/k1-pub.bin" "$k1/k1-msg.bin" "$k1/k1-trace.jsonl" "$k1/k2-trace.jsonl" "$d/"
+	echo "$d"
+}
+
+d=$(k_dir)
+expect_pass "K1 and K2 pass" "$d"
+grep -q "^PASS k1-signature: " "$work/out" || { echo "FAIL k1-signature not judged"; fail=1; }
+grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not judged"; fail=1; }
+d=$(k_dir); python3 -I -c 'import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[95] ^= 1; open(p, "wb").write(bytes(b))' "$d/k1-sig.bin"
+expect_fail "an altered K1 signature" k1-signature "$d" "does not verify"
+d=$(k_dir); echo "another message" >"$d/k1-msg.bin"
+expect_fail "a K1 signature over another message" k1-signature "$d" "does not verify"
+d=$(k_dir); binfile "$d/k1-sig.bin" 'bytes(range(64))'
+expect_fail "a 64-byte K1 signature" k1-signature "$d" "k1-sig.bin is 64 bytes, not 96"
+d=$(k_dir); binfile "$d/k1-pub.bin" 'bytes(range(64))'
+expect_fail "a 64-byte K1 public key" k1-signature "$d" "k1-pub.bin is 64 bytes, not 96"
+d=$(k_dir); binfile "$d/k1-pub.bin" 'bytes(range(96))'
+expect_fail "a K1 public key not on the curve" k1-signature "$d" "does not verify"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "a K1 trace without pub_key_recovery" k1-signature "$d" "no pub_key_recovery record that exited 0"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":1}' \
+	'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "a K1 sign that did not exit 0" k1-signature "$d" "no sign record that exited 0"
+d=$(k_dir); echo x >"$d/k3-trace.jsonl"
+expect_fail "a K file the procedure does not name" files "$d" "k3-trace.jsonl"
+d=$(k_dir); rm "$d/k1-pub.bin"
+expect_fail "K1 captured in part" files "$d" "K1 (k1-pub.bin missing)"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":0}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 record with exit 0" k2-unsupported "$d" "no key_generate record that exited 4"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":4}' \
+	'{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":0}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace with a generate that went further" k2-unsupported "$d" "expected only exit 4"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict"],"exit":4}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 record that sent a flag" k2-unsupported "$d"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":true}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 exit of true" k2-unsupported "$d" "is a bool, expected the integer 4"
+# A host without openssl fails K1; it does not skip it.
+d=$(k_dir); mkdir "$work/nobin"
+py=$(command -v python3)
+rc=0; PATH="$work/nobin" "$py" -I "$check" "$d" >"$work/out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q "^FAIL k1-signature: openssl not found" "$work/out"; then
+	echo "ok   K1 without openssl fails"
+else
+	echo "FAIL K1 without openssl: rc=$rc"; cat "$work/out"; fail=1
+fi
 
 # The access rule is read, not restated: a rule with another group moves the check.
 d=$(case_dir)

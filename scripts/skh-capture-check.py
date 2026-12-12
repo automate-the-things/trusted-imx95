@@ -4,8 +4,9 @@
 Usage: skh-capture-check.py [--rule FILE] CAPTURE_DIR
 
 CAPTURE_DIR holds the files that the board steps of
-docs/secure-key-handling/board-validation.md write: B1 and B2 always, B3 and B4
-only when they were run. No enclave is needed: the check reads the files only.
+docs/secure-key-handling/board-validation.md write: B1 and B2 always, B3, B4,
+K1 and K2 only when they were run. No enclave is needed: the check reads the
+files only, and runs openssl on the host for K1.
 Each check prints one line, PASS, FAIL, SKIP or UNKNOWN; the exit status is 0
 when no check is FAIL or UNKNOWN, 1 otherwise, and 2 on a usage error.
 
@@ -13,14 +14,20 @@ The enclave node's name, owner, group and mode are read from the image's access
 rule (platform-image/recipes-security/enclave-access/), never restated here.
 The attestation is judged by the key-free checks of
 docs/device-lifecycle/evidence-bundle.md, "Checks a verifier makes"; the
-signature itself is not verified. Each client trace is passed through
-scripts/skh-policy-check.py.
+attestation signature itself is not verified. The K1 signature is: an ECDSA
+P-384 signature with SHA-384 over k1-msg.bin, checked with `openssl dgst
+-sha384 -verify` against the public key the enclave returned (RM00284 Rev. 4.5,
+sections 3.4 and 3.21); a host without openssl fails K1, it does not skip it.
+Each client trace is passed through scripts/skh-policy-check.py.
 """
 
+import base64
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PROG = "skh-capture-check"
@@ -28,8 +35,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RULE = ROOT / "platform-image/recipes-security/enclave-access/files/90-enclave-access.rules"
 POLICY_CHECK = ROOT / "scripts/skh-policy-check.py"
 
-# Every file the procedure names, by step. B1 and B2 are required; B3 and B4
-# are run only with the owner's answer, and each is all or nothing.
+# Every file the procedure names, by step. B1 and B2 are required; B3, B4, K1
+# and K2 are run only with the owner's answer, and each is all or nothing.
 REQUIRED = (
     "b1-node.txt",
     "b1-unit.txt",
@@ -42,6 +49,8 @@ REQUIRED = (
 OPTIONAL_STEPS = {
     "B3": ("b3-split.txt",),
     "B4": ("b4-sig.bin", "b4-trace.jsonl"),
+    "K1": ("k1-sig.bin", "k1-pub.bin", "k1-msg.bin", "k1-trace.jsonl"),
+    "K2": ("k2-trace.jsonl",),
 }
 NAMED = REQUIRED + tuple(name for names in OPTIONAL_STEPS.values() for name in names)
 
@@ -50,6 +59,13 @@ ATTEST_SIG_LEN = 96
 ATTEST_INFO_MAX = 512  # ELE_ATTEST_INFO_MAX of the client
 RESPONSE_VERSIONS = ("2", "3")
 SIGN_LEN = 64  # P-256 r||s, the size the backend accepts
+P384_LEN = 48  # bytes per coordinate and per signature half (RM00284 Rev. 4.5, §3.4, §3.21)
+K1_SIG_LEN = 2 * P384_LEN  # r||s
+K1_PUB_LEN = 2 * P384_LEN  # X||Y
+# SubjectPublicKeyInfo of an uncompressed P-384 point, up to the 0x04 of the
+# point: id-ecPublicKey with the named curve secp384r1 (RFC 5480).
+P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + b"\x04"
+UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
 UNIT_STATE = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}
 LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
 RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
@@ -232,7 +248,25 @@ def check_attestation(capture):
             f"a {ATTEST_SIG_LEN}-byte signature (not verified here)")
 
 
-def policy_check(capture, name, op):
+def trace_records(capture, name):
+    """The JSON objects of a trace, one per line; other lines are skipped
+    (skh-policy-check.py refuses them)."""
+    import json
+
+    records = []
+    for line in text_lines(capture, name):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            records.append(rec)
+    return records
+
+
+def policy_check(capture, name, op, want=0):
+    """Pass the trace through skh-policy-check.py and require an `op` record
+    whose exit is the JSON integer `want`; an exit-4 record must send no flag."""
     import json
 
     path = capture / name
@@ -242,24 +276,24 @@ def policy_check(capture, name, op):
     if proc.returncode != 0:
         raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
     found = False
-    for line in text_lines(capture, name):
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(rec, dict) or rec.get("op") != op:
+    for rec in trace_records(capture, name):
+        if rec.get("op") != op:
             continue
         if "exit" not in rec:
-            raise Failed(f"{name}: {op} record has no exit, expected the integer 0")
+            raise Failed(f"{name}: {op} record has no exit, expected the integer {want}")
         code = rec["exit"]
         # A JSON integer only: bool is a subclass of int, and 0.0 == 0.
         if type(code) is not int:
             raise Failed(f"{name}: {op} record exit {json.dumps(code)} is a "
-                         f"{type(code).__name__}, expected the integer 0")
-        if code == 0:
-            found = True
+                         f"{type(code).__name__}, expected the integer {want}")
+        if code != want:
+            continue
+        if want == UNSUPPORTED_EXIT and rec.get("request_flags", []) != []:
+            raise Failed(f"{name}: {op} record exit {want} sent flags {json.dumps(rec['request_flags'])}, "
+                         "expected none")
+        found = True
     if not found:
-        raise Failed(f"{name}: no {op} record that exited 0")
+        raise Failed(f"{name}: no {op} record that exited {want}")
     return f"{name} keeps the row and records {op}"
 
 
@@ -291,6 +325,82 @@ def check_signature(capture):
     return f"{SIGN_LEN} bytes (verified off the board, not here)"
 
 
+def der_integer(value):
+    """A DER INTEGER of an unsigned big-endian value."""
+    value = value.lstrip(b"\x00") or b"\x00"
+    if value[0] & 0x80:
+        value = b"\x00" + value
+    return b"\x02" + bytes([len(value)]) + value
+
+
+def ecdsa_der(sig):
+    """r||s as the DER SEQUENCE of two INTEGERs that openssl reads."""
+    half = len(sig) // 2
+    body = der_integer(sig[:half]) + der_integer(sig[half:])
+    return b"\x30" + bytes([len(body)]) + body  # at most 102 bytes: short form
+
+
+def p384_pem(xy):
+    """X||Y as a PEM SubjectPublicKeyInfo of the uncompressed P-384 point."""
+    b64 = base64.b64encode(P384_SPKI_PREFIX + xy).decode("ascii")
+    lines = [b64[i:i + 64] for i in range(0, len(b64), 64)]
+    return ("-----BEGIN PUBLIC KEY-----\n" + "\n".join(lines) + "\n-----END PUBLIC KEY-----\n").encode("ascii")
+
+
+def openssl_verify(sig, xy, msg):
+    """Verify r||s over msg as ECDSA P-384 with SHA-384; the converted files
+    live in a temporary directory only."""
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        raise Failed("openssl not found on this host: K1 needs it to verify the signature")
+    with tempfile.TemporaryDirectory(prefix="skh-k1-") as tmp:
+        files = {"pub.pem": p384_pem(xy), "sig.der": ecdsa_der(sig), "msg.bin": msg}
+        for fname, data in files.items():
+            with open(os.path.join(tmp, fname), "wb") as fh:
+                fh.write(data)
+        try:
+            proc = subprocess.run(
+                [openssl, "dgst", "-sha384", "-verify", os.path.join(tmp, "pub.pem"),
+                 "-signature", os.path.join(tmp, "sig.der"), os.path.join(tmp, "msg.bin")],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        except OSError as err:
+            raise Failed(f"openssl did not run: {err.strerror or err}") from err
+    out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
+    if proc.returncode != 0:
+        raise Failed(f"k1-sig.bin does not verify over k1-msg.bin as ECDSA P-384 with SHA-384: "
+                     f"openssl exit {proc.returncode}: " + (out[0] if out else "no output"))
+
+
+def check_k1(capture):
+    if not present(capture, "k1-sig.bin"):
+        raise Skipped("K1 not captured (physical board; owner question Q6)")
+    sig = read_bytes(capture, "k1-sig.bin")
+    if len(sig) != K1_SIG_LEN:
+        raise Failed(f"k1-sig.bin is {len(sig)} bytes, not {K1_SIG_LEN}")
+    xy = read_bytes(capture, "k1-pub.bin")
+    if len(xy) != K1_PUB_LEN:
+        raise Failed(f"k1-pub.bin is {len(xy)} bytes, not {K1_PUB_LEN}")
+    msg = read_bytes(capture, "k1-msg.bin")
+    details = [policy_check(capture, "k1-trace.jsonl", "sign"),
+               policy_check(capture, "k1-trace.jsonl", "pub_key_recovery")]
+    openssl_verify(sig, xy, msg)
+    return (f"{K1_SIG_LEN}-byte signature verifies over k1-msg.bin as ECDSA P-384 with SHA-384; "
+            + "; ".join(details))
+
+
+def check_k2(capture):
+    if not present(capture, "k2-trace.jsonl"):
+        raise Skipped("K2 not captured (physical board)")
+    detail = policy_check(capture, "k2-trace.jsonl", "key_generate", want=UNSUPPORTED_EXIT)
+    # The refusal reaches no enclave call: a record with any other exit is a
+    # request that went further.
+    for rec in trace_records(capture, "k2-trace.jsonl"):
+        if rec.get("exit") != UNSUPPORTED_EXIT or type(rec.get("exit")) is not int:
+            raise Failed(f"k2-trace.jsonl: a {rec.get('op')} record exited {rec.get('exit')!r}, "
+                         f"expected only exit {UNSUPPORTED_EXIT}")
+    return detail + f" refused with exit {UNSUPPORTED_EXIT} and no flag sent"
+
+
 def parse_args(argv):
     rule = RULE
     args = list(argv[1:])
@@ -320,6 +430,8 @@ def main(argv):
         ("trace", check_trace),
         ("counter-split", check_split),
         ("signature", check_signature),
+        ("k1-signature", check_k1),
+        ("k2-unsupported", check_k2),
     )
     ok = True
     for name, fn in checks:
