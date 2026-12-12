@@ -302,10 +302,12 @@ int main(void)
 		CHECK(c.flags == both, "default sends both flags");
 		CHECK(ele_generate_key(&c, p256(), &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED, "default generate");
 		CHECK(s.last_flags == both, "stub saw both flags");
-		CHECK(ele_sign(&c, id, (const uint8_t *)"m", 1, sig, &n) == 0 && n == 1, "sign");
+		CHECK(ele_sign(&c, p256(), id, (const uint8_t *)"m", 1, sig, &n) == 0 && n == 1, "sign");
+		n = sizeof(sig);
+		CHECK(ele_sign(&c, NULL, id, (const uint8_t *)"m", 1, sig, &n) != 0, "sign without a key parameter fails");
 		CHECK(ele_delete_key(&c, id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED,
 		      "default delete fails closed, never rollback-protected");
-		CHECK(ele_sign(&c, 99, (const uint8_t *)"m", 1, sig, &n) != 0, "sign unknown key fails");
+		CHECK(ele_sign(&c, p256(), 99, (const uint8_t *)"m", 1, sig, &n) != 0, "sign unknown key fails");
 	}
 
 	/* A failing library fails the call; a missing ack pointer is not protected. */

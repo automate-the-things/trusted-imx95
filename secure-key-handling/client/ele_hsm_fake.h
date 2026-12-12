@@ -13,8 +13,9 @@ struct ele_fake {
 	uint32_t gen_bit_key_sz, gen_permitted_algo; /* generate: size and permitted algorithm sent */
 	uint32_t del_flags, del_key, del_calls;
 	uint32_t sign_calls;
+	uint32_t sign_scheme;	/* scheme_id the last sign sent */
 	uint32_t sign_exp_size;	/* exp_signature_size the double reports ... */
-	bool sign_exp_set;	/* ... when set; otherwise 64 */
+	bool sign_exp_set;	/* ... when set; otherwise the scheme's size (64 or 96) */
 	uint32_t calls;
 	uint32_t session_err, ks_err;	/* nonzero: open_session / open_key_store fail with it */
 	/* The counter-split read (hsm_dev_mono_counter): mode 0 configured, 1 no

@@ -325,19 +325,63 @@ hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
 	return HSM_NO_ERROR;
 }
 
+/* The scheme key id 7 was generated with: the permitted algorithm of a
+ * generate in this state; without one, ELE_FAKE_KEY_PARAMS=ecdsa-p384 says
+ * an earlier process generated it as P-384, else it is a P-256 key. */
+static uint32_t key_scheme(void)
+{
+	const char *e = getenv("ELE_FAKE_KEY_PARAMS");
+
+	if (fake.gen_calls)
+		return fake.gen_permitted_algo;
+	if (e && strcmp(e, "ecdsa-p384") == 0)
+		return (uint32_t)ALGO_ECDSA_SHA384;
+	return (uint32_t)ALGO_ECDSA_SHA256;
+}
+
+/* ELE_FAKE_SIGN_SIZE=<n>: the exp_signature_size a sign reports, so a test
+ * can answer a size that does not match the scheme. */
+static bool env_sign_size(uint32_t *n)
+{
+	const char *e = getenv("ELE_FAKE_SIGN_SIZE");
+
+	if (!e || !*e)
+		return false;
+	*n = (uint32_t)strtoul(e, NULL, 0);
+	return true;
+}
+
 hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_args_t *args)
 {
-	uint32_t i;
+	uint32_t i, want, sz;
 
 	(void)signature_gen_hdl;
 	fake.sign_calls++;
+	fake.sign_scheme = (uint32_t)args->scheme_id;
+	if (args->scheme_id == ALGO_ECDSA_SHA256)
+		want = 64;
+	else if (args->scheme_id == ALGO_ECDSA_SHA384)
+		want = 96;
+	else
+		want = 0;
+	/* Like the device, a key signs only with the scheme it was generated
+	 * for: any other scheme is refused and nothing is written. */
+	if (want == 0 || (uint32_t)args->scheme_id != key_scheme()) {
+		note("sign refused key=%u scheme=0x%x", (unsigned)args->key_identifier, (unsigned)args->scheme_id);
+		return HSM_INVALID_PARAM;
+	}
 	/* Known bytes: byte i is (3*i + 1) & 0xff. */
-	for (i = 0; i < 64 && i < args->signature_size; i++)
+	for (i = 0; i < want && i < args->signature_size; i++)
 		args->signature[i] = (uint8_t)(3 * i + 1);
 	/* Like the pinned source (sab_sign_gen.c:178): signature_size is not
 	 * updated by a successful sign; the response size is stored in
 	 * exp_signature_size (PSA build). */
-	args->exp_signature_size = fake.sign_exp_set ? fake.sign_exp_size : 64;
+	if (fake.sign_exp_set)
+		args->exp_signature_size = fake.sign_exp_size;
+	else if (env_sign_size(&sz))
+		args->exp_signature_size = sz;
+	else
+		args->exp_signature_size = want;
 	/* The exact message bytes and length the library would sign, so a test
 	 * can compare them with its input (a zero length, a cut at a NUL byte or
 	 * the wrong buffer shows). */

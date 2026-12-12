@@ -336,7 +336,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
 	for i in $(seq 0 63); do want+=$(printf '%02x' $(((3 * i + 1) & 255))); done
-	cli 0 5 3 sign 7 6
+	cli 0 5 3 sign ecdsa-p256 7 6
 	check "sign of a message read from fd 6 prints the signature as one line of lowercase hex" 0 "$want"
 	[ "$OUT" = "$want" ] || fail "sign output is not exactly the signature hex"
 	# The library got exactly the bytes and the length of the input.
@@ -348,18 +348,37 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		esac
 	}
 	check_len 7 "sign of a 7-byte binary message"
+	# sign ecdsa-p384 on a P-384 key prints 96 known bytes.
+	want384=
+	for i in $(seq 0 95); do want384+=$(printf '%02x' $(((3 * i + 1) & 255))); done
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 sign ecdsa-p384 7 6
+	check "sign ecdsa-p384 prints the 96-byte signature as one line of lowercase hex" 0 "$want384"
+	[ "$OUT" = "$want384" ] || fail "sign ecdsa-p384 output is not exactly the 96-byte signature hex"
+	# A 64-byte reply to a P-384 request is refused: exit 1, no signature.
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_SIGN_SIZE=64 cli 0 5 3 sign ecdsa-p384 7 6
+	[ "$RC" = 1 ] || fail "a 64-byte reply to a P-384 sign exited $RC, want 1"
+	case $OUT in *"${want:0:32}"*) fail "a refused P-384 reply printed signature bytes" ;; esac
+	# The double refuses a scheme other than the key's: exit 1, no signature.
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 sign ecdsa-p256 7 6
+	[ "$RC" = 1 ] || fail "sign ecdsa-p256 on a P-384 key exited $RC, want 1"
+	case $OUT in *"${want:0:32}"*) fail "a refused scheme printed signature bytes" ;; esac
+	cli 0 5 3 sign ecdsa-p384 7 6
+	[ "$RC" = 1 ] || fail "sign ecdsa-p384 on a P-256 key exited $RC, want 1"
+	cli 0 5 3 sign 7 6
+	check "sign without a key parameter is refused" 2 "usage"
+	no_hsm_call "sign without a key parameter"
 	# The argv form is gone: a message on the command line is a usage error,
 	# and nothing is read or opened.
-	cli 0 5 3 sign 7 msg
+	cli 0 5 3 sign ecdsa-p256 7 msg
 	check "a message on argv is refused" 2 "usage"
 	[ ! -e "$tmp/hsm.log" ] || fail "a message on argv reached the key store"
-	cli 0 5 3 sign 7 3
+	cli 0 5 3 sign ecdsa-p256 7 3
 	check "the message fd must differ from the nonce fd" 2 "usage"
-	cli 0 5 3 sign 7 1024
+	cli 0 5 3 sign ecdsa-p256 7 1024
 	check "a message fd above 1023 is refused" 2 "usage"
 	signfd() { # signfd FILE: sign with the message on fd 6 from FILE, capturing what the library got
 		rm -f "$tmp/hsm.log" "$tmp/got.msg"
-		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$1"
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce" 6<"$1"
 	}
 	signfd /dev/null
 	check "an empty message from fd 6 is signed" 0 "$want"
@@ -373,25 +392,25 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check_len 65536 "65536-byte message"
 	head -c 65537 /dev/urandom >"$tmp/msg.big"
 	rm -f "$tmp/hsm.log" "$tmp/got.msg"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
 	check "a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
 	[ ! -e "$tmp/hsm.log" ] && [ ! -e "$tmp/got.msg" ] || fail "an over-long message reached the key store"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce"
 	check "a closed message fd is refused" 2 "cannot read the message from fd 6"
 	# A producer that writes the nonce line and keeps its end open (no EOF):
 	# the client must stop at the newline. The timeout turns a hang into a failure.
 	mkfifo "$tmp/nfifo"
 	exec 4<>"$tmp/nfifo"
 	printf '1234\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "the nonce line is read without waiting for EOF (producer keeps its end open)" 0 "$want"
 	# Over-length, empty and newline-only input still fail.
 	printf '12345678901234567\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an over-long nonce line is refused" 2 "cannot read the nonce"
 	printf '\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an empty nonce line is refused" 2 "cannot read the nonce"
 	exec 4>&-
 	# A refused message leaves the credential unread: the nonce comes from a
@@ -405,7 +424,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	}
 	printf '4321\n' >&8
 	rm -f "$tmp/hsm.log" "$tmp/got.msg"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg.big" 3<&8
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg.big" 3<&8
 	check "an over-long message is refused with the nonce pipe open" 2 "cannot read the message from fd 6"
 	no_hsm_call "over-long message, nonce on a pipe"
 	nonce_unread "over-long message"
@@ -422,9 +441,9 @@ m, s = os.openpty()
 os.set_inheritable(m, True)
 os.dup2(s, 6)
 os.execvp(sys.argv[1], sys.argv[1:])
-' timeout 5 "$tmp/ele_cli" 5 3 sign 7 6 3<&8
+' timeout 5 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<&8
 	elif command -v script >/dev/null 2>&1; then
-		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign 7 6 6<>/dev/tty 3<&8" /dev/null
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign ecdsa-p256 7 6 6<>/dev/tty 3<&8" /dev/null
 	else
 		echo "SKIP: a terminal on the message fd: neither python3 nor script(1) is installed"
 		OUT=skip
@@ -439,7 +458,7 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	exec 8>&-
 	for i in $(seq 0 63); do printf '%b' "\\x$(printf '%02x' $(((3 * i + 1) & 255)))"; done >"$tmp/sig.bin"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
 	cmp -s "$tmp/sig.out" "$tmp/sig.bin" || fail "sign --raw is not exactly the signature bytes"
 	cli 0 --raw 5 3 del 7
 	check "--raw on del refused" 2 "usage"
@@ -597,13 +616,13 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with an unbuffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with a buffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "raw sign with a full stdout exited 0"
 	else
 		fail "/dev/full or stdbuf is not available here"
@@ -1042,7 +1061,7 @@ EOF
 	"$tmp/ele_cli_ok" --trace-fd 8 5 3 del 7 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
 		fail "del over the success double with --trace-fd exited nonzero"
 	rc=0
-	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign ecdsa-p256 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
 	[ "$rc" = 1 ] || fail "sign over the success double (which refuses every sign) exited $rc, want 1"
 	"$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
 		fail "attest over the success double with --trace-fd exited nonzero"
@@ -1082,7 +1101,7 @@ EOF
 		[ "$rc" = "$want" ] || fail "ele_client $* over the fake with --trace-fd exited $rc, want $want"
 	}
 	trun 1 --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256
-	trun 0 --trace-fd 8 5 3 sign 7 6
+	trun 0 --trace-fd 8 5 3 sign ecdsa-p256 7 6
 	[ "$(head -n 1 "$tmp/trun.out")" = "$tsig" ] || fail "sign with --trace-fd did not print the signature as before"
 	trun 1 --trace-fd 8 5 3 del 7
 	trun 0 --trace-fd 8 attest "$ch"
@@ -1148,10 +1167,10 @@ EOF
 	cli 0 --trace-fd 9 5 3 del 7 9<&-
 	check "del with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
 	no_hsm_call "del with a closed trace descriptor"
-	cli 0 --trace-fd 8 5 3 sign 7 6 8</dev/null
+	cli 0 --trace-fd 8 5 3 sign ecdsa-p256 7 6 8</dev/null
 	check "sign with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
 	no_hsm_call "sign with a read-only trace descriptor"
-	cli 0 --trace-fd 9 5 3 sign 7 6 9<&-
+	cli 0 --trace-fd 9 5 3 sign ecdsa-p256 7 6 9<&-
 	check "sign with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
 	no_hsm_call "sign with a closed trace descriptor"
 	cli 0 --trace-fd 8 attest "$ch" 8</dev/null
@@ -1168,7 +1187,7 @@ EOF
 		case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
 		run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>/dev/full
 		check "attest with a full trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
-		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign ecdsa-p256 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
 		check "sign with a full trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
 		# An update that already failed keeps its own exit status.
 		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>/dev/full
@@ -1179,7 +1198,7 @@ EOF
 	cli 0 --split-confirmed --trace-fd 3 5 3 gen ecdsa-p256
 	check "--trace-fd on the nonce descriptor is a usage error" 2 "usage"
 	no_hsm_call "--trace-fd on the nonce descriptor"
-	cli 0 --trace-fd 6 5 3 sign 7 6
+	cli 0 --trace-fd 6 5 3 sign ecdsa-p256 7 6
 	check "--trace-fd on the message descriptor is a usage error" 2 "usage"
 	no_hsm_call "--trace-fd on the message descriptor"
 	cli 0 --trace-fd 1024 attest "$ch"
