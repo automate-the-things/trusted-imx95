@@ -28,7 +28,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    skips itself under `rpmb` (`bb.parse.SkipRecipe`, so every other recipe, the production image included, still parses). In neither set does an option let OP-TEE program the RPMB key: `CFG_RPMB_WRITE_KEY=n` and
    `CFG_RPMB_TESTKEY=n` are set explicitly in the `rpmb` set, so RPMB writes fail until the provisioning station has
    programmed the key after OEM close ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5 and §10). That step is
-   outside this repository. **Nothing was parsed or built with `rpmb`** (no bitbake here). Under `reefs` the limits
+   outside this repository. **The secure world was built with `rpmb`, and no Yocto build parsed or built the image with `rpmb`** ([the run](#the-rpmb-selection-built)): `tee.bin` builds reproducibly with the `rpmb` flags, while runtime RPMB access is unconfirmed (no board ran it, no RPMB key is programmed). Under `reefs` the limits
    are: **no rollback protection** (root on Linux can restore an older copy of the files). The NV is kept on the
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
    recreates `tee-data` empty and so erases the fTPM NV and all OP-TEE REE-FS storage, which destroys the TPM's seeds
@@ -45,18 +45,20 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 ## Measured-boot gaps
 
 None is closed by this configuration; `CFG_TA_MEASURED_BOOT` stays off. The gaps listed in
-[README.md](README.md#measured-boot) all stand:
+[README.md](README.md#measured-boot) all stand, read at the pinned sources in
+[measured-boot.md](measured-boot.md):
 
-- Boot ROM and enclave (AHAB): no event log known; verification is not a measurement.
-- System Manager (M33): no known event log.
-- Cortex-M7 image: measured only by whatever loads it, if at all.
-- U-Boot SPL: runs before BL31 and OP-TEE; could only add to a log a later stage forwards.
-- TF-A BL31: whether the i.MX 95 port builds TF-A's measured-boot event log is unconfirmed.
-- OP-TEE OS and early TAs: not measured by any stage.
-- U-Boot proper: needs `CONFIG_TPM2_FTPM_TEE` (unconfirmed for the BSP) and, with REE FS, has no NV path.
+- Boot ROM and enclave (AHAB): no event log known; verification is not a measurement. **unconfirmed (board)**.
+- System Manager (M33): no event log at the pinned imx-sm; nothing measures it.
+- Cortex-M7 image: loaded by the ROM and enclave flow; no stage measures it.
+- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs nothing; there is no BL2.
+- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2).
+- OP-TEE OS and early TAs: not measured by any stage; `CFG_CORE_TPM_EVENT_LOG` is off, so no log is forwarded.
+- U-Boot proper: the BSP's defconfig does not build `CONFIG_TPM2_FTPM_TEE`, and with REE FS it has no NV path.
 - Linux kernel and initramfs: measured only once `/dev/tpmrm0` exists, so anything before `tee-supplicant` is
-  measured only if U-Boot extended it.
-- Linux user space (IMA): whether IMA is built is `hsm-self-defence`'s open question.
+  measured only if U-Boot extended it; no firmware event log reaches the kernel.
+- Linux user space (IMA): IMA starts in TPM-bypass and does not extend PCR 10
+  ([ima.md](../hsm-self-defence/ima.md)).
 
 ## What the build host showed
 
@@ -118,26 +120,102 @@ The wic's GPT, read from the image: `boot` (256 MiB, FAT, holds `Image` and the 
 the `/data` mountpoint. A rewrite of the root partition keeps the NV; a full-image flash recreates `tee-data` empty
 and so erases it (SPEC row `ftpm`, owner, 2026-11-25).
 
+### The `rpmb` selection built
+
+Run 2026-11-30 (#299), on main at `7fac1f4`, clone clean, work and output directories outside the clone. Only the
+secure world was built (`bl31.bin` and `tee.bin`, [secure-world/build.md](../secure-world/build.md)); no Yocto build,
+and nothing was flashed, copied to a board or signed. Each `make secure-world` is two clean builds compared byte for
+byte.
+
+| Command | Exit status |
+|---|---|
+| `make secure-world-check-lock` | 0 |
+| `TRUSTED_IMX95_FTPM_NV=reefs make secure-world SW_WORK=<work dir>/reefs-work SW_OUT=<work dir>/reefs` | 0, `reproducible, two clean builds identical` |
+| `TRUSTED_IMX95_FTPM_NV=rpmb make secure-world SW_WORK=<work dir>/rpmb-work SW_OUT=<work dir>/rpmb` | 0, `reproducible, two clean builds identical` |
+
+`SHA256SUMS` of each (build 1 and build 2 gave the same values):
+
+| Selection | `bl31.bin` | `tee.bin` |
+|---|---|---|
+| `reefs` | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `591692f9f08c37a5b10c0a201a8e47c4024067f8ec480f8adab7671d23bb0d4d` |
+| `rpmb` | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b`, the same | `037364eabc955e604453342722dbb89867ab745f144ceaceae39891267258f7d`, differs |
+
+`bl31.bin` does not depend on the selection; `tee.bin` does, as it should. The `rpmb` build's `build-info.txt` has
+`ftpm-nv: rpmb (TRUSTED_IMX95_FTPM_NV; CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n)` and
+`ftpm: ... storage TEE_STORAGE_PRIVATE_RPMB`, with the same `SOURCE_DATE_EPOCH` as the `reefs` build.
+
+Effective OP-TEE configuration of the `rpmb` build, read from the generated `conf.mk` of its OP-TEE build directory
+(`<work dir>/rpmb-work/build-2/build/optee/conf.mk`; build 1's is identical):
+
+| Flag | Value |
+|---|---|
+| `CFG_REE_FS` | `y` |
+| `CFG_RPMB_FS` | `y` |
+| `CFG_RPMB_WRITE_KEY` | `n` |
+| `CFG_RPMB_TESTKEY` | `n` |
+| `CFG_EARLY_TA` | `y` (`CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee`; the fTPM TA through `EARLY_TA_PATHS`) |
+| `CFG_REE_FS_INTEGRITY_RPMB` | `y` (follows `CFG_RPMB_FS`) |
+| `CFG_REE_FS_TA`, `CFG_SECSTOR_TA_MGMT_PTA` | `n`, `n` |
+| `CFG_RPMB_FS_DEV_ID`, `CFG_RPMB_RESET_FAT`, `CFG_REE_FS_ALLOW_RESET` | `0`, `n`, `n` |
+
+The fTPM TA as built: the compile line of `platform/NVMem.c`, the TA's NV file, carries
+`-DCFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_RPMB` (from the build's `.NVMem.o.cmd`). The `reefs` build's `conf.mk` differs from this one in two lines
+only: `CFG_RPMB_FS=n` and `CFG_REE_FS_INTEGRITY_RPMB=n`; it too has `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n`.
+So the claim holds: under `rpmb` OP-TEE cannot program the RPMB key, neither from a key of its own nor from the test
+key. No fix was needed in `optee-ftpm-flags.inc` or the build script.
+
+Not shown by this run: that OP-TEE reaches the board's RPMB at runtime (no board ran this `tee.bin`, and no RPMB key is
+programmed), what `CFG_REE_FS_INTEGRITY_RPMB=y` does to the REE FS objects when a full-image flash recreates `tee-data`
+empty, and the Yocto image under `rpmb` (never parsed or built).
+
 ### Reproducible build
 
-ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check. `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>`
-([what it compares](../platform-image/build.md)) is that check. It was tested only on synthetic
-deploy directories (`test/platform_image_repro_check_test.sh`); **no two-build run was made** (no bitbake in this lane).
-Unconfirmed until one is:
+ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check.
 
-- The deploy paths: `optee-ftpm/<uuid>.stripped.elf` (from the recipe's `do_deploy`), `tee.bin`, `Image` and
-  `imx95-19x19-frdm-pro*.dtb` directly in the deploy directory (the machine's names; the checker fails if one is absent).
-- That the image emits one rootfs archive: the image adds `IMAGE_FSTYPES += "tar"` (provisional); the check refuses
-  zero or several `*.rootfs*.tar*` files.
-- That the archive keeps xattrs, ACLs and capabilities: the image sets `IMAGE_CMD_TAR` with `--format=posix --xattrs --xattrs-include='*' --acls`, so the repro check compares them; not yet confirmed on a real build.
-- Whether wic draws the GPT GUIDs per build (they are not compared), and the disk GUID.
-- Whether the FAT `boot` partition is reproducible (volume ID and directory timestamps are the suspects); the check
-  fails if it is not, which would show it.
-- Whether `tee.bin`, the kernel and the DTBs embed anything per build (the fallback `SOURCE_DATE_EPOCH` is expected to
-  hold them).
+**The image with the fTPM was built twice and is identical.** The
+[ninth `--repro` run](../platform-image/build.md#ninth---repro-run-across-containers-at-the-same-inputs-the-whole-wic-is-identical)
+(#285, 2026-11-30) built `trusted-imx95-image` twice from clean, on two build stamps and separate sstate caches, on a
+main that already carried the fTPM (#158) under the default `reefs` selection. `make platform-image ARGS=--repro`'s
+compare printed `platform-image-repro: OK, 6 artefacts identical`, and the decompressed wic, hashed whole and region by
+region, was the same in both builds and the same as the eighth run's in another container. What that settles of the
+fTPM's parts, read from the wks (`platform-image/files/wic/trusted-imx95.wks.in`) and the image recipe:
+
+- `tee.bin` with the fTPM and PKCS#11 early TAs: the image carries it twice, and both copies are covered.
+  - Inside `imx-boot`: the wks's raw `u-boot` part writes `imx-boot.tagged` at `IMX_BOOT_SEEK`, before partition 1
+    (the image recipe keeps `imx-boot` in `WKS_FILE_DEPENDS` and depends on `optee-os:do_deploy`). The seventh run
+    (before #158) found the boot partition's `tee.bin` bytes verbatim inside that region, which places `tee.bin`
+    there. The region before partition 1 (GPT and `imx-boot`) is identical.
+  - As a file in the FAT `boot` partition: that partition is identical as a whole, and the tenth run (below) copied
+    its files out and found `tee.bin` identical file by file.
+
+  So neither copy of `tee.bin` embeds anything per build.
+- The kernel `Image` and the `imx95-19x19-frdm-pro*.dtb` files, with `ftpm.cfg` in the kernel's configuration: they are
+  in the FAT `boot` partition, which is identical (its volume id is the wks's fixed `--fsuuid`).
+- The rootfs, with `trusted-imx95-tee-nv` and the `/data` mountpoint: the ext4 `root` partition is identical.
+- GPT GUIDs and the disk GUID: fixed in the wks, and the GPT at both ends of the image is identical. The empty
+  `tee-data` partition is identical too.
+
+**The tenth run repeats it with the IMA inputs.** The
+[tenth `--repro` run](../platform-image/build.md#tenth---repro-run-the-ima-inputs-284-the-two-builds-identical-every-change-tied-to-an-ima-input)
+(#284, 2026-11-30, main `b02909d`) built the image twice again on two build stamps and separate sstate caches, and its
+compare printed `platform-image-repro: OK, 6 artefacts identical`. Against the ninth run's inputs, rebuilt in the same
+container, the region before partition 1 (GPT and `imx-boot`, which carries `tee.bin`), partition 3 `xkms-state` and
+partition 4 `tee-data` are the same, and the partition table is unchanged. The regions that differ are the boot FAT
+(the kernel `Image`, through the IMA options in `ima.cfg`) and the root ext4 (the added `/etc/ima/ima-policy`), each
+tied to an IMA input. So the fTPM's parts above stay reproducible with the IMA inputs. The image stays provisional (#14)
+and was not flashed.
 
 Still open:
 
+- `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>` ([what it compares](../platform-image/build.md)) has
+  run only on synthetic deploy directories (`test/platform_image_repro_check_test.sh`), never on a real build's deploy
+  directories. So its deploy paths (`optee-ftpm/<uuid>.stripped.elf` from the recipe's `do_deploy`, `tee.bin`, `Image`
+  and the DTBs directly in the deploy directory; the checker fails if one is absent), the one rootfs archive it expects
+  (`IMAGE_FSTYPES += "tar"`, provisional; it refuses zero or several `*.rootfs*.tar*` files) and that archive's xattrs,
+  ACLs and capabilities (`IMAGE_CMD_TAR` with `--format=posix --xattrs --xattrs-include='*' --acls`) are unconfirmed.
+- The debug image, `trusted-imx95-image-debug` (tpm2-tools): no run built it twice.
+- The image under `rpmb`: the runs above used `reefs`; no Yocto build used `rpmb` (the secure world alone was built
+  with it, [below](#the-rpmb-selection-built)).
 - The board check ([secure-world/build.md](../secure-world/build.md#step-c-on-the-board)).
 
 
