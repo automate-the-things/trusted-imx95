@@ -20,6 +20,8 @@ tree() {
 	cp "$ROOT/scripts/ahab/requirements.txt" "$d/scripts/ahab/"
 	cp "$ROOT/boot-container/inputs.lock" "$d/boot-container/"
 	cp "$ROOT/secure-key-handling/ele-lib.lock" "$d/secure-key-handling/"
+	mkdir -p "$d/test/fixtures/golden/evidence-bundle"
+	cp -R "$ROOT/test/fixtures/golden/evidence-bundle/v1" "$d/test/fixtures/golden/evidence-bundle/"
 }
 
 # listed <dir> <text>: append a line to the scratch list.
@@ -43,7 +45,7 @@ put() {
 
 run python3 -I "$CHK" "$ROOT"
 check "the repository keeps its public surface list" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (2 checks"
+	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks"
 
 t="$TMP_ROOT/ok"
 tree "$t"
@@ -133,6 +135,19 @@ tree "$t"
 put "$t" vendor_pin_boot_container "../x:key"
 run python3 -I "$CHK" "$t"
 check "a pin outside the tree fails" 1 "is outside the tree"
+
+t="$TMP_ROOT/nogolden"
+tree "$t"
+rm -rf "$t/test/fixtures/golden/evidence-bundle/v1"
+run python3 -I "$CHK" "$t"
+check "a missing golden directory fails" 1 "FAIL G1 goldens" "test/fixtures/golden/evidence-bundle/v1 is missing"
+
+t="$TMP_ROOT/emptygolden"
+tree "$t"
+rm -rf "$t/test/fixtures/golden/evidence-bundle/v1"
+mkdir -p "$t/test/fixtures/golden/evidence-bundle/v1"
+run python3 -I "$CHK" "$t"
+check "an empty golden directory fails" 1 "FAIL G1 goldens" "test/fixtures/golden/evidence-bundle/v1 is empty"
 
 run python3 -I "$CHK" "$TMP_ROOT/does-not-exist"
 check "an unreadable tree exits 2" 2 "not a readable directory"

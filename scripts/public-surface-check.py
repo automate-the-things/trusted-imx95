@@ -14,6 +14,8 @@ sourced) and checks it:
   L2 vendor pins  both vendor formats (boot container, enclave messages) name
                   at least one <file>:<key>; each file exists and holds the
                   key with a value; neither format has a version key
+  G1 goldens      test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/
+                  exists and is not empty
 
 Exit 0 when no check fails, 1 when one does, 2 when the tree is unreadable.
 
@@ -27,6 +29,7 @@ import sys
 USAGE = "usage: public-surface-check.py <tree>"
 LIST_PATH = "public-surface/surfaces.lock"
 READER_PATH = "scripts/device-lifecycle-capture-check.py"
+GOLDEN_DIR = "test/fixtures/golden/evidence-bundle"
 KEYS = (
     "hdp_device_side_release",
     "hdp_device_side_commit",
@@ -159,6 +162,21 @@ def l2_vendor_pins(tree, entries):
     return faults
 
 
+def g1_goldens(tree, entries):
+    """The golden evidence bundles of the listed version exist and are not empty."""
+    values = {key: value for _, key, value in entries if key is not None}
+    version = values.get("evidence_bundle_version", "")
+    if not NUMBER.match(version):
+        return []  # L1 already faults a missing or malformed version
+    rel = f"{GOLDEN_DIR}/v{version}"
+    path = os.path.join(tree, rel)
+    if not os.path.isdir(path):
+        return [f"{rel} is missing"]
+    if not os.listdir(path):
+        return [f"{rel} is empty"]
+    return []
+
+
 def main(argv):
     if len(argv) != 2:
         print(USAGE, file=sys.stderr)
@@ -174,12 +192,13 @@ def main(argv):
             print(f"public-surface-check: {err}", file=sys.stderr)
             return 2
         print(f"FAIL L1 surfaces: no {LIST_PATH}")
-        print("public-surface-check: 1 of 2 checks fail")
+        print("public-surface-check: 1 of 3 checks fail")
         return 1
     try:
         results = [
             ("L1 surfaces: each surface listed with its version, the bundle equal to its reader", l1_surfaces(tree, entries)),
             ("L2 vendor pins: both vendor formats pinned, none versioned", l2_vendor_pins(tree, entries)),
+            ("G1 goldens: the golden evidence bundles of the listed version are committed", g1_goldens(tree, entries)),
         ]
     except OSError as err:
         print(f"public-surface-check: {err}", file=sys.stderr)
