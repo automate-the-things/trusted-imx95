@@ -28,7 +28,13 @@ Checks, each one line of output:
   docs/hsm-device-protocol/xkmsd-node.md section 2 proposes. With no recipe
   the check holds and says the recipe is missing. The policy is proposed and
   pending owner approval: a B5 violation prints a NOTICE and does not fail
-  the run; B1 to B4 fail closed.
+  the run; B1 to B4 and B6 fail closed.
+- B6 version: public-surface/surfaces.lock, the list of public surfaces (row
+  public-surface-stability), names the go-xkms release and commit the xkmsd
+  recipes pin: `hdp_device_side_release` is the tag of every go-xkms fetch
+  entry, `hdp_device_side_commit` every SRCREV, and each is the word `none`
+  when no recipe names one. A list that is missing, a key it lacks, and a tag
+  or SRCREV that cannot be resolved (a variable or AUTOREV) fail.
 
 Exit status: 0 when every check holds, 1 when one does not, 2 when the tree
 cannot be read.
@@ -296,6 +302,88 @@ def b5_release(tree):
     return faults, recipes
 
 
+SURFACE_LIST = "public-surface/surfaces.lock"
+LIST_RELEASE = "hdp_device_side_release"
+LIST_COMMIT = "hdp_device_side_commit"
+
+
+def surface_list(tree):
+    """The values of each key of the surface list (a key listed twice keeps
+    both), or a fault text when the list cannot be used."""
+    path = os.path.join(tree, SURFACE_LIST)
+    if not os.path.lexists(path):
+        return None, f"{SURFACE_LIST} is missing: the device side's go-xkms release is listed nowhere"
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None, f"{SURFACE_LIST} is not a regular file"
+    try:
+        text = read(path)
+    except UnicodeDecodeError:
+        return None, f"{SURFACE_LIST} is not UTF-8 text"
+    values = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values.setdefault(key.strip(), []).append(value.strip())
+    return values, None
+
+
+def b6_pins(tree):
+    """What the xkmsd recipes pin: (tags, commits, faults). A go-xkms fetch
+    entry with no tag= pins the tag `none`; a tree whose recipes set no SRCREV
+    pins the commit `none`."""
+    tags, commits, faults = [], [], []
+    for rel, name in walk(tree):
+        if not RECIPE_NAME.match(name):
+            continue
+        statements = recipe_statements(read(os.path.join(tree, rel)))
+        entries = [e for value in assignments(statements, "SRC_URI") for e in value.split()]
+        fetch = [e for e in entries if "go-xkms" in e]
+        if not fetch and any(e.startswith("${") for e in entries):
+            faults.append(f"{rel}: a variable in SRC_URI cannot be resolved, so its go-xkms release cannot be compared with the list")
+        for entry in fetch:
+            params = dict(p.partition("=")[::2] for p in entry.split(";")[1:])
+            tag = params.get("tag") or "none"
+            if "${" in entry:
+                faults.append(f"{rel}: the go-xkms fetch entry holds a variable, so its release cannot be compared with the list: {entry}")
+            else:
+                tags.append((rel, tag))
+        for value in assignments(statements, "SRCREV"):
+            if "${" in value:
+                faults.append(f"{rel}: SRCREV {value} cannot be resolved, so it cannot be compared with the list")
+            else:
+                commits.append((rel, value))
+    return tags or [(None, "none")], commits or [(None, "none")], faults
+
+
+def b6_version(tree):
+    values, fault = surface_list(tree)
+    if fault:
+        return [fault]
+    tags, commits, faults = b6_pins(tree)
+    for key, pins, what in ((LIST_RELEASE, tags, "tag"), (LIST_COMMIT, commits, "SRCREV")):
+        listed = values.get(key)
+        if not listed:
+            faults.append(f"{SURFACE_LIST} lists no {key}")
+            continue
+        for value in listed:
+            for rel, pin in pins:
+                if value != pin:
+                    where = f"{rel} pins the go-xkms {what} {pin}" if rel else f"no xkmsd recipe names a go-xkms {what} ({pin})"
+                    faults.append(f"{SURFACE_LIST} lists {key}={value}, but {where}")
+    return faults
+
+
+def print_b5(b5, title):
+    if b5:
+        print(f"NOTICE B5 (proposed, pending owner approval): {title}")
+        for fault in b5:
+            print(f"  - {fault}")
+    else:
+        print(f"ok {title}")
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: hdp-boundary-check.py <tree>", file=sys.stderr)
@@ -308,6 +396,7 @@ def main(argv):
             ("B2 missing: UM12527 listed, the 10 GbE card documentation listed as missing", b2_missing(tree)),
             ("B3 no-protocol: no wire protocol or xkmsd in the tree", b3_no_protocol(tree)),
             ("B4 owner: every device-side document names go-xkms #1521", b4_owner(tree)),
+            ("B6 version: the surface list names the go-xkms release and commit the recipes pin", b6_version(tree)),
         ]
         b5, recipes = b5_release(tree)
     except OSError as err:
@@ -317,7 +406,10 @@ def main(argv):
     # B5 is the tagged-release-only policy, proposed in xkmsd-node.md and not yet
     # approved by the owner: a violation is a notice, every other check fails closed.
     b5_title = "B5 release: xkmsd recipes fetch a tagged go-xkms release" + note
+    # B5 prints in its place, between B4 and B6.
     for title, faults in results:
+        if title.startswith("B6"):
+            print_b5(b5, b5_title)
         if faults:
             failed += 1
             print(f"FAIL {title}")
@@ -325,12 +417,6 @@ def main(argv):
                 print(f"  - {fault}")
         else:
             print(f"ok {title}")
-    if b5:
-        print(f"NOTICE B5 (proposed, pending owner approval): {b5_title}")
-        for fault in b5:
-            print(f"  - {fault}")
-    else:
-        print(f"ok {b5_title}")
     if failed:
         print(f"hdp-boundary-check: {failed} of {len(results)} enforced checks break the hsm-device-protocol row")
         return 1

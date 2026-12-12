@@ -6,7 +6,9 @@ change. The SPEC row is `public-surface-stability`; the plan is [759.md](../plan
 ## The list
 
 [`public-surface/surfaces.lock`](../../public-surface/surfaces.lock) is the one place a version is listed: `key=value`
-lines, parsed and never sourced. A commit that changes a surface changes its version there in the same commit.
+lines, parsed and never sourced. A commit that changes a surface changes its version there in the same commit: a
+commit that moves the xkmsd recipe to another go-xkms tag or `SRCREV` changes `hdp_device_side_release` and
+`hdp_device_side_commit` with it, or B6 of `make hdp-boundary-check` fails.
 
 | Surface | Key | Version | State |
 |---|---|---|---|
@@ -39,9 +41,9 @@ pins, and each pinned file holds the key with a value.
 | Guard | What fails the build | Run it |
 |---|---|---|
 | The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
-| The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken | `make hdp-boundary-check` |
+| The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken (B1 to B4); a list that is missing or names another go-xkms release or commit than the xkmsd recipes pin, or a recipe whose tag or `SRCREV` is a variable or `AUTOREV` (B6) | `make hdp-boundary-check` |
 
 `make integration-test-public-surface-stability` runs both guards through `make` on the repository and on trees that
-break the list. The guards still to come are in the plan: the boundary check tied to the listed release, golden
-evidence bundles and provisioning records that the current tools read, the rules that bind from the freeze, and an
+break the list, one of them a list that names another go-xkms release than the recipe. The guards still to come are
+in the plan: golden evidence bundles and provisioning records that the current tools read, the rules that bind from the freeze, and an
 update from the previous release's image.
