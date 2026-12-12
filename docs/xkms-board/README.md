@@ -244,3 +244,13 @@ operator did not send, nor make `restore.sh` report OK or a digest the board
 did not. `bash test/board_rescue_test.sh` drives the rescue handler and
 `restore.sh` against plain files, with an on-path proxy that alters a chunk
 and forges or replays an OK.
+
+A rescue system that hangs, or that nobody connects to, does not keep the
+board from its own system: the rescue arms the board's hardware watchdog
+before anything else and stops feeding it, so the watchdog resets the board,
+once `--deadline` seconds have passed (default 28800, 600 to 86400) or once
+nothing has happened for `--idle` seconds (default 1800, 300 to 21600).
+`restore.sh` refuses the kexec unless the running system has a `watchdog0`
+whose driver is built into its kernel, naming what is missing. Details and
+the open question of what the System Manager does on a watchdog timeout are
+in [the rescue README](../../scripts/board-rescue/README.md#hardware-watchdog).

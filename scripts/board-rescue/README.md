@@ -122,7 +122,9 @@ missing value means the default, and the init logs which it took. When the
 interface has no link or address by then, the init logs it, syncs and runs
 `reboot -f`, so a board whose network never comes up returns to its own
 system instead of staying in the rescue system with nothing listening.
-`restore.sh` says so when the rescue port does not answer.
+`restore.sh` says so when the rescue port does not answer. Past the network
+wait, the hardware watchdog bounds the rescue system (see Hardware
+watchdog).
 
 Between the upload and the session key, `restore.sh` runs a `modules` step
 over the same ssh session. The kexec boots the board's own kernel, so the
@@ -138,6 +140,57 @@ stops the restore before the kexec; drivers that are all built in append
 nothing. The session key's archive stays the last one. Before bringing the
 network up the init loads each module in `order` with `insmod`, logging
 each result and going on after a failure.
+
+## Hardware watchdog
+
+The network wait bounds only the time before the network is up. So that a
+rescue system that hangs later (a stuck handler, a lost client, a wait that
+never ends) cannot keep the board from its own system, the init arms the
+board's hardware watchdog before it loads modules or waits for the network:
+it starts `init --wdog-feed`, which opens `/dev/watchdog` once and writes a
+byte other than `V` every quarter of the timeout in
+`/sys/class/watchdog/watchdog0/timeout` (at least once a second, and once a
+second when the timeout cannot be read). It never writes `V` and never closes
+the device on purpose, so the watchdog stays armed for as long as the rescue
+system runs. The busybox `watchdog` applet is not used: it disarms the
+watchdog when it is stopped.
+
+The feeder stops feeding, logs why and runs `reboot -f` as the soft path,
+the watchdog's reset being the hard one, when either deadline passes:
+
+| Deadline | Command line | `restore.sh` | Bounds | Default |
+| --- | --- | --- | --- | --- |
+| Since the rescue system started | `rescue.deadline=<seconds>` | `--deadline <seconds>` | 600 to 86400 | 28800 (8 h) |
+| Since the last activity | `rescue.idle=<seconds>` | `--idle <seconds>` | 300 to 21600 | 1800 |
+
+Activity is each step of the network wait, each authenticated command, each
+chunk written, and a hash or a write's read-back once a minute while it runs.
+The idle deadline therefore starts once the network is up: a client has
+`rescue.idle` seconds to connect, and a long write keeps it fresh. Pick
+`--deadline` well above the time a full restore takes. The init reads each
+value as it does `rescue.netwait` (a malformed, out-of-range or missing value
+means the default, logged); `restore.sh` refuses any other value before any
+ssh and puts both on the kexec's command line. Time is read from
+`/proc/uptime`.
+
+When `/dev/watchdog` cannot be opened, the init logs `NOT ARMED` on the
+console and the rescue system still runs, bounded only by the network wait
+and the connection deadlines: the check never strands the board itself. To
+keep that from happening unseen, `restore.sh` runs a `watchdog` step after
+the preflight and refuses the kexec unless the running system has
+`/sys/class/watchdog/watchdog0` and its driver is built into the kernel (no
+`module` link under the driver, a link to a module entry without
+`initstate`, or, when the link does not resolve, the driver listed in
+`modules.builtin`). The rescue system loads only network driver modules, so
+a watchdog driver that is a module would be missing there. The refusal names
+what is missing (no `watchdog0`, no driver, a loadable module) and changes
+nothing on the board. The watchdog stays software-enabled: the rescue sets
+no lock that would keep it from being stopped.
+
+What the System Manager does when an A55 watchdog expires is still open
+([../../docs/hsm-self-defence/a55-self-defence-design.md](../../docs/hsm-self-defence/a55-self-defence-design.md));
+the rescue does not change its configuration. The kernel's
+`watchdog.open_timeout=` parameter is not set.
 
 ## Rehearsal
 
@@ -197,5 +250,8 @@ from its sysfs, so a driver the running system has not bound (an interface
 that is down and unbound, or one probed only on demand) is not carried. The
 sysfs walk does not follow device suppliers, so a NIC whose supplier driver
 (a clock, reset, PHY or power domain provider) is not built in is not
-loaded. The eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
+loaded. The eMMC driver and the watchdog driver must be built into
+`/boot/Image` (`restore.sh` checks the second, see Hardware watchdog). The
+watchdog bounds a hung rescue system only if its reset reaches the A55
+cores, which depends on the System Manager (see Hardware watchdog). The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.
