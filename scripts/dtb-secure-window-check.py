@@ -274,6 +274,48 @@ def strings(node, prop):
     return [s.decode("ascii", "replace") for s in raw.rstrip(b"\0").split(b"\0")]
 
 
+def available(node):
+    """Linux's of_fdt_device_is_available(): no status, or a status whose first string
+    is "okay" or "ok". An empty status is not available."""
+    raw = node.props.get("status")
+    if raw is None:
+        return True
+    return raw.split(b"\0", 1)[0] in (b"okay", b"ok")
+
+
+def linux_child(node, name):
+    """The child fdt_path_offset() finds for a unit-less name: the first child named
+    name, or name@<unit>."""
+    for c in node.children:
+        if c.name == name or c.name.startswith(name + "@"):
+            return c
+    return None
+
+
+def root_cells(root):
+    """The root's (#address-cells, #size-cells). Both must be present: Linux defaults a
+    missing one to 1, the devicetree specification #address-cells to 2, so the tree's
+    reg values cannot be read without them."""
+    for prop in ("#address-cells", "#size-cells"):
+        if prop not in root.props:
+            raise DtError(f"/ has no {prop}; Linux and the devicetree specification default it differently")
+    return node_cells(root)
+
+
+def reserved_memory_rejected(rm, rac, rsc):
+    """Why Linux's reserved-memory root check (__reserved_mem_check_root) rejects the
+    /reserved-memory node, or None. A rejected node's children reserve nothing."""
+    for prop, want in (("#size-cells", rsc), ("#address-cells", rac)):
+        if prop not in rm.props:
+            return f"it has no {prop}"
+        got = cells_value(rm, prop, None)
+        if got != want:
+            return f"its {prop} is {got}, the root's is {want}"
+    if "ranges" not in rm.props:
+        return "it has no ranges"
+    return None
+
+
 def phandle_map(root):
     """phandle -> Node, from phandle and linux,phandle; a phandle used twice is refused."""
     out = {}
@@ -461,22 +503,38 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
         ok = False
         emit("FAIL", *a)
 
-    rac, rsc = node_cells(root)
+    rac, rsc = root_cells(root)
     memory = []
     for n in root.children:
         if n.name == "memory" or n.name.startswith("memory@") or strings(n, "device_type") == ["memory"]:
-            spans = to_spans(reg_ranges(n, "reg", rac, rsc), n.path)
+            # early_init_dt_scan_memory() reads linux,usable-memory in place of reg.
+            prop = "linux,usable-memory" if "linux,usable-memory" in n.props else "reg"
+            spans = to_spans(reg_ranges(n, prop, rac, rsc), n.path)
             memory.extend(spans)
-            emit("INFO", "memory", n.path, fmt_all(spans), "/memory reg")
+            emit("INFO", "memory", n.path, fmt_all(spans), f"/memory {prop}")
     memory = merge(memory)
     if not memory:
         emit("WARN", "memory", "/", "-", "no /memory node with a reg; the boot loader fills it in")
 
-    chosen = root.child("chosen")
-    usable = None
+    # early_init_dt_check_for_usable_mem_range(): the first range caps memory (a zero
+    # size caps nothing), the second is added to it even outside /memory, the rest are
+    # ignored.
+    chosen = linux_child(root, "chosen")
+    mapped = memory
     if chosen is not None and "linux,usable-memory-range" in chosen.props:
-        usable = merge(to_spans(reg_ranges(chosen, "linux,usable-memory-range", rac, rsc), chosen.path))
-        emit("INFO", "usable", chosen.path, fmt_all(usable), "linux,usable-memory-range limits Linux to these ranges")
+        ranges = reg_ranges(chosen, "linux,usable-memory-range", rac, rsc)
+        cap, added = to_spans(ranges[:1], chosen.path), to_spans(ranges[1:2], chosen.path)
+        if cap:
+            mapped = merge(sum((overlap(memory, a, b) for a, b in cap), []))
+            emit("INFO", "usable", chosen.path, fmt_all(cap), "linux,usable-memory-range limits Linux to this range")
+        else:
+            emit("INFO", "usable", chosen.path, "-", "linux,usable-memory-range: a zero-size first range caps nothing")
+        if added:
+            mapped = merge(mapped + added)
+            emit("INFO", "usable", chosen.path, fmt_all(added), "linux,usable-memory-range: Linux adds this second range to memory")
+        if ranges[2:]:
+            emit("INFO", "usable", chosen.path, fmt_all(to_spans(ranges[2:], chosen.path)),
+                 "linux,usable-memory-range: Linux ignores ranges past the second")
 
     for i, (addr, size) in enumerate(memreserve):
         span = to_spans([(addr, size)], f"/memreserve/ entry {i}")
@@ -486,25 +544,31 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
     rsv_spans = merge(to_spans(memreserve, "/memreserve/"))
 
     reservations = []
-    rm = root.child("reserved-memory")
-    if rm is not None:
-        ac, sc = node_cells(rm, (rac, rsc))
+    ignored = set()
+    rm = linux_child(root, "reserved-memory")
+    why = reserved_memory_rejected(rm, rac, rsc) if rm is not None else None
+    if why:
+        fail("reserved-memory", rm.path, "-", f"Linux rejects this node ({why}) and ignores every reservation under it")
+        for n in rm.children:
+            ignored.add(n)
+            emit("INFO", "ignored", n.path, "-", f"Linux ignores this reservation: {rm.path} is rejected")
+    elif rm is not None:
         for n in rm.children:
             # Linux's fdt_scan_reserved_mem() skips a child that is not available
             # (of_fdt_device_is_available: status absent, "okay" or "ok"), so a
             # disabled node reserves nothing and covers none of the window.
-            status = strings(n, "status")
-            if status and status[0] not in ("okay", "ok"):
-                emit("INFO", "disabled", n.path, "-", f'status "{status[0]}": Linux ignores this reservation')
+            if not available(n):
+                status = n.props["status"].split(b"\0", 1)[0].decode("ascii", "replace")
+                emit("INFO", "disabled", n.path, "-", f'status "{status}": Linux ignores this reservation')
                 continue
-            reservations.append(Reservation(n, ac, sc, memory))
+            reservations.append(Reservation(n, rac, rsc, mapped))
     by_node = {r.node: r for r in reservations}
 
     # pool and reservation: what Linux may allocate from or map in the window.
     for r in reservations:
         hit = overlap(r.placement, wlo, whi)
         if r.pool:
-            if r.dynamic and not r.alloc and not memory:
+            if r.dynamic and not r.alloc and not mapped:
                 fail("pool", r.node.path, "anywhere", f"{r.kind()}: no alloc-ranges and no /memory range, so it may be placed in the window")
             elif hit:
                 how = "lies in" if not r.dynamic else ("may be placed in" if r.alloc else "has no alloc-ranges, so it may be placed in")
@@ -535,9 +599,13 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
             if target is None:
                 raise DtError(f"{n.path} memory-region phandle 0x{ph:x} resolves to no node")
             r = by_node.get(target)
+            if target in ignored:
+                emit("WARN", "device", n.path, "-", f"memory-region {target.path}: Linux ignores this reservation, so the "
+                     "device gets no region from it")
+                continue
             if r is not None:
                 hit = overlap(r.placement, wlo, whi)
-                if r.dynamic and not r.alloc and not memory:
+                if r.dynamic and not r.alloc and not mapped:
                     hit = [(wlo, whi)]
                 where, detail = r.where(), f"memory-region {r.node.path} ({r.kind()})"
             else:
@@ -559,10 +627,9 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
                 fail("device", n.path, where, detail + f": a device buffer in the window at {fmt_all(hit)}")
 
     # coverage: is every byte of the window Linux maps kept out by no-map or /memreserve/?
-    mapped = memory if usable is None else merge(sum((overlap(memory, a, b) for a, b in usable), []))
     in_window = overlap(mapped, wlo, whi)
     covered = merge(rsv_spans + [s for r in reservations if r.no_map and not r.dynamic and not r.pool for s in r.static])
-    if not memory:
+    if not mapped:
         emit("WARN", "coverage", "-", fmt(wlo, whi), "no /memory range to check; coverage is decided by the tree the boot loader passes")
     elif not in_window:
         emit("PASS", "coverage", "-", fmt(wlo, whi), "Linux's memory layout does not map the window")
@@ -605,7 +672,7 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
         emit("INFO", "optee", "-", "-", "no /firmware/optee node; OP-TEE's node is expected from a boot-time fixup")
 
     for r in reservations:
-        if not overlap(r.placement, wlo, whi) and not (r.dynamic and not r.alloc and not memory):
+        if not overlap(r.placement, wlo, whi) and not (r.dynamic and not r.alloc and not mapped):
             emit("INFO", "outside", r.node.path, r.where(), r.kind())
     return ok
 
