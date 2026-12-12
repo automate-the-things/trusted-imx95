@@ -235,6 +235,15 @@ missing or short chunk aborts the write) and every reply (`restore.sh`
 takes no reply without a MAC good for that connection's nonce). The
 whole-image digest is still checked by reading the eMMC back.
 
+The rescue system boots the board's own kernel and must reach the network
+with it. Before the kexec, `restore.sh` refuses, naming the Kconfig symbol,
+when the running kernel lacks a driver of
+[`net-drivers.txt`](../../scripts/board-rescue/net-drivers.txt) (the
+ENETC port, the NETC block control, the EMDIO bus and the Motorcomm PHY,
+built in or as a module it carries), and when the rescue interface has no
+PHY attached; see the `modules` step in
+[the rescue README](../../scripts/board-rescue/README.md#rescue-protocol).
+
 An attacker on the path, without the key, can only deny service: drop or
 cut a connection, alter a chunk so the write aborts, or replace a reply so
 the restore fails. An aborted write leaves the chunks before the bad one

@@ -7,7 +7,9 @@
 #   (b) that container with one payload byte flipped is rejected;
 #   (c) an HSM holding a key other than the used SRK fails the run;
 #   (d) no HSM fails the run: there is no fallback to a key file;
-#   (e) the test HSM signs only a pre-hashed SHA-384 digest, never raw data;
+#   (e) the test HSM signs only a pre-hashed digest of its key's curve hash
+#       (SHA-256 on P-256, SHA-384 on P-384), never raw data, and refuses a
+#       key on any other curve;
 #   (f) the run leaves no new or changed file in the clone;
 #   (g) the export runs with --no-fuse-scripts, and a fuse script found after
 #       it fails the run.
@@ -56,33 +58,89 @@ run "$HSMSIGN" --no-hsm
 check "(d) with no HSM the export fails; nothing falls back to a key file" nonzero \
 	"none started" "custody: no private key in the build directory (before export)" "nxpimage ahab export failed"
 
-# (e) Start the test HSM directly and send it raw data, then a digest.
+# (e) Start the test HSM directly on a key of each curve and send it raw data,
+# then digests: it signs only a digest of its key's curve hash (SHA-256 on
+# P-256, SHA-384 on P-384), and refuses a key on any other curve at start.
 venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 hsm="$TMP_ROOT/hsm"
 mkdir -p "$hsm"
-"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$hsm/k.pem" >/dev/null 2>&1
-"$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" "$hsm/k.pem" "$hsm/port" "$hsm/log" 2>/dev/null &
-pid=$!
-for _ in $(seq 1 100); do [ -s "$hsm/port" ] && break; sleep 0.1; done
-if [ -s "$hsm/port" ]; then
-	port=$(tr -d '[:space:]' <"$hsm/port")
-	req() {
-		"$venv/bin/python" -I -c '
+# hsm_start <curve>: a fresh key on <curve> in $hsm/<curve> and the test HSM on
+# it; sets pid, and port (empty when it does not listen within 10 s).
+hsm_start() {
+	local d="$hsm/$1"
+	mkdir -p "$d"
+	"$venv/bin/nxpcrypto" key generate -k "$1" -o "$d/k.pem" >/dev/null 2>&1
+	"$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" "$d/k.pem" "$d/port" "$d/log" 2>/dev/null &
+	pid=$!
+	port=
+	for _ in $(seq 1 100); do [ -s "$d/port" ] && break; sleep 0.1; done
+	if [ -s "$d/port" ]; then port=$(tr -d '[:space:]' <"$d/port"); fi
+}
+hsm_stop() {
+	kill "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+}
+req() {
+	"$venv/bin/python" -I -c '
 import json, sys, requests
 r = requests.get("http://127.0.0.1:%s/api/sign" % sys.argv[1], json=json.loads(sys.argv[2]), timeout=10)
 print(r.status_code, r.text)' "$port" "$1"
-	}
+}
+d48=$(printf '%096d' 0)
+d32=$(printf '%064d' 1)
+
+hsm_start secp384r1
+if [ -n "$port" ]; then
 	run req '{"data": "00112233", "prehashed": null}'
 	check "(e) the test HSM refuses to sign raw data" 0 "400" "only pre-hashed sha384 digests are signed"
 	run req '{"data": "0011", "prehashed": "sha384"}'
 	check "(e) the test HSM refuses a digest that is not 48 bytes" 0 "400" "the digest must be 48 bytes"
-	run req "{\"data\": \"$(printf '%096d' 0)\", \"prehashed\": \"sha384\"}"
+	run req "{\"data\": \"$d48\", \"prehashed\": \"sha384\"}"
 	check "(e) the test HSM signs a 48-byte SHA-384 digest" 0 "200" '"data"'
+	run req "{\"data\": \"$d32\", \"prehashed\": \"sha256\"}"
+	check "(e) the test HSM on a P-384 key refuses a pre-hashed sha256 digest" 0 "400" \
+		"only pre-hashed sha384 digests are signed"
 else
 	fail "(e) the test HSM did not listen within 10 s"
 fi
-kill "$pid" 2>/dev/null || true
-wait "$pid" 2>/dev/null || true
+hsm_stop
+
+hsm_start secp256r1
+if [ -n "$port" ]; then
+	run req "{\"data\": \"$d32\", \"prehashed\": \"sha256\"}"
+	check "(e) the test HSM on a P-256 key signs a 32-byte SHA-256 digest" 0 "200" '"data"'
+	run "$venv/bin/python" -I -c '
+import json, sys
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+with open(sys.argv[1], "rb") as f:
+    pub = serialization.load_pem_private_key(f.read(), password=None).public_key()
+sig = bytes.fromhex(json.loads(sys.argv[2].split(" ", 1)[1])["data"])
+pub.verify(sig, bytes.fromhex(sys.argv[3]), ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+print("signature verifies")' "$hsm/secp256r1/k.pem" "$OUT" "$d32"
+	check "(e) the P-256 signature verifies against the key's public part" 0 "signature verifies"
+	if [[ "$(<"$hsm/secp256r1/log")" == *"sign sha256 $d32"* ]]; then
+		pass "(e) the test HSM logs the P-256 signature as sign sha256 <digest>"
+	else
+		fail "(e) the test HSM logs the P-256 signature as sign sha256 <digest>" "$(<"$hsm/secp256r1/log")"
+	fi
+	run req "{\"data\": \"$d48\", \"prehashed\": \"sha256\"}"
+	check "(e) the test HSM on a P-256 key refuses a 48-byte digest" 0 "400" "the digest must be 32 bytes"
+	run req "{\"data\": \"$d48\", \"prehashed\": \"sha384\"}"
+	check "(e) the test HSM on a P-256 key refuses a pre-hashed sha384 digest" 0 "400" \
+		"only pre-hashed sha256 digests are signed"
+else
+	fail "(e) the test HSM on a P-256 key did not listen within 10 s"
+fi
+hsm_stop
+
+mkdir -p "$hsm/secp521r1"
+"$venv/bin/nxpcrypto" key generate -k secp521r1 -o "$hsm/secp521r1/k.pem" >/dev/null 2>&1
+run timeout 10 "$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" \
+	"$hsm/secp521r1/k.pem" "$hsm/secp521r1/port" "$hsm/secp521r1/log"
+check "(e) the test HSM refuses a P-521 key at start" nonzero \
+	"the key must be an ECDSA P-256 or P-384 private key"
+expect "(e) the test HSM on a P-521 key never listens" [ ! -e "$hsm/secp521r1/port" ]
 
 # (g) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
 # records the arguments of each "ahab export", and after a real export puts a

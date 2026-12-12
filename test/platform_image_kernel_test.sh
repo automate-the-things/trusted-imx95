@@ -30,14 +30,27 @@ xkmsdfrag=$kdir/files/xkmsd-node.cfg
 xkmsd_begin='# xkmsd node (issue #24), set by xkmsd-node.cfg.'
 xkmsd_end='# End of the xkmsd node section.'
 xsec=0 xbegins=0 xends=0
+# The watchdog section (issue #204): every line between its two marker
+# comments belongs to watchdog.cfg.
+WDOG_REQ=()
+wdogfrag=$kdir/files/watchdog.cfg
+wdog_begin='# watchdog (issue #204), set by watchdog.cfg.'
+wdog_end='# End of the watchdog section.'
+wsec=0 wbegins=0 wends=0
 while IFS= read -r l || [ -n "$l" ]; do
 	case $l in
 	"$xkmsd_begin") xsec=1 xbegins=$((xbegins + 1)) && continue ;;
 	"$xkmsd_end") xsec=0 xends=$((xends + 1)) && continue ;;
+	"$wdog_begin") wsec=1 wbegins=$((wbegins + 1)) && continue ;;
+	"$wdog_end") wsec=0 wends=$((wends + 1)) && continue ;;
 	esac
 	case $l in '' | '#'*) continue ;; esac
 	if [ "$xsec" -eq 1 ]; then
 		XKMSD_REQ+=("$l")
+		continue
+	fi
+	if [ "$wsec" -eq 1 ]; then
+		WDOG_REQ+=("$l")
 		continue
 	fi
 	# The firmware TPM symbols belong to ftpm.cfg, the IMA ones (issue #284) to
@@ -335,6 +348,72 @@ if [ -f "$xkmsdfrag" ]; then
 		run xkmsdcheck "$tmp/xkmsd-no-$s.cfg"
 		check "negative: xkmsd-node.cfg without $s fails" nonzero "required $s: want y, got missing"
 	done
+fi
+
+# The hardware watchdog (issue #204): watchdog.cfg builds in the watchdog core
+# and the wdog3 driver, and keeps the kernel pinging a watchdog that runs at
+# probe until systemd opens it. Its section of the required table and the
+# fragment must agree both ways, every symbol built in.
+expect "the required table has one watchdog section" test "$wbegins" -eq 1 -a "$wends" -eq 1 -a "$wsec" -eq 0
+WDOG_NAMED=(WATCHDOG IMX7ULP_WDT WATCHDOG_HANDLE_BOOT_ENABLED)
+wdognamed() {
+	local s kv ok rc=0
+	for s in "${WDOG_NAMED[@]}"; do
+		ok=0
+		for kv in "$@"; do [ "$kv" = "$s=y" ] && ok=1; done
+		[ "$ok" = 1 ] || { echo "the watchdog section lacks $s=y"; rc=1; }
+	done
+	return "$rc"
+}
+run wdognamed "${WDOG_REQ[@]}"
+check "positive: the watchdog section names the core, the driver and the boot hand-over" 0
+nodrv=()
+for kv in "${WDOG_REQ[@]}"; do [ "$kv" = IMX7ULP_WDT=y ] || nodrv+=("$kv"); done
+run wdognamed "${nodrv[@]}"
+check "negative: a watchdog section without IMX7ULP_WDT=y fails" nonzero "the watchdog section lacks IMX7ULP_WDT=y"
+wdogcheck() {
+	local f=$1 kv s v rc=0 n=0
+	local -A want=()
+	[ -f "$f" ] || { echo "missing: $f"; return 1; }
+	for kv in "${WDOG_REQ[@]}"; do
+		want[${kv%%=*}]=${kv#*=}
+		[ "${kv#*=}" = y ] || { echo "not built in: $kv"; rc=1; }
+		v=$(value_of "$f" "${kv%%=*}" || echo missing)
+		[ "$v" = "${kv#*=}" ] || { echo "required ${kv%%=*}: want ${kv#*=}, got $v"; rc=1; }
+	done
+	while read -r s v; do
+		[ "$s" = BAD ] && { echo "malformed: $v"; rc=1; continue; }
+		n=$((n + 1))
+		[ -n "${want[$s]+x}" ] || { echo "not in the watchdog section: $s=$v"; rc=1; }
+	done < <(symbols "$f")
+	[ "$n" -eq "${#WDOG_REQ[@]}" ] || { echo "symbol count: fragment $n, section ${#WDOG_REQ[@]}"; rc=1; }
+	return "$rc"
+}
+expect "watchdog.cfg exists" test -f "$wdogfrag"
+expect "the bbappend names watchdog.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://watchdog\.cfg'
+run wdogcheck "$wdogfrag"
+check "positive: watchdog.cfg agrees with the watchdog section" 0
+if [ -f "$wdogfrag" ]; then
+	cp "$wdogfrag" "$tmp/wdog-extra.cfg"
+	echo 'CONFIG_WATCHDOG_NOWAYOUT=y' >>"$tmp/wdog-extra.cfg"
+	run wdogcheck "$tmp/wdog-extra.cfg"
+	check "negative: a symbol not in the watchdog section fails" nonzero "not in the watchdog section: WATCHDOG_NOWAYOUT=y"
+	# One negative per symbol: a copy of the fragment without it fails.
+	for kv in "${WDOG_REQ[@]}"; do
+		s=${kv%%=*}
+		while IFS= read -r l || [ -n "$l" ]; do
+			[ "$l" = "CONFIG_$s=y" ] || printf '%s\n' "$l"
+		done <"$wdogfrag" >"$tmp/wdog-no-$s.cfg"
+		run wdogcheck "$tmp/wdog-no-$s.cfg"
+		check "negative: watchdog.cfg without $s fails" nonzero "required $s: want y, got missing"
+	done
+	# A fragment that turns the watchdog off fails.
+	while IFS= read -r l || [ -n "$l" ]; do
+		[ "$l" = CONFIG_IMX7ULP_WDT=y ] && l='# CONFIG_IMX7ULP_WDT is not set'
+		printf '%s\n' "$l"
+	done <"$wdogfrag" >"$tmp/wdog-off.cfg"
+	run wdogcheck "$tmp/wdog-off.cfg"
+	check "negative: watchdog.cfg with IMX7ULP_WDT not set fails" nonzero "required IMX7ULP_WDT: want y, got n"
 fi
 
 finish

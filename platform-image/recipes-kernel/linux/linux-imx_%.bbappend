@@ -10,6 +10,9 @@ SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"
 # xkmsd-node.cfg: the enclave driver (hsm0_ch0) and the 1 GbE port drivers,
 # built in (issue #24, docs/plans/24.md S1).
 SRC_URI += "file://xkmsd-node.cfg"
+# watchdog.cfg: the hardware watchdog (wdog3, imx7ulp_wdt) systemd arms
+# (issue #204).
+SRC_URI += "file://watchdog.cfg"
 
 # Reproducibility (#160, docs/platform-image/build.md, "Reproducibility
 # status"): the kernel

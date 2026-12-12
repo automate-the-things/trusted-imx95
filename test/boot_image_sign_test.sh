@@ -40,8 +40,16 @@ for k in srk0 srk1 srk2 srk3 vnd0 vnd1 vnd2 vnd3; do
 done
 pubs="$keys/srk0.pub $keys/srk1.pub $keys/srk2.pub $keys/srk3.pub"
 
+# rnd <bytes> <file>: four zero bytes, then <bytes>-4 random bytes. SPSDK
+# "nxpimage ahab verify" reads a fourth container slot at 0xC000, where the
+# first payload of a three-container image sits; a payload whose byte 3 is
+# 0x82 or 0x87 looks like a container tag there and fails the verify.
+rnd() {
+	{ printf '\0\0\0\0'; head -c $(($1 - 4)) /dev/urandom; } >"$2"
+}
+
 # --- the fixture V1: an ELE container signed with the vendor set ---
-head -c 8192 /dev/urandom >"$keys/ele-fw.bin"
+rnd 8192 "$keys/ele-fw.bin"
 cat >"$keys/v1.yaml" <<'EOF'
 family: mimx9596
 revision: b0
@@ -74,7 +82,7 @@ mv "$keys/ele.bin" "$fx/ele.bin"
 # --- the other inputs, real by the input check ---
 pi=$fx/pi
 mkdir "$pi"
-for f in u-boot.bin u-boot-spl.bin oei.bin; do head -c 4096 /dev/urandom >"$pi/$f"; done
+for f in u-boot.bin u-boot-spl.bin oei.bin; do rnd 4096 "$pi/$f"; done
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 lock=$fx/inputs.lock
 cp "$ROOT/boot-container/inputs.lock" "$lock"
@@ -90,7 +98,7 @@ done <"$lock"
 	echo "uboot_commit=$uboot_pin"
 	echo "platform_image_dirty=no"
 } >"$pi/build-info.txt"
-for f in m7.bin sm.bin bl31.bin tee.bin; do head -c 4096 /dev/urandom >"$fx/$f"; done
+for f in m7.bin sm.bin bl31.bin tee.bin; do rnd 4096 "$fx/$f"; done
 echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)" >>"$lock"
 echo "ele_container_sha256=$(sha256sum "$fx/ele.bin" | cut -d' ' -f1)" >>"$lock"
 real=(--platform-image "$pi" --m7 "$fx/m7.bin" --ele "$fx/ele.bin" --accept-ele-licence

@@ -130,16 +130,34 @@ Between the upload and the session key, `restore.sh` runs a `modules` step
 over the same ssh session. The kexec boots the board's own kernel, so the
 modules of the running system are the ones that match it. The board walks
 the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
-`eth0`) up to `/sys/devices`, takes each driver that is a loaded module,
-adds the modules those need (from `modules.dep`, dependencies first),
-decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and appends one cpio
-archive holding `/lib/modules/rescue/NN-<name>.ko` (mode 0400) and an
-`order` file. `restore.sh` prints each module's name and SHA-256. A missing
-module tree or a compressed module without its decompressor on the board
-stops the restore before the kexec; drivers that are all built in append
-nothing. The session key's archive stays the last one. Before bringing the
-network up the init loads each module in `order` with `insmod`, logging
-each result and going on after a failure.
+`eth0`) up to `/sys/devices`, and the same for every supplier of each device
+on the way (the supplier end of its `supplier:*` device links: clock, reset,
+PHY and power-domain providers such as the NETC block control), and takes
+each driver that is a loaded module. An interface without a `phydev` link
+(no PHY attached on the running system) is refused.
+
+Then each driver of [`net-drivers.txt`](net-drivers.txt) (one line per
+Kconfig symbol and its module name; the symbols are those of the xkmsd node
+section of `platform-image/kernel-required.txt`, and
+`test/board_rescue_test.sh` fails when the two differ) must be in the
+running kernel: `=y` in its config (`/proc/config.gz`, else
+`/boot/config-<release>`), or `=m`, and then its module is carried whether
+or not anything has bound it. Without a config, `modules.builtin` says what
+is built in and `modules.dep` what is a module. A symbol not set or `=n`, an
+`=m` module missing from `modules.dep`, a gzip config without `gzip` on the
+board, or neither a config nor `modules.builtin` stops the restore before
+the kexec, naming the symbol or the file; `restore.sh` prints each driver's
+state.
+
+The board adds the modules those modules need (from `modules.dep`,
+dependencies first), decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and
+appends one cpio archive holding `/lib/modules/rescue/NN-<name>.ko` (mode
+0400) and an `order` file. `restore.sh` prints each module's name and
+SHA-256. A missing module tree or a compressed module without its
+decompressor on the board stops the restore before the kexec; drivers that
+are all built in append nothing. The session key's archive stays the last
+one. Before bringing the network up the init loads each module in `order`
+with `insmod`, logging each result and going on after a failure.
 
 ## Hardware watchdog
 
@@ -245,13 +263,14 @@ back from the reboot.
 ## Limits
 
 The initramfs itself has no kernel modules. The `modules` step carries the
-network drivers the running system has bound to the rescue interface, read
-from its sysfs, so a driver the running system has not bound (an interface
-that is down and unbound, or one probed only on demand) is not carried. The
-sysfs walk does not follow device suppliers, so a NIC whose supplier driver
-(a clock, reset, PHY or power domain provider) is not built in is not
-loaded. The eMMC driver and the watchdog driver must be built into
-`/boot/Image` (`restore.sh` checks the second, see Hardware watchdog). The
-watchdog bounds a hung rescue system only if its reset reaches the A55
-cores, which depends on the System Manager (see Hardware watchdog). The restore replaces the whole eMMC, so anything
+network drivers the running system has bound to the rescue interface and
+its suppliers, read from its sysfs, and the modules of the drivers that
+`net-drivers.txt` lists. A driver that is neither listed nor bound on the
+running system (an interface that is down and unbound, or a provider probed
+only on demand) is not carried; the list names the board's own MAC, NETC
+block control, MDIO and PHY drivers, so the board's ports are covered. The
+eMMC driver and the watchdog driver must be built into `/boot/Image`
+(`restore.sh` checks the second, see Hardware watchdog). The watchdog bounds
+a hung rescue system only if its reset reaches the A55 cores, which depends
+on the System Manager (see Hardware watchdog). The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.
