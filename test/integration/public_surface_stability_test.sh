@@ -20,6 +20,8 @@ cp "$ROOT/boot-container/inputs.lock" "$t/boot-container/"
 cp "$ROOT/secure-key-handling/ele-lib.lock" "$t/secure-key-handling/"
 mkdir -p "$t/test/fixtures/golden/evidence-bundle"
 cp -R "$ROOT/test/fixtures/golden/evidence-bundle/v1" "$t/test/fixtures/golden/evidence-bundle/"
+mkdir -p "$t/test/fixtures/golden/station-record"
+cp -R "$ROOT/test/fixtures/golden/station-record/v1" "$t/test/fixtures/golden/station-record/"
 run env PSS_TREE="$t" make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: a copy of the list passes" 0 "public-surface-check: OK"
 
