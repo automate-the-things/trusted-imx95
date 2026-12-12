@@ -22,6 +22,8 @@ tree() {
 	cp "$ROOT/secure-key-handling/ele-lib.lock" "$d/secure-key-handling/"
 	mkdir -p "$d/test/fixtures/golden/evidence-bundle"
 	cp -R "$ROOT/test/fixtures/golden/evidence-bundle/v1" "$d/test/fixtures/golden/evidence-bundle/"
+	mkdir -p "$d/test/fixtures/golden/station-record"
+	cp -R "$ROOT/test/fixtures/golden/station-record/v1" "$d/test/fixtures/golden/station-record/"
 }
 
 # listed <dir> <text>: append a line to the scratch list.
@@ -141,6 +143,12 @@ tree "$t"
 rm -rf "$t/test/fixtures/golden/evidence-bundle/v1"
 run python3 -I "$CHK" "$t"
 check "a missing golden directory fails" 1 "FAIL G1 goldens" "test/fixtures/golden/evidence-bundle/v1 is missing"
+
+t="$TMP_ROOT/norecordgolden"
+tree "$t"
+rm -rf "$t/test/fixtures/golden/station-record/v1"
+run python3 -I "$CHK" "$t"
+check "a missing station-record golden directory fails" 1 "FAIL G1 goldens" "test/fixtures/golden/station-record/v1 is missing"
 
 t="$TMP_ROOT/emptygolden"
 tree "$t"

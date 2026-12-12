@@ -48,7 +48,7 @@ prints one line per check and exits 0 only when none fails, 1 when one fails,
 |---|---|
 | L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a key is unknown or repeated; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
 | L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
-| G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` is missing or empty |
+| G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/fixtures/golden/station-record/v<station_record_version>/` is missing or empty |
 
 `make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when
 there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
@@ -66,6 +66,15 @@ doubles return sit under `v1.inputs/<case>/`. They hold no key and no signature
 made with one. The version directory is named by `evidence_bundle_version`: a
 change of the bundle's version adds a new `v<N>` directory and changes the list in
 one commit.
+
+## Golden provisioning records
+
+`test/fixtures/golden/station-record/v1/` holds three synthetic records:
+`after-a1`, `after-b0` and `before-a1`. Their hashes are patterned and of
+the width the silicon revision gives; they hold no key and no signature made with
+one. The record checker (`test/okp/record-check.py`) accepts each (`--pre-close`
+for the last), and every top-level key of each is in the output of its
+`--fields` mode.
 
 Tests: `test/public_surface_check_test.sh`,
 `test/public_surface_golden_test.sh` (the reader passes every case; the collector
