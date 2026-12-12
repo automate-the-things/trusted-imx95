@@ -49,5 +49,11 @@ prints one line per check and exits 0 only when none fails, 1 when one fails,
 | L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a key is unknown or repeated; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
 | L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
 
+`make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when
+there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
+from the tag or `SRCREV` of the xkmsd recipe (`none` for both when the recipe
+names no tag or the tree holds no recipe). A new go-xkms release changes the tag,
+`SRCREV`, `PV` and the list in one commit.
+
 Tests: `test/public_surface_check_test.sh` and
 `test/integration/public_surface_stability_test.sh`.
