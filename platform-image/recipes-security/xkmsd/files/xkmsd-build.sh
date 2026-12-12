@@ -27,5 +27,5 @@ cd "$src"
 go mod download
 go mod verify
 go build -tags "$XKMS_TAGS" \
-    -ldflags "-X main.version=$version -X main.commit=$commit" \
+    -ldflags "-X main.Version=$version -X main.GitCommit=$commit" \
     -o "$out" ./cmd/xkmsd

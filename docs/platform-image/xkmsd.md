@@ -19,7 +19,7 @@ Approved by the owner, 2026-11-25: the production configuration drops software k
 operations fail closed until the enclave is provisioned.
 
 **Case that applied: go-xkms has no enclave key-custody backend at the pin
-(`v0.64.2-alpha`, commit `9f040cea`), so production fails closed.** Read in the
+(`v0.67.0-alpha`, commit `4a5fda98`), so production fails closed.** Read in the
 checkout at the pin: `pkg/backend` holds `avr`, `awskms`, `azurekv`, `gcpkms`,
 `importtoken`, `mocks`, `phone`, `pkcs11`, `software`, `tpm2` and `vault`;
 `pkg/enclaveprovider` is go-enclave memory sealing, not a key backend. None of
