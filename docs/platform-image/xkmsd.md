@@ -252,6 +252,26 @@ the image-build row: a configuration the daemon accepts (the enclave backend,
 once go-xkms has one) and the unit enabled. Until then the script is checked
 against its stubs only.
 
+**The bounded-restart guard.** The image-wide script
+`scripts/platform-image-target-check.sh --bounded-restart` starts
+`xkmsd.service` once, on a disabled unit. Before it starts anything it reads,
+over ssh, the configuration file the unit's `ExecStart` names. It starts nothing
+and prints a `FAIL` when that file sets key custody (`default_backend`,
+`backends`, `ca` or a `keystore` key), cannot be read, or has a line the shipped
+`files/xkmsd.yaml` does not write, or when the unit's `ExecStart` or environment
+could supply another file. The reason is that repeated starts against a key-store
+backend may consume one-time-programmable counters
+([board-boot.md](board-boot.md), "The on-target check").
+
+**Open work: re-check before an EdgeLock key-store pin.** The guard refuses a
+key-custody configuration, so a production configuration that selects the
+EdgeLock backend cannot be given the bounded-restart run as it stands. Before a
+go-xkms with an EdgeLock key-store backend is pinned in the xkmsd recipe,
+`--bounded-restart` and its guard must be re-checked against that backend: what
+the daemon does at a start that fails, and whether any start touches the
+counters. That re-check has not been done; go-xkms has no such backend at the
+current pin.
+
 ## Decisions
 
 - (a) **Key custody.** The production configuration drops software key custody,
@@ -279,4 +299,4 @@ The image-build row also enables `xkmsd.service` once the enclave backend
 exists, runs the on-target check above, and confirms there that the bounded
 restart (`StartLimitBurst=5` in 300 seconds) takes the unit to `failed` on a
 production config that fails closed. That bound is checked statically only
-until then.
+until the re-check described under "Open work" above has been done.
