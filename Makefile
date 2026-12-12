@@ -612,7 +612,7 @@ endif
 endif
 export HDP_TREE
 
-hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): the row's facts, no wire protocol or xkmsd here, go-xkms #1521 named, xkmsd from a tagged release only
+hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): the row's facts, no wire protocol or xkmsd here, go-xkms #1521 named, xkmsd from a tagged release only, and public-surface/surfaces.lock naming the go-xkms release and commit the xkmsd recipe pins
 	@python3 scripts/hdp-boundary-check.py "$$HDP_TREE"
 
 integration-test-hsm-device-protocol: ## Integration test of the hsm-device-protocol row: make hdp-boundary-check end to end on the repository and on a tree that breaks the row

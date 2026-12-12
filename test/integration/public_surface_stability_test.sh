@@ -37,6 +37,32 @@ check "make public-surface-check: a list that repeats a surface and versions a v
 	"FAIL L1 surfaces" "lists station_record_version a second time" \
 	"FAIL L2 vendor pins" "boot_container_version gives the boot container a version"
 
+# A list that names another go-xkms release than the xkmsd recipe pins: the list
+# is well formed, so make public-surface-check passes, and make
+# hdp-boundary-check fails it on B6.
+t="$TMP_ROOT/release"
+copy_tree "$t"
+mkdir -p "$t/docs/references" "$t/platform-image/recipes-security/xkmsd"
+cp "$ROOT/docs/SPEC.md" "$t/docs/"
+cp "$ROOT/docs/references/README.md" "$t/docs/references/"
+cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
+cp "$ROOT/platform-image/recipes-security/xkmsd/xkmsd_git.bb" "$t/platform-image/recipes-security/xkmsd/"
+run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
+check "make hdp-boundary-check: a copy of the recipe and the list agree" 0 "ok B6 version" "hdp-boundary-check: OK (6 checks"
+python3 -I -c 'import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s, n = re.subn(r"(?m)^hdp_device_side_release=.*$", "hdp_device_side_release=v999.0.0", s)
+assert n == 1
+open(p, "w", encoding="utf-8").write(s)' \
+	"$t/public-surface/surfaces.lock"
+run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
+check "make public-surface-check: a list naming another well-formed release passes its own check" 0 \
+	"public-surface-check: OK (2 checks)"
+run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
+check "make hdp-boundary-check: a list naming another release than the recipe pins fails B6" nonzero \
+	"FAIL B6 version" "lists hdp_device_side_release=v999.0.0, but" "xkmsd_git.bb pins the go-xkms tag v"
+
 t="$TMP_ROOT/gone"
 copy_tree "$t"
 rm "$t/boot-container/inputs.lock"

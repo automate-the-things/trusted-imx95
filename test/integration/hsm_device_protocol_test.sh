@@ -11,7 +11,7 @@ set -uo pipefail
 
 run make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: the repository keeps the hsm-device-protocol row" 0 \
-	"ok B1 row" "ok B3 no-protocol" "ok B4 owner" "hdp-boundary-check: OK (5 checks"
+	"ok B1 row" "ok B3 no-protocol" "ok B4 owner" "ok B6 version" "hdp-boundary-check: OK (6 checks"
 
 t="$TMP_ROOT/tree"
 mkdir -p "$t/docs/references"
@@ -35,9 +35,12 @@ mkdir -p "$t/docs/references"
 cp "$ROOT/docs/SPEC.md" "$t/docs/"
 cp "$ROOT/docs/references/README.md" "$t/docs/references/"
 cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
+# A tree with no xkmsd recipe pins no go-xkms release: its list says none (B6).
+mkdir -p "$t/public-surface"
+printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$t/public-surface/surfaces.lock"
 run env HDP_TREE="$t" make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: a tree path with a backtick, \$( ) and a space reaches the check literally" 0 \
-	"hdp-boundary-check: OK (5 checks"
+	"hdp-boundary-check: OK (6 checks"
 expect "make hdp-boundary-check: no command in the tree path ran" \
 	test ! -e "$HDP_MARK" -a ! -e "$HDP_MARK2"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t/docs/none \`touch \"\$HDP_MARK\"\`"
