@@ -106,9 +106,24 @@ class Fatal(Exception):
 
 
 class Var:
-    def __init__(self, value, flavor, origin, where, unknown=None):
+    """A variable. For an UNKNOWN one, body is the text a reference to it may
+    expand if it is recursive ("" when it is surely simple, None when that
+    text is not knowable): an $(eval ...) in it runs when it is expanded."""
+
+    def __init__(self, value, flavor, origin, where, unknown=None, body=""):
         self.value, self.flavor, self.origin = value, flavor, origin
-        self.where, self.unknown = where, unknown
+        self.where, self.unknown, self.body = where, unknown, body
+
+
+# Assignment operators whose value make expands as it reads the line.
+IMMEDIATE = (":=", "::=", ":::=", "!=")
+
+
+def combine(a, b):
+    """Two Var bodies joined; None (not knowable) wins."""
+    if a is None or b is None:
+        return None
+    return "\n".join(t for t in (a, b) if t)
 
 
 class Resolver:
@@ -122,6 +137,8 @@ class Resolver:
         # Set when a $(eval/call ...) may have set a name not knowable: an
         # unset variable then reads as UNKNOWN, not as empty.
         self.wild = None
+        self.call_override, self.call_bodies = set(), {}
+        self.reading = 0
 
     # --- expansion ---------------------------------------------------------
     def expand(self, text, depth=0):
@@ -188,23 +205,41 @@ class Resolver:
 
     # --- assignments -------------------------------------------------------
     def assign(self, name, op, text, override, where, uncertain):
+        """Apply one assignment. make expands an immediate value (:=, ::=,
+        :::=, the command of !=, and += onto a simple variable) as it reads
+        the line, before it weighs the variable's origin, so every
+        $(eval ...) and $(call ...) the value reaches runs even when the
+        assignment itself is ignored: self.immediate reads them. Where it is
+        not certain the value is expanded, what they set is UNKNOWN."""
         cur = self.vars.get(name)
+        expands = op in IMMEDIATE or (op == "+=" and cur is not None
+                                      and (cur.unknown or cur.flavor == "simple"))
         if cur is not None and cur.origin in ("command line", "override") and not override:
+            if expands:
+                self.immediate(text, where, True)
             return
         origin = "override" if override else "file"
         if cur is not None and cur.origin == MAYBE_OVERRIDE and not override:
             origin = MAYBE_OVERRIDE
             if not uncertain:
-                self.vars[name] = Var(None, "simple", origin, where, self.after_override(where, cur, name))
+                if expands:
+                    self.immediate(text, where, True)
+                self.vars[name] = Var(None, "simple", origin, where, self.after_override(where, cur, name),
+                                      self.body_after(cur, op, text))
                 return
         if cur is None and self.wild and op in ("?=", "+="):
-            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, self.wild))
+            if op == "+=":
+                self.immediate(text, where, True)
+            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, self.wild), None)
             return
         if uncertain:
             if op == "?=" and cur is not None and not cur.unknown:
                 return
+            if expands:
+                self.immediate(text, where, True)
             self.vars[name] = Var(None, "simple", origin, where,
-                                  where + ": assigned under a condition not evaluated")
+                                  where + ": assigned under a condition not evaluated",
+                                  self.body_after(cur, op, text))
             return
         if op == "?=":
             if cur is not None:
@@ -214,11 +249,15 @@ class Resolver:
             if cur is None:
                 op = "="
             elif cur.unknown:
+                # Its flavor is not known: if simple, text is expanded now.
+                self.immediate(text, where, True)
+                cur.body = combine(cur.body, text)
                 return
             elif cur.flavor == "simple":
                 try:
                     add = self.expand(text)
                 except Unknown as e:
+                    self.immediate(text, where, False)
                     self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, e))
                     return
                 cur.value = (cur.value + " " + add) if cur.value else add
@@ -229,17 +268,33 @@ class Resolver:
                 cur.where, cur.origin = where, origin
                 return
         if op == "!=":
+            self.immediate(text, where, False)
             self.vars[name] = Var(None, "simple", origin, where, where + ": shell assignment")
             return
         if op in (":=", "::=", ":::="):
             try:
                 self.vars[name] = Var(self.expand(text), "simple", origin, where)
             except Unknown as e:
+                self.immediate(text, where, False)
                 self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, e))
             return
         self.vars[name] = Var(text, "recursive", origin, where)
 
-    def poison(self, names, where, why, force=()):
+    @staticmethod
+    def held(cur):
+        """The text a reference to cur may expand: its value when it is
+        recursive, its body when UNKNOWN, "" when simple or unset."""
+        if cur is None:
+            return ""
+        if cur.unknown:
+            return cur.body
+        return cur.value if cur.flavor == "recursive" else ""
+
+    def body_after(self, cur, op, text):
+        """The body of a variable an assignment may or may not have set."""
+        return combine(self.held(cur), "" if op in IMMEDIATE else text)
+
+    def poison(self, names, where, why, force=(), bodies=None):
         """Make names UNKNOWN. A command-line variable is kept unless the
         line may set it with override: force is the set of names the line
         sets with override, or True when what it sets cannot be known (any
@@ -247,8 +302,12 @@ class Resolver:
         override origin, as make gives it; with True, a command-line or
         override variable takes the override origin and any other
         MAYBE_OVERRIDE, so a later plain assignment or undefine leaves it
-        UNKNOWN instead of known again."""
+        UNKNOWN instead of known again. bodies maps a name to the text it
+        may now hold as a recursive variable (Var.body); a name not in it
+        may hold any text."""
+        bodies = bodies or {}
         for name in names:
+            body = bodies.get(name)
             cur = self.vars.get(name)
             keeps = cur is not None and cur.origin in ("command line", "override")
             if name in (force if force is not True else ()) or (force is True and keeps):
@@ -263,8 +322,10 @@ class Resolver:
                 # Already UNKNOWN: keep the first cause, not a later line
                 # that is unknowable only because of it.
                 cur.origin = origin
+                cur.body = combine(cur.body, body)
                 continue
-            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, why))
+            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, why),
+                                  combine(self.held(cur), body))
 
     # --- $(eval ...) and $(call ...) ---------------------------------------
     def define(self, d):
@@ -291,12 +352,13 @@ class Resolver:
         if cur.origin in ("command line", "override") and not override:
             return
         if cur.origin == MAYBE_OVERRIDE and not override and not uncertain:
-            self.vars[name] = Var(None, "simple", MAYBE_OVERRIDE, where, self.after_override(where, cur, name))
+            self.vars[name] = Var(None, "simple", MAYBE_OVERRIDE, where, self.after_override(where, cur, name),
+                                  self.held(cur))
             return
         if uncertain:
             origin = "override" if override else (MAYBE_OVERRIDE if cur.origin == MAYBE_OVERRIDE else "file")
             self.vars[name] = Var(None, "simple", origin, where,
-                                  where + ": undefined under a condition not evaluated")
+                                  where + ": undefined under a condition not evaluated", self.held(cur))
             return
         del self.vars[name]
 
@@ -334,7 +396,8 @@ class Resolver:
                 if name is None or not name.strip():
                     self.unknowable = "%s: %s %s" % (fn, md.group(2), md.group(3))
                     return None
-                targets.update(self.bound_targets(name, md.group(1)))
+                # A define body is not read here: what it holds is not known.
+                targets.update(self.note(self.bound_targets(name, md.group(1)), "=", None))
                 continue
             evals = [a.strip() for a in self.fn_args(line, "eval")]
             for a in evals:
@@ -360,7 +423,8 @@ class Resolver:
                         if "$" in m.group(3):
                             self.unknowable = "%s: %s" % (fn, bare)
                             return None
-                        targets.update(self.bound_targets(m.group(3), m.group(1)))
+                        targets.update(self.note(self.bound_targets(m.group(3), m.group(1)),
+                                                 m.group(4), m.group(5)))
             texts = [line.strip()] + evals
             for text in texts:
                 m = ASSIGN.match(text)
@@ -369,7 +433,7 @@ class Resolver:
                     if name is None or not name.strip():
                         self.unknowable = "%s: %s" % (fn, m.group(3))
                         return None
-                    targets.update(self.bound_targets(name, m.group(1)))
+                    targets.update(self.note(self.bound_targets(name, m.group(1)), m.group(4), m.group(5)))
             for sub, raw in self.calls(line):
                 name = self.bind(sub, args)
                 subargs = [self.bind(a, args) for a in raw]
@@ -391,6 +455,14 @@ class Resolver:
         names = [w for w in words if w not in ("override", "export", "private")]
         if overrides(mods) or "override" in words:
             self.call_override.update(names)
+        return names
+
+    def note(self, names, op, rhs):
+        """Record in self.call_bodies what names may hold after a call sets
+        them with op: nothing more for an immediate operator (the variable
+        is simple), rhs for a recursive one (None: not known)."""
+        for n in names:
+            self.call_bodies[n] = combine(self.call_bodies.get(n, ""), "" if op in IMMEDIATE else rhs)
         return names
 
     def candidates(self, text):
@@ -513,8 +585,10 @@ class Resolver:
         why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
         hit = set()
         self.call_override = set()
+        self.call_bodies = {}
         for m in re.finditer(MODS + r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
             hit.add(m.group(2))
+            self.note([m.group(2)], m.group(3), text)
             if overrides(m.group(1)):
                 self.call_override.add(m.group(2))
         for raw_fn, raw in self.calls(text):
@@ -541,9 +615,10 @@ class Resolver:
                     # and the body may set it with override.
                     hit |= words
                     self.call_override |= words
+                    self.note(words, "=", None)
                 else:
                     hit |= targets
-        self.poison(sorted(hit), where, why, self.call_override)
+        self.poison(sorted(hit), where, why, self.call_override, self.call_bodies)
 
     def not_knowable(self, names, where, why, what):
         """A line sets names not knowable: poison names, every item and every
@@ -554,6 +629,132 @@ class Resolver:
         self.files.append("not knowable %s (%s)" % (what, where))
         self.wild = self.wild or "%s: %s" % (where, why)
 
+    def immediate(self, text, where, uncertain, own=True):
+        """Text make expands as it reads the line: an immediate value, a
+        condition, an include, a rule's targets and prerequisites, an
+        export, vpath or $(info ...) line, a recipe (when it runs). Every
+        $(eval ...) and $(call ...) it reaches runs then, written in it or
+        held by a recursive variable it references: each is read as
+        eval_line reads a line, so what it sets is applied, or UNKNOWN when
+        it is not certain to run (uncertain, or inside another function).
+        When what the text may run is not knowable, the line is not
+        knowable. Text that expands here reached none. own=False: the
+        $(eval ...) and $(call ...) written in text itself are read by the
+        caller."""
+        try:
+            self.expand(text)
+            return
+        except Unknown:
+            pass
+        words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        if self.reading > 20:
+            self.not_knowable(words, where, "expansion side effects nested too deep", text.strip())
+            return
+        pieces, why = self.reach(text, own)
+        if why:
+            self.not_knowable(words, where, why, text.strip())
+            return
+        self.reading += 1
+        try:
+            for piece, sure in pieces:
+                self.eval_line(piece, where, uncertain or not sure)
+        finally:
+            self.reading -= 1
+
+    def reach(self, text, own=True):
+        """The $(eval ...) and $(call ...) references expanding text runs,
+        as (reference, sure) pairs; sure when it runs whenever text is
+        expanded (not inside another function's arguments, not in the body
+        of an UNKNOWN variable). Returns (pairs, None), or (None, why) when
+        expanding text may run text not knowable: a computed function name,
+        or an UNKNOWN variable whose body is not known."""
+        pieces, seen = [], set()
+        todo = [(text, True, False, own)]
+
+        def follow(name, sure):
+            v = self.vars.get(name)
+            if v is None or name in seen:
+                return None
+            seen.add(name)
+            if v.unknown:
+                if v.body is None:
+                    return "$(%s) may expand text not knowable (%s)" % (name, v.unknown)
+                todo.append((v.body, False, True, True))
+            elif v.flavor == "recursive":
+                todo.append((v.value, sure, False, True))
+            return None
+
+        while todo:
+            t, sure, loose, keep = todo.pop()
+            if loose:
+                # Text that may be read with one $ level removed: any $$
+                # may be a $ by then.
+                while "$$" in t:
+                    t = t.replace("$$", "$")
+            masked = t.replace("$$", "\0\0")
+            for start, end, depth in self.refs(masked):
+                inner = masked[start + 2:end - 1]
+                here = sure and depth == 0
+                why = None
+                if re.search(r"[\s,]", inner) and not re.fullmatch(r"[^\s,$]+", inner):
+                    fn = re.split(r"[\s,]", inner, maxsplit=1)[0]
+                    if "$" in fn or "\0" in fn:
+                        return None, "a computed function name in %s" % t[start:end]
+                    if fn in ("eval", "call") and keep:
+                        pieces.append((t[start:end], here))
+                    continue
+                name = inner.replace("\0", "$")
+                if "$" in name:
+                    try:
+                        names = [self.expand(name)]
+                    except Unknown:
+                        names = self.candidates(name)
+                else:
+                    names = [name]
+                for n in names:
+                    why = why or follow(n, here)
+                if why:
+                    return None, why
+            for m in re.finditer(r"\$([^({$\0])", masked):
+                why = follow(m.group(1), sure)
+                if why:
+                    return None, why
+        return pieces, None
+
+    @staticmethod
+    def refs(text):
+        """(start, end, depth) of every $(...) / ${...} in text, nested ones
+        included; depth counts the references around it."""
+        out, stack, i = [], [], 0
+        while i < len(text):
+            c = text[i]
+            if c == "$" and i + 1 < len(text) and text[i + 1] in "({":
+                stack.append([i, text[i + 1], 0])
+                i += 2
+                continue
+            if stack:
+                top = stack[-1]
+                close = ")" if top[1] == "(" else "}"
+                if c == top[1]:
+                    top[2] += 1
+                elif c == close:
+                    if top[2]:
+                        top[2] -= 1
+                    else:
+                        stack.pop()
+                        out.append((top[0], i + 1, len(stack)))
+            i += 1
+        return out
+
+    @classmethod
+    def target_value(cls, line):
+        """True when line, its references left out, has an = (a
+        target-specific assignment, whose value may be expanded later)."""
+        masked = line.replace("$$", "\0\0")
+        cut = "".join(masked[i] for i in range(len(masked))
+                      if not any(s <= i < e for s, e, d in cls.refs(masked) if d == 0))
+        return "=" in cut
+
     def eval_text(self, body, where, uncertain, depth):
         """Read the expansion of an $(eval ...) argument as makefile lines.
 
@@ -562,6 +763,8 @@ class Resolver:
         define or any other line raises Unknown: what it sets is not read."""
         for line in body.replace("\\\n", " ").split("\n"):
             if line.startswith("\t"):
+                # A recipe is expanded when it runs, if it runs.
+                self.immediate(line.strip(), where, True)
                 continue
             stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
             if not stripped:
@@ -580,10 +783,14 @@ class Resolver:
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)
                 if fn and fn.group(1) in ("info", "warning", "error"):
+                    self.immediate(stripped, where, uncertain)
                     continue
                 self.eval_line(stripped, where, uncertain, depth + 1)
+                self.immediate(stripped, where, uncertain, own=False)
                 continue
             if ":" in stripped and "=" not in stripped:
+                # A rule: its targets and prerequisites are expanded now.
+                self.immediate(stripped, where, uncertain)
                 continue
             raise Unknown("$(eval ...) text %r is not read here" % stripped)
 
@@ -711,6 +918,9 @@ class Resolver:
                 in_define["body"].append(line)
                 continue
             if in_rule and line.startswith("\t"):
+                # A recipe is expanded when it runs, if it runs.
+                if self.active(stack) is not False:
+                    self.immediate(line.strip(), where, True)
                 continue
             stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
             if not stripped:
@@ -720,6 +930,8 @@ class Resolver:
             word = stripped.split(None, 1)[0]
             if m:
                 parent = self.active(stack)
+                if parent is not False:
+                    self.immediate(m.group(2), where, parent is None)
                 state = self.evaluate(m.group(1), m.group(2)) if parent is not False else False
                 stack.append([state, state])
                 continue
@@ -733,6 +945,8 @@ class Resolver:
                     state = False
                 else:
                     m = COND.match(rest)
+                    if m:
+                        self.immediate(m.group(2), where, parent is None or frame[1] is None)
                     state = self.evaluate(m.group(1), m.group(2)) if m else True
                     if frame[1] is None and state is not False:
                         state = None
@@ -779,6 +993,7 @@ class Resolver:
                 try:
                     names = self.expand(m.group(2)).split()
                 except Unknown as e:
+                    self.immediate(m.group(2), where, act is None)
                     self.files.append("not resolvable include %s (%s)" % (m.group(2), where))
                     self.poison([r[0] for r in ITEMS], where,
                                 "include %s not resolvable (%s)" % (m.group(2), e), True)
@@ -802,9 +1017,15 @@ class Resolver:
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)
                 if fn and fn.group(1) in ("info", "warning", "error"):
+                    self.immediate(stripped, where, act is None)
                     continue
                 self.eval_line(stripped, where, act is None)
+                self.immediate(stripped, where, act is None, own=False)
                 continue
+            # Any other line (export, unexport, vpath, a rule's targets and
+            # prerequisites, a line of references) is expanded as it is
+            # read; a target-specific value may not be.
+            self.immediate(stripped, where, act is None or self.target_value(stripped))
             if re.match(r"^(export|unexport|vpath)\b", stripped):
                 continue
             if ":" in stripped:

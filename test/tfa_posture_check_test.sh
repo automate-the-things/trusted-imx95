@@ -251,6 +251,40 @@ printf 'define run_posture\n$(POSTURE)\nendef\nPOSTURE = SDEI_SUPPORT := 1\n$(ev
 chk
 check "macro body \$(VAR) under \$(eval \$(call)): UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:9: \$(eval/call ...)"
 
+# 10h. Text make expands as it reads a line runs the $(eval ...) it reaches:
+# an eval inside an immediate value, a condition, an include, a rule, a
+# recipe, an export or $(info ...) line, or the value of a recursive
+# variable any of them references, sets what it sets. Never CLOSED.
+side_case() {
+	fresh
+	printf '%b' "$2" >>"$T/$PLATMK"
+	chk
+	check "$1" 0 "$3"
+	chk --strict
+	check "$1: --strict exits 1" 1 "$3"
+}
+side_case 'eval inside a := value' 'IGNORED := $(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in a recursive variable a := value expands' 'SET_SDEI = $(eval SDEI_SUPPORT := 1)\nIGNORED := $(SET_SDEI)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in a += onto a simple variable' 'FLAGS := x\nFLAGS += $(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in the command of !=' 'OUT != echo $(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in a define := body' 'define IGNORED :=\n$(eval SDEI_SUPPORT := 1)\nendef\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in a := the command line overrides' 'PLAT := $(eval SDEI_SUPPORT := 1)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'eval in a := under a condition not evaluated' 'ifeq ($(shell echo x),x)\nIGNORED := $(eval SDEI_SUPPORT := 1)\nendif\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'eval in an ifeq condition' 'ifeq ($(eval SDEI_SUPPORT := 1),)\nendif\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in an else ifeq condition' 'ifeq (a,b)\nelse ifeq ($(eval SDEI_SUPPORT := 1),)\nendif\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in an include line' '-include $(eval SDEI_SUPPORT := 1)none.mk\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'eval in a rule prerequisite' 'all: $(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval in a recipe' 'all:\n\t$(eval SDEI_SUPPORT := 1)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'eval in an export line' 'export $(eval SDEI_SUPPORT := 1)FOO\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'eval inside $(info)' '$(info $(eval SDEI_SUPPORT := 1))\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'a line that is one recursive variable holding an eval' 'SET_SDEI = $(eval SDEI_SUPPORT := 1)\n$(SET_SDEI)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a line of two evals' '$(eval A := 1) $(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'an escaped eval in an eval'\''d := value' '$(eval IGNORED := $$(eval SDEI_SUPPORT := 1))\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a macro holding an eval called in a := value' 'define set_sdei\n$(eval SDEI_SUPPORT := 1)\nendef\nIGNORED := $(call set_sdei)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'an eval held by a variable set under a condition not evaluated' 'ifeq ($(shell echo x),x)\nHOOK = $(eval SDEI_SUPPORT := 1)\nendif\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'a variable a macro not read sets, expanded in a := value' '$(eval $(call not_read_macro,HOOK))\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'a computed function name in a := value' 'F := $(shell echo eval)\nIGNORED := $($(F) SDEI_SUPPORT := 1)\n' "UNKNOWN SDEI_SUPPORT"
+
 # 10a. An include under a condition not evaluated is read with every
 # assignment in it UNKNOWN: it may set SDEI_SUPPORT := 1 (#363 finding 1).
 fresh
