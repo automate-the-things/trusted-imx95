@@ -314,21 +314,32 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	pub_hex() { awk -v n="$1" -v k="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%02x", (k + 5 * i) % 256 }'; }
 	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 pub ecdsa-p384 7
 	check "pub ecdsa-p384 7 exits 0" 0
-	[ "$OUT" = "$(pub_hex 96 7)" ] && pass "pub ecdsa-p384 prints 96 bytes, X then Y, as one hex line" ||
+	if [ "$OUT" = "$(pub_hex 96 7)" ]; then
+		pass "pub ecdsa-p384 prints 96 bytes, X then Y, as one hex line"
+	else
 		fail "pub ecdsa-p384 printed something else" "$OUT"
-	grep -q "pub key=7 size=96" "$tmp/hsm.log" 2>/dev/null && pass "pub ecdsa-p384 asks the library for 96 bytes of key 7" ||
+	fi
+	if grep -q "pub key=7 size=96" "$tmp/hsm.log" 2>/dev/null; then
+		pass "pub ecdsa-p384 asks the library for 96 bytes of key 7"
+	else
 		fail "pub ecdsa-p384 made no 96-byte recovery call"
+	fi
 	cli 0 5 3 pub ecdsa-p256 0x9
 	check "pub ecdsa-p256 9 exits 0" 0
-	[ "$OUT" = "$(pub_hex 64 9)" ] && pass "pub ecdsa-p256 prints 64 bytes as one hex line" ||
+	if [ "$OUT" = "$(pub_hex 64 9)" ]; then
+		pass "pub ecdsa-p256 prints 64 bytes as one hex line"
+	else
 		fail "pub ecdsa-p256 printed something else" "$OUT"
+	fi
 	rm -f "$tmp/hsm.log"
 	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 pub ecdsa-p384 7 \
 		3<"$tmp/nonce" >"$tmp/pub.raw" 2>"$tmp/pub.err" && RC=0 || RC=$?
-	[ "$RC" = 0 ] && [ "$(wc -c <"$tmp/pub.raw" | tr -d ' ')" = 96 ] &&
-		[ "$(od -An -tx1 -v "$tmp/pub.raw" | tr -d ' \n')" = "$(pub_hex 96 7)" ] &&
-		pass "--raw pub ecdsa-p384 writes exactly the 96 bytes" ||
+	if [ "$RC" = 0 ] && [ "$(wc -c <"$tmp/pub.raw" | tr -d ' ')" = 96 ] &&
+		[ "$(od -An -tx1 -v "$tmp/pub.raw" | tr -d ' \n')" = "$(pub_hex 96 7)" ]; then
+		pass "--raw pub ecdsa-p384 writes exactly the 96 bytes"
+	else
 		fail "--raw pub ecdsa-p384 wrote something else (rc $RC)" "$(cat "$tmp/pub.err")"
+	fi
 	# A reply of the wrong size (64 bytes to a P-384 request) is refused:
 	# exit 1, nothing on stdout but the failure, never outcome unknown.
 	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_PUB_SIZE=64 cli 0 5 3 pub ecdsa-p384 7
