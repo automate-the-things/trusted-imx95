@@ -178,17 +178,32 @@ the watchdog's reset being the hard one, when either deadline passes:
 
 | Deadline | Command line | `restore.sh` | Bounds | Default |
 | --- | --- | --- | --- | --- |
-| Since the rescue system started | `rescue.deadline=<seconds>` | `--deadline <seconds>` | 600 to 86400 | 28800 (8 h) |
-| Since the last activity | `rescue.idle=<seconds>` | `--idle <seconds>` | 300 to 21600 | 1800 |
+| Since the rescue system started | `rescue.deadline=<seconds>` | `--deadline <seconds>` | 600 to 86400 | the restore's estimate, at least 28800 (8 h) |
+| Since the last activity, until the eMMC is written | `rescue.idle=<seconds>` | `--idle <seconds>` | 300 to 21600 | 1800 |
 
 Activity is each step of the network wait, each authenticated command, each
 chunk written, and a hash or a write's read-back once a minute while it runs.
 The idle deadline therefore starts once the network is up: a client has
-`rescue.idle` seconds to connect, and a long write keeps it fresh. Pick
-`--deadline` well above the time a full restore takes. The init reads each
+`rescue.idle` seconds to connect, and a long write keeps it fresh.
+
+A reset after the first chunk reaches the eMMC is a trade-off: the board then
+has neither its own system (the eMMC, maybe a boot partition, is half
+written) nor the rescue listener. So once a chunk is written to the eMMC (not
+in a rehearsal, which writes RAM devices) the idle deadline no longer
+applies: a client whose network dropped can reconnect with `--no-kexec` and
+finish, up to `rescue.deadline`. That deadline still resets a board that
+hangs mid-write, into a half-written eMMC: `restore.sh` sizes it to the
+restore. Its estimate is the dumps' raw bytes written at 2 MB/s and read back
+at 20 MB/s, plus `--net-wait` and 900 s; without `--deadline` the deadline is
+the estimate (at least 28800), a `--deadline` below it is refused, and an
+estimate above 86400 s is refused. Both are printed. The deadline counts from
+the rescue system's start, not from a connection: a `--no-kexec` retry gets
+only what is left of the deadline set at the kexec, and says so. The init reads each
 value as it does `rescue.netwait` (a malformed, out-of-range or missing value
 means the default, logged); `restore.sh` refuses any other value before any
-ssh and puts both on the kexec's command line. Time is read from
+ssh and puts both on the kexec's command line.
+A watchdog driver name with anything but letters, digits and `_.,:+-` is
+refused, so it is never matched as a pattern. Time is read from
 `/proc/uptime`.
 
 When `/dev/watchdog` cannot be opened, the init logs `NOT ARMED` on the
@@ -269,8 +284,11 @@ its suppliers, read from its sysfs, and the modules of the drivers that
 running system (an interface that is down and unbound, or a provider probed
 only on demand) is not carried; the list names the board's own MAC, NETC
 block control, MDIO and PHY drivers, so the board's ports are covered. The
-eMMC driver and the watchdog driver must be built into `/boot/Image`
-(`restore.sh` checks the second, see Hardware watchdog). The watchdog bounds
+eMMC driver and the watchdog driver must be built into `/boot/Image`.
+`restore.sh` checks the second on the running kernel only (its sysfs and the
+`modules.builtin` of `uname -r`, see Hardware watchdog), as the modules step
+does: it assumes `/boot/Image` is the running kernel, so after a kernel
+update reboot the board before a restore. The watchdog bounds
 a hung rescue system only if its reset reaches the A55 cores, which depends
 on the System Manager (see Hardware watchdog). The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.

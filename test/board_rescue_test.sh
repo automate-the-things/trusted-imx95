@@ -370,9 +370,12 @@ ok "hash leaves the device unchanged" test "$(sha "$dev/mmcblk0")" = "$before"
 out=$(rq "hash mmcblk0 99999999999")
 ok "hash past the device size is refused" has "$out" "ERR"
 
+ok "no written marker before the first write" test ! -e "$tmp/ram/rescue.written"
 want=$(sha "$dump0")
 out=$(rq "write mmcblk0 $size0 $want" "$dump0")
 ok "write then OK" test "$out" = OK
+ok "an eMMC write leaves the written marker (the idle limit stops applying)" test -s "$tmp/ram/rescue.written"
+ok "the written marker is logged" has "$(<"$tmp/listener.err")" "the eMMC is being written: the idle limit no longer applies"
 ok "the device holds the stream" test "$(sha "$dev/mmcblk0")" = "$want"
 ok "the device keeps its size" test "$(wc -c <"$dev/mmcblk0")" -eq "$size0"
 
@@ -439,7 +442,7 @@ before=$(sha "$dev/mmcblk0")
 out=$(rq "write mmcblk0 $size0 $want" "" replay="$tmp/session1.chunks")
 ok "chunks replayed from an earlier session are refused" test "$out" = "ERR write aborted: chunk 0: bad MAC"
 ok "the replayed chunks wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
-ok "no chunk is left in RAM" test -z "$(ls -A "$tmp/ram")"
+ok "no chunk is left in RAM (the written marker only)" test "$(ls -A "$tmp/ram")" = rescue.written
 ok "authenticated commands touched the watchdog's activity stamp" test -s "$tmp/active"
 
 wantb=$(sha "$dumpb0")
@@ -838,14 +841,62 @@ for v in 299 21601 x 0300 ""; do
 done
 run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline
 ok "restore: --deadline without a value is refused" has "$OUT" "--deadline needs a value"
-for v in "600 21600" "86400 300"; do
+# Review P2: the deadline must cover the restore's estimate (the dumps' raw
+# bytes at 2 MB/s written and 20 MB/s read back, the network wait, 900 s).
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: the default deadline runs" test "$RC" -eq 0
+est=${OUT#*restore: estimate }
+est=${est%% s for *}
+ok "restore: the estimate is printed ('$est')" test -n "$est" -a -z "${est//[0-9]/}"
+ok "restore: a small restore keeps the default deadline 28800" has "$(<"$FAKE_SSH_LOG")" "rescue.deadline=28800 rescue.idle=1800'"
+ok "restore: the watchdog line names the estimate" has "$OUT" "rescue.deadline 28800 s (estimate $est s), rescue.idle 1800 s"
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$((est - 1))"
+ok "restore: --deadline below the estimate is refused" test "$RC" -ne 0
+ok "restore: the refusal names the estimate" has "$OUT" "--deadline $((est - 1)) is below the restore's estimate of $est s"
+ok "restore: --deadline below the estimate is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+for v in "$est 21600" "86400 300"; do
 	read -r dl il <<<"$v"
 	: >"$FAKE_SSH_LOG"
 	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$dl" --idle "$il"
 	ok "restore: --deadline $dl --idle $il runs" test "$RC" -eq 0
 	ok "restore: the kexec carries rescue.deadline=$dl rescue.idle=$il" has "$(<"$FAKE_SSH_LOG")" "rescue.netwait=600 rescue.deadline=$dl rescue.idle=$il'"
-	ok "restore: --deadline $dl --idle $il are reported" has "$OUT" "rescue.deadline $dl s, rescue.idle $il s"
+	ok "restore: --deadline $dl --idle $il are reported" has "$OUT" "rescue.deadline $dl s (estimate $est s), rescue.idle $il s"
 done
+# A large eMMC: the manifest's raw byte counts drive the estimate (checked
+# before any ssh). 64 GB: 32000 s written + 3200 s read back + 600 + 900 and
+# the boot partitions' few seconds raise the default deadline; 200 GB is past
+# the 86400 s bound and refused.
+big_manifest() { # big_manifest <dir> <raw bytes of mmcblk0>
+	local d f b s
+	rm -rf "$1"
+	cp -r "$tmp/bk" "$1"
+	while read -r d f b s; do
+		[ "$d" != mmcblk0 ] || b=$2
+		echo "$d $f $b $s"
+	done <"$tmp/bk/manifest.txt" >"$1/manifest.txt"
+}
+big_manifest "$tmp/bk64" 64000000000
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk64" --verify-only --cpio "$tmp/rescue.cpio.gz"
+est64=${OUT#*restore: estimate }
+est64=${est64%% s for *}
+ok "restore: 64 GB: the estimate covers the write and read-back ($est64)" test "$est64" -ge 36700 -a "$est64" -le 36800
+ok "restore: 64 GB: the default deadline is raised to the estimate" has "$OUT" "restore: estimate $est64 s for "
+ok "restore: 64 GB: rescue.deadline is the estimate" has "$OUT" "; rescue.deadline $est64 s"
+run_restore board "$tmp/bk64" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline 28800
+ok "restore: 64 GB: --deadline 28800 is refused" has "$OUT" "--deadline 28800 is below the restore's estimate of $est64 s"
+big_manifest "$tmp/bk200" 200000000000
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk200" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: 200 GB is refused" test "$RC" -ne 0
+ok "restore: 200 GB: the refusal names the 86400 s bound" has "$OUT" "exceeds the watchdog's 86400 s deadline bound"
+ok "restore: 200 GB is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+big_manifest "$tmp/bkbad" 1234567890123456
+run_restore board "$tmp/bkbad" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: a 16-digit byte count is refused" has "$OUT" "manifest: bad byte count for mmcblk0"
+rm -rf "$tmp/bk64" "$tmp/bk200" "$tmp/bkbad"
 # A port wait longer than the network wait plus 120 s leaves no wait: the
 # message says 0 s, never a negative number. Port 1 has no listener and
 # sleep is a no-op stub, so the 200 tries take no time.
@@ -955,7 +1006,7 @@ modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
 ok "watchdog: a built-in driver (module link, no initstate) passes" test "$RC" -eq 0
 ok "watchdog: the step ran on the board" has "$(<"$FAKE_SSH_LOG")" "ssh: sh -s -- rescue-wdog
 ssh: cat >/tmp/rescue.cpio.gz"
-ok "watchdog: the driver and timeout are reported" has "$OUT" "restore: watchdog0 imx7ulp_wdt built in, 40 s timeout; rescue.deadline 28800 s, rescue.idle 1800 s"
+ok "watchdog: the driver and timeout are reported" has "$OUT" "restore: watchdog0 imx7ulp_wdt built in, 40 s timeout; rescue.deadline 28800 s (estimate 1503 s), rescue.idle 1800 s"
 # (a) no module link under the driver: built in
 mkboard "$tmp/bsys-wd-nolink" builtin:fsl_fec builtin:motorcomm
 rm "$tmp/bsys-wd-nolink/bus/platform/drivers/imx7ulp_wdt/module"
@@ -984,6 +1035,20 @@ printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ul
 printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ulp_wdtx.ko >"$tmp/blib-wd-no/$fake_rel/modules.builtin"
 modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-yes" "$tmp/boardbin"
 ok "watchdog: a driver listed in modules.builtin passes" test "$RC" -eq 0
+# (f) review P3: a driver name with glob characters ("imx*", "imx?_wdt",
+# "imx[27]_wdt" would each match imx2_wdt as a pattern) is refused, not
+# matched against modules.builtin.
+for gname in 'imx*' 'imx?_wdt' 'imx[27]_wdt'; do
+	mkboard "$tmp/bsys-wd-glob" builtin:fsl_fec builtin:motorcomm
+	gs=$(cd "$tmp/bsys-wd-glob" && pwd -P)
+	mv "$gs/bus/platform/drivers/imx7ulp_wdt" "$gs/bus/platform/drivers/$gname"
+	rm "$gs/devices/platform/soc/42490000.watchdog/driver"
+	ln -s "$gs/bus/platform/drivers/$gname" "$gs/devices/platform/soc/42490000.watchdog/driver"
+	rm -r "$gs/module/imx7ulp_wdt"
+	modrun "$tmp/bsys-wd-glob" "$tmp/blib-wd-yes" "$tmp/boardbin"
+	wd_refused "driver name '$gname'" "watchdog0's driver name is not a plain driver name"
+	rm -rf "$tmp/bsys-wd-glob"
+done
 modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-no" "$tmp/boardbin"
 wd_refused "a driver modules.builtin does not list" "watchdog0's driver imx7ulp_wdt: its module link does not resolve and $tmp/blib-wd-no/$fake_rel/modules.builtin does not list it"
 modrun "$tmp/bsys-wd-dangle" "$tmp/blib-none" "$tmp/boardbin"
@@ -1127,6 +1192,7 @@ reset_devs
 : >"$FAKE_SSH_LOG"
 run_restore board "$tmp/bk" --no-kexec --ip 127.0.0.1/8
 ok "--no-kexec restores without kexec" test "$RC" -eq 0
+ok "--no-kexec says the retry has only what is left of rescue.deadline" has "$OUT" "this retry has only what is left of it"
 ok "--no-kexec deletes the session key at the end" test ! -e "$skey"
 ok "--no-kexec ran no kexec" lacks "$(<"$FAKE_SSH_LOG")" kexec
 ok "--no-kexec result verifies" test "$(sha "$dev/mmcblk0")" = "$(sha "$dump0")"
@@ -1351,8 +1417,10 @@ rehearsal_listener_needs_token() {
 	ok "rehearsal: the refused commands wrote nothing" test "$(devsums "$rehearse/dev")" = "$before"
 	ok "rehearsal: the refused boot write left force_ro at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
 	before=$(devsums "$dev")
+	rm -f "$tmp/ram/rescue.written"
 	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
 	ok "rehearsal: a rehearsal write with the token is OK" test "$out" = OK
+	ok "rehearsal: a rehearsal write leaves no written marker (its idle limit stays)" test ! -e "$tmp/ram/rescue.written"
 	ok "rehearsal: it went to the RAM device" test "$(shabytes "$rehearse/dev/mmcblk0boot0" "$sizeb")" = "$(sha "$dumpb0")"
 	ok "rehearsal: the RAM device's force_ro is 1 again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
 	out=$(rqp "$rport" "hash mmcblk0boot0 $sizeb rehearsal")
@@ -1869,7 +1937,8 @@ mkdir -p "$wd/bin" "$wd/sys"
 	printf '%s\n' '#!/bin/sh' \
 		'read -r u _ <"$WD_DIR/uptime"; u=${u%%.*}; u=$((u + $1))' \
 		'echo "$u.50 7.00" >"$WD_DIR/uptime"' \
-		'[ "$u" -ge "${WD_ACTIVE_UNTIL:-0}" ] || echo "$u" >"$WD_DIR/stamp"' >"$wd/bin/sleep"
+		'[ "$u" -ge "${WD_ACTIVE_UNTIL:-0}" ] || echo "$u" >"$WD_DIR/stamp"' \
+		'[ -z "${WD_WRITTEN_AT:-}" ] || [ "$u" -lt "$WD_WRITTEN_AT" ] || echo "$u" >"$WD_DIR/written"' >"$wd/bin/sleep"
 	printf '#!/bin/sh\necho "reboot $*" >>"$WD_DIR/reboot.called"\n' >"$wd/bin/reboot"
 	printf '#!/bin/sh\nexit 0\n' >"$wd/bin/sync"
 }
@@ -1881,21 +1950,23 @@ chmod +x "$wd/bin/sleep" "$wd/bin/reboot" "$wd/bin/sync"
 # leaves it.
 wd_stamp0=1000
 wd_run() {
-	local sw=$1 to=$3 u
+	local sw=$1 to=$3 u a wsh=(sh)
 	printf '%s\n' "$2" >"$wd/cmdline"
-	rm -f "$wd/dev" "$wd/reboot.called" "$wd/sys/timeout"
+	# WD_SH=<shell words> among the NAME=value words runs init under that shell.
+	for a in "${@:4}"; do case $a in WD_SH=*) read -ra wsh <<<"${a#WD_SH=}" ;; esac; done
+	rm -f "$wd/dev" "$wd/reboot.called" "$wd/sys/timeout" "$wd/written"
 	echo "1000.50 7.00" >"$wd/uptime"
 	printf '%s\n' "$wd_stamp0" >"$wd/stamp"
 	[ "$to" = - ] || echo "$to" >"$wd/sys/timeout"
 	shift 3
 	if [ "$sw" = 1 ]; then
 		env PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
-			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" "$@" \
-			sh "$init" --wdog-feed 2>"$wd/err"
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" RESCUE_WDOG_WRITTEN="$wd/written" "$@" \
+			"${wsh[@]}" "$init" --wdog-feed 2>"$wd/err"
 	else
 		env -u RESCUE_TEST_HOST PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
-			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" "$@" \
-			sh "$init" --wdog-feed 2>"$wd/err"
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" RESCUE_WDOG_WRITTEN="$wd/written" "$@" \
+			"${wsh[@]}" "$init" --wdog-feed 2>"$wd/err"
 	fi
 	WD_RC=$?
 	WD_ERR=$(<"$wd/err")
@@ -1930,6 +2001,22 @@ ok "wdog: a stale stamp ends with status 3 (got $WD_RC)" test "$WD_RC" -eq 3
 ok "wdog: the idle limit is logged" has "$WD_ERR" "no activity for rescue.idle 300 s"
 ok "wdog: 20 feeds up to the idle limit (got $WD_PETS)" test "$WD_PETS" -eq 20
 ok "wdog: a stale stamp: no V is written" wd_clean
+
+# (b2) review P1: once a chunk is written to the eMMC (the written marker,
+# here from 1100 s on) the idle limit no longer applies: activity stops at
+# 1200, and feeding goes on to rescue.deadline 3000 instead of stopping at
+# 1500, so a dropped client can reconnect to a half-written board.
+wd_run 1 "rescue.deadline=3000 rescue.idle=300" 60 WD_ACTIVE_UNTIL=1200 WD_WRITTEN_AT=1100
+ok "wdog: written: the deadline ends with status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: written: the idle limit stops applying, logged" has "$WD_ERR" "the eMMC is being written: rescue.idle no longer applies"
+ok "wdog: written: no idle stop" lacks "$WD_ERR" "no activity for rescue.idle"
+ok "wdog: written: feeding stops at rescue.deadline 3000 s (got $WD_RAN)" test "$WD_RAN" -eq 3000
+ok "wdog: written: the deadline is logged" has "$WD_ERR" "rescue.deadline 3000 s passed"
+ok "wdog: written: no V is written" wd_clean
+# The same run without the marker stops at the idle limit, 300 s after the
+# last activity.
+wd_run 1 "rescue.deadline=3000 rescue.idle=300" 60 WD_ACTIVE_UNTIL=1200
+ok "wdog: not written: feeding stops at the idle limit (got $WD_RAN)" test "$WD_RAN" -eq 495
 
 # (c) activity until 2000 s on the clock, then none: the idle limit counts
 # from the last touch (1990), so feeding stops at 2290
@@ -1987,6 +2074,16 @@ wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
 ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
 ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
+# The board runs init under busybox ash: the same failed open there, when the
+# host has busybox (the CI devcontainer does).
+if command -v busybox >/dev/null 2>&1 && busybox sh -c : 2>/dev/null; then
+	wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog" WD_SH="busybox sh"
+	ok "wdog: busybox ash: a device that cannot be opened gives status 1 (got $WD_RC)" test "$WD_RC" -eq 1
+	ok "wdog: busybox ash: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
+	ok "wdog: busybox ash: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
+else
+	echo "skip wdog: busybox ash: no busybox on this host"
+fi
 wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
 ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1
 ok "wdog: a clock that cannot be read is logged" has "$WD_ERR" "cannot read the clock"
@@ -2002,10 +2099,24 @@ ok "wdog: main starts the feeder before load_modules" has "${main_text%%$'\tload
 ok "wdog: main starts the feeder before the network wait" has "${main_text%%until net_wait*}" '--wdog-feed'
 boot_text=${init_text#*$'\nboot_env() {\n'}
 boot_text=${boot_text%%$'\n}'*}
-for s in RESCUE_WDOG_DEV=/dev/watchdog RESCUE_WDOG_SYS=/sys/class/watchdog/watchdog0 RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=/tmp/rescue.active; do
+for s in RESCUE_WDOG_DEV=/dev/watchdog RESCUE_WDOG_SYS=/sys/class/watchdog/watchdog0 RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=/tmp/rescue.active RESCUE_WDOG_WRITTEN=/tmp/rescue.written; do
 	ok "wdog: boot_env resets $s" has "$boot_text" "$s"
 done
-ok "wdog: the initramfs has no busybox watchdog applet" lacks "$(<"$root/scripts/board-rescue/build-initramfs.sh")" " watchdog "
+# The applet list of build-initramfs.sh (applets = ("..." "...").split()),
+# word by word: none of them is watchdog, however it is spelled in the list.
+bi_text=$(<"$root/scripts/board-rescue/build-initramfs.sh")
+bi_applets=${bi_text#*$'\napplets = ('}
+bi_applets=${bi_applets%%').split()'*}
+bi_applets=${bi_applets//[\"\'(),]/ }
+no_watchdog_applet() {
+	local w
+	for w in $bi_applets; do
+		case $w in *watchdog*) return 1 ;; esac
+	done
+}
+ok "wdog: the initramfs applet list was found" has " $bi_applets " " insmod "
+ok "wdog: the initramfs has no busybox watchdog applet" no_watchdog_applet
+ok "wdog: build-initramfs.sh never names a watchdog applet link" lacks "$bi_text" "bin/watchdog"
 
 # --- load_modules (row 382, board finding F5) ----------------------------------
 # init --load-modules with a stub insmod that records its argument and fails
