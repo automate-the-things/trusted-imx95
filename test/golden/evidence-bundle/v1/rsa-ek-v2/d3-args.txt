@@ -1,3 +1,0 @@
-response_version=2
-ek_handle=0x81010001
-ek_template=tcg-ek-rsa2048
