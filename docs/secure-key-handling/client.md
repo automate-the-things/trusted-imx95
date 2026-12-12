@@ -385,8 +385,26 @@ both, and `--raw` on `put`. Tests: `ele_cli_args_test.c` (the grammar and the re
 2049 and 0 bytes refused with no HSM call; exit 3 when the result is lost after the marker; the trace).
 
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>`; `--raw` applies to `sign`, `get` and `attest` only). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>`; `--raw` applies to `sign`, `get`, `pub` and `attest` only). A test
 compares the output with the double's known signature bytes exactly.
+
+**The public-key command** (`ele_client [--trace-fd <fd>] [--raw] <store-id> <nonce-fd> pub <key-params> <key-id>`).
+`pub` reads the public key of enclave key `<key-id>` with `hsm_pub_key_recovery` and prints its coordinates, X then Y:
+64 bytes for `ecdsa-p256` and 96 for `ecdsa-p384`, as one line of lowercase hex, or exactly those bytes with `--raw`.
+`<key-params>` is the parameter the key was generated with; it names the coordinate size the client asks for and
+expects back. `pub` is a read, not an update: no request flags, no started marker, no commit state, and
+`--split-confirmed` is a usage error. Exit statuses: 0 on success; 1 when the call fails or the enclave reports a
+public key of any other size (`exp_out_key_size` not twice the coordinate size: a P-256 key read as `ecdsa-p384`, or a
+short reply), with `ele_client: failed` on stderr, nothing on stdout and the output buffer zeroed, never an unknown
+outcome; 2 on a usage error (an unknown parameter name, a key id that is not a strict number, a missing or extra
+argument); 4 for a known parameter no firmware lists (`pub ml-dsa-65`), refused before the nonce is read and with no
+HSM call, like `gen` and `sign`. The trace line is `{"api":"hsm","op":"pub_key_recovery","key_id":N,"exit":E}`, with
+no coordinates. Tests: `ele_cli_args_test.c` (the grammar, `--raw` accepted, an unknown name refused),
+`ele_client_test.c` (`case_pub`: 64 and 96 bytes, a reply of the wrong length refused with the output zeroed, an unlisted
+parameter with no call), `ele_hsm_backend_test.c` (`pub_key`: the arguments sent, the sizes 0, 64, 95, 97 and 128
+refused for P-384, a library error, no update call) and `test/ele_client_test.sh` (96 and 64 bytes over the fake, hex
+and `--raw`, a 64-byte reply to a P-384 request exits 1, `pub ml-dsa-65` exits 4 with no library call, the trace
+passes `make skh-policy-check`).
 
 **The `attest` command** (`ele_client [--raw] attest <challenge-hex>`, or
 `ele_client attest <challenge-hex> <info-out> <sig-out>`) asks the enclave for its device attestation
@@ -446,8 +464,9 @@ twice, without a value, after the command or as `--trace-fd=N`, it is a usage er
 one JSON line to that descriptor, after the operation's own report and before the exit, in the fields
 `scripts/skh-policy-check.py` reads ([architecture.md](architecture.md), "The policy check"):
 
-- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign`, `attest` or `data_storage` (with `direction`
-  `store` for `put`, `retrieve` for `get`, and the numeric `data_id`);
+- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign`, `attest`, `pub_key_recovery` (`pub`, with the
+  numeric `key_id`, no flags and no claim) or `data_storage` (with `direction` `store` for `put`, `retrieve` for
+  `get`, and the numeric `data_id`);
 - on a `put`, `claimed`, the commit state the command reported, never `rollback-protected` (the writer refuses
   it, and `scripts/skh-policy-check.py` fails a `data_storage` record that claims it); a `get` carries no claim;
 - on a generate, `generated_in` (`enclave`: the client has no import path);
@@ -635,6 +654,8 @@ and only the board can. "Read twice" means a second, separate reading re-read th
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
 | The signature is 64 bytes for P-256 and 96 bytes for P-384 (`r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but the key parameter's (64 or 96) | **provisional** (size not fixed by the library; board) |
 | The library keeps an unwiped stack copy of the key-store nonce | `sab_msg/sab_process_msg.c:170, 216, 268, 368`; `sab_msg/sab_key_store.c:32` | read twice; the call runs in a child process |
+| `pub` reads an enclave key's public key with `hsm_pub_key_recovery(key_store_hdl, args)` on the open key store, sending the key id, the output buffer and its size (RM00284 Rev. 4.5 §3.21) | `include/hsm/internal/hsm_key_recovery.h:29-47` (`op_pub_key_recovery_args_t`: `key_identifier` `:32`, `out_key` `:34`, `out_key_size` `:36`), `:58` (the function); `ele_hsm_consts_check.c` asserts the field sizes | read once |
+| A successful public key read reports the response size in `exp_out_key_size` (PSA build only), not in `out_key_size`; the backend refuses any size but twice the key parameter's coordinate size (64 or 96) and zeroes the output | `include/hsm/internal/hsm_key_recovery.h:40` (the field, under `PSA_COMPLIANT`); `sab_msg/sab_key_recovery.c:66` (set from the response) | read once; the coordinate order, X then Y, is **provisional** (board) |
 
 Consequences in the backend: `hsm_sign` refuses a buffer shorter than the key parameter's signature length (64 for
 P-256, 96 for P-384) before the call, reads `exp_signature_size` after the call and accepts only that length: any other

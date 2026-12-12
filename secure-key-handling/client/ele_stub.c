@@ -84,4 +84,18 @@ static int stub_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t 
 	return 0;
 }
 
-const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve };
+static int stub_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_stub *s = ctx;
+	size_t i, n = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+
+	if (s->fail || n == 0 || key_id == 0 || key_id > s->next_id || *out_len < n)
+		return -1;
+	/* Not a public key: bytes derived from the key id, enough to see the call. */
+	for (i = 0; i < n; i++)
+		out[i] = (uint8_t)(key_id + i);
+	*out_len = n;
+	return 0;
+}
+
+const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve, stub_pubkey };

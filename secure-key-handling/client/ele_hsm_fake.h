@@ -35,6 +35,13 @@ struct ele_fake {
 	 * data call fails. The calls, the last flags, id and length. */
 	uint32_t ds_mode, ds_calls, ds_flags, ds_id, ds_len;
 	uint8_t ds_buf[2048];
+	/* hsm_pub_key_recovery: X then Y of the key's curve (64 or 96 bytes,
+	 * byte i is (key_id + 5*i) & 0xff); pub_err nonzero fails the call with
+	 * it; pub_exp_size is the exp_out_key_size reported when pub_exp_set
+	 * (else ELE_FAKE_PUB_SIZE, else the curve's size). The calls, the last
+	 * key id and the out_key_size sent. */
+	uint32_t pub_calls, pub_key, pub_out_size, pub_err, pub_exp_size;
+	bool pub_exp_set;
 	/* One entry per library call, in order: the pid it ran in and the first
 	 * 15 characters of its format string (open_session, key_store, ...). */
 	uint32_t call_pid[32];

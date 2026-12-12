@@ -346,6 +346,59 @@ static void data_args(void)
 	}
 }
 
+/* pub <key-params> <key-id>: a read of the public coordinates; the
+ * parameter is a known name, the key id a strict number, --raw accepted,
+ * --split-confirmed refused (no update). */
+static void pub_args(void)
+{
+	struct ele_cli_cmd cmd;
+	char *pub[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ecdsa-p384", (char *)"7",
+			NULL };
+	char *rpub[] = { (char *)"ele_client", (char *)"--raw", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"0x7", NULL };
+	char *spub[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *tpub[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *tnonce[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"3", (char *)"1", (char *)"3",
+			   (char *)"pub", (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *mldsa[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ml-dsa-65", (char *)"7",
+			  NULL };
+	static const char *const bad[] = { "-1", "+1", " 1", "1x", "", "0x", "4294967296" };
+	size_t i;
+
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(6, pub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.params &&
+		      !strcmp(cmd.params->name, "ecdsa-p384") && cmd.key_id == 7 && cmd.store_id == 1 &&
+		      cmd.nonce_fd == 3 && cmd.msg_fd == -1 && !cmd.raw && !cmd.split_confirmed && cmd.trace_fd == -1,
+	      "pub ecdsa-p384 7: key 7, parameter ecdsa-p384");
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(7, rpub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.raw && cmd.key_id == 7 &&
+		      !strcmp(cmd.params->name, "ecdsa-p256"),
+	      "--raw pub is accepted");
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(8, tpub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.trace_fd == 9,
+	      "--trace-fd 9 pub is accepted");
+	/* A known but unlisted parameter parses: the CLI refuses it, exit 4. */
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(6, mldsa, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.params && !cmd.params->listed,
+	      "pub ml-dsa-65 parses; the parameter is not listed");
+	CHECK(ele_cli_parse(7, spub, &cmd) != 0, "--split-confirmed pub is refused");
+	CHECK(ele_cli_parse(8, tnonce, &cmd) != 0, "--trace-fd equal to the nonce descriptor is refused for pub");
+	CHECK(parse("1", "3", "pub", "ecdsa-p521", "7") != 0, "pub with an unknown key parameter is refused (exit 2)");
+	CHECK(parse("1", "3", "pub", "ECDSA-P256", "7") != 0, "pub with a parameter in another case is refused");
+	CHECK(parse("1", "3", "pub", "7", NULL) != 0, "pub without a key parameter is refused");
+	CHECK(parse("1", "3", "pub", "ecdsa-p256", NULL) != 0, "pub without a key id is refused");
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		CHECK(parse("1", "3", "pub", "ecdsa-p256", bad[i]) != 0, "pub with a key id that is not a strict number is refused");
+	{
+		char *extra[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ecdsa-p256",
+				  (char *)"7", (char *)"6", NULL };
+
+		CHECK(ele_cli_parse(7, extra, &cmd) != 0, "pub with an extra argument is refused");
+	}
+}
+
 static int nonce_from(const char *text, uint32_t *v)
 {
 	int p[2];
@@ -398,6 +451,7 @@ int main(void)
 	attest_files_args();
 	trace_fd_args();
 	data_args();
+	pub_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");

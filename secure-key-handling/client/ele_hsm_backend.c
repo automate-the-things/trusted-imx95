@@ -119,13 +119,13 @@ static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *a
  * session, open the key store with the nonce, do the operation, close
  * everything, write this fixed-size result to the parent, _exit. The parent
  * holds no session or key-store handle and calls the vendor library never. */
-enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET };
+enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET, OP_PUB };
 
 struct op_req {
 	enum op_kind kind;
 	uint32_t store_id;
 	uint32_t flags;
-	enum ele_key_alg key_alg;	/* generate, sign: the key parameter (ele_key_params) */
+	enum ele_key_alg key_alg;	/* generate, sign, pub: the key parameter (ele_key_params) */
 	uint32_t key_id;
 	uint32_t data_id;	/* data storage */
 	const uint8_t *msg;	/* sign: the message; put: the data (by pointer) */
@@ -145,6 +145,8 @@ struct op_res {
 	uint8_t att_sig[ELE_ATTEST_SIG_LEN];
 	uint32_t data_len;	/* get: the length the library reported */
 	uint8_t data[ELE_DATA_MAX];
+	uint32_t pub_len;	/* pub: the size the library reported (exp_out_key_size) */
+	uint8_t pub[ELE_PUB_MAX];
 };
 
 /* The result frame goes through one pipe: keep it within PIPE_BUF. */
@@ -308,7 +310,43 @@ static int hsm_data_retrieve(void *p, uint32_t data_id, uint8_t *out, size_t *ou
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve };
+static int hsm_pubkey(void *p, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_hsm_ctx *c = p;
+	struct op_req rq;
+	struct op_res r;
+	size_t want;
+	int rc;
+
+	if (!out || !out_len)
+		return -1;
+	want = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+	if (!c->open || want == 0 || want > ELE_PUB_MAX || *out_len < want) {
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_PUB;
+	rq.key_alg = kp->alg;
+	rq.key_id = key_id;
+	rc = run_op(c, &rq, &r);
+	/* The child refuses a size other than twice the coordinate size; the
+	 * parent checks again against the parameter. A read: a failure is a
+	 * plain failure, never an unknown outcome. */
+	if (rc != 0 || r.pub_len != want) {
+		ele_secure_zero(&r, sizeof(r));
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memcpy(out, r.pub, want);
+	*out_len = want;
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
+}
+
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey };
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
@@ -428,6 +466,19 @@ static int sign_key_params(enum ele_key_alg alg, hsm_signature_scheme_id_t *sche
 	return -1;
 }
 
+static int pub_key_len(enum ele_key_alg alg, uint16_t *len)
+{
+	switch (alg) {
+	case ELE_KEY_ECDSA_P256:
+		*len = 64u;
+		return 0;
+	case ELE_KEY_ECDSA_P384:
+		*len = 96u;
+		return 0;
+	}
+	return -1;
+}
+
 static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;
@@ -436,6 +487,29 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 	memset(&ack, 0, sizeof(ack));
 	if (rq->kind == OP_DATA_PUT || rq->kind == OP_DATA_GET) {
 		op_data(rq, store, res, wfd);
+		return;
+	}
+	if (rq->kind == OP_PUB) {
+		op_pub_key_recovery_args_t a;
+		uint16_t len;
+
+		/* Twice the coordinate size of the key parameter: 64 for P-256, 96
+		 * for P-384. A read: no started marker is written. */
+		if (pub_key_len(rq->key_alg, &len) != 0)
+			return;
+		memset(&a, 0, sizeof(a));
+		a.key_identifier = rq->key_id;
+		a.out_key = res->pub;
+		a.out_key_size = len;
+		/* The reply size is exp_out_key_size (sab_key_recovery.c:66); any
+		 * size other than the parameter's is refused and nothing returned. */
+		if (hsm_pub_key_recovery(store, &a) == HSM_NO_ERROR && a.exp_out_key_size == len) {
+			res->pub_len = len;
+			res->status = 0;
+		} else {
+			res->pub_len = a.exp_out_key_size;
+			ele_secure_zero(res->pub, sizeof(res->pub));
+		}
 		return;
 	}
 	if (rq->kind == OP_SIGN) {

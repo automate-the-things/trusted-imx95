@@ -199,6 +199,16 @@ vec data-retrieve-no-claim '{"api":"hsm","op":"data_storage","direction":"retrie
 run python3 "$CHK" "$TMP_ROOT/data-retrieve-no-claim.jsonl"
 check "a data storage retrieve record without a claim is ok" 0 "ok 1 data_storage: ok"
 
+# Public key recovery (ele_client pub): a read of the key's public
+# coordinates (RM00284 §3.21), no update and no claim.
+vec pub-key \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":0}' \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":1}' \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":4}'
+run python3 "$CHK" "$TMP_ROOT/pub-key.jsonl"
+check "a pub_key_recovery record that exited 0 passes, and failed reads too" 0 \
+	"ok 1 pub_key_recovery: ok" "skh-policy-check: OK (3 records"
+
 # Without `claimed`, a record is judged exactly as before: a generate is ok,
 # and an update with one flag fails whatever its exit status.
 vec no-claim '{"op":"key_generate","api":"hsm","generated_in":"enclave","exit":0}' \

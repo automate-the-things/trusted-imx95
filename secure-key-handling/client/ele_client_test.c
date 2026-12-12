@@ -300,6 +300,66 @@ static void case_key_params_unlisted(void)
 	      "sign ml-dsa-65: unsupported, no backend call");
 }
 
+static size_t short_pub_len;
+
+/* A backend that answers a pub with short_pub_len bytes. */
+static int short_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	(void)ctx;
+	(void)kp;
+	(void)key_id;
+	memset(out, 0x5a, *out_len);
+	*out_len = short_pub_len;
+	return 0;
+}
+
+static void case_pub(void)
+{
+	const struct ele_key_params *p384 = ele_key_params_find("ecdsa-p384");
+	struct ele_stub s = make(true, true, false, true);
+	struct ele_ops ops = ele_stub_ops;
+	struct ele_client c;
+	enum ele_commit st;
+	uint8_t out[128];
+	uint32_t id;
+	size_t n;
+
+	CHECK(ele_pub_len(p256()) == 64 && ele_pub_len(p384) == 96, "pub length: twice the coordinate size");
+	CHECK(ele_pub_len(ele_key_params_find("ml-dsa-65")) == 0 && ele_pub_len(NULL) == 0,
+	      "no pub length for an unlisted or absent parameter");
+	ele_client_init(&c, &ele_stub_ops, &s);
+	CHECK(ele_generate_key(&c, p384, &id, &st) == 0, "generate for pub");
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, p384, id, out, &n) == 0 && n == 96 && out[0] == (uint8_t)id, "pub ecdsa-p384: 96 bytes");
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, p256(), id, out, &n) == 0 && n == 64, "pub ecdsa-p256: 64 bytes");
+	n = 95;
+	memset(out, 0xaa, sizeof(out));
+	CHECK(ele_public_key(&c, p384, id, out, &n) == -1 && n == 0 && all_zero(out, 95) && out[95] == 0xaa,
+	      "a buffer under the size is refused, zeroed up to its capacity");
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, ele_key_params_find("ml-dsa-65"), id, out, &n) == ELE_OP_UNSUPPORTED &&
+		      all_zero(out, sizeof(out)),
+	      "pub ml-dsa-65: unsupported, output zeroed");
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, NULL, id, out, &n) == -1, "pub without a key parameter fails");
+
+	/* A reply of the other curve's size is refused and leaves nothing. */
+	ops.pubkey = short_pubkey;
+	ele_client_init(&c, &ops, &s);
+	short_pub_len = 64;
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, p384, id, out, &n) == -1 && n == 0 && all_zero(out, sizeof(out)),
+	      "a 64-byte reply to a P-384 pub is refused, output zeroed");
+	short_pub_len = 97;
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, p384, id, out, &n) == -1 && all_zero(out, sizeof(out)), "a 97-byte reply is refused");
+	ops.pubkey = NULL;
+	ele_client_init(&c, &ops, &s);
+	n = sizeof(out);
+	CHECK(ele_public_key(&c, p384, id, out, &n) == -1, "a backend without pub fails");
+}
+
 int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
@@ -376,6 +436,7 @@ int main(void)
 	case_success_then_failure();
 	case_key_params();
 	case_key_params_unlisted();
+	case_pub();
 	case_data();
 	CHECK(strcmp(ele_commit_name(ELE_ROLLBACK_PROTECTED), "rollback-protected") == 0, "name");
 

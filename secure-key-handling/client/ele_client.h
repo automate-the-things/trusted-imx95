@@ -93,6 +93,10 @@ struct ele_ops {
 	int (*data_store)(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
 			  struct ele_ack *ack);
 	int (*data_retrieve)(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len);
+	/* The public key of key_id (RM00284 Rev. 4.5 §3.21): X then Y, each
+	 * coordinate kp->bits / 8 bytes; a read, never an update. On entry
+	 * *out_len is the capacity; on success the length written. */
+	int (*pubkey)(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len);
 };
 
 /* The largest data object put or get moves (bytes). */
@@ -139,5 +143,20 @@ int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, 
  * zeroed, a capacity of ELE_DATA_MAX + 1 and above included (it is refused
  * before any call, and still zeroed). */
 int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len);
+
+/* The largest public key pub returns: X then Y of P-384 (bytes). */
+#define ELE_PUB_MAX 96u
+
+/* The public key length of a listed parameter: twice the coordinate size
+ * (64 for P-256, 96 for P-384); 0 for NULL or an unlisted parameter. */
+size_t ele_pub_len(const struct ele_key_params *kp);
+
+/* Read the public key of key_id, generated with kp: X then Y. A read, not an
+ * update: no rollback state. 0 with *out_len = ele_pub_len(kp); -1 on any
+ * failure, a reply of another length included, with out zeroed up to the
+ * capacity and *out_len 0. kp NULL makes no call; an unlisted kp makes none
+ * and returns ELE_OP_UNSUPPORTED (out zeroed). */
+int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out,
+		   size_t *out_len);
 
 #endif
