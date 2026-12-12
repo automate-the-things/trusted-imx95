@@ -150,13 +150,18 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->params = ele_key_params_find(argv[4]);
 		if (!cmd->params)
 			return -1;
-	} else if (!strcmp(argv[3], "sign") && argc == 6) {
+	} else if (!strcmp(argv[3], "sign") && argc == 7) {
+		/* sign <key-params> <key-id> <msg-fd>: the parameter the key was
+		 * generated with names the scheme and the signature length. */
 		cmd->op = ELE_CLI_SIGN;
-		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
+		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
 			return -1;
 		/* The message comes from a descriptor, like the nonce, never from
 		 * argv: a message argument is not a number and is refused here. */
-		if (ele_parse_u32(argv[5], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
+		if (ele_parse_u32(argv[6], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
 			return -1;
 		cmd->msg_fd = (int)fd;
 	} else if (!strcmp(argv[3], "del") && argc == 5) {

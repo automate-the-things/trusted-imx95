@@ -27,12 +27,12 @@ static int stub_generate(void *ctx, const struct ele_key_params *kp, uint32_t fl
 	return 0;
 }
 
-static int stub_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-		     uint8_t *sig, size_t *sig_len)
+static int stub_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		     size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	struct ele_stub *s = ctx;
 
-	if (s->fail || key_id == 0 || key_id > s->next_id || *sig_len < 1)
+	if (s->fail || !kp || key_id == 0 || key_id > s->next_id || *sig_len < 1)
 		return -1;
 	/* Not a signature: one byte derived from the message, enough to see the call. */
 	sig[0] = msg_len ? msg[0] : 0;

@@ -143,10 +143,10 @@ the legacy path:
   an error. A short reply that carries the device's success tag runs the response handler on zero-filled fields, and the
   legacy path sets the result to the success tag whatever the handler returned (`:346-350`; the handlers do not check
   the length), so the API returns `HSM_NO_ERROR`. That needs a success-tagged word from the device itself; the fields
-  read as zero: the sign handler leaves `exp_signature_size` 0, which the backend refuses (it needs 64), and a generate
+  read as zero: the sign handler leaves `exp_signature_size` 0, which the backend refuses (it needs the key parameter's length, 64 or 96), and a generate
   or delete with `HSM_NO_ERROR` is refused by `fill_ack` anyway (the counter is never acknowledged).
 - **No stale `exp_signature_size`.** The backend zeroes the argument structure before the call and accepts a signature
-  only if the call returns `HSM_NO_ERROR` and `exp_signature_size` is 64, and each child runs one operation, so a size
+  only if the call returns `HSM_NO_ERROR` and `exp_signature_size` equals the key parameter's length (64 or 96), and each child runs one operation, so a size
   left over from an earlier call cannot be read.
 
 Result: no path returns `HSM_NO_ERROR` without a success-tagged reply word from the device, and every return code
@@ -322,7 +322,7 @@ all-zero form reaches the call, once per generate or delete and never on a sign 
 that no call carried a nonzero field. Nothing here is run on a board.
 
 **The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen <key-params> |
-sign <key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
+sign <key-params> <key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
@@ -342,7 +342,19 @@ parameter makes no backend call), `ele_hsm_backend_test.c` (the fake receives 25
 P-256, 384 bits and SHA-384 for P-384) and `test/ele_client_test.sh` (the refused names over the CLI, and the size
 and algorithm each name reaches the library fake with).
 
-**The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
+`sign <key-params>` takes the same names and is required too: it is the parameter the key was generated with. The
+backend sends the matching signature scheme (ECDSA over SHA-256 for `ecdsa-p256`, over SHA-384 for `ecdsa-p384`) and
+the signature length (64 bytes for P-256, 96 for P-384, `r||s`), and accepts a reply only when the size the library
+returns equals that length. A reply of any other size (a 64-byte reply to a P-384 request, say) is refused: the
+caller's buffer is zeroed, nothing is printed and the command exits 1. The library refuses a scheme other than the
+key's, so a name that does not match the key fails the same way. A `sign` without the name (the old `sign <key-id>
+<msg-fd>`) or with an unknown name is a usage error (exit 2, no HSM call). Tests: `ele_cli_args_test.c` (both names,
+the 96-byte length for P-384, the refused forms), `ele_hsm_backend_test.c` (the scheme the fake receives, 64 and 96
+bytes, the refused sizes 0, 64, 95, 97 and 128 for P-384 with the buffer zeroed, a buffer under 96 bytes refused
+before the call, both wrong-scheme cases) and `test/ele_client_test.sh` (`sign ecdsa-p384` prints 96 bytes, a
+64-byte reply to it exits 1 with no signature, both wrong-scheme cases exit 1, the old grammar exits 2).
+
+**The message to sign** comes from a file descriptor too (`sign <key-params> <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
 is refused. The message is read to EOF, before the nonce and before any HSM service is opened. It may be empty and is
 at most 65536 bytes; a longer message is refused, never truncated. A read failure exits 2 with `ele_client: cannot read
@@ -361,7 +373,7 @@ both, and `--raw` on `put`. Tests: `ele_cli_args_test.c` (the grammar and the re
 2049 and 0 bytes refused with no HSM call; exit 3 when the result is lost after the marker; the trace).
 
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` applies to `sign`, `get` and `attest` only). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>`; `--raw` applies to `sign`, `get` and `attest` only). A test
 compares the output with the double's known signature bytes exactly.
 
 **The `attest` command** (`ele_client [--raw] attest <challenge-hex>`, or
@@ -475,8 +487,9 @@ records the store id and the caller's nonce slot (one operation per open).
   A child that cannot lock gets nothing and the operation fails closed. The backend test logs the events in order
   (child locked, parent sending, child received) and checks a child that fails to lock never sees the nonce;
 - the child erases its nonce and arguments copies, scrubs its stack after the key-store open, and writes the result
-  (status, and for sign the 64-byte signature) to the same pipe back;
-- the parent accepts only a normal exit 0, exactly one full-size result with status 0, and for sign a length of 64. A
+  (status, and for sign the signature, 64 or 96 bytes) to the same pipe back;
+- the parent accepts only a normal exit 0, exactly one full-size result with status 0, and for sign the key
+  parameter's length (64 for P-256, 96 for P-384). A
   signal, a nonzero exit, a short or long result, a wrong signature length, or a failed `pipe`, `fork`, `read` or
   `waitpid` fails the operation closed. Generate and delete still fail closed on the counter acknowledgement. The
   parent first locks its own memory (`ELE_HSM_OPEN_NOLOCK`, exit 2, nonce erased and never handed over, when that fails).
@@ -505,7 +518,7 @@ fails (a stub, and the real `mlockall` in a child with `RLIMIT_MEMLOCK` 0); `tes
 memory-lock limit to the hard one and fails, naming the limit, on a host where the lock still cannot be taken. Isolation
 tests (`ele_hsm_backend_test.c`, the double records into shared memory): the vendor call runs in a different pid; a child
 killed by a signal, a nonzero child exit, and a short result (0 and 7 of 8 bytes) each fail the open; the parent's nonce
-buffer is zero after every outcome; the 64-byte signature length check is unchanged.
+buffer is zero after every outcome; the signature length check (64 or 96 bytes, from the key parameter) is unchanged.
 
 **A result that cannot be written.** `gen` and `del` check `printf` and `fflush`. When stdout cannot be written (a full
 disk, a closed pipe) the command exits 1 and prints the key id and its commit state on stderr
@@ -608,12 +621,12 @@ and only the board can. "Read twice" means a second, separate reading re-read th
 | No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step; the backend calls it only in its all-zero read form, to read the split (see [What is bound](#what-is-bound)), never to configure it. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
 | Generate writes the key id into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95` (the handler does not check the rating); the response handler runs at `sab_msg/sab_process_msg.c:333` | read twice |
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
-| The signature is 64 bytes (P-256 `r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but 64 | **provisional** (size not fixed by the library; board) |
+| The signature is 64 bytes for P-256 and 96 bytes for P-384 (`r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but the key parameter's (64 or 96) | **provisional** (size not fixed by the library; board) |
 | The library keeps an unwiped stack copy of the key-store nonce | `sab_msg/sab_process_msg.c:170, 216, 268, 368`; `sab_msg/sab_key_store.c:32` | read twice; the call runs in a child process |
 
-Consequences in the backend: `hsm_sign` refuses a buffer under 64 bytes before the call, reads `exp_signature_size`
-after the call and accepts only 64 (this binding supports P-256 only): any other length is refused, the caller's buffer
-is zeroed and nothing is printed; on a success it reports 64. The CLI's signature buffer starts zeroed. A generate that fails still returns the key id it was given. The test
+Consequences in the backend: `hsm_sign` refuses a buffer shorter than the key parameter's signature length (64 for
+P-256, 96 for P-384) before the call, reads `exp_signature_size` after the call and accepts only that length: any other
+length is refused, the caller's buffer is zeroed and nothing is printed; on a success it reports that length. The CLI's signature buffer starts zeroed. A generate that fails still returns the key id it was given. The test
 double (`ele_hsm_fake.c`) follows the same source: a sign leaves `signature_size` alone.
 
 ## The image recipe
