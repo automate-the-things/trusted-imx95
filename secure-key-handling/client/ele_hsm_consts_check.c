@@ -29,6 +29,8 @@ _Static_assert(HSM_KEY_SIZE_ECC_NIST_256 == 256, "key size ECC NIST 256");
 _Static_assert(HSM_KEY_SIZE_ECC_NIST_384 == 384, "key size ECC NIST 384");
 _Static_assert(PERMITTED_ALGO_ECDSA_SHA256 == 0x06000609, "permitted algorithm ECDSA SHA-256");
 _Static_assert(PERMITTED_ALGO_ECDSA_SHA384 == 0x0600060A, "permitted algorithm ECDSA SHA-384");
+_Static_assert(ALGO_ECDSA_SHA256 == 0x06000609, "sign scheme ECDSA SHA-256");
+_Static_assert(ALGO_ECDSA_SHA384 == 0x0600060A, "sign scheme ECDSA SHA-384");
 
 /* Data storage (PSA build): the store and retrieve request flags the backend sends. */
 _Static_assert(HSM_OP_DATA_STORAGE_FLAGS_STORE == (1u << 1), "data storage STORE");
