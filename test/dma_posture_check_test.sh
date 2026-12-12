@@ -209,6 +209,54 @@ run python3 "$CHECK" --dt-dir "$T/enetc-unmapped"
 check "an ENETC function whose requester ID is in no iommu-map entry fails" 1 \
 	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@10,0 (ENETC function): requester ID 0x80 is in no /soc/netc/pcie@4ca00000 iommu-map entry"
 
+# Coverage: a host's map must reach the requester IDs the board puts behind it,
+# not only pass the entries it has.
+run python3 "$CHECK" --dt-dir "$T/good"
+check "a host's INFO line names the requester IDs its map covers" 0 \
+	"INFO dt-master: /soc/pcie@4c300000 (PCIe host controller): iommu-map maps requester IDs 0x0, 0x100-0x106 (after iommu-map-mask 0x1ff); a function enumerated at another requester ID is not translated" \
+	"INFO dt-master: /soc/netc/pcie@4ca00000 (NETC bus): iommu-map maps requester IDs 0x0, 0x40;"
+
+tree pcie-host-only '/soc/pcie@4c300000;iommu-map=c:0,1,0x10,1'
+run python3 "$CHECK" --dt-dir "$T/pcie-host-only"
+check "a PCIe map covering only the root port fails" 1 \
+	"FAIL dt-master: /soc/pcie@4c300000 (PCIe host controller): requester ID 0x100 of function 0 of the device on the root port's link (bus 0x1 device 0) is in no iommu-map entry" \
+	"PASS dt-master: /soc/pcie@4c380000 (PCIe host controller)" \
+	"SUMMARY dma-posture: FAIL"
+
+tree pcie-no-root-port '/soc/pcie@4c300000;iommu-map=c:0x100,1,0x11,7'
+run python3 "$CHECK" --dt-dir "$T/pcie-no-root-port"
+check "a PCIe map without the root port's requester ID fails" 1 \
+	"FAIL dt-master: /soc/pcie@4c300000 (PCIe host controller): requester ID 0x0 of the root port (bus 0x0 device 0 function 0) is in no iommu-map entry"
+
+tree pcie-bus-range '/soc/pcie@4c300000;bus-range=c:0x10,0x1f;iommu-map-mask=-'
+run python3 "$CHECK" --dt-dir "$T/pcie-bus-range"
+check "a bus-range past the map's buses fails both requester IDs" 1 \
+	"requester ID 0x1000 of the root port (bus 0x10 device 0 function 0) is in no iommu-map entry" \
+	"requester ID 0x1100 of function 0 of the device on the root port's link (bus 0x11 device 0) is in no iommu-map entry"
+
+tree pcie-bus-range-mask '/soc/pcie@4c300000;bus-range=c:0x10,0x1f'
+run python3 "$CHECK" --dt-dir "$T/pcie-bus-range-mask"
+check "a bus-range the mask folds onto the map passes" 0 \
+	"PASS dt-master: /soc/pcie@4c300000 (PCIe host controller)" "SUMMARY dma-posture: PASS"
+
+tree pcie-bad-bus-range '/soc/pcie@4c300000;bus-range=c:0x20,0x10'
+run python3 "$CHECK" --dt-dir "$T/pcie-bad-bus-range"
+check "a bus-range whose first bus is past its last exits 2" 2 "/soc/pcie@4c300000/bus-range: want two cells"
+
+tree netc-other-unmapped '/soc/netc/pcie@4ca00000/ptp-timer@18,0;compatible=s:pci1131,ee02;reg=c:0xc000,0,0,0,0'
+run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped"
+check "a listed PCI function outside the master classes, unmapped, fails its host" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of /soc/netc/pcie@4ca00000/ptp-timer@18,0 is in no iommu-map entry"
+
+tree netc-other-off '/soc/netc/pcie@4ca00000/ptp-timer@18,0;compatible=s:pci1131,ee02;reg=c:0xc000,0,0,0,0;status=s:disabled'
+run python3 "$CHECK" --dt-dir "$T/netc-other-off"
+check "a disabled listed function is not expected" 0 "PASS dt-master: /soc/netc/pcie@4ca00000 (NETC bus)"
+
+tree netc-other-noreg '/soc/netc/pcie@4ca00000/ptp-timer@18,0;compatible=s:pci1131,ee02'
+run python3 "$CHECK" --dt-dir "$T/netc-other-noreg"
+check "a listed function without reg fails its host" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no reg on /soc/netc/pcie@4ca00000/ptp-timer@18,0: its requester ID is unknown"
+
 tree restricted '/reserved-memory/restricted@a0000000;compatible=s:restricted-dma-pool;phandle=c:5
 /soc/usb@4c200000;memory-region=c:5'
 run python3 "$CHECK" --dt-dir "$T/restricted"

@@ -300,6 +300,63 @@ def check_function(node, host, phandles):
     return [f"requester ID {rid:#x} is in no {host.path} iommu-map entry"]
 
 
+def bus_range(host):
+    """(first, last) bus number of host: bus-range, or the binding's default 0-0xff."""
+    cells = host.cells("bus-range")
+    if cells is None:
+        return 0, 0xFF
+    if len(cells) != 2 or cells[0] > cells[1] or cells[1] > 0xFF:
+        raise InputError(f"{host.path}/bus-range: want two cells, first <= last <= 0xff")
+    return cells[0], cells[1]
+
+
+def expected_rids(host, label):
+    """[(requester ID or None, what)] that must be in host's iommu-map.
+
+    A PCIe root complex always has its root port (device 0 function 0 on the
+    first bus) and, behind the root port's link, a device 0 whose function 0
+    every endpoint has. Every function the tree lists under the host (a child
+    with a unit address) is expected too; the master classes among them are
+    checked on their own lines. Which other functions enumerate is not known
+    offline."""
+    first, last = bus_range(host)
+    out = []
+    if label == "PCIe host controller":
+        out.append((first << 8, f"the root port (bus {first:#x} device 0 function 0)"))
+        if last > first:
+            out.append(((first + 1) << 8, f"function 0 of the device on the root port's link (bus {first + 1:#x} device 0)"))
+    for child in host.children:
+        if "@" not in child.path.rsplit("/", 1)[-1] or not child.enabled() or classify(child) is not None:
+            continue
+        reg = child.cells("reg")
+        if not reg:
+            out.append((None, f"no reg on {child.path}: its requester ID is unknown"))
+        else:
+            out.append(((reg[0] >> 8) & 0xFFFF, child.path))
+    return out
+
+
+def check_coverage(host, label, phandles):
+    """Faults for each expected requester ID behind host that no iommu-map entry maps,
+    and the requester IDs the map does translate (for an INFO line)."""
+    entries = parse_iommu_map(host, phandles)
+    mask = host.cell("iommu-map-mask")
+    faults = []
+    for rid, what in expected_rids(host, label):
+        if rid is None:
+            faults.append(what)
+            continue
+        if mask is not None:
+            rid &= mask
+        if not any(rid_base <= rid < rid_base + length for rid_base, _, _, _, length in entries):
+            faults.append(f"requester ID {rid:#x} of {what} is in no iommu-map entry: its DMA is not translated")
+    spans = ", ".join(f"{b:#x}" if n == 1 else f"{b:#x}-{b + n - 1:#x}" for b, _, _, _, n in entries if n)
+    masked = "" if mask is None else f" (after iommu-map-mask {mask:#x})"
+    covered = (f"iommu-map maps requester IDs {spans or 'none'}{masked}; a function enumerated at another requester ID "
+               f"is not translated, and which functions the board enumerates is not known offline")
+    return faults, covered
+
+
 def check_tree(root, report):
     nodes, phandles = load_tree(root)
     smmus = [n for n in nodes.values() if n.compatible_matches(re.escape(SMMU_V3))]
@@ -330,8 +387,13 @@ def check_tree(root, report):
             # A host bridge issues its functions' DMA with their requester
             # IDs: only iommu-map routes those to the SMMU. iommus on the
             # host node covers no function behind it.
+            # The map must also reach the requester IDs the board puts behind
+            # the host, not only those of the entries it has.
             if "iommu-map" in node.props:
                 faults.extend(check_map(node, phandles))
+                missing, covered = check_coverage(node, label, phandles)
+                faults.extend(missing)
+                report.line("INFO", "dt-master", f"{path} ({label}): {covered}")
                 via = "iommu-map"
             else:
                 faults.append("no iommu-map: the requester IDs of the functions behind this host bridge "
