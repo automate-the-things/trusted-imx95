@@ -49,6 +49,17 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 Public keys are carried as a key ID and a hash, not as key material. A device ID that looks like
 hex or base64 of 32 bytes or more is refused, so write the UID in its reported text form.
 
+## Version and golden records
+
+The record carries no version in band: no field above names one. Its version is listed once, as
+`station_record_version` in `public-surface/surfaces.lock` ([public-surface-stability](../public-surface-stability/README.md)),
+and version 1 is the Fields table above. Golden records of the listed version sit under
+`test/golden/station-record/v<version>/`, one `<case>.json` each, with synthetic, patterned values: `closed-a1`,
+`closed-b0` (every field, 512-bit hashes) and `pre-close-a1` (read in pre-close mode). `make public-surface-check`
+fails when the listed version has none, and `test/public_surface_golden_test.sh` fails unless the checker accepts
+every golden and the goldens' keys are the fields the checker knows (`record-check.py --fields`). A change to the
+Fields table changes the checker and the goldens in the same commit.
+
 ## Boot image digest
 
 Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-close)) writes to these places:

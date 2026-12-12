@@ -1,0 +1,25 @@
+{
+  "device_uid": "GOLDEN-UID-A1-0001",
+  "board_serial": "GOLDEN-BOARD-A1-0001",
+  "soc_revision": "A1",
+  "srk_hash_algorithm": "sha256",
+  "srk_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "srk_lock_states": {
+    "ELE_OEM_SRKH0_LOCK": true,
+    "ELE_OEM_SRKH1_LOCK": false
+  },
+  "life_cycle_before": "OEM open",
+  "ahab_events": [],
+  "boot_image_digest": "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4",
+  "enclave_fw_version": "golden-fw-1",
+  "spsdk_version": "3.14.1",
+  "public_keys": [
+    {
+      "key_id": "golden-key-1",
+      "public_key_hash": "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3"
+    }
+  ],
+  "monotonic_counter": 1,
+  "station_id": "golden-station-1",
+  "operator_role": "provisioning-operator"
+}

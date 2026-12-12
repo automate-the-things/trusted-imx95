@@ -48,11 +48,23 @@ VENDOR = (
 )
 KNOWN = {key for _, keys in SURFACES for key, _, _ in keys} | {key for _, key, _ in VENDOR}
 GOLDEN_ROOT = "test/golden"
-# The surfaces with goldens: the key holding the version, and the folder of
-# test/golden/ whose v<version>/ holds one directory per case.
+# The surfaces with goldens: the key holding the version, the folder of
+# test/golden/ whose v<version>/ holds the cases, and the form of a case: a
+# directory (a capture) or a regular <case>.json file (a record).
 GOLDENS = (
-    ("the evidence bundle", "evidence_bundle_version", "evidence-bundle"),
+    ("the evidence bundle", "evidence_bundle_version", "evidence-bundle", "dir"),
+    ("the provisioning record", "station_record_version", "station-record", "json"),
 )
+CASE_FORM = {"dir": "a case directory", "json": "a case file <case>.json"}
+
+
+def is_case(path, form):
+    """Whether path is a golden case of the given form; a symlink never is."""
+    if os.path.islink(path):
+        return False
+    if form == "dir":
+        return os.path.isdir(path)
+    return os.path.isfile(path) and path.endswith(".json") and len(os.path.basename(path)) > len(".json")
 
 
 def load_list(tree):
@@ -179,7 +191,7 @@ def g1_goldens(tree, entries):
     if entries is None:
         return [f"{LIST} is not readable as a list: no golden directory is named"]
     faults = []
-    for surface, key, folder in GOLDENS:
+    for surface, key, folder, form in GOLDENS:
         version = entries.get(key, "")
         if not re.fullmatch(r"[1-9][0-9]*", version):
             faults.append(f"{surface}: {key} names no version, so no golden directory can be named")
@@ -193,10 +205,9 @@ def g1_goldens(tree, entries):
             faults.append(f"{surface}: {rel} is not a directory")
             continue
         entries_here = sorted(os.listdir(path))
-        stray = [name for name in entries_here
-                 if os.path.islink(os.path.join(path, name)) or not os.path.isdir(os.path.join(path, name))]
+        stray = [name for name in entries_here if not is_case(os.path.join(path, name), form)]
         if stray:
-            faults.append(f"{surface}: {rel}/ holds {', '.join(stray)}, not a case directory")
+            faults.append(f"{surface}: {rel}/ holds {', '.join(stray)}, not {CASE_FORM[form]}")
         if len(entries_here) == len(stray):
             faults.append(f"{surface}: {rel}/ holds no golden case")
     return faults

@@ -187,7 +187,9 @@ tree no-goldens
 rm -r "$t/test/golden"
 run python3 "$CHK" "$t"
 check "G1: a tree without the goldens fails" 1 "ok L1" "ok L2" "FAIL G1 goldens" \
-	"the evidence bundle: $G1/ is missing: no golden of version 1" "public-surface-check: 1 of 3 checks fail"
+	"the evidence bundle: $G1/ is missing: no golden of version 1" \
+	"the provisioning record: test/golden/station-record/v1/ is missing: no golden of version 1" \
+	"public-surface-check: 1 of 3 checks fail"
 
 tree new-version
 set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=2"
@@ -227,6 +229,46 @@ rm -r "${t:?}/$G1"
 printf 'x\n' >"$t/$G1"
 run python3 "$CHK" "$t"
 check "G1: a version path that is a file fails" 1 "FAIL G1" "the evidence bundle: $G1 is not a directory"
+
+# G1 for the provisioning record: each case is a regular <case>.json file.
+R1="test/golden/station-record/v1"
+tree no-record-goldens
+rm -r "${t:?}/$R1"
+run python3 "$CHK" "$t"
+check "G1: a tree without the record goldens fails" 1 "ok L1" "FAIL G1" \
+	"the provisioning record: $R1/ is missing: no golden of version 1" "public-surface-check: 1 of 3 checks fail"
+
+tree record-new-version
+set_line "$t/$L" station_record_version "station_record_version=2"
+run python3 "$CHK" "$t"
+check "G1: a record version raised without goldens of the new version fails" 1 "ok L1" "FAIL G1" \
+	"the provisioning record: test/golden/station-record/v2/ is missing: no golden of version 2"
+mv "$t/$R1" "$t/test/golden/station-record/v2"
+run python3 "$CHK" "$t"
+check "G1: the raised record version passes once its goldens are in place" 0 "ok G1 goldens" \
+	"public-surface-check: OK (3 checks)"
+
+tree record-empty
+rm "${t:?}/$R1"/*
+run python3 "$CHK" "$t"
+check "G1: a record version directory without cases fails" 1 "FAIL G1" \
+	"the provisioning record: $R1/ holds no golden case"
+
+tree record-stray
+printf 'note\n' >"$t/$R1/README"
+mkdir "$t/$R1/case.json.d"
+ln -s closed-a1.json "$t/$R1/alias.json"
+printf '{}\n' >"$t/$R1/.json"
+run python3 "$CHK" "$t"
+check "G1: a non-JSON file, a directory, a link or a nameless .json beside the records fails" 1 "FAIL G1" \
+	"the provisioning record: $R1/ holds .json, README, alias.json, case.json.d, not a case file <case>.json"
+
+tree record-dir-case
+rm "${t:?}/$R1"/*
+mkdir "$t/$R1/closed-a1"
+run python3 "$CHK" "$t"
+check "G1: a record version holding only a directory has no case" 1 "FAIL G1" \
+	"holds closed-a1, not a case file <case>.json" "the provisioning record: $R1/ holds no golden case"
 
 # Usage and unreadable trees exit 2.
 run python3 "$CHK"

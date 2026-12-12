@@ -169,6 +169,21 @@ out=$(CHK="$scratch/no-secrets.py" expect "scratch" "$work/key-token.json" 1 "\$
 if [[ $out == FAIL* ]]; then ok "scratch without the deny-list pass lets a secret through"
 else bad "no deny-list pass still fails the secret fixture"; fi
 
+# --fields: the name of every FIELDS row, required or optional, one per line, and nothing else
+out=$(python3 -I "$chk" --fields 2>&1) && rc=0 || rc=$?
+want=$(python3 -I -c '
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+block = src.split("FIELDS = (", 1)[1].split("\n)", 1)[0]
+print("\n".join(re.findall(r"^    \(\"([a-z_0-9]+)\",", block, flags=re.M)))
+' "$chk")
+if [ "$rc" = 0 ] && [ -n "$want" ] && [ "$out" = "$want" ]; then ok "--fields prints the FIELDS names and nothing else"
+else bad "--fields output is not the FIELDS names (rc=$rc)"; fi
+for f in "${fields[@]}" pqc_srk_hash enclave_lib_version key_policy payload_hashes secure_object_ids; do
+  [[ $'\n'$out$'\n' == *$'\n'"$f"$'\n'* ]] || bad "--fields lacks $f"
+done
+expect "--fields leaves record checking unchanged" "$valid" 0 "ok"
+
 # the doc says what it is
 d=$(<"$doc")
 if [[ $d == *"Status: proposed, pending owner approval"* ]]; then ok "record-format.md says Status: proposed, pending owner approval"

@@ -94,7 +94,10 @@ TIMESTAMP_RE = re.compile(
 
 
 def usage():
-    return "usage: record-check.py RECORD.json   (test-only helper; reads one file, touches no device)"
+    return (
+        "usage: record-check.py [--pre-close] RECORD.json   (test-only helper; reads one file, touches no device)\n"
+        "       record-check.py --fields   (prints the name of each record field it knows, one per line)"
+    )
 
 
 def type_ok(value, typ):
@@ -292,9 +295,19 @@ def pre_close_errors(rec):
     return errs
 
 
+def print_fields():
+    """One record field name per line, from FIELDS, required or not: the golden
+    guard (test/public_surface_golden_test.sh) compares the goldens' keys with it."""
+    for name, _type, _required, _item in FIELDS:
+        print(name)
+
+
 def main(argv):
     if len(argv) == 2 and argv[1] in ("-h", "--help"):
         print(usage())
+        return 0
+    if len(argv) == 2 and argv[1] == "--fields":
+        print_fields()
         return 0
     pre_close = len(argv) == 3 and argv[1] == "--pre-close"
     if len(argv) != 2 and not pre_close:
