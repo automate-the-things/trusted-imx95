@@ -255,6 +255,33 @@ Not verified: no kernel build; no check on a board that the BSP drivers work
 with these options. Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the
 fragment writes `0xb0` (sync 0x10, remount read-only 0x20, reboot 0x80).
 
+## Hardware watchdog
+
+Issue #204: a hung image resets itself through the A55 hardware watchdog
+(wdog3, driver `imx7ulp_wdt`). The watchdog stays software-enabled; no fuse
+and no System Manager setting changes.
+
+- Kernel: the fragment `platform-image/recipes-kernel/linux/files/watchdog.cfg`,
+  added to SRC_URI by `linux-imx_%.bbappend`, sets `CONFIG_WATCHDOG`,
+  `CONFIG_IMX7ULP_WDT` and `CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED` to `y`. The
+  watchdog section of `platform-image/kernel-required.txt` lists the same
+  symbols, and `test/platform_image_kernel_test.sh` checks the two against
+  each other. `CONFIG_WATCHDOG_NOWAYOUT` is left unset.
+- systemd: the recipe `platform-image/recipes-core/systemd-watchdog`, which
+  `trusted-imx95-image.bb` installs, puts the drop-in
+  `system.conf.d/watchdog.conf` under the systemd unit directory with
+  `RuntimeWatchdogSec=30s` (systemd opens the device and pings it while it
+  runs) and `RebootWatchdogSec=10min` (the timeout kept armed across a
+  reboot). `test/platform_image_recipe_check_test.sh` refuses either key
+  missing, `0` or `off`.
+
+The wdog3 driver rounds a timeout to the nearest value the hardware allows,
+so the timeout in effect may differ from the configured one; only a build or
+the board shows it. Not verified: no kernel build and no timeout on a board.
+
+Open: what the System Manager does on an A55 watchdog timeout (owner
+question 242 of [owner-questions.md](../owner-questions.md)).
+
 ## Verified and not verified
 
 Verified offline: the lock's hashes were read from their sources; the test
