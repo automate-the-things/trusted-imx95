@@ -15,6 +15,11 @@ static int fails;
 		}                                                             \
 	} while (0)
 
+static const struct ele_key_params *p256(void)
+{
+	return ele_key_params_find("ecdsa-p256");
+}
+
 static struct ele_stub make(bool strict, bool counter, bool warn, bool split)
 {
 	struct ele_stub s;
@@ -39,7 +44,7 @@ static void case_flags(const char *name, uint32_t sent, bool strict_ack, bool co
 
 	ele_client_init(&c, &ele_stub_ops, &s);
 	c.flags = sent;
-	rc = ele_generate_key(&c, &id, &st);
+	rc = ele_generate_key(&c, p256(), &id, &st);
 	CHECK((rc == 0) == want_ok, name);
 	if (want_ok)
 		CHECK(st == want, name);
@@ -65,15 +70,15 @@ static void case_success_then_failure(void)
 	uint32_t id;
 
 	ele_client_init(&c, &ele_stub_ops, &s);
-	CHECK(ele_generate_key(&c, &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED && id != 0,
+	CHECK(ele_generate_key(&c, p256(), &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED && id != 0,
 	      "first generate succeeds and is protected");
 	s.fail = 1;
-	CHECK(ele_generate_key(&c, &id, &st) != 0, "second generate fails");
+	CHECK(ele_generate_key(&c, p256(), &id, &st) != 0, "second generate fails");
 	CHECK(st == ELE_NOT_COMMITTED, "a failed generate reports not committed, not the previous state");
 	CHECK(id == 0, "a failed generate returns no key id");
 
 	s.fail = 0;
-	CHECK(ele_generate_key(&c, &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED, "generate again");
+	CHECK(ele_generate_key(&c, p256(), &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED, "generate again");
 	CHECK(ele_delete_key(&c, id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED,
 	      "delete fails closed: the counter acknowledgement cannot be established");
 	s.fail = 1;
@@ -192,6 +197,59 @@ static void case_data(void)
 	      "a null data_retrieve member fails closed, output zero, guard untouched");
 }
 
+/* A backend that counts generate calls and keeps the key parameter it got. */
+struct kp_seen {
+	struct ele_stub s;
+	int calls;
+	const struct ele_key_params *kp;
+};
+
+static int seen_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			 struct ele_ack *ack)
+{
+	struct kp_seen *k = ctx;
+
+	k->calls++;
+	k->kp = kp;
+	return ele_stub_ops.generate(&k->s, kp, flags, key_id, ack);
+}
+
+/* The key parameter table, and the parameter carried to the backend as is;
+ * a NULL parameter makes no call and leaves no earlier evidence. */
+static void case_key_params(void)
+{
+	const struct ele_key_params *a = ele_key_params_find("ecdsa-p256");
+	const struct ele_key_params *b = ele_key_params_find("ecdsa-p384");
+	struct ele_ops ops = ele_stub_ops;
+	struct kp_seen k;
+	struct ele_client c;
+	enum ele_commit st;
+	uint32_t id;
+
+	CHECK(a && strcmp(a->name, "ecdsa-p256") == 0 && a->alg == ELE_KEY_ECDSA_P256 && a->bits == 256 &&
+		      a->sig_len == 64,
+	      "ecdsa-p256: P-256, 256 bits, 64-byte signature");
+	CHECK(b && strcmp(b->name, "ecdsa-p384") == 0 && b->alg == ELE_KEY_ECDSA_P384 && b->bits == 384 &&
+		      b->sig_len == 96,
+	      "ecdsa-p384: P-384, 384 bits, 96-byte signature");
+	CHECK(!ele_key_params_find(NULL) && !ele_key_params_find("") && !ele_key_params_find("ecdsa-p521") &&
+		      !ele_key_params_find("ECDSA-P256") && !ele_key_params_find("ecdsa-p256 ") &&
+		      !ele_key_params_find("ecdsa-p25"),
+	      "an unknown, empty, partial or differently cased name finds no parameter");
+
+	memset(&k, 0, sizeof(k));
+	k.s = make(true, true, false, true);
+	ops.generate = seen_generate;
+	ele_client_init(&c, &ops, &k);
+	CHECK(ele_generate_key(&c, b, &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED && id != 0 && k.calls == 1 &&
+		      k.kp == b,
+	      "generate passes the P-384 parameter to the backend");
+	CHECK(ele_generate_key(&c, a, &id, &st) == 0 && k.calls == 2 && k.kp == a,
+	      "generate passes the P-256 parameter to the backend");
+	CHECK(ele_generate_key(&c, NULL, &id, &st) != 0 && k.calls == 2 && id == 0 && st == ELE_NOT_COMMITTED,
+	      "a NULL key parameter makes no call: no key id, not committed");
+}
+
 int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
@@ -224,7 +282,7 @@ int main(void)
 		uint32_t id = 0;
 
 		ele_client_init(&c, &ele_stub_ops, &s);
-		CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED && id == 1,
+		CHECK(ele_generate_key(&c, p256(), &id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED && id == 1,
 		      "counter warning fails, state kept, the accepted key id is returned");
 		st = ELE_NOT_COMMITTED;
 		CHECK(ele_delete_key(&c, 1, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED,
@@ -242,7 +300,7 @@ int main(void)
 
 		ele_client_init(&c, &ele_stub_ops, &s);
 		CHECK(c.flags == both, "default sends both flags");
-		CHECK(ele_generate_key(&c, &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED, "default generate");
+		CHECK(ele_generate_key(&c, p256(), &id, &st) == 0 && st == ELE_ROLLBACK_PROTECTED, "default generate");
 		CHECK(s.last_flags == both, "stub saw both flags");
 		CHECK(ele_sign(&c, id, (const uint8_t *)"m", 1, sig, &n) == 0 && n == 1, "sign");
 		CHECK(ele_delete_key(&c, id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED,
@@ -259,11 +317,12 @@ int main(void)
 
 		s.fail = 1;
 		ele_client_init(&c, &ele_stub_ops, &s);
-		CHECK(ele_generate_key(&c, &id, &st) != 0 && id == 0, "library failure");
+		CHECK(ele_generate_key(&c, p256(), &id, &st) != 0 && id == 0, "library failure");
 		CHECK(ele_classify(both, NULL) == ELE_NOT_COMMITTED, "null ack");
 	}
 
 	case_success_then_failure();
+	case_key_params();
 	case_data();
 	CHECK(strcmp(ele_commit_name(ELE_ROLLBACK_PROTECTED), "rollback-protected") == 0, "name");
 

@@ -79,12 +79,15 @@ int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint
 	uint32_t id = 0;
 	int rc;
 
-	if (!c || !c->ops || !c->ops->generate || !kp || !key_id || !state)
+	if (!c || !c->ops || !c->ops->generate || !key_id || !state)
 		return -1;
 	/* A failure must never carry the previous operation's evidence: the
 	 * state and the identifier are reset before the backend is called. */
 	*state = ELE_NOT_COMMITTED;
 	*key_id = 0;
+	/* No key parameter, no call: the curve and size are never guessed. */
+	if (!kp)
+		return -1;
 	rc = c->ops->generate(c->ctx, kp, c->flags, &id, &ack);
 	if (rc == ELE_OP_UNKNOWN) {
 		*state = ELE_OUTCOME_UNKNOWN;

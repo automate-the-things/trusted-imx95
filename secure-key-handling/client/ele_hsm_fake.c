@@ -179,7 +179,8 @@ hsm_err_t hsm_generate_key(hsm_hdl_t key_management_hdl, op_generate_key_args_t 
 	fake.gen_calls++;
 	/* ELE_FAKE_ID_ZERO=1: a success reply that leaves the identifier at 0. */
 	*args->key_identifier = getenv("ELE_FAKE_ID_ZERO") ? 0 : 7;
-	note("generate flags=0x%x", (unsigned)args->flags);
+	note("generate flags=0x%x bits=%u algo=0x%x", (unsigned)args->flags, (unsigned)args->bit_key_sz,
+	     (unsigned)args->permitted_algo);
 	return env_err();
 }
 
