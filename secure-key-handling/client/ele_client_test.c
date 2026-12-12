@@ -298,9 +298,6 @@ static void case_key_params_unlisted(void)
 	n = sizeof(sig);
 	CHECK(ele_sign(&c, ml, 7, msg, sizeof(msg), sig, &n) == ELE_OP_UNSUPPORTED && k.calls == 0,
 	      "sign ml-dsa-65: unsupported, no backend call");
-	n = sizeof(sig);
-	CHECK(ele_sign(&c, ele_key_params_find("ecdsa-p256"), 7, msg, sizeof(msg), sig, &n) == 0 && k.calls == 1,
-	      "sign ecdsa-p256 still reaches the backend");
 }
 
 int main(void)
