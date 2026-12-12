@@ -24,7 +24,7 @@ copy_tree() {
 
 run make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: the repository lists every public surface with its version" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks)"
+	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (6 checks)"
 
 run make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: the protocol boundary guard passes on the repository" 0 \
@@ -60,7 +60,7 @@ open(p, "w", encoding="utf-8").write(s)' \
 	"$t/public-surface/surfaces.lock"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: a list naming another well-formed release passes its own check" 0 \
-	"public-surface-check: OK (3 checks)"
+	"public-surface-check: OK (6 checks)"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
 check "make hdp-boundary-check: a list naming another release than the recipe pins fails B6" nonzero \
 	"FAIL B6 version" "lists hdp_device_side_release=v999.0.0, but" "xkmsd_git.bb pins the go-xkms tag v"
@@ -91,7 +91,7 @@ check "make public-surface-check: raised versions without their goldens fail G1"
 mv "$t/test/golden/evidence-bundle/v1" "$t/test/golden/evidence-bundle/v2"
 mv "$t/test/golden/station-record/v1" "$t/test/golden/station-record/v2"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
-check "make public-surface-check: the raised version passes with its goldens" 0 "public-surface-check: OK (3 checks)"
+check "make public-surface-check: the raised version passes with its goldens" 0 "public-surface-check: OK (6 checks)"
 
 # PSS_TREE is a path, never shell source: a directory whose name holds a
 # backtick command, a $( ) command and a space reaches the check literally
@@ -105,7 +105,7 @@ t="$TMP_ROOT/inj/a \`touch \"\$PSS_MARK\"\` \$(touch \"\$PSS_MARK2\") b"
 copy_tree "$t"
 run env PSS_TREE="$t" make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: a tree path with a backtick, \$( ) and a space reaches the check literally" 0 \
-	"public-surface-check: OK (3 checks)"
+	"public-surface-check: OK (6 checks)"
 expect "make public-surface-check: no command in the tree path ran" \
 	test ! -e "$PSS_MARK" -a ! -e "$PSS_MARK2"
 run make -s -C "$ROOT" public-surface-check "PSS_TREE=$TMP_ROOT/\$(shell touch $PSS_MARK3)"

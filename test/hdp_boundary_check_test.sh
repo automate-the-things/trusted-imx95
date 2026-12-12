@@ -274,7 +274,8 @@ expect "the repository lists the go-xkms release and commit" test -n "$REL" -a -
 
 real ok
 run python3 "$CHK" "$t"
-check "B6: the repository's recipe and list agree" 0 "ok B5 release" "ok B6 version" "OK (6 checks"
+check "B6: the repository's recipe and list agree" 0 "ok B5 release" "ok B6 version" \
+	"of the major the freeze recorded (pre-freeze: no public-surface/freeze.lock)" "OK (6 checks"
 
 real release
 relist hdp_device_side_release v0.64.3-alpha
@@ -334,6 +335,37 @@ printf 'SRCREV = "1111111111111111111111111111111111111111"\n' \
 run python3 "$CHK" "$t"
 check "B6: a bbappend that pins another SRCREV than the list fails" 1 "FAIL B6 version" \
 	"xkmsd_git.bbappend pins the go-xkms SRCREV 1111111111111111111111111111111111111111"
+
+# B6 from the freeze: with public-surface/freeze.lock in the tree, every go-xkms
+# tag the recipes pin has the major of the release each section records.
+FR="public-surface/freeze.lock"
+real frozen
+printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v0.1.0\nrelease v1.0.1\nsurface hdp_device_side_release %s\n' \
+	"$REL" >"$t/$FR"
+run python3 "$CHK" "$t"
+check "B6: a frozen tree pinning a release of the recorded major passes" 0 "ok B6 version" "OK (6 checks"
+if [[ $OUT != *pre-freeze* ]]; then pass "B6: the frozen tree's line does not say pre-freeze"; else
+	fail "B6: the frozen tree's line does not say pre-freeze" "$OUT"
+fi
+
+real frozen-major
+printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v1.2.0\n' >"$t/$FR"
+run python3 "$CHK" "$t"
+check "B6: a recipe pinning another major than the freeze recorded fails" 1 "FAIL B6 version" \
+	"$RECIPE pins the go-xkms tag $REL, not of the major of v1.2.0, recorded at the freeze of v1.0.0-rc1 in $FR" \
+	"1 of 5 enforced checks break"
+
+real frozen-no-release
+printf 'release v1.0.0-rc1\nsurface station_record_version 1\n' >"$t/$FR"
+run python3 "$CHK" "$t"
+check "B6: a freeze record without the go-xkms release fails" 1 "FAIL B6 version" \
+	"$FR records no hdp_device_side_release"
+
+real frozen-link
+printf 'release v1.0.0-rc1\nsurface hdp_device_side_release %s\n' "$REL" >"$t/public-surface/real-freeze.lock"
+ln -s real-freeze.lock "$t/$FR"
+run python3 "$CHK" "$t"
+check "B6: a freeze record that is a symlink fails" 1 "FAIL B6 version" "$FR is not a regular file"
 
 t="$TMP_ROOT/b4-nested"
 tree "$t"

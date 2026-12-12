@@ -2,8 +2,11 @@
 # Unit test of scripts/public-surface-check.py: the repository's list of public
 # surfaces passes, and scratch trees that break each rule of L1 (each surface
 # listed with its version), L2 (the vendor formats pinned, not versioned) and
-# G1 (golden cases of each listed version) fail with the fault named. Writes
-# only under $TMP_ROOT.
+# G1 (golden cases of each listed version) fail with the fault named; and, on
+# scratch trees holding the freeze record --freeze-record prints, each rule of
+# F1 (no surface removed, the record well formed), F2 (each surface keeps its
+# major) and F3 (no recorded golden edited or removed). Writes only under
+# $TMP_ROOT.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -43,11 +46,13 @@ L="public-surface/surfaces.lock"
 
 run python3 "$CHK" "$ROOT"
 check "the repository's list passes" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks)"
+	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" \
+	"ok F1 no removal: every surface of the freeze record is still listed (pre-freeze: no public-surface/freeze.lock)" \
+	"ok F2 majors" "ok F3 golden digests" "public-surface-check: OK (6 checks)"
 
 tree base
 run python3 "$CHK" "$t"
-check "a scratch copy of the list and its pinned files passes" 0 "public-surface-check: OK (3 checks)"
+check "a scratch copy of the list and its pinned files passes" 0 "public-surface-check: OK (6 checks)"
 
 # L1: each surface listed with its version.
 for key in hdp_device_side_release hdp_device_side_commit evidence_bundle_format evidence_bundle_version \
@@ -73,7 +78,7 @@ done
 tree update-version
 set_line "$t/$L" update_interface_version "update_interface_version=2.1"
 run python3 "$CHK" "$t"
-check "L1: the update interface takes a version once one exists" 0 "public-surface-check: OK (3 checks)"
+check "L1: the update interface takes a version once one exists" 0 "public-surface-check: OK (6 checks)"
 
 tree bad-forms
 set_line "$t/$L" hdp_device_side_commit "hdp_device_side_commit=9f040ce"
@@ -107,7 +112,7 @@ rm "$t/$L"
 run python3 "$CHK" "$t"
 check "a tree without the list fails every check" 1 \
 	"FAIL L1" "public-surface/surfaces.lock is missing" "FAIL L2" "no vendor format is pinned" \
-	"FAIL G1" "no golden directory is named" "public-surface-check: 3 of 3 checks fail"
+	"FAIL G1" "no golden directory is named" "ok F1" "public-surface-check: 3 of 6 checks fail"
 
 tree link-list
 mv "$t/$L" "$t/$L.real"
@@ -189,7 +194,7 @@ run python3 "$CHK" "$t"
 check "G1: a tree without the goldens fails" 1 "ok L1" "ok L2" "FAIL G1 goldens" \
 	"the evidence bundle: $G1/ is missing: no golden of version 1" \
 	"the provisioning record: test/golden/station-record/v1/ is missing: no golden of version 1" \
-	"public-surface-check: 1 of 3 checks fail"
+	"public-surface-check: 1 of 6 checks fail"
 
 tree new-version
 set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=2"
@@ -198,7 +203,7 @@ check "G1: a version raised without goldens of the new version fails" 1 "ok L1" 
 	"the evidence bundle: test/golden/evidence-bundle/v2/ is missing: no golden of version 2"
 mv "$t/$G1" "$t/test/golden/evidence-bundle/v2"
 run python3 "$CHK" "$t"
-check "G1: the raised version passes once its goldens are in place" 0 "ok G1 goldens" "public-surface-check: OK (3 checks)"
+check "G1: the raised version passes once its goldens are in place" 0 "ok G1 goldens" "public-surface-check: OK (6 checks)"
 
 tree bad-version
 set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=1.0"
@@ -236,7 +241,7 @@ tree no-record-goldens
 rm -r "${t:?}/$R1"
 run python3 "$CHK" "$t"
 check "G1: a tree without the record goldens fails" 1 "ok L1" "FAIL G1" \
-	"the provisioning record: $R1/ is missing: no golden of version 1" "public-surface-check: 1 of 3 checks fail"
+	"the provisioning record: $R1/ is missing: no golden of version 1" "public-surface-check: 1 of 6 checks fail"
 
 tree record-new-version
 set_line "$t/$L" station_record_version "station_record_version=2"
@@ -246,7 +251,7 @@ check "G1: a record version raised without goldens of the new version fails" 1 "
 mv "$t/$R1" "$t/test/golden/station-record/v2"
 run python3 "$CHK" "$t"
 check "G1: the raised record version passes once its goldens are in place" 0 "ok G1 goldens" \
-	"public-surface-check: OK (3 checks)"
+	"public-surface-check: OK (6 checks)"
 
 tree record-empty
 rm "${t:?}/$R1"/*
@@ -270,9 +275,193 @@ run python3 "$CHK" "$t"
 check "G1: a record version holding only a directory has no case" 1 "FAIL G1" \
 	"holds closed-a1, not a case file <case>.json" "the provisioning record: $R1/ holds no golden case"
 
+# F1 to F3: the rules that bind from the freeze, once public-surface/freeze.lock
+# is in the tree. Each frozen tree holds the record --freeze-record prints.
+F="public-surface/freeze.lock"
+# freeze <release>: append the record section of <release> for $t to its freeze
+# record (the section is written to a file first: the check reads the tree).
+freeze() {
+	python3 "$CHK" --freeze-record "$1" "$t" >"$t.section" && cat "$t.section" >>"$t/$F"
+}
+# no_pre_freeze <name>: the last output does not say pre-freeze.
+no_pre_freeze() {
+	if [[ $OUT != *pre-freeze* ]]; then pass "$1"; else fail "$1" "$OUT"; fi
+}
+SR="test/golden/station-record/v1"
+
+tree record-print
+run python3 "$CHK" --freeze-record v1.0.0-rc1 "$t"
+check "--freeze-record prints the release, each surface's version and each golden's sha256" 0 \
+	"release v1.0.0-rc1" "surface hdp_device_side_release v0.64.2-alpha" "surface evidence_bundle_version 1" \
+	"surface station_record_version 1" "surface update_interface_version none" \
+	"$(sha256sum "$ROOT/$SR/closed-a1.json" | cut -d' ' -f1) $SR/closed-a1.json" \
+	" $G1/rsa-ek-v2/d3-bundle.json"
+expect "--freeze-record writes nothing in the tree" test ! -e "$t/$F"
+
+tree record-failing
+set_line "$t/$L" station_record_version
+run python3 "$CHK" --freeze-record v1.0.0-rc1 "$t"
+check "--freeze-record of a tree whose checks fail prints no record" 1 \
+	"FAIL L1" "FAIL G1" "public-surface-check: no freeze record: 2 of 6 checks fail"
+[[ $OUT != *"release v1.0.0-rc1"* ]] && pass "--freeze-record of a failing tree: no release line" ||
+	fail "--freeze-record of a failing tree: no release line" "$OUT"
+
+tree record-link
+ln -s d3-bundle.json "$t/$G1/rsa-ek-v2/alias.json"
+run python3 "$CHK" --freeze-record v1.0.0-rc1 "$t"
+check "--freeze-record refuses a symlink under test/golden/" 1 \
+	"no freeze record: $G1/rsa-ek-v2/alias.json under test/golden/ is a symlink: a golden is a regular file"
+
+run python3 "$CHK" --freeze-record "bad name" "$ROOT"
+check "--freeze-record refuses a release name that is not one" 2 "'bad name' is not a release name"
+run python3 "$CHK" --freeze-record "$ROOT"
+check "--freeze-record without a release is a usage error" 2 "usage: public-surface-check.py [--freeze-record <release>] <tree>"
+
+tree frozen
+freeze v1.0.0-rc1
+run python3 "$CHK" "$t"
+check "a frozen tree that keeps its record passes" 0 "ok F1 no removal" "ok F2 majors" "ok F3 golden digests" \
+	"public-surface-check: OK (6 checks)"
+no_pre_freeze "a frozen tree's checks do not say pre-freeze"
+
+freeze v1.0.0
+run python3 "$CHK" "$t"
+check "a later release appends its section and passes" 0 "public-surface-check: OK (6 checks)"
+freeze v1.0.0
+run python3 "$CHK" "$t"
+check "F1: a release recorded twice fails" 1 "FAIL F1" "records release v1.0.0 a second time"
+
+# F1: no surface removed.
+tree frozen-removed
+freeze v1.0.0-rc1
+set_line "$t/$L" update_interface_version
+run python3 "$CHK" "$t"
+check "F1: a surface the record holds, gone from the list, fails" 1 "FAIL L1" "FAIL F1 no removal" \
+	"update_interface_version, recorded at the freeze of v1.0.0-rc1, is gone from public-surface/surfaces.lock"
+no_pre_freeze "F1: the failing frozen tree does not say pre-freeze"
+
+tree frozen-no-list
+freeze v1.0.0-rc1
+rm "$t/$L"
+run python3 "$CHK" "$t"
+check "F1: a frozen tree without the list fails F1 too" 1 "FAIL F1" \
+	"station_record_version of release v1.0.0-rc1 is listed nowhere" "public-surface-check: 4 of 6 checks fail"
+
+# F2: each surface keeps its major.
+for change in "hdp_device_side_release=v1.0.0" "evidence_bundle_format=trusted-imx95/endorse-evidence-2" \
+	"update_interface_version=3.0"; do
+	key=${change%%=*}
+	tree "frozen-major-$key"
+	set_line "$t/$L" update_interface_version "update_interface_version=2.1"
+	freeze v1.0.0-rc1
+	set_line "$t/$L" "$key" "$change"
+	run python3 "$CHK" "$t"
+	check "F2: $change changes the major and fails" 1 "ok L1" "FAIL F2 majors" "$change is not of the major of $key=" \
+		"recorded at the freeze of v1.0.0-rc1: an incompatible change needs a new major version" \
+		"public-surface-check: 1 of 6 checks fail"
+done
+
+tree frozen-bundle-version
+freeze v1.0.0-rc1
+cp -R "$t/$G1" "$t/test/golden/evidence-bundle/v2"
+set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=2"
+run python3 "$CHK" "$t"
+check "F2: a raised bundle version, its goldens in place, is a new major and fails" 1 "ok G1" "ok F3" \
+	"FAIL F2" "evidence_bundle_version=2 is not of the major of evidence_bundle_version=1"
+
+tree frozen-minor
+set_line "$t/$L" update_interface_version "update_interface_version=2.1"
+freeze v1.0.0-rc1
+set_line "$t/$L" update_interface_version "update_interface_version=2.3"
+set_line "$t/$L" hdp_device_side_release "hdp_device_side_release=v0.65.0"
+set_line "$t/$L" hdp_device_side_commit "hdp_device_side_commit=1111111111111111111111111111111111111111"
+run python3 "$CHK" "$t"
+check "F2: a change within the major (a minor, another commit) passes" 0 "ok F2 majors" "public-surface-check: OK (6 checks)"
+
+# F3: no golden of the record edited or removed; a new case is additive.
+tree frozen-edited
+freeze v1.0.0-rc1
+printf ' \n' >>"$t/$SR/closed-a1.json"
+run python3 "$CHK" "$t"
+check "F3: an edited golden fails" 1 "ok G1" "FAIL F3 golden digests" \
+	"$SR/closed-a1.json, a golden of release v1.0.0-rc1, is edited" "a golden of an earlier release is never edited"
+
+tree frozen-gone
+freeze v1.0.0-rc1
+rm "$t/$G1/ecc-ek-v3/d3-bundle.json"
+run python3 "$CHK" "$t"
+check "F3: a removed golden fails" 1 "FAIL F3" "$G1/ecc-ek-v3/d3-bundle.json, a golden of release v1.0.0-rc1, is gone"
+
+tree frozen-link
+freeze v1.0.0-rc1
+mv "$t/$SR/closed-b0.json" "$t/closed-b0.json"
+ln -s ../../../../closed-b0.json "$t/$SR/closed-b0.json"
+run python3 "$CHK" "$t"
+check "F3: a golden replaced by a symlink to the same bytes fails" 1 "FAIL F3" \
+	"$SR/closed-b0.json, a golden of release v1.0.0-rc1, is not a regular file"
+
+tree frozen-added
+freeze v1.0.0-rc1
+cp "$t/$SR/closed-a1.json" "$t/$SR/closed-a1-second.json"
+run python3 "$CHK" "$t"
+check "F3: a golden case added beside the recorded ones passes" 0 "ok F3" "public-surface-check: OK (6 checks)"
+
+tree frozen-two-digests
+freeze v1.0.0-rc1
+printf 'release v1.0.0\nsurface station_record_version 1\ngolden %s %s\n' "$(printf '0%.0s' {1..64})" \
+	"$SR/closed-a1.json" >>"$t/$F"
+run python3 "$CHK" "$t"
+check "F3: a record holding two digests for one golden fails" 1 "FAIL F3" \
+	"records two digests for $SR/closed-a1.json (v1.0.0-rc1 and v1.0.0)"
+
+# The record's own form, judged by F1.
+for bad in "bogus line:is not a release, surface or golden line" \
+	"golden abc $SR/closed-a1.json:holds no sha256 for $SR/closed-a1.json" \
+	"golden $(printf 'a%.0s' {1..64}) ../outside.json:names ../outside.json, which is not a path under test/golden/" \
+	"golden $(printf 'a%.0s' {1..64}) docs/x.json:names docs/x.json, which is not a path under test/golden/" \
+	"surface station_record_version 2:records station_record_version a second time in its release" \
+	"release bad/name:is not a release, surface or golden line"; do
+	line=${bad%%:*}
+	tree frozen-form
+	freeze v1.0.0-rc1
+	printf '%s\n' "$line" >>"$t/$F"
+	run python3 "$CHK" "$t"
+	check "F1: a record line '$line' fails" 1 "FAIL F1" "${bad#*:}"
+done
+
+tree frozen-before
+printf 'surface station_record_version 1\n' >"$t/$F"
+freeze v1.0.0-rc1
+run python3 "$CHK" "$t"
+check "F1: a line before any release line fails" 1 "FAIL F1" "public-surface/freeze.lock:1 comes before any release line"
+
+tree frozen-empty
+printf '# no release yet\n' >"$t/$F"
+run python3 "$CHK" "$t"
+check "F1: a record with no release fails" 1 "FAIL F1" "public-surface/freeze.lock records no release"
+no_pre_freeze "F1: an empty record is not pre-freeze"
+
+tree frozen-bare
+printf 'release v1.0.0-rc1\n' >"$t/$F"
+run python3 "$CHK" "$t"
+check "F1: a release recording no surface fails" 1 "FAIL F1" "release v1.0.0-rc1 records no surface"
+
+tree frozen-link-record
+freeze v1.0.0-rc1
+mv "$t/$F" "$t/$F.real"
+ln -s freeze.lock.real "$t/$F"
+run python3 "$CHK" "$t"
+check "F1: a record that is a symlink fails" 1 "FAIL F1" "public-surface/freeze.lock is not a regular file"
+
+tree frozen-not-utf8
+freeze v1.0.0-rc1
+printf '\377\376\n' >>"$t/$F"
+run python3 "$CHK" "$t"
+check "F1: a record that is not UTF-8 fails" 1 "FAIL F1" "public-surface/freeze.lock is not UTF-8 text"
+
 # Usage and unreadable trees exit 2.
 run python3 "$CHK"
-check "no tree is a usage error" 2 "usage: public-surface-check.py <tree>"
+check "no tree is a usage error" 2 "usage: public-surface-check.py [--freeze-record <release>] <tree>"
 run python3 "$CHK" "$TMP_ROOT/absent"
 check "a tree that does not exist exits 2" 2 "not a readable directory"
 if [ "$(id -u)" != 0 ]; then

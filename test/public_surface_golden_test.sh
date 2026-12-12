@@ -7,9 +7,12 @@
 # format and version the list names. Writer: the current collector, given the
 # case's nonce and arguments and doubles of the enclave command and
 # tpm2_readpublic that return the case's own bytes, writes the case's
-# d3-bundle.json byte for byte. Negatives: a golden with a key removed, renamed
-# or added fails the reader; a collector that renames a key fails the writer
-# comparison. The golden provisioning records under
+# d3-bundle.json byte for byte; from the freeze (public-surface/freeze.lock in
+# the tree) the comparison is additive: every key and value of the golden is in
+# the collector's bundle. Negatives: a golden with a key removed, renamed or
+# added fails the reader; a collector that renames a key fails the writer
+# comparison in both regimes; from the freeze a changed or removed key fails it
+# and an added one passes. The golden provisioning records under
 # test/golden/station-record/v<station_record_version>/ are read by
 # test/okp/record-check.py, and their keys are the fields it knows (--fields).
 # No board, no TPM, no enclave; writes only under $TMP_ROOT.
@@ -92,6 +95,27 @@ write() {
 		--ek-template "$(arg "$1" ek_template)" -o "$3"
 }
 
+# writer_matches <root> <written> <golden>: before the freeze (no
+# public-surface/freeze.lock under <root>) the written bundle is the golden byte
+# for byte; from the freeze, every key and value of the golden is in it, so a
+# key added by the collector passes and a key changed or gone fails.
+writer_matches() {
+	if [ ! -e "$1/public-surface/freeze.lock" ] && [ ! -L "$1/public-surface/freeze.lock" ]; then
+		cmp -s "$2" "$3"
+		return
+	fi
+	python3 -I -c 'import json, sys
+def holds(out, gold):
+    if isinstance(gold, dict):
+        return isinstance(out, dict) and all(k in out and holds(out[k], v) for k, v in gold.items())
+    return out == gold
+with open(sys.argv[1]) as a, open(sys.argv[2]) as b:
+    sys.exit(0 if holds(json.load(a), json.load(b)) else 1)' "$2" "$3"
+}
+FROZEN="$W/frozen"
+mkdir -p "$FROZEN/public-surface"
+printf 'release v1.0.0-rc1\n' >"$FROZEN/public-surface/freeze.lock"
+
 for c in "${CASES[@]}"; do
 	case_dir="$G/$c"
 	# Reader.
@@ -107,8 +131,10 @@ print("format=%s version=%s" % (b["format"], b["version"]))' "$case_dir/d3-bundl
 	# Writer.
 	write "$case_dir" "$COLLECT" "$W/$c.json"
 	check "writer: the collector runs on the inputs of $c" 0 "collect-evidence: wrote"
-	expect "writer: the collector writes the d3-bundle.json of $c byte for byte" \
-		cmp -s "$W/$c.json" "$case_dir/d3-bundle.json"
+	expect "writer: the collector writes the d3-bundle.json of $c (byte for byte before the freeze)" \
+		writer_matches "$ROOT" "$W/$c.json" "$case_dir/d3-bundle.json"
+	expect "writer: from the freeze, the collector's bundle of $c holds every key and value of the golden" \
+		writer_matches "$FROZEN" "$W/$c.json" "$case_dir/d3-bundle.json"
 done
 
 # Reader negatives: a copy of a golden whose bundle loses, renames or gains a key.
@@ -125,6 +151,8 @@ elif what == "renamed":
     b["ele_attestation"]["nonce"] = b["ele_attestation"].pop("verifier_nonce")
 elif what == "added":
     b["issued_at"] = "2026-01-01T00:00:00Z"
+elif what == "changed":
+    b["ftpm_ek"]["template"] = b["ftpm_ek"]["template"] + "-changed"
 open(path, "w").write(json.dumps(b, sort_keys=True, separators=(",", ":")) + "\n")' "$W/bad/d3-bundle.json" "$2"
 }
 mutate rsa-ek-v2 removed
@@ -152,7 +180,23 @@ chmod +x "$W/collect-renamed.sh"
 write "$G/rsa-ek-v2" "$W/collect-renamed.sh" "$W/renamed.json"
 check "writer negative: the renaming collector still runs" 0 "collect-evidence: wrote"
 expect "writer negative: its bundle differs from the golden" \
-	test -s "$W/renamed.json" -a "$(cmp -s "$W/renamed.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+	test -s "$W/renamed.json" -a "$(writer_matches "$ROOT" "$W/renamed.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+expect "writer negative from the freeze: its bundle lacks verifier_nonce, a key of the golden" \
+	test -s "$W/renamed.json" -a "$(writer_matches "$FROZEN" "$W/renamed.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+
+# From the freeze the writer comparison is additive: a bundle with a key added
+# matches the golden, a bundle with a key changed or removed does not. Before
+# it, the added key fails too: the comparison is byte for byte.
+mutate rsa-ek-v2 added
+expect "writer from the freeze: a bundle with a key added passes" \
+	writer_matches "$FROZEN" "$W/bad/d3-bundle.json" "$G/rsa-ek-v2/d3-bundle.json"
+expect "writer before the freeze: a bundle with a key added fails" \
+	test "$(writer_matches "$ROOT" "$W/bad/d3-bundle.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+for what in changed removed; do
+	mutate ecc-ek-v3 "$what"
+	expect "writer negative from the freeze: a bundle with a key $what fails" \
+		test "$(writer_matches "$FROZEN" "$W/bad/d3-bundle.json" "$G/ecc-ek-v3/d3-bundle.json"; echo $?)" = 1
+done
 
 # The provisioning record: every golden under
 # test/golden/station-record/v<station_record_version>/ is a synthetic record

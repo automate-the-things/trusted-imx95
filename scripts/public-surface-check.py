@@ -11,13 +11,33 @@ versioned here. Checks:
   L2 vendor pins: the boot container and the enclave's messages each name at
      least one <file>:<key> pin, each file is in the tree and holds the key with
      a value, and neither format is given a version.
-  G1 goldens: test/golden/evidence-bundle/v<evidence_bundle_version>/ is a
-     directory holding at least one case directory and nothing else. Whether
-     the current tools read and write each case is test/public_surface_golden_test.sh.
+  G1 goldens: test/golden/evidence-bundle/v<evidence_bundle_version>/ holds at
+     least one case directory and nothing else, and
+     test/golden/station-record/v<station_record_version>/ at least one
+     <case>.json file and nothing else. Whether the current tools read and
+     write each case is test/public_surface_golden_test.sh.
 
-Usage: public-surface-check.py <tree>. Exit 0 when no check fails, 1 when one
-fails, 2 when the tree or the list cannot be read.
+The rules that bind from the version 1 release-candidate freeze, which bind
+once public-surface/freeze.lock is in the tree (before it, each check prints
+pre-freeze beside its result):
+
+  F1 no removal: every surface a release section of the record lists is still
+     in the list, and the record is well formed.
+  F2 majors: each surface's major is the one every section records (the
+     leading number of the go-xkms release, of the update interface's version;
+     the whole bundle format, bundle version and record version).
+  F3 golden digests: every golden the record lists is a regular file with the
+     recorded sha256, so a golden of an earlier release is never edited or
+     removed.
+
+Usage: public-surface-check.py [--freeze-record <release>] <tree>. Exit 0 when
+no check fails, 1 when one fails, 2 when the tree, the list or the record cannot
+be read. With --freeze-record, a tree whose checks all pass gets the record
+section of the release printed on stdout (nothing is written); the freeze
+commit adds it as public-surface/freeze.lock, a later release of the same
+major appends its section, and a new major replaces the file.
 """
+import hashlib
 import os
 import re
 import sys
@@ -56,6 +76,11 @@ GOLDENS = (
     ("the provisioning record", "station_record_version", "station-record", "json"),
 )
 CASE_FORM = {"dir": "a case directory", "json": "a case file <case>.json"}
+FREEZE = "public-surface/freeze.lock"
+PRE_FREEZE = f" (pre-freeze: no {FREEZE})"
+RELEASE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+SURFACE_KEYS = [key for _, keys in SURFACES for key, _, _ in keys]
 
 
 def is_case(path, form):
@@ -213,36 +238,237 @@ def g1_goldens(tree, entries):
     return faults
 
 
+def major(key, value):
+    """The part of a surface's version that no change within a major version
+    may alter, or None for a key without one (the go-xkms commit moves with
+    every release of the same major)."""
+    if key == "hdp_device_side_commit":
+        return None
+    if key == "hdp_device_side_release":
+        match = re.match(r"v([0-9]+)\.", value)
+        return match.group(1) if match else value
+    if key == "update_interface_version":
+        return value.split(".")[0]
+    return value
+
+
+def golden_path_fault(rel):
+    parts = rel.split("/")
+    if not rel.startswith(GOLDEN_ROOT + "/") or ".." in parts or "" in parts:
+        return f"names {rel}, which is not a path under {GOLDEN_ROOT}/"
+    return None
+
+
+def load_freeze(tree):
+    """The release sections of the freeze record and the faults of its lines;
+    sections is None before the freeze (no record in the tree).
+
+    Each section is (release, line, surfaces {key: value}, goldens {path:
+    sha256}). An unreadable record raises OSError (exit 2)."""
+    path = os.path.join(tree, FREEZE)
+    if not os.path.lexists(path):
+        return None, []
+    if os.path.islink(path) or not os.path.isfile(path):
+        return [], [f"{FREEZE} is not a regular file"]
+    with open(path, "rb") as handle:
+        data = handle.read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return [], [f"{FREEZE} is not UTF-8 text"]
+    sections, faults, seen = [], [], set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        words = line.split()
+        where = f"{FREEZE}:{number}"
+        if words[0] == "release" and len(words) == 2 and RELEASE_NAME.fullmatch(words[1]):
+            if words[1] in seen:
+                faults.append(f"{where} records release {words[1]} a second time")
+            seen.add(words[1])
+            sections.append((words[1], number, {}, {}))
+            continue
+        if words[0] not in ("surface", "golden") or len(words) != 3:
+            faults.append(f"{where} is not a release, surface or golden line")
+            continue
+        if not sections:
+            faults.append(f"{where} comes before any release line")
+            continue
+        _, _, surfaces, goldens = sections[-1]
+        if words[0] == "surface":
+            key, value = words[1], words[2]
+            if not KEY.fullmatch(key):
+                faults.append(f"{where} names no surface key")
+            elif key in surfaces:
+                faults.append(f"{where} records {key} a second time in its release")
+            else:
+                surfaces[key] = value
+            continue
+        digest, rel = words[1], words[2]
+        fault = golden_path_fault(rel)
+        if not SHA256.fullmatch(digest):
+            faults.append(f"{where} holds no sha256 for {rel}")
+        elif fault:
+            faults.append(f"{where} {fault}")
+        elif rel in goldens:
+            faults.append(f"{where} records {rel} a second time in its release")
+        else:
+            goldens[rel] = digest
+    if not sections and not faults:
+        faults.append(f"{FREEZE} records no release")
+    for release, number, surfaces, _ in sections:
+        if not surfaces:
+            faults.append(f"{FREEZE}:{number}: release {release} records no surface")
+    return sections, faults
+
+
+def f1_no_removal(sections, freeze_faults, entries):
+    faults = list(freeze_faults)
+    for release, _, surfaces, _ in sections or []:
+        for key in surfaces:
+            if entries is None:
+                faults.append(f"{LIST} is not readable as a list: {key} of release {release} is listed nowhere")
+            elif key not in entries:
+                faults.append(f"{key}, recorded at the freeze of {release}, is gone from {LIST}: "
+                              "no surface is removed within a major version")
+    return faults
+
+
+def f2_majors(sections, entries):
+    faults = []
+    for release, _, surfaces, _ in sections or []:
+        for key, recorded in surfaces.items():
+            if entries is None or key not in entries or major(key, recorded) is None:
+                continue
+            if major(key, entries[key]) != major(key, recorded):
+                faults.append(f"{key}={entries[key]} is not of the major of {key}={recorded}, recorded at the "
+                              f"freeze of {release}: an incompatible change needs a new major version, "
+                              f"which replaces {FREEZE}")
+    return faults
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def f3_golden_digests(tree, sections):
+    faults, recorded = [], {}
+    for release, _, _, goldens in sections or []:
+        for rel, digest in goldens.items():
+            first = recorded.setdefault(rel, (digest, release))
+            if first[0] != digest:
+                faults.append(f"{FREEZE} records two digests for {rel} ({first[1]} and {release})")
+    for rel, (digest, release) in sorted(recorded.items()):
+        path = os.path.join(tree, rel)
+        if not os.path.lexists(path):
+            faults.append(f"{rel}, a golden of release {release}, is gone: a golden of an earlier release is never removed")
+        elif os.path.islink(path) or not os.path.isfile(path):
+            faults.append(f"{rel}, a golden of release {release}, is not a regular file")
+        elif sha256_of(path) != digest:
+            faults.append(f"{rel}, a golden of release {release}, is edited (its sha256 is not {digest}): "
+                          "a golden of an earlier release is never edited")
+    return faults
+
+
+def golden_files(tree):
+    """Every regular file under test/golden/ (tree-relative, sorted) and the
+    symlinks found there, which no record may hold."""
+    files, links = [], []
+    root = os.path.join(tree, GOLDEN_ROOT)
+    if os.path.islink(root):
+        return files, [GOLDEN_ROOT]
+    for here, dirs, names in os.walk(root, onerror=raise_error):
+        for name in sorted(dirs + names):
+            path = os.path.join(here, name)
+            rel = os.path.relpath(path, tree).replace(os.sep, "/")
+            if os.path.islink(path):
+                links.append(rel)
+            elif name in names and os.path.isfile(path):
+                files.append(rel)
+    return sorted(files), sorted(links)
+
+
+def raise_error(err):
+    raise err
+
+
+def freeze_record(tree, entries, release):
+    """The record section of the release for the tree, or the reason there is none."""
+    files, links = golden_files(tree)
+    if links:
+        return None, f"{', '.join(links)} under {GOLDEN_ROOT}/ is a symlink: a golden is a regular file"
+    lines = [f"# A section of {FREEZE}: scripts/public-surface-check.py --freeze-record {release}",
+             f"release {release}"]
+    lines += [f"surface {key} {entries[key]}" for key in SURFACE_KEYS if key in entries]
+    lines += [f"golden {sha256_of(os.path.join(tree, rel))} {rel}" for rel in files]
+    return lines, None
+
+
+def usage():
+    print("usage: public-surface-check.py [--freeze-record <release>] <tree>", file=sys.stderr)
+    return 2
+
+
 def main(argv):
-    if len(argv) != 2:
-        print("usage: public-surface-check.py <tree>", file=sys.stderr)
-        return 2
-    tree = argv[1]
+    args, release = argv[1:], None
+    if args[:1] == ["--freeze-record"]:
+        if len(args) != 3:
+            return usage()
+        release, args = args[1], args[2:]
+        if not RELEASE_NAME.fullmatch(release):
+            print(f"public-surface-check: {release!r} is not a release name ([A-Za-z0-9][A-Za-z0-9._+-]*)",
+                  file=sys.stderr)
+            return 2
+    if len(args) != 1:
+        return usage()
+    tree = args[0]
     if not os.path.isdir(tree):
         print(f"public-surface-check: {tree}: not a readable directory", file=sys.stderr)
         return 2
     try:
         entries, line_faults = load_list(tree)
+        sections, freeze_faults = load_freeze(tree)
         results = [
             ("L1 surfaces: each public surface listed with its version", l1_surfaces(entries, line_faults)),
             ("L2 vendor pins: the vendor formats pinned, not versioned here", l2_vendor_pins(tree, entries)),
             ("G1 goldens: each listed version has its golden cases", g1_goldens(tree, entries)),
+            ("F1 no removal: every surface of the freeze record is still listed",
+             f1_no_removal(sections, freeze_faults, entries)),
+            ("F2 majors: each surface keeps the major the freeze record holds", f2_majors(sections, entries)),
+            ("F3 golden digests: every golden of the freeze record is unchanged", f3_golden_digests(tree, sections)),
         ]
+        record, refusal = None, None
+        if release is not None and not any(faults for _, faults in results):
+            record, refusal = freeze_record(tree, entries, release)
     except OSError as err:
         print(f"public-surface-check: {err}", file=sys.stderr)
         return 2
+    out = sys.stdout if release is None else sys.stderr
+    note = PRE_FREEZE if sections is None else ""
     failed = 0
     for title, faults in results:
         if faults:
             failed += 1
-            print(f"FAIL {title}")
+            print(f"FAIL {title}{note}", file=out)
             for fault in faults:
-                print(f"  - {fault}")
+                print(f"  - {fault}", file=out)
         else:
-            print(f"ok {title}")
+            print(f"ok {title}{note}", file=out)
     if failed:
-        print(f"public-surface-check: {failed} of {len(results)} checks fail")
+        what = "no freeze record: " if release is not None else ""
+        print(f"public-surface-check: {what}{failed} of {len(results)} checks fail", file=out)
         return 1
+    if release is not None:
+        if refusal:
+            print(f"public-surface-check: no freeze record: {refusal}", file=out)
+            return 1
+        print("\n".join(record))
+        return 0
     print(f"public-surface-check: OK ({len(results)} checks)")
     return 0
 
