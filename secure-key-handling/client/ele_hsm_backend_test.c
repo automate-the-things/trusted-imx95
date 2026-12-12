@@ -983,6 +983,95 @@ static void data_storage(void)
 	}
 }
 
+/* pub: X then Y from hsm_pub_key_recovery, the parameter's size only. */
+static void pub_key(void)
+{
+	static const struct {
+		const char *kp, *key;
+		size_t want;
+	} ok[] = { { "ecdsa-p256", "ecdsa-p256", 64 }, { "ecdsa-p384", "ecdsa-p384", 96 } };
+	static const uint32_t bad[] = { 0, 64, 95, 97, 128 };
+	const struct ele_key_params *p384 = ele_key_params_find("ecdsa-p384");
+	uint8_t out[128];
+	uint32_t nonce;
+	size_t k, i, n;
+	int clean, pattern;
+
+	for (k = 0; k < sizeof(ok) / sizeof(ok[0]); k++) {
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		setenv("ELE_FAKE_KEY_PARAMS", ok[k].key, 1);
+		begin(&x, &c, &nonce, true);
+		memset(out, 0xaa, sizeof(out));
+		n = sizeof(out);
+		CHECK(ele_public_key(&c, ele_key_params_find(ok[k].kp), 9, out, &n) == 0, "pub succeeds");
+		CHECK(n == ok[k].want, "pub returns twice the coordinate size");
+		pattern = 1;
+		for (i = 0; i < ok[k].want; i++)
+			if (out[i] != (uint8_t)(9u + 5u * i))
+				pattern = 0;
+		CHECK(pattern, "pub returns the library's bytes, X then Y");
+		CHECK(fake.pub_calls == 1 && fake.pub_key == 9, "one pub_key_recovery call for key 9");
+		CHECK(fake.pub_out_size == ok[k].want, "out_key_size is the parameter's size");
+		CHECK(fake.gen_calls == 0 && fake.del_calls == 0 && fake.sign_calls == 0, "pub is not an update");
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after pub");
+		ele_hsm_close(&x);
+	}
+	/* A reply of another size (a 64-byte reply to a P-384 request among
+	 * them) is refused: -1, the output zeroed. */
+	for (k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		setenv("ELE_FAKE_KEY_PARAMS", "ecdsa-p384", 1);
+		begin(&x, &c, &nonce, true);
+		fake.pub_exp_set = true;
+		fake.pub_exp_size = bad[k];
+		memset(out, 0xaa, sizeof(out));
+		n = sizeof(out);
+		CHECK(ele_public_key(&c, p384, 9, out, &n) == -1, "a pub reply size other than 96 is refused");
+		clean = 1;
+		for (i = 0; i < sizeof(out); i++)
+			if (out[i] != 0)
+				clean = 0;
+		CHECK(clean && n == 0, "no public key bytes are left after a refused size");
+		ele_hsm_close(&x);
+	}
+	/* A library error: a plain failure (-1, never unknown), output zeroed. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.pub_err = 0x1d;
+		memset(out, 0xaa, sizeof(out));
+		n = sizeof(out);
+		CHECK(ele_public_key(&c, p384, 9, out, &n) == -1, "a pub library error is a plain failure");
+		clean = 1;
+		for (i = 0; i < sizeof(out); i++)
+			if (out[i] != 0)
+				clean = 0;
+		CHECK(clean, "the output is zeroed after a pub library error");
+		ele_hsm_close(&x);
+	}
+	/* An unlisted parameter makes no call; a short buffer makes none. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		n = sizeof(out);
+		CHECK(ele_public_key(&c, ele_key_params_find("ml-dsa-65"), 9, out, &n) == ELE_OP_UNSUPPORTED,
+		      "pub ml-dsa-65 is unsupported");
+		n = 95;
+		CHECK(ele_public_key(&c, p384, 9, out, &n) == -1, "a buffer under 96 bytes is refused");
+		CHECK(fake.pub_calls == 0, "no pub_key_recovery call for a refused request");
+		ele_hsm_close(&x);
+	}
+	unsetenv("ELE_FAKE_KEY_PARAMS");
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -1001,6 +1090,7 @@ int main(void)
 	read_form_only();
 	attest();
 	data_storage();
+	pub_key();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;

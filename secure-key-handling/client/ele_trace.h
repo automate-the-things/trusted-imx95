@@ -41,7 +41,8 @@ enum ele_trace_op {
 	ELE_TRACE_SIGN,
 	ELE_TRACE_ATTEST,
 	ELE_TRACE_DATA_PUT,
-	ELE_TRACE_DATA_GET
+	ELE_TRACE_DATA_GET,
+	ELE_TRACE_PUB_KEY	/* pub_key_recovery: a read, not an update */
 };
 
 struct ele_trace_line {

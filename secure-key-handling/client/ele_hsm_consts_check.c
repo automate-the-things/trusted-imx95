@@ -54,5 +54,13 @@ _Static_assert(ELE_REQ_STRICT_OPERATION == 0x1u && ELE_REQ_MONOTONIC_COUNTER == 
  * library's request nonce sizes (API version 1, and versions 2 and 3). */
 _Static_assert(DEV_ATTEST_NOUNCE_SIZE_V1 == ELE_ATTEST_CHALLENGE_V1, "attest challenge, API version 1");
 _Static_assert(DEV_ATTEST_NOUNCE_SIZE_V2 == ELE_ATTEST_CHALLENGE_V2, "attest challenge, API version 2 and 3");
+/* Public key recovery (include/hsm/internal/hsm_key_recovery.h:29-47; RM00284
+ * Rev. 4.5 §3.21): the PSA build reports the reply size in exp_out_key_size,
+ * which must hold ELE_PUB_MAX. */
+_Static_assert(sizeof(((op_pub_key_recovery_args_t *)0)->exp_out_key_size) == sizeof(uint16_t),
+	       "pub reply size field");
+_Static_assert(sizeof(((op_pub_key_recovery_args_t *)0)->key_identifier) == sizeof(uint32_t),
+	       "pub key identifier");
+_Static_assert(ELE_PUB_MAX <= UINT16_MAX, "pub size fits out_key_size");
 
 int ele_hsm_consts_ok;

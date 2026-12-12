@@ -102,7 +102,17 @@ static int dbl_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve };
+static int dbl_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	(void)ctx;
+	(void)kp;
+	(void)key_id;
+	(void)out;
+	(void)out_len;
+	return -1;
+}
+
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve, dbl_pubkey };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {
