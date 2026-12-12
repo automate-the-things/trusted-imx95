@@ -138,6 +138,7 @@
 4 test/platform_image_write_sd_test.sh
 2 test/platform_image_xkmsd_netface_test.sh
 4 test/platform_image_xkmsd_target_check_test.sh
+4 test/public_surface_check_test.sh
 2 test/references_check_test.sh
 4 test/roadmap_rows_test.sh
 4 test/runner_select_test.sh
