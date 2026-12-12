@@ -252,7 +252,7 @@ with open(out, "w") as o:
         o.write("held\n")
 EOS
 mkdir -p "$tmp/ram"
-RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=8 RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/port" 2>"$tmp/listener.err" &
+RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=8 RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram RESCUE_WDOG_STAMP=$tmp/active python3 -I "$tmp/listener.py" "$init" "$tmp/port" 2>"$tmp/listener.err" &
 listener_pid=$!
 n=0
 while [ ! -s "$tmp/port" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
@@ -342,6 +342,7 @@ out=$(rq "write mmcblk0 $size0 $want" "" replay="$tmp/session1.chunks")
 ok "chunks replayed from an earlier session are refused" test "$out" = "ERR write aborted: chunk 0: bad MAC"
 ok "the replayed chunks wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 ok "no chunk is left in RAM" test -z "$(ls -A "$tmp/ram")"
+ok "authenticated commands touched the watchdog's activity stamp" test -s "$tmp/active"
 
 wantb=$(sha "$dumpb0")
 out=$(rq "write mmcblk0boot0 $sizeb $wantb" "$dumpb0")
@@ -1447,13 +1448,13 @@ chmod +x "$nw/bin/sleep" "$nw/bin/reboot" "$nw/bin/sync" "$nw/bin/udhcpc" "$nw/b
 nw_run() {
 	local sw=$1 nd=$3 s
 	printf '%s\n' "$2" >"$nw/cmdline"
-	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log"
+	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log" "$nw/stamp"
 	shift 3
 	if [ "$sw" = 1 ]; then
-		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" RESCUE_WDOG_STAMP="$nw/stamp" "$@" \
 			sh "$init" --net-wait 2>"$nw/err"
 	else
-		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" RESCUE_WDOG_STAMP="$nw/stamp" "$@" \
 			sh "$init" --net-wait 2>"$nw/err"
 	fi
 	NW_RC=$?
@@ -1482,6 +1483,7 @@ ok "netwait: the reboot line says rebooting" has "$NW_ERR" "s, rebooting"
 ok "netwait: the test switch does not reboot" has "$NW_ERR" "reboot (test: not rebooting)"
 ok "netwait: the test switch calls no reboot" test -z "$NW_REBOOT"
 ok "netwait: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+ok "netwait: the wait touches the watchdog's activity stamp" test -s "$nw/stamp"
 
 # (b) the same without the test switch: reboot -f, once
 nw_run 0 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
@@ -1535,6 +1537,158 @@ ok "netwait: a failed link up: the waits add up to 30 to 35 s (got $NW_SLEPT)" b
 nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
 ok "netwait: a failed link up without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
 ok "netwait: a failed link up: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# --- hardware watchdog feeder (row 382, no-strand hardening) -------------------
+# init --wdog-feed with stubs first on PATH and plain files for its inputs.
+# The clock (RESCUE_UPTIME) starts at 1000.5 s and only the sleep stub moves
+# it, by its argument; while the clock is below WD_ACTIVE_UNTIL the stub also
+# writes it to the stamp, as the rescue's activity would. The device is a
+# plain file, so every feed is one byte in it. reboot records its arguments,
+# sync does nothing.
+wd=$tmp/wd
+mkdir -p "$wd/bin" "$wd/sys"
+# shellcheck disable=SC2016 # the stubs' own variables
+{
+	printf '%s\n' '#!/bin/sh' \
+		'read -r u _ <"$WD_DIR/uptime"; u=${u%%.*}; u=$((u + $1))' \
+		'echo "$u.50 7.00" >"$WD_DIR/uptime"' \
+		'[ "$u" -ge "${WD_ACTIVE_UNTIL:-0}" ] || echo "$u" >"$WD_DIR/stamp"' >"$wd/bin/sleep"
+	printf '#!/bin/sh\necho "reboot $*" >>"$WD_DIR/reboot.called"\n' >"$wd/bin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$wd/bin/sync"
+}
+chmod +x "$wd/bin/sleep" "$wd/bin/reboot" "$wd/bin/sync"
+# wd_run <switch 1|0> <cmdline> <timeout|-> [NAME=value...]: sets WD_RC,
+# WD_ERR, WD_FEED (the device's bytes), WD_PETS (their count), WD_RAN (the
+# clock's seconds since the start) and WD_REBOOT (the reboot stub's lines).
+# The stamp starts at wd_stamp0, 1000 as main's touch before the feeder
+# leaves it.
+wd_stamp0=1000
+wd_run() {
+	local sw=$1 to=$3 u
+	printf '%s\n' "$2" >"$wd/cmdline"
+	rm -f "$wd/dev" "$wd/reboot.called" "$wd/sys/timeout"
+	echo "1000.50 7.00" >"$wd/uptime"
+	printf '%s\n' "$wd_stamp0" >"$wd/stamp"
+	[ "$to" = - ] || echo "$to" >"$wd/sys/timeout"
+	shift 3
+	if [ "$sw" = 1 ]; then
+		env PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" "$@" \
+			sh "$init" --wdog-feed 2>"$wd/err"
+	else
+		env -u RESCUE_TEST_HOST PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" "$@" \
+			sh "$init" --wdog-feed 2>"$wd/err"
+	fi
+	WD_RC=$?
+	WD_ERR=$(<"$wd/err")
+	WD_FEED=""
+	[ ! -f "$wd/dev" ] || WD_FEED=$(<"$wd/dev")
+	WD_PETS=${#WD_FEED}
+	read -r u _ <"$wd/uptime"
+	u=${u%%.*}
+	WD_RAN=$((u - 1000))
+	WD_REBOOT=""
+	[ ! -f "$wd/reboot.called" ] || WD_REBOOT=$(<"$wd/reboot.called")
+}
+# wd_clean: the feed holds bytes, none of them "V" (the magic close), all of
+# them the one feed byte.
+wd_clean() { [ -n "$WD_FEED" ] && lacks "$WD_FEED" V && [ -z "${WD_FEED//./}" ]; }
+
+# (a) the hard deadline: activity all along, feeding stops at 600 s
+wd_run 1 "console=ttyLP0,115200 rescue.deadline=600 rescue.idle=21600" 60 WD_ACTIVE_UNTIL=999999
+ok "wdog: the deadline ends with the test switch's reboot status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: the timeout's quarter is the feed interval" has "$WD_ERR" "timeout 60 s, feeding every 15 s"
+ok "wdog: the deadline is read from the command line" has "$WD_ERR" "watchdog: rescue.deadline 600 s"
+ok "wdog: the deadline is logged" has "$WD_ERR" "rescue.deadline 600 s passed"
+ok "wdog: feeding stopped is logged" has "$WD_ERR" "feeding stopped, the watchdog resets the board"
+ok "wdog: the test switch does not reboot" has "$WD_ERR" "reboot (test: not rebooting)"
+ok "wdog: 40 feeds every 15 s up to the deadline (got $WD_PETS)" test "$WD_PETS" -eq 40
+ok "wdog: feeding stopped at 600 s (got $WD_RAN)" test "$WD_RAN" -eq 600
+ok "wdog: no V (magic close) is ever written" wd_clean
+
+# (b) no activity after the start: feeding stops at rescue.idle
+wd_run 1 "rescue.deadline=86400 rescue.idle=300" 60
+ok "wdog: a stale stamp ends with status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: the idle limit is logged" has "$WD_ERR" "no activity for rescue.idle 300 s"
+ok "wdog: 20 feeds up to the idle limit (got $WD_PETS)" test "$WD_PETS" -eq 20
+ok "wdog: a stale stamp: no V is written" wd_clean
+
+# (c) activity until 2000 s on the clock, then none: the idle limit counts
+# from the last touch (1990), so feeding stops at 2290
+wd_run 1 "rescue.deadline=86400 rescue.idle=300" 60 WD_ACTIVE_UNTIL=2000
+ok "wdog: activity then none ends with status 3" test "$WD_RC" -eq 3
+ok "wdog: activity keeps feeding, the idle limit counts from the last touch (got $WD_RAN)" test "$WD_RAN" -eq 1290
+ok "wdog: activity then none: 86 feeds (got $WD_PETS)" test "$WD_PETS" -eq 86
+ok "wdog: activity then none: the idle limit is logged" has "$WD_ERR" "no activity for rescue.idle 300 s"
+
+# (d) a stamp that is not a number, or lies ahead of the clock, is no activity
+for s in abc 999999 -5 ""; do
+	wd_stamp0=$s
+	wd_run 1 "rescue.deadline=86400 rescue.idle=300" 600
+	ok "wdog: stamp '$s' is no activity: feeding stops at 300 s (got $WD_RAN)" test "$WD_RAN" -eq 300
+done
+wd_stamp0=1000
+
+# (e) out-of-range and malformed values use the defaults, never "feed forever"
+for v in rescue.deadline=abc rescue.deadline=60 rescue.deadline=99999999 rescue.deadline=0600 rescue.deadline= rescue.deadline ""; do
+	wd_run 1 "$v rescue.idle=300" 60
+	ok "wdog: '$v' uses the default 28800 s" has "$WD_ERR" "rescue.deadline 28800 s (default)"
+	ok "wdog: '$v': the idle limit still stops feeding at 300 s (got $WD_RAN)" test "$WD_RAN" -eq 300
+done
+for v in rescue.idle=abc rescue.idle=100 rescue.idle=99999 rescue.idle=0300 rescue.idle= rescue.idle ""; do
+	wd_run 1 "rescue.deadline=600 $v" 60
+	ok "wdog: '$v' uses the default 1800 s" has "$WD_ERR" "rescue.idle 1800 s (default)"
+	ok "wdog: '$v': the deadline still stops feeding at 600 s (got $WD_RAN)" test "$WD_RAN" -eq 600
+done
+wd_run 1 "rescue.idle=99999" 60
+ok "wdog: an out-of-range idle limit stops feeding at the default 1800 s (got $WD_RAN)" test "$WD_RAN" -eq 1800
+wd_run 1 "rescue.deadline=86400 rescue.idle=21600" 600
+ok "wdog: rescue.deadline 86400 is in range" has "$WD_ERR" "watchdog: rescue.deadline 86400 s"
+ok "wdog: rescue.idle 21600 is in range (got $WD_RAN)" test "$WD_RAN" -eq 21600
+
+# (f) the feed interval: a quarter of the timeout, at least 1 s, 1 s unread
+wd_run 1 "rescue.deadline=600 rescue.idle=300" 8
+ok "wdog: timeout 8 feeds every 2 s" has "$WD_ERR" "timeout 8 s, feeding every 2 s"
+ok "wdog: timeout 8: 150 feeds (got $WD_PETS)" test "$WD_PETS" -eq 150
+wd_run 1 "rescue.deadline=600 rescue.idle=300" 2
+ok "wdog: timeout 2 feeds every 1 s" has "$WD_ERR" "timeout 2 s, feeding every 1 s"
+for t in - abc 0; do
+	wd_run 1 "rescue.deadline=600 rescue.idle=300" "$t"
+	ok "wdog: timeout '$t' feeds every 1 s" has "$WD_ERR" "timeout unreadable: feeding every 1 s"
+	ok "wdog: timeout '$t': 300 feeds (got $WD_PETS)" test "$WD_PETS" -eq 300
+done
+
+# (g) without the test switch: reboot -f once (the soft path)
+wd_run 0 "rescue.deadline=600 rescue.idle=300" 60
+ok "wdog: without the test switch reboot -f is called once" test "$WD_REBOOT" = "reboot -f"
+ok "wdog: a reboot -f that returns gives status 4" test "$WD_RC" -eq 4
+ok "wdog: without the test switch: no V is written" wd_clean
+
+# (h) nothing to arm: the feeder says so and ends, the rescue runs on
+wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
+ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
+ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
+ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
+wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
+ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1
+ok "wdog: a clock that cannot be read is logged" has "$WD_ERR" "cannot read the clock"
+ok "wdog: a clock that cannot be read opens no device" test ! -e "$wd/dev"
+
+# (i) main starts the feeder before the modules and the network wait, the
+# real boot resets its seams, and busybox's watchdog applet (which writes "V"
+# when stopped) is not in the initramfs
+init_text=$(<"$init")
+main_text=${init_text#*$'\nmain() {\n'}
+ok "wdog: main starts the feeder" has "$main_text" "sh \"\$0\" --wdog-feed"
+ok "wdog: main starts the feeder before load_modules" has "${main_text%%$'\tload_modules'*}" '--wdog-feed'
+ok "wdog: main starts the feeder before the network wait" has "${main_text%%until net_wait*}" '--wdog-feed'
+boot_text=${init_text#*$'\nboot_env() {\n'}
+boot_text=${boot_text%%$'\n}'*}
+for s in RESCUE_WDOG_DEV=/dev/watchdog RESCUE_WDOG_SYS=/sys/class/watchdog/watchdog0 RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=/tmp/rescue.active; do
+	ok "wdog: boot_env resets $s" has "$boot_text" "$s"
+done
+ok "wdog: the initramfs has no busybox watchdog applet" lacks "$(<"$root/scripts/board-rescue/build-initramfs.sh")" " watchdog "
 
 # --- load_modules (row 382, board finding F5) ----------------------------------
 # init --load-modules with a stub insmod that records its argument and fails
