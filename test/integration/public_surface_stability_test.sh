@@ -72,21 +72,24 @@ run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: a tree that lost a pinned vendor file fails" nonzero \
 	"ok L1 surfaces" "FAIL L2 vendor pins" "boot-container/inputs.lock is not a file in the tree"
 
-# A list that raises the evidence bundle's version with no goldens of the new
-# version fails G1, and passes once the goldens are moved to it.
+# A list that raises the evidence bundle's and the record's versions with no
+# goldens of the new version fails G1, and passes once the goldens are moved to it.
 t="$TMP_ROOT/raised"
 copy_tree "$t"
 python3 -I -c 'import re, sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
-s, n = re.subn(r"(?m)^evidence_bundle_version=.*$", "evidence_bundle_version=2", s)
-assert n == 1
+for key in ("evidence_bundle_version", "station_record_version"):
+    s, n = re.subn(r"(?m)^" + key + r"=.*$", key + "=2", s)
+    assert n == 1
 open(p, "w", encoding="utf-8").write(s)' \
 	"$t/public-surface/surfaces.lock"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
-check "make public-surface-check: a raised bundle version without its goldens fails G1" nonzero \
-	"ok L1 surfaces" "FAIL G1 goldens" "test/golden/evidence-bundle/v2/ is missing: no golden of version 2"
+check "make public-surface-check: raised versions without their goldens fail G1" nonzero \
+	"ok L1 surfaces" "FAIL G1 goldens" "test/golden/evidence-bundle/v2/ is missing: no golden of version 2" \
+	"test/golden/station-record/v2/ is missing: no golden of version 2"
 mv "$t/test/golden/evidence-bundle/v1" "$t/test/golden/evidence-bundle/v2"
+mv "$t/test/golden/station-record/v1" "$t/test/golden/station-record/v2"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: the raised version passes with its goldens" 0 "public-surface-check: OK (3 checks)"
 

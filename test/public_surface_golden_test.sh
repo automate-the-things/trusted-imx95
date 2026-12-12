@@ -9,7 +9,10 @@
 # tpm2_readpublic that return the case's own bytes, writes the case's
 # d3-bundle.json byte for byte. Negatives: a golden with a key removed, renamed
 # or added fails the reader; a collector that renames a key fails the writer
-# comparison. No board, no TPM, no enclave; writes only under $TMP_ROOT.
+# comparison. The golden provisioning records under
+# test/golden/station-record/v<station_record_version>/ are read by
+# test/okp/record-check.py, and their keys are the fields it knows (--fields).
+# No board, no TPM, no enclave; writes only under $TMP_ROOT.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -150,6 +153,80 @@ write "$G/rsa-ek-v2" "$W/collect-renamed.sh" "$W/renamed.json"
 check "writer negative: the renaming collector still runs" 0 "collect-evidence: wrote"
 expect "writer negative: its bundle differs from the golden" \
 	test -s "$W/renamed.json" -a "$(cmp -s "$W/renamed.json" "$G/rsa-ek-v2/d3-bundle.json"; echo $?)" = 1
+
+# The provisioning record: every golden under
+# test/golden/station-record/v<station_record_version>/ is a synthetic record
+# written to the Fields table of record-format.md. Reader: the record checker
+# accepts each (a pre-close-* case in --pre-close mode). Fields: every top-level
+# key of every golden is a field the checker knows (--fields), and the goldens
+# together hold every field it knows. Negatives: a golden without a required
+# field is refused; a checker copy without a field fails the comparison.
+RCHK="$ROOT/test/okp/record-check.py"
+RVERSION=$(listed station_record_version)
+R="$ROOT/test/golden/station-record/v$RVERSION"
+expect "the goldens of record version $RVERSION hold closed-a1, closed-b0 and pre-close-a1" \
+	test -f "$R/closed-a1.json" -a -f "$R/closed-b0.json" -a -f "$R/pre-close-a1.json"
+RCASES=()
+for f in "$R"/*.json; do
+	[ -f "$f" ] && RCASES+=("$(basename "$f" .json)")
+done
+
+for c in "${RCASES[@]}"; do
+	flag=()
+	[[ $c != pre-close-* ]] || flag=(--pre-close)
+	run python3 -I "$RCHK" "${flag[@]}" "$R/$c.json"
+	check "record reader: record-check.py accepts the golden $c${flag[*]:+ (${flag[*]})}" 0 "$c.json: ok"
+done
+
+# keys_of <file>...: the top-level keys of each record, one per line, sorted.
+keys_of() {
+	python3 -I -c 'import json, sys
+keys = set()
+for path in sys.argv[1:]:
+    keys.update(json.load(open(path, encoding="utf-8")))
+print("\n".join(sorted(keys)))' "$@"
+}
+# fields_gap <checker> <file>...: the golden keys the checker does not know,
+# then the fields it knows that no golden holds; nothing when the two agree.
+fields_gap() {
+	local chk=$1 known held
+	shift
+	known=$(python3 -I "$chk" --fields | LC_ALL=C sort) || {
+		echo "the checker printed no fields"
+		return
+	}
+	held=$(keys_of "$@")
+	LC_ALL=C comm -13 <(printf '%s\n' "$known") <(printf '%s\n' "$held") | sed 's/^/unknown key: /'
+	LC_ALL=C comm -23 <(printf '%s\n' "$known") <(printf '%s\n' "$held") | sed 's/^/no golden holds: /'
+}
+RFILES=()
+for c in "${RCASES[@]}"; do RFILES+=("$R/$c.json"); done
+gap=$(fields_gap "$RCHK" "${RFILES[@]}")
+if [ -z "$gap" ] && [ "${#RFILES[@]}" -gt 0 ]; then
+	pass "record fields: the goldens' keys are the fields record-check.py --fields prints"
+else
+	fail "record fields: the goldens' keys are the fields record-check.py --fields prints" "$gap"
+fi
+
+# Record negatives.
+python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+del r["boot_image_digest"]
+open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(r, indent=2) + "\n")' "$R/closed-a1.json" "$W/no-digest.json"
+run python3 -I "$RCHK" "$W/no-digest.json"
+check "record reader negative: a golden without boot_image_digest is refused" 1 \
+	"no-digest.json: \$.boot_image_digest: required field is missing"
+run python3 -I "$RCHK" "$R/pre-close-a1.json"
+check "record reader negative: the pre-close golden is refused outside --pre-close" 1 \
+	"\$.life_cycle_after: required field is missing"
+python3 -I -c 'import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+row = "    (\"pqc_srk_hash\", str, False, \"SRK hash row: B0 only\"),\n"
+assert src.count(row) == 1
+open(sys.argv[2], "w", encoding="utf-8").write(src.replace(row, ""))' "$RCHK" "$W/record-check-short.py"
+gap=$(fields_gap "$W/record-check-short.py" "${RFILES[@]}")
+expect "record fields negative: a checker without pqc_srk_hash fails the comparison" \
+	test "$gap" = "unknown key: pqc_srk_hash"
 
 after=$(cd "$ROOT" && git status --porcelain --ignored)
 if [ "$before" = "$after" ]; then pass "the clone is unchanged"; else fail "the clone is unchanged" "$after"; fi
