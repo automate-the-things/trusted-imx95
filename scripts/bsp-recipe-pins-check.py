@@ -450,17 +450,21 @@ def ftpm_setters(root, own):
         for f in sorted(filenames):
             path = os.path.join(dirpath, f)
             rel = os.path.relpath(path, root)
-            if rel in own or not re.search(r"\.(bb|bbappend|inc|conf|bbclass)$", f):
+            # Configuration templates count: scripts/platform-image-build.sh
+            # copies conf/*.conf.template into the build's conf/ (#309).
+            if rel in own or not re.search(r"\.(bb|bbappend|inc|conf|bbclass)(\.template|\.sample)?$", f):
                 continue
             append = f.endswith(".bbappend") and f.split("_")[0].split(".")[0] == "optee-ftpm"
             for n, text in logical_lines(path):
                 m = ASSIGN.match(text.strip())
                 if not m:
                     continue
-                base = re.sub(r"_pn-.*$", "", m.group("name").split(":")[0])
+                name = m.group("name")
+                base = re.sub(r"_pn-.*$", "", name.split(":")[0])
+                for_ftpm = re.search(r"(^|[:_])pn-optee-ftpm($|[:_])", name) is not None
                 if base in ("SRCREV_ftpm", "SRCREV_mstpm"):
                     hits.append((f"{rel}:{n}", base))
-                elif append and (base == "SRCREV" or base.startswith("SRCREV_")):
+                elif (append or for_ftpm) and (base == "SRCREV" or base.startswith("SRCREV_")):
                     hits.append((f"{rel}:{n}", None))
     return hits
 
