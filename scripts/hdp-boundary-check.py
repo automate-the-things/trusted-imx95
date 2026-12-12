@@ -34,7 +34,10 @@ Checks, each one line of output:
   recipes pin: `hdp_device_side_release` is the tag of every go-xkms fetch
   entry, `hdp_device_side_commit` every SRCREV, and each is the word `none`
   when no recipe names one. A list that is missing, a key it lacks, and a tag
-  or SRCREV that cannot be resolved (a variable or AUTOREV) fail.
+  or SRCREV that cannot be resolved (a variable or AUTOREV) fail. From the
+  version 1 release-candidate freeze (public-surface/freeze.lock in the tree),
+  every go-xkms tag the recipes pin has the major of the go-xkms release each
+  release section of the record holds; before it, the line says pre-freeze.
 
 Exit status: 0 when every check holds, 1 when one does not, 2 when the tree
 cannot be read.
@@ -305,6 +308,41 @@ def b5_release(tree):
 SURFACE_LIST = "public-surface/surfaces.lock"
 LIST_RELEASE = "hdp_device_side_release"
 LIST_COMMIT = "hdp_device_side_commit"
+# The record of the version 1 release-candidate freeze
+# (docs/public-surface-stability/): from it, the pinned go-xkms release keeps
+# the major each release section records.
+FREEZE_RECORD = "public-surface/freeze.lock"
+
+
+def go_major(tag):
+    """The major of a go-xkms release tag (v<major>.<minor>.<patch>), or None."""
+    match = re.match(r"v([0-9]+)\.", tag)
+    return match.group(1) if match else None
+
+
+def freeze_releases(tree):
+    """(release, go-xkms release) for each release section of the freeze
+    record, or a fault text when the record cannot be used; ([], None) before
+    the freeze (no record)."""
+    path = os.path.join(tree, FREEZE_RECORD)
+    if not os.path.lexists(path):
+        return [], None
+    if os.path.islink(path) or not os.path.isfile(path):
+        return [], f"{FREEZE_RECORD} is not a regular file"
+    try:
+        text = read(path)
+    except UnicodeDecodeError:
+        return [], f"{FREEZE_RECORD} is not UTF-8 text"
+    recorded, release = [], None
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 2 and words[0] == "release":
+            release = words[1]
+        elif len(words) == 3 and words[:2] == ["surface", LIST_RELEASE]:
+            recorded.append((release, words[2]))
+    if not recorded:
+        return [], f"{FREEZE_RECORD} records no {LIST_RELEASE}"
+    return recorded, None
 
 
 def surface_list(tree):
@@ -372,6 +410,15 @@ def b6_version(tree):
                 if value != pin:
                     where = f"{rel} pins the go-xkms {what} {pin}" if rel else f"no xkmsd recipe names a go-xkms {what} ({pin})"
                     faults.append(f"{SURFACE_LIST} lists {key}={value}, but {where}")
+    recorded, fault = freeze_releases(tree)
+    if fault:
+        faults.append(fault)
+    for release, value in recorded:
+        for rel, pin in tags:
+            if go_major(value) is None or go_major(pin) != go_major(value):
+                where = rel or "no xkmsd recipe"
+                faults.append(f"{where} pins the go-xkms tag {pin}, not of the major of {value}, recorded at the freeze "
+                              f"of {release} in {FREEZE_RECORD}: no incompatible change within a major version")
     return faults
 
 
@@ -396,7 +443,10 @@ def main(argv):
             ("B2 missing: UM12527 listed, the 10 GbE card documentation listed as missing", b2_missing(tree)),
             ("B3 no-protocol: no wire protocol or xkmsd in the tree", b3_no_protocol(tree)),
             ("B4 owner: every device-side document names go-xkms #1521", b4_owner(tree)),
-            ("B6 version: the surface list names the go-xkms release and commit the recipes pin", b6_version(tree)),
+            ("B6 version: the surface list names the go-xkms release and commit the recipes pin, "
+             "of the major the freeze recorded"
+             + ("" if os.path.lexists(os.path.join(tree, FREEZE_RECORD)) else f" (pre-freeze: no {FREEZE_RECORD})"),
+             b6_version(tree)),
         ]
         b5, recipes = b5_release(tree)
     except OSError as err:

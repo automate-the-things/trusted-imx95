@@ -32,7 +32,7 @@ pins, and each pinned file holds the key with a value.
 | Each surface listed with its version | Holds | Holds |
 | Vendor formats pinned, not versioned | Holds | Holds |
 | A surface may change with no compatibility or migration code | Yes: the change replaces the version in the same commit | No |
-| No removal or incompatible change within a major version; additive change only | Not yet | Holds |
+| No removal or incompatible change within a major version; additive change only | Not yet: F1 to F3 and the major part of B6 print `pre-freeze` and pass | Holds from the commit that adds `public-surface/freeze.lock` (F1 to F3, B6) |
 | A deprecation period stated in the release notes | Not yet | Holds |
 | An upgrade from the previous release tested in CI | Not yet | Holds |
 
@@ -40,10 +40,10 @@ pins, and each pinned file holds the key with a value.
 
 | Guard | What fails the build | Run it |
 |---|---|---|
-| The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone (L1, L2); no golden case under `test/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/golden/station-record/v<station_record_version>/`, or anything there but case directories (bundles) or `<case>.json` files (records) (G1) | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
-| The golden evidence bundles | A golden case that `make device-lifecycle-capture-check` fails, whose bundle carries another format or version than the list, or whose `d3-bundle.json` the current collector no longer writes byte for byte from the case's inputs | `bash test/public_surface_golden_test.sh` |
+| The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone (L1, L2); no golden case under `test/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/golden/station-record/v<station_record_version>/`, or anything there but case directories (bundles) or `<case>.json` files (records) (G1); from the freeze, a surface of the freeze record gone from the list or a record that is not well formed (F1), a surface whose major is not the recorded one (F2), a golden of the record edited, removed or replaced by a symlink (F3) | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
+| The golden evidence bundles | A golden case that `make device-lifecycle-capture-check` fails, whose bundle carries another format or version than the list, or whose `d3-bundle.json` the current collector no longer writes byte for byte from the case's inputs (from the freeze: whose bundle lacks a key or value of the golden; an added key passes) | `bash test/public_surface_golden_test.sh` |
 | The golden provisioning records | A golden record that `test/okp/record-check.py` refuses (a `pre-close-*` case in `--pre-close` mode), or a top-level key of the goldens that is not a field the checker prints with `--fields`, or a field it prints that no golden holds | `bash test/public_surface_golden_test.sh` |
-| The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken (B1 to B4); a list that is missing or names another go-xkms release or commit than the xkmsd recipes pin, or a recipe whose tag or `SRCREV` is a variable or `AUTOREV` (B6) | `make hdp-boundary-check` |
+| The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken (B1 to B4); a list that is missing or names another go-xkms release or commit than the xkmsd recipes pin, or a recipe whose tag or `SRCREV` is a variable or `AUTOREV` (B6); from the freeze, a recipe whose go-xkms tag is not of the major a section of the freeze record holds (B6) | `make hdp-boundary-check` |
 
 `make integration-test-public-surface-stability` runs the list and boundary guards through `make` on the repository and
 on trees that break the list, one of them a list that names another go-xkms release than the recipe and one that
@@ -54,5 +54,22 @@ Before the freeze, a commit that changes the bundle's fields raises `evidence_bu
 goldens under the new version's directory with the changed collector, and changes the capture check with them, all in
 the same commit; the old version's goldens go. The golden records are synthetic records written to the
 [Fields](../oem-key-provisioning/record-format.md#fields) table; a change to that table changes the checker and the
-goldens in the same commit, and raises `station_record_version` when a field is removed or changes meaning. The guards
-still to come are in the plan: the rules that bind from the freeze, and an update from the previous release's image.
+goldens in the same commit, and raises `station_record_version` when a field is removed or changes meaning. The guard
+still to come is in the plan: an update from the previous release's image.
+
+## The freeze record
+
+`python3 scripts/public-surface-check.py --freeze-record <release> .` prints, for a tree whose checks all pass, the
+record section of the release and writes nothing: a `release <release>` line, one `surface <key> <value>` line per
+surface of the list, and one `golden <sha256> <path>` line per file under `test/golden/`. The freeze commit adds it as
+`public-surface/freeze.lock` when the owner declares the freeze; this repository holds none yet. A later release of
+the same major appends its section; a new major replaces the file. With the record in the tree:
+
+- F1: every surface a section records is still in the list; a line that is not a `release`, `surface` or `golden`
+  line, a release recorded twice, or a release recording no surface fails.
+- F2: each surface keeps the major every section records: the leading number of the go-xkms release and of the update
+  interface's version, and the whole bundle format, bundle version and record version. The go-xkms commit may move.
+- F3: every recorded golden is a regular file with the recorded sha256. New golden cases may be added beside them.
+- B6 of `make hdp-boundary-check`: every go-xkms tag the xkmsd recipes pin has the recorded major.
+- The golden test compares the collector's bundle with each golden additively: every key and value of the golden is
+  in it.
