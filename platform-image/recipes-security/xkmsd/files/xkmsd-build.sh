@@ -12,8 +12,10 @@ set -eu
 [ $# -eq 4 ] || { echo "usage: xkmsd-build.sh SRCDIR OUTFILE VERSION COMMIT" >&2; exit 2; }
 src=$1 out=$2 version=$3 commit=$4
 
-# The build tags of go-xkms's own server build (Dockerfile.server).
-XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"
+# The build tags of go-xkms's own server build (Dockerfile.server), and noui:
+# without it the binary embeds the web console and serves /ui/ on the REST
+# listener, an endpoint no SPEC row asks for.
+XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11,noui"
 
 # Never let go fetch another toolchain than the pinned one.
 export GOTOOLCHAIN=local

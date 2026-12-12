@@ -87,7 +87,7 @@ build_ok() {
 	has "$f" 'go mod download' || { echo "modules are not downloaded"; return 1; }
 	has "$f" 'go build -tags "$XKMS_TAGS"' || { echo "there is no go build command"; return 1; }
 	has "$f" '-o "$out" ./cmd/xkmsd' || { echo "go build does not build ./cmd/xkmsd"; return 1; }
-	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"' || { echo "the build tags are not go-xkms's server tags"; return 1; }
+	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11,noui"' || { echo "the build tags are not go-xkms's server tags plus noui (the web console stays out of the image)"; return 1; }
 	return 0
 }
 
@@ -531,6 +531,7 @@ neg "negative: verify only in a comment" build_ok "$(bcopy 'go mod verify' '# go
 neg "negative: the script's go build command removed" build_ok "$(bcopy 'go build -tags' 'true -tags' nogobuild)"
 neg "negative: go build of another package" build_ok "$(bcopy './cmd/xkmsd' './cmd/xkms' otherpkg)"
 neg "negative: other build tags" build_ok "$(bcopy 'XKMS_TAGS="pkcs8,tpm2,' 'XKMS_TAGS="' tags)"
+neg "negative: no noui tag (the web console is embedded)" build_ok "$(bcopy ',pkcs11,noui"' ',pkcs11"' noui)"
 
 neg "negative: no USERADD_PARAM" user_ok "$(rcopy 'USERADD_PARAM:${PN}' 'X_PARAM:${PN}' nouser)"
 neg "negative: user with a login shell" user_ok "$(rcopy '/sbin/nologin' '/bin/sh' shell)"
@@ -731,7 +732,26 @@ cat >"$smk/fake-xkmsd.py" <<'EOF'
 #!/usr/bin/env python3
 import os, re, signal, socket, sys, time
 if "-version" in sys.argv:
-    print("xkmsd " + os.environ["FAKE_PV"])
+    # The daemon's version block (Version and Git Commit fields). FAKE_STAMP
+    # breaks one field: wrongcommit, shortcommit, nocommit, wrongversion,
+    # noversion; pvonly prints the PV and nothing else.
+    stamp = os.environ.get("FAKE_STAMP", "")
+    pv, rev = os.environ["FAKE_PV"], os.environ["FAKE_REV"]
+    if stamp == "pvonly":
+        print("xkmsd " + pv)
+        sys.exit(0)
+    print("xkmsd - xKMS Daemon")
+    if stamp == "wrongversion":
+        print("  Version:    0.0.1-alpha")
+    elif stamp != "noversion":
+        print("  Version:    " + pv)
+    if stamp == "wrongcommit":
+        print("  Git Commit: " + "0" * 40)
+    elif stamp == "shortcommit":
+        print("  Git Commit: " + rev[:12])
+    elif stamp != "nocommit":
+        print("  Git Commit: " + rev)
+    print("  Built:      unknown")
     sys.exit(0)
 cfg = open(sys.argv[sys.argv.index("--config") + 1]).read()
 state = os.path.dirname(re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1))
@@ -810,6 +830,20 @@ else
 	check "smoke: a failed fetch fails, it does not skip" nonzero "FAIL: cannot fetch go-xkms $srev"
 	smoke_run build FAKE_BUILD=fail
 	check "smoke: a failed build fails, it does not skip" nonzero "FAIL: the recipe's build script failed"
+	# The stamp: Go ignores an unknown -X symbol, so the built daemon's own
+	# Version and Git Commit are compared to PV and the full SRCREV.
+	smoke_run stamp-wrongcommit FAKE_STAMP=wrongcommit
+	check "smoke: the right version with another commit fails" nonzero "FAIL: xkmsd -version reports Git Commit"
+	smoke_run stamp-shortcommit FAKE_STAMP=shortcommit
+	check "smoke: an abbreviated commit fails" nonzero "FAIL: xkmsd -version reports Git Commit"
+	smoke_run stamp-nocommit FAKE_STAMP=nocommit
+	check "smoke: the right version with no commit fails" nonzero "FAIL: xkmsd -version reports no Git Commit field"
+	smoke_run stamp-wrongversion FAKE_STAMP=wrongversion
+	check "smoke: another version fails" nonzero "FAIL: xkmsd -version reports Version 0.0.1-alpha"
+	smoke_run stamp-noversion FAKE_STAMP=noversion
+	check "smoke: no version fails" nonzero "FAIL: xkmsd -version reports no Version field"
+	smoke_run stamp-pvonly FAKE_STAMP=pvonly
+	check "smoke: a version output with only the PV fails" nonzero "FAIL: xkmsd -version reports no Version field"
 	smoke_run noready FAKE_DAEMON=noready
 	check "smoke: a daemon that never gets ready fails" nonzero "FAIL: xkmsd did not reach its ready state"
 	smoke_run ro FAKE_DAEMON=ignore-ro
