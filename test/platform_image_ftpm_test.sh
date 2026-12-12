@@ -232,6 +232,75 @@ expect "the debug image never calls bb.fatal (production must still parse)" no_f
 expect "the debug image tests the selector for rpmb" ncstr "$dbg" "d.getVar('$sel') == 'rpmb'"
 expect "optee-os takes the shared flags" ncstr "$os_app" 'optee-ftpm-flags.inc'
 expect "the TA dev kit takes the shared flags" ncstr "$kit_app" 'optee-ftpm-flags.inc'
+
+# The image's OP-TEE is production (#306) as the boot container's tee.bin is:
+# the shared flags carry the hardening set scripts/secure-world-build.sh reads,
+# and both recipes stop unless the conf.mk OP-TEE generated shows the gate's
+# flags. The check function is run here on conf.mk fixtures, as bitbake would
+# run it after do_compile (B and the gate's value given, bbfatal stubbed).
+# incval NAME: the quoted value of `NAME = "..."` in the shared flags.
+incval() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in "$1 = \""*\") l=${l#*\"}; printf '%s\n' "${l%\"}"; return 0 ;; esac
+	done <"$flags"
+	return 1
+}
+hard=$(incval TRUSTED_IMX95_OPTEE_HARDENING || true)
+gate=$(incval TRUSTED_IMX95_OPTEE_CONF_REQUIRED || true)
+for w in CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
+	expect "the shared hardening set carries $w" has_in " $hard " " $w "
+done
+for w in CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n; do
+	expect "the shared conf.mk gate requires $w" has_in " $gate " " $w "
+done
+expect "the shared flags pass the hardening set to make" nc "$flags" '^EXTRA_OEMAKE \+= "\$\{TRUSTED_IMX95_OPTEE_HARDENING\}"$'
+expect "the conf.mk check runs after do_compile" nc "$flags" '^do_compile\[postfuncs\] \+= "trusted_imx95_optee_conf_check"$'
+# conf_check DIR: the inc's trusted_imx95_optee_conf_check on DIR/conf.mk.
+conf_check() {
+	local l body='' on=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		[ "$l" = 'trusted_imx95_optee_conf_check() {' ] && on=1
+		[ "$on" = 1 ] && body+="$l"$'\n'
+		[ "$on" = 1 ] && [ "$l" = '}' ] && break
+	done <"$flags"
+	[ -n "$body" ] || return 2
+	(
+		# The body reads both through eval, and calls bbfatal.
+		# shellcheck disable=SC2329
+		bbfatal() { echo "bbfatal: $*"; exit 1; }
+		# shellcheck disable=SC2034
+		B=$1 TRUSTED_IMX95_OPTEE_CONF_REQUIRED=$gate
+		eval "$body"
+		trusted_imx95_optee_conf_check
+	)
+}
+ck=$(mktemp -d)
+mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
+	local d=$ck/$1
+	shift
+	mkdir -p "$d"
+	printf '%s\n' "$@" >"$d/conf.mk"
+}
+mkconf ok CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_WITH_SOFTWARE_PRNG=y
+mkconf insecure CFG_INSECURE=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n
+mkconf late CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_INSECURE=y
+mkconf tests CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
+mkconf unset CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n
+mkdir -p "$ck/none"
+conf_ok() { conf_check "$1" >/dev/null; }
+conf_refused() {
+	local o r=0
+	o=$(conf_check "$1") || r=$?
+	[ "$r" = 1 ] && [[ $o == "bbfatal: "*"$2"* ]]
+}
+expect "the recipes' conf.mk check passes a production conf.mk" conf_ok "$ck/ok"
+expect "the recipes' conf.mk check stops on CFG_INSECURE=y" conf_refused "$ck/insecure" "CFG_INSECURE=y, a production OP-TEE needs CFG_INSECURE=n"
+expect "the recipes' conf.mk check takes the last CFG_INSECURE line" conf_refused "$ck/late" "CFG_INSECURE=y"
+expect "the recipes' conf.mk check stops on embedded tests" conf_refused "$ck/tests" "CFG_ENABLE_EMBEDDED_TESTS=y"
+expect "the recipes' conf.mk check stops on an unset gate flag" conf_refused "$ck/unset" "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=<unset>"
+expect "the recipes' conf.mk check stops when OP-TEE wrote no conf.mk" conf_refused "$ck/none" "OP-TEE wrote no conf.mk"
+rm -rf "$ck"
 expect "measured boot stays off" none CFG_TA_MEASURED_BOOT=y "$ftpm_bb" "$os_app" "$flags"
 
 # No RPMB key option is assigned anything but n, in the layer or its docs: OP-TEE

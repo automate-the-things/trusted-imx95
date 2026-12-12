@@ -188,6 +188,16 @@ prints `secure-world-build: optee conf.mk: CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TE
 and `build-info.txt` lists the three flags on its `optee-hardening:` line. `test/secure_world_build_test.sh` covers a
 passing `conf.mk` fixture and fixtures with each of the three set to `y`, or `CFG_INSECURE` empty.
 
+**The platform image takes the same set.** The hardening flags (`CFG_TEE_CORE_DEBUG=n` to `CFG_WITH_SOFTWARE_PRNG=y` in
+the table above) and the gate's three flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
+`TRUSTED_IMX95_OPTEE_CONF_REQUIRED` in `platform-image/recipes-security/optee/optee-ftpm-flags.inc`, which the
+`optee-os` and `optee-os-tadevkit` bbappends require. The inc adds the first to `EXTRA_OEMAKE` and runs the gate on
+`${B}/conf.mk` after `do_compile`, so the image's OP-TEE stops on the same values. `scripts/secure-world-build.sh`
+reads both lines from the inc and stops if either lacks `CFG_INSECURE=n` or `CFG_ENABLE_EMBEDDED_TESTS=n` (the gate
+also `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`). `test/secure_world_build_test.sh` builds from a repository copy whose inc
+is edited; `test/platform_image_ftpm_test.sh` runs the inc's check on `conf.mk` fixtures. No bitbake parse or build
+has run with the inc.
+
 ## Reproducibility
 
 `SOURCE_DATE_EPOCH` defaults to the pinned OP-TEE commit's committer time (`1788777083`).
@@ -242,12 +252,15 @@ array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, 
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (owner ruling 1234; the boot container's `tee.bin` and the image's OP-TEE select the same
-storage). The table has one row per selection; `reefs` is the default.
+storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands. The table has
+one row per selection; `reefs` is the default. The digest below was recomputed when the hardening flags moved into
+the inc (#306, Codex round 3); the make arguments did not change (the same words, in the same order), so the hashes
+above stand.
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `f910127626bd76845b9754356f2618e0f7c8fa4af15d1651a2240ad0abec2d94`
+Build configuration digest: `2b6edf41efc88506d3cdeb013e74529fceb35486a892266e40737be53513f77f`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
