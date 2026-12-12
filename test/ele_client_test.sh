@@ -355,15 +355,30 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "sign ecdsa-p384 prints the 96-byte signature as one line of lowercase hex" 0 "$want384"
 	[ "$OUT" = "$want384" ] || fail "sign ecdsa-p384 output is not exactly the 96-byte signature hex"
 	# A 64-byte reply to a P-384 request is refused: exit 1, no signature.
+	want_head=$(printf '%s' "$want" | cut -c1-32)
+	refused() { # refused NAME [LOG-TEXT]: exit 1, no signature bytes, the double's log has LOG-TEXT
+		if [ "$RC" != 1 ]; then
+			fail "$1 exited $RC, want 1"
+		else
+			case $OUT in
+			*"$want_head"*) fail "$1 printed signature bytes" ;;
+			*)
+				if [ -n "${2:-}" ] && ! awk -v t="$2" 'index($0, t) { f = 1 } END { exit !f }' "$tmp/hsm.log"; then
+					fail "$1: the double's log lacks '$2'"
+				else
+					pass "$1"
+				fi
+				;;
+			esac
+		fi
+	}
 	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_SIGN_SIZE=64 cli 0 5 3 sign ecdsa-p384 7 6
-	[ "$RC" = 1 ] || fail "a 64-byte reply to a P-384 sign exited $RC, want 1"
-	case $OUT in *"${want:0:32}"*) fail "a refused P-384 reply printed signature bytes" ;; esac
+	refused "a 64-byte reply to a P-384 sign is refused: exit 1, no signature" "sign key=7"
 	# The double refuses a scheme other than the key's: exit 1, no signature.
 	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 sign ecdsa-p256 7 6
-	[ "$RC" = 1 ] || fail "sign ecdsa-p256 on a P-384 key exited $RC, want 1"
-	case $OUT in *"${want:0:32}"*) fail "a refused scheme printed signature bytes" ;; esac
+	refused "sign ecdsa-p256 on a P-384 key is refused by the library: exit 1, no signature" "sign refused key=7"
 	cli 0 5 3 sign ecdsa-p384 7 6
-	[ "$RC" = 1 ] || fail "sign ecdsa-p384 on a P-256 key exited $RC, want 1"
+	refused "sign ecdsa-p384 on a P-256 key is refused by the library: exit 1, no signature" "sign refused key=7"
 	cli 0 5 3 sign 7 6
 	check "sign without a key parameter is refused" 2 "usage"
 	no_hsm_call "sign without a key parameter"
