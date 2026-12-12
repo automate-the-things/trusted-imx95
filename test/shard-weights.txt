@@ -47,6 +47,7 @@
 7 test/sm_pd_map_test.sh
 1 test/sm_scmi_check_test.sh
 33 test/ahab_hsm_test.sh spsdk
+20 test/ahab_key_set_test.sh spsdk
 4 test/ahab_rm_layout_test.sh
 22 test/board_rescue_test.sh
 5 test/check_script_tests_test.sh
