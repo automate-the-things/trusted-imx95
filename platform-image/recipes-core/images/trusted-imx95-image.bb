@@ -52,6 +52,9 @@ IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
 # and the two 1 GbE ports on DHCP for IPv4, IPv6 off, no forwarding, no
 # discovery responder.
 IMAGE_INSTALL:append = " enclave-access gbe-network"
+# Issue #204: systemd arms the hardware watchdog (wdog3), so a hung image
+# resets itself (docs/platform-image/build.md, "Hardware watchdog").
+IMAGE_INSTALL:append = " systemd-watchdog"
 
 # SPEC row ftpm, issue #378 (provisional): the BSP's OP-TEE client with
 # tee-supplicant, started at boot, and the persistent /data partition its

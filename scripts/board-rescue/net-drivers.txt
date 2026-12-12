@@ -1,0 +1,18 @@
+# The drivers the rescue system needs to reach the network on the board's
+# 1 GbE ports: one line per Kconfig symbol, then its module name as
+# /sys/module and modules.builtin give it ("-" for a symbol of the
+# platform image's xkmsd node section that is not a network driver).
+# restore.sh refuses the kexec unless the running kernel has each driver
+# built in (=y) or as a module (=m) it carries into the rescue system.
+#
+# Symbols: the xkmsd node section of platform-image/kernel-required.txt;
+# test/board_rescue_test.sh fails when this list and that section differ.
+# Module names: obj-$(CONFIG_<symbol>) of
+# drivers/net/ethernet/freescale/enetc/Makefile and drivers/net/phy/Makefile
+# at the kernel tag of platform-image/manifest.lock.
+# kernel_ref=refs/tags/lf-6.18.37-2.1.0
+NXP_ENETC4 nxp_enetc4
+NXP_NETC_BLK_CTRL nxp_netc_blk_ctrl
+FSL_ENETC_MDIO fsl_enetc_mdio
+MOTORCOMM_PHY motorcomm
+IMX_SEC_ENCLAVE -

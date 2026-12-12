@@ -22,7 +22,14 @@ done
 for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
 	wait "${pids[i]}" || { tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
 done
-for f in one m7 spl bl31 vend vend2; do head -c 4096 /dev/urandom >"$pki/$f.bin"; done
+# rnd <bytes> <file>: four zero bytes, then <bytes>-4 random bytes. SPSDK
+# "nxpimage ahab verify" reads a fourth container slot at 0xC000, where the
+# first payload of a three-container image sits; a payload whose byte 3 is
+# 0x82 or 0x87 looks like a container tag there and fails the verify.
+rnd() {
+	{ printf '\0\0\0\0'; head -c $(($1 - 4)) /dev/urandom; } >"$2"
+}
+for f in one m7 spl bl31 vend vend2; do rnd 4096 "$pki/$f.bin"; done
 
 # img <kind> <file>: one image entry; a kind is m7 (Cortex-M7 executable),
 # spl (A55 data at the SPL address) or a55 (A55 data).

@@ -65,3 +65,11 @@ NXP_NETC_BLK_CTRL=y
 FSL_ENETC_MDIO=y
 MOTORCOMM_PHY=y
 # End of the xkmsd node section.
+# watchdog (issue #204), set by watchdog.cfg.
+# The hardware watchdog driver of wdog3 and the watchdog core, built in; systemd
+# arms the device. The offline test checks the lines between this comment and
+# the end marker against watchdog.cfg, both ways.
+WATCHDOG=y
+IMX7ULP_WDT=y
+WATCHDOG_HANDLE_BOOT_ENABLED=y
+# End of the watchdog section.

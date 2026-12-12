@@ -122,22 +122,108 @@ missing value means the default, and the init logs which it took. When the
 interface has no link or address by then, the init logs it, syncs and runs
 `reboot -f`, so a board whose network never comes up returns to its own
 system instead of staying in the rescue system with nothing listening.
-`restore.sh` says so when the rescue port does not answer.
+`restore.sh` says so when the rescue port does not answer. Past the network
+wait, the hardware watchdog bounds the rescue system (see Hardware
+watchdog).
 
 Between the upload and the session key, `restore.sh` runs a `modules` step
 over the same ssh session. The kexec boots the board's own kernel, so the
 modules of the running system are the ones that match it. The board walks
 the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
-`eth0`) up to `/sys/devices`, takes each driver that is a loaded module,
-adds the modules those need (from `modules.dep`, dependencies first),
-decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and appends one cpio
-archive holding `/lib/modules/rescue/NN-<name>.ko` (mode 0400) and an
-`order` file. `restore.sh` prints each module's name and SHA-256. A missing
-module tree or a compressed module without its decompressor on the board
-stops the restore before the kexec; drivers that are all built in append
-nothing. The session key's archive stays the last one. Before bringing the
-network up the init loads each module in `order` with `insmod`, logging
-each result and going on after a failure.
+`eth0`) up to `/sys/devices`, and the same for every supplier of each device
+on the way (the supplier end of its `supplier:*` device links: clock, reset,
+PHY and power-domain providers such as the NETC block control), and takes
+each driver that is a loaded module. An interface without a `phydev` link
+(no PHY attached on the running system) is refused.
+
+Then each driver of [`net-drivers.txt`](net-drivers.txt) (one line per
+Kconfig symbol and its module name; the symbols are those of the xkmsd node
+section of `platform-image/kernel-required.txt`, and
+`test/board_rescue_test.sh` fails when the two differ) must be in the
+running kernel: `=y` in its config (`/proc/config.gz`, else
+`/boot/config-<release>`), or `=m`, and then its module is carried whether
+or not anything has bound it. Without a config, `modules.builtin` says what
+is built in and `modules.dep` what is a module. A symbol not set or `=n`, an
+`=m` module missing from `modules.dep`, a gzip config without `gzip` on the
+board, or neither a config nor `modules.builtin` stops the restore before
+the kexec, naming the symbol or the file; `restore.sh` prints each driver's
+state.
+
+The board adds the modules those modules need (from `modules.dep`,
+dependencies first), decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and
+appends one cpio archive holding `/lib/modules/rescue/NN-<name>.ko` (mode
+0400) and an `order` file. `restore.sh` prints each module's name and
+SHA-256. A missing module tree or a compressed module without its
+decompressor on the board stops the restore before the kexec; drivers that
+are all built in append nothing. The session key's archive stays the last
+one. Before bringing the network up the init loads each module in `order`
+with `insmod`, logging each result and going on after a failure.
+
+## Hardware watchdog
+
+The network wait bounds only the time before the network is up. So that a
+rescue system that hangs later (a stuck handler, a lost client, a wait that
+never ends) cannot keep the board from its own system, the init arms the
+board's hardware watchdog before it loads modules or waits for the network:
+it starts `init --wdog-feed`, which opens `/dev/watchdog` once and writes a
+byte other than `V` every quarter of the timeout in
+`/sys/class/watchdog/watchdog0/timeout` (at least once a second, and once a
+second when the timeout cannot be read). It never writes `V` and never closes
+the device on purpose, so the watchdog stays armed for as long as the rescue
+system runs. The busybox `watchdog` applet is not used: it disarms the
+watchdog when it is stopped.
+
+The feeder stops feeding, logs why and runs `reboot -f` as the soft path,
+the watchdog's reset being the hard one, when either deadline passes:
+
+| Deadline | Command line | `restore.sh` | Bounds | Default |
+| --- | --- | --- | --- | --- |
+| Since the rescue system started | `rescue.deadline=<seconds>` | `--deadline <seconds>` | 600 to 86400 | the restore's estimate, at least 28800 (8 h) |
+| Since the last activity, until the eMMC is written | `rescue.idle=<seconds>` | `--idle <seconds>` | 300 to 21600 | 1800 |
+
+Activity is each step of the network wait, each authenticated command, each
+chunk written, and a hash or a write's read-back once a minute while it runs.
+The idle deadline therefore starts once the network is up: a client has
+`rescue.idle` seconds to connect, and a long write keeps it fresh.
+
+A reset after the first chunk reaches the eMMC is a trade-off: the board then
+has neither its own system (the eMMC, maybe a boot partition, is half
+written) nor the rescue listener. So once a chunk is written to the eMMC (not
+in a rehearsal, which writes RAM devices) the idle deadline no longer
+applies: a client whose network dropped can reconnect with `--no-kexec` and
+finish, up to `rescue.deadline`. That deadline still resets a board that
+hangs mid-write, into a half-written eMMC: `restore.sh` sizes it to the
+restore. Its estimate is the dumps' raw bytes written at 2 MB/s and read back
+at 20 MB/s, plus `--net-wait` and 900 s; without `--deadline` the deadline is
+the estimate (at least 28800), a `--deadline` below it is refused, and an
+estimate above 86400 s is refused. Both are printed. The deadline counts from
+the rescue system's start, not from a connection: a `--no-kexec` retry gets
+only what is left of the deadline set at the kexec, and says so. The init reads each
+value as it does `rescue.netwait` (a malformed, out-of-range or missing value
+means the default, logged); `restore.sh` refuses any other value before any
+ssh and puts both on the kexec's command line.
+A watchdog driver name with anything but letters, digits and `_.,:+-` is
+refused, so it is never matched as a pattern. Time is read from
+`/proc/uptime`.
+
+When `/dev/watchdog` cannot be opened, the init logs `NOT ARMED` on the
+console and the rescue system still runs, bounded only by the network wait
+and the connection deadlines: the check never strands the board itself. To
+keep that from happening unseen, `restore.sh` runs a `watchdog` step after
+the preflight and refuses the kexec unless the running system has
+`/sys/class/watchdog/watchdog0` and its driver is built into the kernel (no
+`module` link under the driver, a link to a module entry without
+`initstate`, or, when the link does not resolve, the driver listed in
+`modules.builtin`). The rescue system loads only network driver modules, so
+a watchdog driver that is a module would be missing there. The refusal names
+what is missing (no `watchdog0`, no driver, a loadable module) and changes
+nothing on the board. The watchdog stays software-enabled: the rescue sets
+no lock that would keep it from being stopped.
+
+What the System Manager does when an A55 watchdog expires is still open
+(see the hsm-self-defence row's A55 self-defence design, `a55-self-defence-design.md`
+in that row's docs folder); the rescue does not change its configuration. The kernel's
+`watchdog.open_timeout=` parameter is not set.
 
 ## Rehearsal
 
@@ -192,10 +278,17 @@ back from the reboot.
 ## Limits
 
 The initramfs itself has no kernel modules. The `modules` step carries the
-network drivers the running system has bound to the rescue interface, read
-from its sysfs, so a driver the running system has not bound (an interface
-that is down and unbound, or one probed only on demand) is not carried. The
-sysfs walk does not follow device suppliers, so a NIC whose supplier driver
-(a clock, reset, PHY or power domain provider) is not built in is not
-loaded. The eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
+network drivers the running system has bound to the rescue interface and
+its suppliers, read from its sysfs, and the modules of the drivers that
+`net-drivers.txt` lists. A driver that is neither listed nor bound on the
+running system (an interface that is down and unbound, or a provider probed
+only on demand) is not carried; the list names the board's own MAC, NETC
+block control, MDIO and PHY drivers, so the board's ports are covered. The
+eMMC driver and the watchdog driver must be built into `/boot/Image`.
+`restore.sh` checks the second on the running kernel only (its sysfs and the
+`modules.builtin` of `uname -r`, see Hardware watchdog), as the modules step
+does: it assumes `/boot/Image` is the running kernel, so after a kernel
+update reboot the board before a restore. The watchdog bounds
+a hung rescue system only if its reset reaches the A55 cores, which depends
+on the System Manager (see Hardware watchdog). The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.
