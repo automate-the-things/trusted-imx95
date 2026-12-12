@@ -188,8 +188,8 @@ nothing on the board. The watchdog stays software-enabled: the rescue sets
 no lock that would keep it from being stopped.
 
 What the System Manager does when an A55 watchdog expires is still open
-([../../docs/hsm-self-defence/a55-self-defence-design.md](../../docs/hsm-self-defence/a55-self-defence-design.md));
-the rescue does not change its configuration. The kernel's
+(see the hsm-self-defence row's A55 self-defence design, `a55-self-defence-design.md`
+in that row's docs folder); the rescue does not change its configuration. The kernel's
 `watchdog.open_timeout=` parameter is not set.
 
 ## Rehearsal
