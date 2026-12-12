@@ -228,7 +228,10 @@ done
 # is signed. Its stdout is read as name=value lines, never evaluated ---
 keyset=$("$py" -I "$here/key-set.py" "${pubkeys[@]}") ||
 	die "BI_SRK_PUBKEYS: key-set.py refused the SRK set: nothing signed"
-srk_type= srk_curve= hash_type= set_prehash=
+srk_type=''
+srk_curve=''
+hash_type=''
+set_prehash=''
 while IFS='=' read -r name value; do
 	case "$name" in
 	srk_type) srk_type=$value ;;
