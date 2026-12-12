@@ -253,3 +253,18 @@ operator did not send, nor make `restore.sh` report OK or a digest the board
 did not. `bash test/board_rescue_test.sh` drives the rescue handler and
 `restore.sh` against plain files, with an on-path proxy that alters a chunk
 and forges or replays an OK.
+
+A rescue system that hangs, or that nobody connects to before anything is
+written, does not keep the board from its own system: the rescue arms the
+board's hardware watchdog before anything else and stops feeding it, so the
+watchdog resets the board, once `--deadline` seconds have passed (600 to
+86400; default the restore's estimate, at least 28800) or once nothing has
+happened for `--idle` seconds (default 1800, 300 to 21600). Once a chunk is
+written to the eMMC there is no own system to return to: the idle limit then
+stops applying, so a dropped client can reconnect with `--no-kexec` until
+`--deadline`, and a reset at the deadline leaves a half-written eMMC.
+`restore.sh` refuses a `--deadline` below its estimate of the restore's
+time. `restore.sh` refuses the kexec unless the running kernel has a `watchdog0`
+whose driver is built into its kernel, naming what is missing. Details and
+the open question of what the System Manager does on a watchdog timeout are
+in [the rescue README](../../scripts/board-rescue/README.md#hardware-watchdog).
