@@ -115,4 +115,62 @@ check "a collector copy that renames a key still writes" 0 "wrote"
 expect "a collector copy that renames a key fails the writer comparison" \
 	test ! "$(cmp -s "$W/out.json" "$GOLD/v1/rsa-ek-v2/d3-bundle.json" && echo same)" = same
 
+# the golden station records: the record checker accepts each, and every top-level key is a field it names
+RECCHK="$ROOT/test/okp/record-check.py"
+REC="$ROOT/test/fixtures/golden/station-record/v1"
+fields=$(python3 -I "$RECCHK" --fields)
+for c in closed-a1 closed-b0 pre-close-a1; do
+	mode=
+	[ "$c" != pre-close-a1 ] || mode=--pre-close
+	run python3 -I "$RECCHK" $mode "$REC/$c.json"
+	check "$c: the record checker accepts the golden record" 0 "ok (proposed record format"
+	keys=$(python3 -I -c 'import json,sys
+for k in json.load(open(sys.argv[1])):
+    print(k)' "$REC/$c.json")
+	missing=
+	for k in $keys; do
+		case "
+$fields
+" in *"
+$k
+"*) ;; *) missing="$missing $k" ;; esac
+	done
+	expect "$c: every top-level key is in the --fields output" test -z "$missing"
+done
+expect "the pre-close golden shows the OEM open state and holds none of the later fields" \
+	python3 -I -c 'import json,sys
+r = json.load(open(sys.argv[1]))
+sys.exit(0 if r["life_cycle_before"] == "oem open" and not {"life_cycle_after", "outcome", "step_times"} & set(r) else 1)' \
+	"$REC/pre-close-a1.json"
+
+# a golden copy without a required field is refused
+mkdir -p "$TMP_ROOT/recmut"
+python3 -I -c 'import json,sys
+r = json.load(open(sys.argv[1]))
+del r["station_id"]
+json.dump(r, open(sys.argv[2], "w"))' "$REC/closed-a1.json" "$TMP_ROOT/recmut/closed-a1.json"
+run python3 -I "$RECCHK" "$TMP_ROOT/recmut/closed-a1.json"
+check "a golden record copy without a required field is refused" 1 "station_id"
+
+# a checker copy without a field fails the --fields comparison
+mkdir -p "$TMP_ROOT/rcopy"
+python3 -I -c 'import sys
+s = open(sys.argv[1]).read()
+needle = "    (\"station_id\", str, True, \"station\"),\n"
+assert needle in s
+open(sys.argv[2], "w").write(s.replace(needle, "", 1))' "$RECCHK" "$TMP_ROOT/rcopy/record-check.py"
+fields2=$(python3 -I "$TMP_ROOT/rcopy/record-check.py" --fields)
+expect "a checker copy without a field prints a different --fields list" test "$fields2" != "$fields"
+missing=
+for k in $(python3 -I -c 'import json,sys
+for k in json.load(open(sys.argv[1])):
+    print(k)' "$REC/closed-a1.json"); do
+	case "
+$fields2
+" in *"
+$k
+"*) ;; *) missing="$missing $k" ;; esac
+done
+expect "a checker copy without a field fails the golden --fields comparison" test "$missing" = " station_id"
+
 finish
