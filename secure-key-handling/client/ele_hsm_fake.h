@@ -11,6 +11,7 @@ struct ele_fake {
 	uint32_t ks_mode;	/* key store open: 1 = the process dies of SIGKILL, 2 = exits 3; 3 and 4 the same inside the generate/delete update call */
 	uint32_t gen_flags, gen_key_type, gen_calls;
 	uint32_t gen_bit_key_sz, gen_permitted_algo; /* generate: size and permitted algorithm sent */
+	uint32_t gen_lifetime;	/* generate: the key_lifetime sent (persistent or volatile) */
 	uint32_t del_flags, del_key, del_calls;
 	uint32_t sign_calls;
 	uint32_t sign_scheme;	/* scheme_id the last sign sent */

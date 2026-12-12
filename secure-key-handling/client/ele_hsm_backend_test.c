@@ -1072,6 +1072,133 @@ static void pub_key(void)
 	unsetenv("ELE_FAKE_KEY_PARAMS");
 }
 
+/* The K1 probe: one fork, one session, one key store created with neither
+ * the strict nor the monotonic flag, a volatile key generated with no flag,
+ * signed with and read back, and the store closed once on every path. */
+static void probe(void)
+{
+	static const char *const seq_ok[] = { "open_session", "key_store", "open_key_management", "generate",
+					      "close_key_management", "open_sign_gen", "sign", "close_sign_gen",
+					      "pub", "close_key_store", "close_session" };
+	static const char *const seq_gen_err[] = { "open_session", "key_store", "open_key_management", "generate",
+						   "close_key_management", "close_key_store", "close_session" };
+	static const char *const seq_sign_err[] = { "open_session", "key_store", "open_key_management", "generate",
+						    "close_key_management", "open_sign_gen", "sign", "close_sign_gen",
+						    "close_key_store", "close_session" };
+	static const char *const seq_pub_err[] = { "open_session", "key_store", "open_key_management", "generate",
+						   "close_key_management", "open_sign_gen", "sign", "close_sign_gen",
+						   "pub refused", "close_key_store", "close_session" };
+	static const char *const seq_ks_err[] = { "open_session", "key_store", "close_session" };
+	static const uint8_t msg[] = "k1 probe message";
+	const struct ele_key_params *p384 = ele_key_params_find("ecdsa-p384");
+	struct ele_probe_out o;
+	uint32_t nonce;
+	size_t i;
+	int pattern;
+
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, false);
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == 0, "the probe succeeds");
+		CHECK(one_child(seq_ok, sizeof(seq_ok) / sizeof(seq_ok[0])),
+		      "one child: open, generate, sign, recover, then one key-store close");
+		CHECK(ks_seen->calls == 1 && ks_seen->id == 5 && ks_seen->nonce == NONCE, "one key-store open of store 5");
+		CHECK(ks_seen->flags == HSM_SVC_KEY_STORE_FLAGS_CREATE, "the probe store is created with no other flag");
+		CHECK(!(ks_seen->flags & HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION), "no strict flag: nothing written to the NVM");
+		CHECK(!(ks_seen->flags & HSM_SVC_KEY_STORE_FLAGS_MONOTONIC), "no monotonic flag: no counter moves");
+		CHECK(fake.gen_calls == 1 && fake.gen_flags == 0, "one generate, with neither update flag");
+		CHECK(fake.gen_lifetime == (uint32_t)HSM_SE_KEY_STORAGE_VOLATILE, "the probe key is volatile");
+		CHECK(fake.gen_bit_key_sz == HSM_KEY_SIZE_ECC_NIST_384, "a P-384 key");
+		CHECK(fake.mc_calls == 0, "the probe reads no counter split");
+		CHECK(fake.del_calls == 0 && fake.ds_calls == 0, "no delete and no data storage");
+		CHECK(fake.sign_calls == 1 && fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA384, "one P-384 sign");
+		CHECK(fake.pub_calls == 1 && fake.pub_key == 7 && fake.pub_out_size == 96, "one pub of the generated key");
+		CHECK(o.done == ELE_PROBE_ALL && o.key_id == 7, "every step done, on key 7");
+		CHECK(o.sig_len == 96 && o.pub_len == 96, "96-byte signature and public key");
+		pattern = 1;
+		for (i = 0; i < 96; i++)
+			if (o.sig[i] != (uint8_t)(3u * i + 1u) || o.pub[i] != (uint8_t)(7u + 5u * i))
+				pattern = 0;
+		CHECK(pattern, "the library's signature and public key bytes");
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after the probe");
+		ele_hsm_close(&x);
+	}
+	/* A failed generate: no sign, no pub, the store closed once. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.err = 0x1d;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a failed generate fails the probe");
+		CHECK(one_child(seq_gen_err, sizeof(seq_gen_err) / sizeof(seq_gen_err[0])),
+		      "a failed generate closes the store once");
+		CHECK(o.done == 0 && o.key_id == 0 && o.sig_len == 0 && o.pub_len == 0, "nothing done after a failed generate");
+		ele_hsm_close(&x);
+	}
+	/* A signature of another length: the key counts, the store closed once. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.sign_exp_set = true;
+		fake.sign_exp_size = 64;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a 64-byte P-384 signature fails the probe");
+		CHECK(one_child(seq_sign_err, sizeof(seq_sign_err) / sizeof(seq_sign_err[0])),
+		      "a failed sign makes no pub and closes the store once");
+		pattern = 1;
+		for (i = 0; i < sizeof(o.sig); i++)
+			if (o.sig[i] != 0)
+				pattern = 0;
+		CHECK(o.done == ELE_PROBE_GENERATED && o.key_id == 7 && o.sig_len == 0 && pattern,
+		      "only the generate counts; no signature bytes are left");
+		ele_hsm_close(&x);
+	}
+	/* A failed public key recovery: the store closed once. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.pub_err = 0x1d;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a failed pub fails the probe");
+		CHECK(one_child(seq_pub_err, sizeof(seq_pub_err) / sizeof(seq_pub_err[0])),
+		      "a failed pub closes the store once");
+		CHECK(o.done == (ELE_PROBE_GENERATED | ELE_PROBE_SIGNED) && o.sig_len == 96 && o.pub_len == 0,
+		      "generate and sign count, the public key does not");
+		ele_hsm_close(&x);
+	}
+	/* A store that does not open: nothing runs and nothing is closed but
+	 * the session. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.ks_err = 0x1d;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a store that does not open fails the probe");
+		CHECK(one_child(seq_ks_err, sizeof(seq_ks_err) / sizeof(seq_ks_err[0])), "only the session is closed");
+		CHECK(fake.gen_calls == 0 && o.done == 0, "no generate without the store");
+		ele_hsm_close(&x);
+	}
+	/* An unlisted parameter makes no call; one probe per open. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		CHECK(ele_probe(&c, ele_key_params_find("ml-dsa-65"), msg, sizeof(msg), &o) == ELE_OP_UNSUPPORTED,
+		      "probe ml-dsa-65 is unsupported");
+		CHECK(fake.calls == 0, "no library call for an unlisted parameter");
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == 0, "the probe runs on the open");
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1 && ks_seen->calls == 1, "a second probe on one open is refused");
+		ele_hsm_close(&x);
+	}
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -1091,6 +1218,7 @@ int main(void)
 	attest();
 	data_storage();
 	pub_key();
+	probe();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;

@@ -176,6 +176,7 @@ hsm_err_t hsm_generate_key(hsm_hdl_t key_management_hdl, op_generate_key_args_t 
 	fake.gen_key_type = args->key_type;
 	fake.gen_bit_key_sz = args->bit_key_sz;
 	fake.gen_permitted_algo = args->permitted_algo;
+	fake.gen_lifetime = (uint32_t)args->key_lifetime;
 	fake.gen_calls++;
 	/* ELE_FAKE_ID_ZERO=1: a success reply that leaves the identifier at 0. */
 	*args->key_identifier = getenv("ELE_FAKE_ID_ZERO") ? 0 : 7;

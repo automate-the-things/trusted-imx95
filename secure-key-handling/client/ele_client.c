@@ -252,3 +252,43 @@ fail:
 	ele_secure_zero(out, cap);
 	return rc;
 }
+
+int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
+	      struct ele_probe_out *out)
+{
+	size_t pub;
+	int rc;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	if (!kp)
+		return -1;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed)
+		return ELE_OP_UNSUPPORTED;
+	pub = ele_pub_len(kp);
+	if (!c || !c->ops || !c->ops->probe || (!msg && msg_len) || kp->sig_len == 0 ||
+	    kp->sig_len > ELE_PROBE_MAX || pub == 0 || pub > ELE_PROBE_MAX)
+		return -1;
+	rc = c->ops->probe(c->ctx, kp, msg, msg_len, out);
+	/* Each step counts only after the one before it, at its own length;
+	 * what does not count is zeroed. */
+	if (!(out->done & ELE_PROBE_GENERATED) || out->key_id == 0)
+		out->done = 0;
+	if (!(out->done & ELE_PROBE_SIGNED) || out->sig_len != kp->sig_len)
+		out->done &= ELE_PROBE_GENERATED;
+	if (!(out->done & ELE_PROBE_PUB) || out->pub_len != pub)
+		out->done &= ELE_PROBE_GENERATED | ELE_PROBE_SIGNED;
+	if (!(out->done & ELE_PROBE_GENERATED))
+		out->key_id = 0;
+	if (!(out->done & ELE_PROBE_SIGNED)) {
+		ele_secure_zero(out->sig, sizeof(out->sig));
+		out->sig_len = 0;
+	}
+	if (!(out->done & ELE_PROBE_PUB)) {
+		ele_secure_zero(out->pub, sizeof(out->pub));
+		out->pub_len = 0;
+	}
+	return rc == 0 && out->done == ELE_PROBE_ALL ? 0 : -1;
+}

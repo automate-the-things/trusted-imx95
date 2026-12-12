@@ -80,7 +80,20 @@ static int tr_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id
 	return t->inner->pubkey(t->inner_ctx, kp, key_id, out, out_len);
 }
 
-const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve, tr_pubkey };
+static int tr_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
+		    struct ele_probe_out *out)
+{
+	struct ele_trace_rec *t = ctx;
+
+	/* Passed through: the caller writes the probe's three records (one
+	 * per step it ran); the probe sends neither update flag. */
+	if (!t || !t->inner || !t->inner->probe)
+		return -1;
+	return t->inner->probe(t->inner_ctx, kp, msg, msg_len, out);
+}
+
+const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve, tr_pubkey,
+				       tr_probe };
 
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx)
 {

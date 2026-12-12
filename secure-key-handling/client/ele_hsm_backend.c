@@ -119,7 +119,7 @@ static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *a
  * session, open the key store with the nonce, do the operation, close
  * everything, write this fixed-size result to the parent, _exit. The parent
  * holds no session or key-store handle and calls the vendor library never. */
-enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET, OP_PUB };
+enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET, OP_PUB, OP_PROBE };
 
 struct op_req {
 	enum op_kind kind;
@@ -147,6 +147,7 @@ struct op_res {
 	uint8_t data[ELE_DATA_MAX];
 	uint32_t pub_len;	/* pub: the size the library reported (exp_out_key_size) */
 	uint8_t pub[ELE_PUB_MAX];
+	uint32_t probe_done;	/* probe: the ELE_PROBE_* steps that succeeded */
 };
 
 /* The result frame goes through one pipe: keep it within PIPE_BUF. */
@@ -346,7 +347,53 @@ static int hsm_pubkey(void *p, const struct ele_key_params *kp, uint32_t key_id,
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey };
+static int hsm_probe(void *p, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
+		     struct ele_probe_out *out)
+{
+	struct ele_hsm_ctx *c = p;
+	struct op_req rq;
+	struct op_res r;
+	size_t pub;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	pub = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+	if (!c->open || !kp || kp->sig_len == 0 || kp->sig_len > ELE_SIG_MAX || kp->sig_len > ELE_PROBE_MAX ||
+	    pub == 0 || pub > ELE_PUB_MAX || pub > ELE_PROBE_MAX || msg_len > UINT32_MAX)
+		return -1;
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_PROBE;
+	rq.key_alg = kp->alg;
+	rq.msg = msg;
+	rq.msg_len = msg_len;
+	/* One fork, one session, one store: run_op spends the nonce once. */
+	if (run_op(c, &rq, &r) != 0) {
+		ele_secure_zero(&r, sizeof(r));
+		return -1;
+	}
+	/* The child checked each length; the parent checks again against the
+	 * parameter, and a step counts only after the one before it. */
+	if ((r.probe_done & ELE_PROBE_GENERATED) && r.key_id != 0) {
+		out->key_id = r.key_id;
+		out->done = ELE_PROBE_GENERATED;
+	}
+	if (out->done && (r.probe_done & ELE_PROBE_SIGNED) && r.sig_len == kp->sig_len) {
+		memcpy(out->sig, r.sig, kp->sig_len);
+		out->sig_len = kp->sig_len;
+		out->done |= ELE_PROBE_SIGNED;
+	}
+	if ((out->done & ELE_PROBE_SIGNED) && (r.probe_done & ELE_PROBE_PUB) && r.pub_len == pub) {
+		memcpy(out->pub, r.pub, pub);
+		out->pub_len = pub;
+		out->done |= ELE_PROBE_PUB;
+	}
+	ele_secure_zero(&r, sizeof(r));
+	return out->done == ELE_PROBE_ALL ? 0 : -1;
+}
+
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey,
+				     hsm_probe };
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
@@ -599,6 +646,76 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 	}
 }
 
+/* The probe (K1): in the one store op_child opened with neither update flag,
+ * generate a volatile key, sign the message with it and recover its public
+ * key, each step only after the one before it succeeded. status 0 means the
+ * probe ran; probe_done names the steps that succeeded. Nothing is persistent
+ * and no flag is sent, so no started marker is written: a lost reply is a
+ * plain failure. op_child closes the store once, whatever happened here. */
+static void op_probe(const struct op_req *rq, hsm_hdl_t store, struct op_res *res)
+{
+	open_svc_key_management_args_t km;
+	open_svc_sign_gen_args_t sg;
+	op_generate_key_args_t g;
+	op_generate_sign_args_t s;
+	op_pub_key_recovery_args_t a;
+	hsm_signature_scheme_id_t scheme;
+	hsm_hdl_t svc = 0;
+	uint16_t sig_len, pub_len;
+	uint32_t id = 0;
+	hsm_err_t err;
+
+	res->status = 0;
+	memset(&g, 0, sizeof(g));
+	if (gen_key_params(rq->key_alg, &g) != 0 || sign_key_params(rq->key_alg, &scheme, &sig_len) != 0 ||
+	    pub_key_len(rq->key_alg, &pub_len) != 0)
+		return;
+	memset(&km, 0, sizeof(km));
+	if (hsm_open_key_management_service(store, &km, &svc) != HSM_NO_ERROR)
+		return;
+	g.key_identifier = &id;	/* 0: the enclave picks the identifier */
+	g.flags = 0;		/* neither the strict nor the monotonic flag */
+	g.key_type = HSM_KEY_TYPE_ECC_NIST;
+	g.key_group = 0;
+	g.key_lifetime = HSM_SE_KEY_STORAGE_VOLATILE;
+	g.key_usage = HSM_KEY_USAGE_SIGN_HASH;
+	err = hsm_generate_key(svc, &g);
+	(void)hsm_close_key_management_service(svc);
+	if (err != HSM_NO_ERROR || id == 0)
+		return;
+	res->key_id = id;
+	res->probe_done = ELE_PROBE_GENERATED;
+	memset(&sg, 0, sizeof(sg));
+	if (hsm_open_signature_generation_service(store, &sg, &svc) != HSM_NO_ERROR)
+		return;
+	memset(&s, 0, sizeof(s));
+	s.key_identifier = id;
+	s.message = (uint8_t *)rq->msg;
+	s.message_size = (uint32_t)rq->msg_len;
+	s.signature = res->sig;
+	s.signature_size = sig_len;
+	s.scheme_id = scheme;
+	s.flags = HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE;
+	err = hsm_generate_signature(svc, &s);
+	(void)hsm_close_signature_generation_service(svc);
+	if (err != HSM_NO_ERROR || s.exp_signature_size != sig_len) {
+		ele_secure_zero(res->sig, sizeof(res->sig));
+		return;
+	}
+	res->sig_len = sig_len;
+	res->probe_done |= ELE_PROBE_SIGNED;
+	memset(&a, 0, sizeof(a));
+	a.key_identifier = id;
+	a.out_key = res->pub;
+	a.out_key_size = pub_len;
+	if (hsm_pub_key_recovery(store, &a) != HSM_NO_ERROR || a.exp_out_key_size != pub_len) {
+		ele_secure_zero(res->pub, sizeof(res->pub));
+		return;
+	}
+	res->pub_len = pub_len;
+	res->probe_done |= ELE_PROBE_PUB;
+}
+
 /* The attestation call, in the operation's child, on an open session. The
  * library allocates every output buffer of a successful call; they are copied
  * (the information buffer and the signature only) and freed here. After an
@@ -718,10 +835,17 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	memset(&ks, 0, sizeof(ks));
 	ks.key_store_identifier = rq->store_id;
 	ks.authentication_nonce = nonce;
-	/* The store is loaded, never created here; both update flags are set so
-	 * the store's updates are strict and counted. */
-	ks.flags = HSM_SVC_KEY_STORE_FLAGS_LOAD | HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION |
-		   HSM_SVC_KEY_STORE_FLAGS_MONOTONIC;
+	/* Every operation but the probe loads the store, never creates it; both
+	 * update flags are set so the store's updates are strict and counted.
+	 * The probe creates a test store with neither flag: without the strict
+	 * flag the store is not written to the NVM, and without it the monotonic
+	 * flag moves no counter (hsm_key_store.h); it lives until the one close
+	 * below. */
+	if (rq->kind == OP_PROBE)
+		ks.flags = HSM_SVC_KEY_STORE_FLAGS_CREATE;
+	else
+		ks.flags = HSM_SVC_KEY_STORE_FLAGS_LOAD | HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION |
+			   HSM_SVC_KEY_STORE_FLAGS_MONOTONIC;
 	err = hsm_open_key_store_service(sess, &ks, &store);
 	ele_secure_zero(&nonce, sizeof(nonce));
 	ele_secure_zero(&ks, sizeof(ks));
@@ -731,7 +855,10 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 #endif
 	scrub_stack();
 	if (err == HSM_NO_ERROR) {
-		op_service(rq, store, split, &res, wfd);
+		if (rq->kind == OP_PROBE)
+			op_probe(rq, store, &res);
+		else
+			op_service(rq, store, split, &res, wfd);
 		(void)hsm_close_key_store_service(store);
 	}
 	(void)hsm_close_session(sess);

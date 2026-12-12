@@ -81,6 +81,23 @@ const struct ele_key_params *ele_key_params_find(const char *name);
 
 /* The library side. Each call returns 0 or a negative error and fills ack
  * for the update calls. */
+/* The probe (K1 of board-validation.md): what one run produced. done holds
+ * ELE_PROBE_GENERATED, ELE_PROBE_SIGNED and ELE_PROBE_PUB, in that order:
+ * a step runs only after the one before it succeeded. */
+#define ELE_PROBE_MAX 96u	/* the largest signature and public key: P-384 */
+#define ELE_PROBE_GENERATED 1u
+#define ELE_PROBE_SIGNED 2u
+#define ELE_PROBE_PUB 4u
+#define ELE_PROBE_ALL 7u
+struct ele_probe_out {
+	unsigned int done;
+	uint32_t key_id;	/* ELE_PROBE_GENERATED: the volatile key */
+	uint8_t sig[ELE_PROBE_MAX];	/* ELE_PROBE_SIGNED: r||s, kp->sig_len bytes */
+	size_t sig_len;
+	uint8_t pub[ELE_PROBE_MAX];	/* ELE_PROBE_PUB: X||Y of the same key */
+	size_t pub_len;
+};
+
 struct ele_ops {
 	int (*generate)(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
 			struct ele_ack *ack);
@@ -97,6 +114,12 @@ struct ele_ops {
 	 * coordinate kp->bits / 8 bytes; a read, never an update. On entry
 	 * *out_len is the capacity; on success the length written. */
 	int (*pubkey)(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len);
+	/* The probe: in one key-store lifetime, opened with neither the strict
+	 * nor the monotonic flag, generate a volatile key of kp, sign msg with
+	 * it and recover its public key, then close the store once. 0 only
+	 * when out->done is ELE_PROBE_ALL. */
+	int (*probe)(void *ctx, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
+		     struct ele_probe_out *out);
 };
 
 /* The largest data object put or get moves (bytes). */
@@ -158,5 +181,15 @@ size_t ele_pub_len(const struct ele_key_params *kp);
  * and returns ELE_OP_UNSUPPORTED (out zeroed). */
 int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out,
 		   size_t *out_len);
+
+/* The K1 probe (ele_ops.probe): generate a volatile key, sign msg and
+ * recover the public key in one key-store lifetime that writes nothing to
+ * the NVM. 0 when every step succeeded, with the signature kp->sig_len and
+ * the public key ele_pub_len(kp) bytes long; -1 otherwise, out->done naming
+ * the steps that did succeed (a key id is kept, failed outputs are zeroed).
+ * kp NULL makes no call; an unlisted kp makes none and returns
+ * ELE_OP_UNSUPPORTED. */
+int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
+	      struct ele_probe_out *out);
 
 #endif
