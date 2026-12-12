@@ -50,6 +50,12 @@ prints one line per check and exits 0 only when none fails, 1 when one fails,
 | L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
 | G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` is missing or empty |
 
+`make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when
+there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
+from the tag or `SRCREV` of the xkmsd recipe (`none` for both when the recipe
+names no tag or the tree holds no recipe). A new go-xkms release changes the tag,
+`SRCREV`, `PV` and the list in one commit.
+
 ## Golden evidence bundles
 
 `test/fixtures/golden/evidence-bundle/v1/` holds two cases, `rsa-ek-v2` (response

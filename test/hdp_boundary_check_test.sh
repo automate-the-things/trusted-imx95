@@ -16,11 +16,18 @@ tree() {
 	cp "$ROOT/docs/SPEC.md" "$1/docs/"
 	cp "$ROOT/docs/references/README.md" "$1/docs/references/"
 	cp -R "$ROOT/docs/hsm-device-protocol" "$1/docs/"
+	list_pin "$1" none none
+}
+
+# list_pin <tree> <release> <commit>: the surface list of the tree, holding the go-xkms pin.
+list_pin() {
+	mkdir -p "$1/public-surface"
+	printf '# the list\nhdp_device_side_release=%s\nhdp_device_side_commit=%s\n' "$2" "$3" >"$1/public-surface/surfaces.lock"
 }
 
 run python3 "$CHK" "$ROOT"
 check "the repository keeps the hsm-device-protocol row" 0 \
-	"ok B1 row" "ok B2 missing" "ok B3 no-protocol" "ok B4 owner" "ok B5 release" "hdp-boundary-check: OK (5 checks"
+	"ok B1 row" "ok B2 missing" "ok B3 no-protocol" "ok B4 owner" "ok B5 release" "ok B6 version" "hdp-boundary-check: OK (6 checks"
 
 t="$TMP_ROOT/good"
 tree "$t"
@@ -155,6 +162,7 @@ tree "$t"
 mkdir -p "$t/platform-image/recipes-xkms/xkmsd"
 printf 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1"\nSRCREV = "0123"\n' \
 	>"$t/platform-image/recipes-xkms/xkmsd/xkmsd_1.2.3.bb"
+list_pin "$t" v1.2.3 0123
 run python3 "$CHK" "$t"
 check "B5: an xkmsd recipe on a tagged go-xkms release passes" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release"
 
@@ -202,10 +210,15 @@ b5_recipe no-fetch 'SRC_URI = "file://x.patch"\nSRCREV = "0123"\n'
 check "B5: a recipe with no go-xkms fetch entry is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no go-xkms fetch entry"
 
 b5_recipe autorev-tagged 'SRC_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRCREV = "${AUTOREV}"\n'
+list_pin "$t" v1.2.3 '${AUTOREV}'
+run python3 "$CHK" "$t"
 check "B5: a tag with SRCREV AUTOREV is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "SRCREV is AUTOREV"
 
 b5_recipe continued 'SRC_URI = "file://x.patch \\\\\n    git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1 \\\\\n    file://y.patch"\n# SRCREV = "${AUTOREV}"\nSRCREV = "0123"\n'
-check "B5: a tag on a continued SRC_URI line passes; a commented AUTOREV is ignored" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release"
+check "B5: a tag on a continued SRC_URI line, with the list not holding it, fails B6 only" 1 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "FAIL B6 version"
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "B5: a tag on a continued SRC_URI line passes; a commented AUTOREV is ignored" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "ok B6 version"
 
 # A B5 violation with B1, B3 and B4 also broken still fails closed.
 t="$TMP_ROOT/b5-and-others"
@@ -216,7 +229,46 @@ printf '# spec\n' >"$t/docs/SPEC.md"
 run python3 "$CHK" "$t"
 check "B5 together with B1, B3 and B4 violations exits non-zero" 1 \
 	"FAIL B1 row" "FAIL B3 no-protocol" "FAIL B4 owner" "NOTICE B5 (proposed, pending owner approval)" \
-	"3 of 4 enforced checks break"
+	"3 of 5 enforced checks break"
+
+# B6: the surface list holds the go-xkms release and commit the recipe pins.
+tagged='SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1"\nSRCREV = "0123"\n'
+b5_recipe b6-nolist "$tagged"
+rm "$t/public-surface/surfaces.lock"
+run python3 "$CHK" "$t"
+check "B6: a tree with no surface list fails" 1 "FAIL B6 version" "public-surface/surfaces.lock is missing"
+
+b5_recipe b6-commit "$tagged"
+list_pin "$t" v1.2.3 4567
+run python3 "$CHK" "$t"
+check "B6: a list naming another commit than SRCREV fails" 1 "FAIL B6 version" "hdp_device_side_commit is 4567" "pins SRCREV 0123"
+
+b5_recipe b6-release "$tagged"
+list_pin "$t" v1.2.4 0123
+run python3 "$CHK" "$t"
+check "B6: a list naming another release than the tag fails" 1 "FAIL B6 version" "hdp_device_side_release is v1.2.4" "pins tag v1.2.3"
+
+b5_recipe b6-none-list "$tagged"
+list_pin "$t" none none
+run python3 "$CHK" "$t"
+check "B6: none in the list for a recipe that pins a tag fails" 1 "FAIL B6 version" "hdp_device_side_release is none"
+
+b5_recipe b6-none-recipe 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n'
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "B6: a list naming a release for a recipe that names no tag fails" 1 "FAIL B6 version" "pins tag none"
+
+t="$TMP_ROOT/b6-no-recipe"
+tree "$t"
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "B6: a list naming a release for a tree with no recipe fails" 1 "FAIL B6 version" "no xkmsd recipe"
+
+t="$TMP_ROOT/b6-key-missing"
+tree "$t"
+printf 'hdp_device_side_release=none\n' >"$t/public-surface/surfaces.lock"
+run python3 "$CHK" "$t"
+check "B6: a list without the commit key fails" 1 "FAIL B6 version" "has no hdp_device_side_commit"
 
 t="$TMP_ROOT/b4-nested"
 tree "$t"

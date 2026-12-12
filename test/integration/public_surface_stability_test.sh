@@ -28,6 +28,28 @@ run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: a list with an unknown key fails" nonzero \
 	"FAIL L1 surfaces" "unknown key unlisted_surface"
 
+# The boundary check holds the go-xkms pin to the list: a tree whose list names
+# another release than the recipe pins fails B6.
+h="$TMP_ROOT/hdp-tree"
+mkdir -p "$h/docs/references" "$h/public-surface" "$h/platform-image/recipes-security/xkmsd"
+cp "$ROOT/docs/SPEC.md" "$h/docs/"
+cp "$ROOT/docs/references/README.md" "$h/docs/references/"
+cp -R "$ROOT/docs/hsm-device-protocol" "$h/docs/"
+cp "$ROOT/platform-image/recipes-security/xkmsd/xkmsd_git.bb" "$h/platform-image/recipes-security/xkmsd/"
+cp "$ROOT/public-surface/surfaces.lock" "$h/public-surface/"
+run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$h"
+check "make hdp-boundary-check: a tree whose list names the recipe's release passes B6" 0 "ok B6 version"
+printf 'hdp_device_side_release=v0.0.1-alpha\n' >"$h/public-surface/surfaces.lock.new"
+python3 -I -c 'import sys
+p = sys.argv[1]
+lines = [l for l in open(p) if not l.startswith("hdp_device_side_release=")]
+lines.append(open(p + ".new").read())
+open(p, "w").write("".join(lines))' "$h/public-surface/surfaces.lock"
+rm "$h/public-surface/surfaces.lock.new"
+run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$h"
+check "make hdp-boundary-check: a tree whose list names another release than the recipe pins fails B6" nonzero \
+	"FAIL B6 version" "hdp_device_side_release is v0.0.1-alpha"
+
 # PSS_TREE is a path, never shell source: a command-line value holding a
 # dollar sign is refused before anything runs.
 PSS_MARK="$TMP_ROOT/pss-mark"
