@@ -119,9 +119,9 @@ expect "a collector copy that renames a key fails the writer comparison" \
 RECCHK="$ROOT/test/okp/record-check.py"
 REC="$ROOT/test/fixtures/golden/station-record/v1"
 fields=$(python3 -I "$RECCHK" --fields)
-for c in closed-a1 closed-b0 pre-close-a1; do
+for c in after-a1 after-b0 before-a1; do
 	mode=
-	[ "$c" != pre-close-a1 ] || mode=--pre-close
+	[ "$c" != before-a1 ] || mode=--pre-close
 	run python3 -I "$RECCHK" $mode "$REC/$c.json"
 	check "$c: the record checker accepts the golden record" 0 "ok (proposed record format"
 	keys=$(python3 -I -c 'import json,sys
@@ -141,15 +141,15 @@ expect "the pre-close golden shows the OEM open state and holds none of the late
 	python3 -I -c 'import json,sys
 r = json.load(open(sys.argv[1]))
 sys.exit(0 if r["life_cycle_before"] == "oem open" and not {"life_cycle_after", "outcome", "step_times"} & set(r) else 1)' \
-	"$REC/pre-close-a1.json"
+	"$REC/before-a1.json"
 
 # a golden copy without a required field is refused
 mkdir -p "$TMP_ROOT/recmut"
 python3 -I -c 'import json,sys
 r = json.load(open(sys.argv[1]))
 del r["station_id"]
-json.dump(r, open(sys.argv[2], "w"))' "$REC/closed-a1.json" "$TMP_ROOT/recmut/closed-a1.json"
-run python3 -I "$RECCHK" "$TMP_ROOT/recmut/closed-a1.json"
+json.dump(r, open(sys.argv[2], "w"))' "$REC/after-a1.json" "$TMP_ROOT/recmut/after-a1.json"
+run python3 -I "$RECCHK" "$TMP_ROOT/recmut/after-a1.json"
 check "a golden record copy without a required field is refused" 1 "station_id"
 
 # a checker copy without a field fails the --fields comparison
@@ -164,7 +164,7 @@ expect "a checker copy without a field prints a different --fields list" test "$
 missing=
 for k in $(python3 -I -c 'import json,sys
 for k in json.load(open(sys.argv[1])):
-    print(k)' "$REC/closed-a1.json"); do
+    print(k)' "$REC/after-a1.json"); do
 	case "
 $fields2
 " in *"

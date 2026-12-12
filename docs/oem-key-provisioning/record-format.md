@@ -47,8 +47,8 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 | `secure_object_ids` | list of strings | optional |
 
 The public-surface list holds this table's version (`station_record_version`); the record carries no version in
-band. Three synthetic records under `test/fixtures/golden/station-record/v1/` (`closed-a1`, `closed-b0` and
-`pre-close-a1`, the last without `life_cycle_after`, `outcome` and `step_times`) show the table; their hashes are
+band. Three synthetic records under `test/fixtures/golden/station-record/v1/` (`after-a1`, `after-b0` and
+`before-a1`, the last without `life_cycle_after`, `outcome` and `step_times`) show the table; their hashes are
 patterned and their hash width follows the silicon revision.
 
 Public keys are carried as a key ID and a hash, not as key material. A device ID that looks like

@@ -10,7 +10,7 @@
     "ELE_OEM_SRKH1_LOCK": true
   },
   "life_cycle_before": "oem open",
-  "life_cycle_after": "oem closed",
+  "life_cycle_after": "golden-state-after",
   "ahab_events": [],
   "boot_image_digest": "1032547698badcfe1032547698badcfe1032547698badcfe1032547698badcfe1032547698badcfe1032547698badcfe1032547698badcfe1032547698badcfe",
   "enclave_fw_version": "golden-fw-1",
