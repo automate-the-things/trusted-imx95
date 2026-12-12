@@ -442,6 +442,25 @@ envnames=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | tr '
 . "${0%/*}/make.env"
 echo "$*" >>"$STUB_LOG"
 echo "$envnames" >>"$STUB_LOG.env"
+args=("$@")
+# conf_mk <O dir>: the conf.mk fixture OP-TEE generates: every CFG_ argument
+# (the last wins), CFG_TEE_CORE_EMBED_INTERNAL_TESTS following
+# CFG_ENABLE_EMBEDDED_TESTS as mk/config.mk does, then STUB_CONF_SET
+# (NAME=value ...), which stands for a platform default that overrides them.
+conf_mk() {
+	local a emb=
+	mkdir -p "$1"
+	{
+		echo "# auto-generated TEE configuration file"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_*=* ]] || continue
+			echo "$a"
+			[[ "$a" == CFG_ENABLE_EMBEDDED_TESTS=* ]] && emb=${a#*=}
+		done
+		[ -z "$emb" ] || echo "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=$emb"
+		for a in ${STUB_CONF_SET:-}; do echo "$a"; done
+	} >"$1/conf.mk"
+}
 dir= o= bb= plat= target=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -460,7 +479,8 @@ key=${dir##*/}
 case "$key" in
 tfa) mkdir -p "$bb/$plat/release" && echo bl31 >"$bb/$plat/release/bl31.bin" ;;
 ftpm) mkdir -p "$o" && echo ta >"$o/bc50d971-d4c9-42c4-82cb-343fb7f37896.stripped.elf" ;;
-optee) mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
+optee-devkit) conf_mk "$o" ;;
+optee) conf_mk "$o" && mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
 esac
 EOF
 cat >"$fs/cp" <<'EOF'
@@ -496,7 +516,7 @@ fullrun() {
 		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
 		local a
 		for a in "$@"; do
-			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
@@ -555,18 +575,44 @@ all_optee_hardened() {
 	while IFS= read -r l; do
 		[[ "$l" == *"/optee "* ]] || continue
 		n=$((n + 1))
-		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y; do
+		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y \
+			CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y; do
 			[[ " $l " == *" $f "* ]] || return 1
 		done
 		[[ "$l" != *CFG_TEE_CORE_DEBUG=y* && "$l" != *CFG_CORE_ASLR=n* ]] || return 1
+		[[ "$l" != *CFG_INSECURE=y* && "$l" != *CFG_ENABLE_EMBEDDED_TESTS=y* ]] || return 1
 	done <<<"$1"
 	[ "$n" -ge 4 ]
 }
 expect "every OP-TEE make call sets debug off, ASLR and the stack protector" all_optee_hardened "$mlog"
 not_hardened() { ! all_optee_hardened "$1"; }
 expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_hardened "${mlog//CFG_CORE_ASLR=y/}"
+expect "a make log with CFG_INSECURE=y fails the hardening check" not_hardened "${mlog//CFG_INSECURE=n/CFG_INSECURE=y}"
+expect "a make log with CFG_ENABLE_EMBEDDED_TESTS=y fails the hardening check" not_hardened \
+	"${mlog//CFG_ENABLE_EMBEDDED_TESTS=n/CFG_ENABLE_EMBEDDED_TESTS=y}"
 expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
-	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+
+# (f) the production gate (#306) reads the conf.mk OP-TEE generated. Passing:
+# the fixtures of a good build show the core not insecure and no test code,
+# and the build says it checked them.
+check "the build checks the generated OP-TEE conf.mk" 0 \
+	"secure-world-build: optee conf.mk: CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
+conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
+for c in optee optee-devkit; do
+	expect "the passing $c conf.mk fixture is production" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
+		CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n
+done
+# Failing: a conf.mk in which a platform default turned one back on.
+for c in CFG_INSECURE=y CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y; do
+	n=conf-${c%%=*}
+	fullrun "$n" "$oklock" STUB_CONF_SET="$c"
+	check "a conf.mk with $c fails the build" nonzero "$c, a production OP-TEE needs ${c%=y}=n" "nothing published"
+	expect "a conf.mk with $c publishes nothing" nothing_published "$n"
+done
+fullrun conf-unset "$oklock" STUB_CONF_SET=CFG_INSECURE=
+check "a conf.mk with CFG_INSECURE empty fails the build" nonzero "CFG_INSECURE=<unset>, a production OP-TEE needs CFG_INSECURE=n"
+expect "a conf.mk with CFG_INSECURE empty publishes nothing" nothing_published conf-unset
 expect "build-info records the vendor make environment" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
 	"vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 
