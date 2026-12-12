@@ -83,7 +83,25 @@ check "build-info has an extra line" 1 "build-info.txt has"
 
 # build-info.txt that cannot be read or lacks a required key fails the compare
 # (it never skips the metadata comparison and prints OK).
-noinfo() { expect "$1: no OK printed" test "${OUT##*OK*}" = "$OUT"; }
+# Only the compare script's success line counts: at line start, its exact
+# wording. The letters OK elsewhere (random mktemp directory names) do not.
+nl=$'\n'
+has_success_line() {
+	[[ "$nl$1" =~ $nl"platform-image-repro: OK, "[0-9]+" artefacts identical"($nl|$) ]]
+}
+no_success_line() { ! has_success_line "$1"; }
+noinfo() { expect "$1: no OK line printed" no_success_line "$OUT"; }
+# Self-checks: a path holding OK is no success line; the success line is.
+expect "noinfo self-check: OK inside a path passes" \
+	no_success_line "platform-image-repro: /tmp/tmp.OKab12/a/build-info.txt: missing"
+expect "noinfo self-check: OK in a path after a line passes" \
+	no_success_line "first line${nl}/tmp/OK/b: missing"
+expect "noinfo self-check: the success line fails" \
+	has_success_line "platform-image-repro: OK, 3 artefacts identical"
+expect "noinfo self-check: the success line after another line fails" \
+	has_success_line "note: /tmp/OK${nl}platform-image-repro: OK, 12 artefacts identical"
+expect "noinfo self-check: the success line indented passes" \
+	no_success_line " platform-image-repro: OK, 3 artefacts identical"
 mk "$a"
 mk "$b"
 rm "$b/build-info.txt"
