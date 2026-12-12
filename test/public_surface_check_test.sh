@@ -303,8 +303,11 @@ set_line "$t/$L" station_record_version
 run python3 "$CHK" --freeze-record v1.0.0-rc1 "$t"
 check "--freeze-record of a tree whose checks fail prints no record" 1 \
 	"FAIL L1" "FAIL G1" "public-surface-check: no freeze record: 2 of 6 checks fail"
-[[ $OUT != *"release v1.0.0-rc1"* ]] && pass "--freeze-record of a failing tree: no release line" ||
+if [[ $OUT != *"release v1.0.0-rc1"* ]]; then
+	pass "--freeze-record of a failing tree: no release line"
+else
 	fail "--freeze-record of a failing tree: no release line" "$OUT"
+fi
 
 tree record-link
 ln -s d3-bundle.json "$t/$G1/rsa-ek-v2/alias.json"
