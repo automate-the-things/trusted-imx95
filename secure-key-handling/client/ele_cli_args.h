@@ -13,16 +13,17 @@
 
 #include "ele_client.h"
 
-enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET };
+enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET, ELE_CLI_PUB };
 
 struct ele_cli_cmd {
 	bool split_confirmed;	/* --split-confirmed: the caller confirmed the counter split on the device */
-	bool raw;		/* --raw (sign only): the signature as raw bytes, not lowercase hex */
+	bool raw;		/* --raw (sign, get, pub, attest): raw bytes, not lowercase hex */
 	uint32_t store_id;
 	int nonce_fd;
 	enum ele_cli_op op;
-	/* gen and sign <key-params>: the key parameter (ele_key_params_find),
-	 * never NULL for gen and sign; NULL for every other command. */
+	/* gen, sign and pub <key-params>: the key parameter
+	 * (ele_key_params_find), never NULL for gen, sign and pub; NULL for
+	 * every other command. */
 	const struct ele_key_params *params;
 	uint32_t key_id;
 	uint32_t data_id; /* put, get: the data object's id */

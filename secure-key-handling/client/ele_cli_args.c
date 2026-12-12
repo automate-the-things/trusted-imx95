@@ -181,12 +181,22 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->op = ELE_CLI_GET;
 		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
 			return -1;
+	} else if (!strcmp(argv[3], "pub") && argc == 6) {
+		/* pub <key-params> <key-id>: a read of the key's public
+		 * coordinates; the parameter names their length. */
+		cmd->op = ELE_CLI_PUB;
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
+		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
+			return -1;
 	} else {
 		return -1;
 	}
-	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET)
+	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET && cmd->op != ELE_CLI_PUB)
 		return -1;
-	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET))
+	/* No update, no counter split: put, get and pub refuse the option. */
+	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET || cmd->op == ELE_CLI_PUB))
 		return -1;
 	/* The trace never shares a descriptor with the credential or the
 	 * message: it is written to, they are read whole. */
