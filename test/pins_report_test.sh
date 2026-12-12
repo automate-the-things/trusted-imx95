@@ -14,7 +14,7 @@ WFDIR=$ROOT/.github/workflows
 PINS_TEXT=$(<"$PINS")
 
 run bash "$REPORT"
-check "real files" 0 SHELLCHECK ACTIONLINT GITLEAKS TRIVY "sha256:f59abe656b69" "actions/checkout@" "requirements" "Debian snapshot"
+check "real files" 0 SHELLCHECK ACTIONLINT GITLEAKS TRIVY "sha256:694479177966" "actions/checkout@" "requirements" "Debian snapshot"
 run bash "$REPORT" "$PINS" "$REQS" "$BUILD" "$WFDIR"
 check "explicit real files" 0 "== workflow actions" "signatures.yml:"
 

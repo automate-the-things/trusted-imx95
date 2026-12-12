@@ -2,8 +2,8 @@
 # The one pin file, read by fetch-tools.sh, go-tools-build.sh, the Makefile and deps-check.sh: plain NAME=value lines.
 # Per release-binary tool (PINNED_TOOLS): <TOOL>_VERSION, _REPO, _URL (linux amd64 asset), _SHA256, and optional single-quoted _HOLD reason for a pin held behind the latest release.
 
-ALPINE_VERSION=3.24.4
-ALPINE_DIGEST=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ALPINE_VERSION=3.25.0
+ALPINE_DIGEST=sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # The secure-world stage's glibc base (python:<version>-slim-bookworm, glibc 2.36),
 # the Debian snapshot its packages come from, and uv from its manylinux wheel.
@@ -34,8 +34,8 @@ TRIVY_HOLD=
 # GOSEC_COMMIT is the commit the GOSEC_VERSION tag names. test/pins_check_test.sh
 # holds gosec at 2.30.0 and x/net at v0.63.0 or later. Changing one means
 # changing the Dockerfile's ARG defaults to match (`make build` checks).
-GO_VERSION=1.27.4
-GO_DIGEST=sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+GO_VERSION=1.27.5
+GO_DIGEST=sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 GOSEC_VERSION=2.30.0
 GOSEC_REPO=securego/gosec
 GOSEC_COMMIT=5eb1d104ef85ff2c905c877eb600e8c1dee33a22
@@ -65,8 +65,8 @@ GITLEAKS_COMMIT=83d9cd684c87d95d656c1458ef04895a7f1cbd8e
 GITLEAKS_SUM=h1:PmEvCfVI7ti9dV3s5aMZUY7sS2GxRvG3yzih7E+cS3w=
 GITLEAKS_HOLD=
 # 8.30.1's go.mod names compress v1.17.11, x/crypto v0.35.0 and x/text v0.22.0.
-GITLEAKS_COMPRESS_VERSION=v1.18.7
-GITLEAKS_COMPRESS_SUM=h1:aUyZsS4kH3QTKurYhAOwAHxllVPnOthb3vPfnF1Ehjw=
+GITLEAKS_COMPRESS_VERSION=v1.20.5
+GITLEAKS_COMPRESS_SUM=h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 GITLEAKS_XCRYPTO_VERSION=v0.55.0
 GITLEAKS_XCRYPTO_SUM=h1:+KWHjbgOaAQ66dh/YlkZKHlz9ZUlq61AFirAR9ntP8M=
 GITLEAKS_XTEXT_VERSION=v0.41.0

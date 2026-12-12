@@ -20,7 +20,9 @@ LICENSE = "AGPL-3.0-only"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=3db23ab95801691a1b98ff9ddb8dc98b"
 
 # The release: the tag and the commit it peels to, read with git ls-remote on
-# 2026-11-24. PV is the tag without its v.
+# 2026-11-24. PV is the tag without its v. A new release changes the tag,
+# SRCREV, PV and public-surface/surfaces.lock in one commit (B6 of make
+# hdp-boundary-check).
 XKMS_TAG = "v0.64.2-alpha"
 SRCREV = "9f040cea0e06a2afd3233d0e669885249f49c4c2"
 PV = "0.64.2-alpha"

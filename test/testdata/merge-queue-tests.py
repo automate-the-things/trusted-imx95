@@ -88,14 +88,16 @@ def main():
     # file matches INTEGRATION_PATTERN; the output is false on no other event.
     integ = re.search(r"\n  integration:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n", text)
     out = pre and "integration_paths: ${{ steps.diff.outputs.integration_paths }}" in pre.group(1)
-    check(integ is not None and integ.group(1).endswith("&& needs.preflight.outputs.integration_paths != 'false'") and out
+    check(integ is not None and "&& needs.preflight.outputs.integration_paths != 'false'" in integ.group(1) and out
           and re.search(r"\n  INTEGRATION_PATTERN: '\^[^'\n]+'\n", text) is not None,
           "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN names the integration paths")
     # v1.84.0: the first block is unchanged; one more place sets it false,
     # on a pull request whose diff is docs-only or misses CODE_PATTERN (both
     # are false off a pull request), and nothing else does.
     diff = pre and re.search(r"integration_paths=true code_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
-    v184 = ('          if [ "$docs_only" = true ] || [ "$code_paths" = false ]; then\n'
+    # v1.86.0: and on a pull request under the queue whose files are all
+    # docs or CI_COMPONENTS files (go_paths false, also false off a PR).
+    v184 = ('          if [ "$docs_only" = true ] || [ "$code_paths" = false ] || [ "$go_paths" = false ]; then\n'
             '            integration_paths=false\n          fi\n')
     check(diff is not None and diff.group(1).lstrip().startswith('if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then')
           and diff.group(1).count("integration_paths=false") == 1
@@ -119,11 +121,16 @@ def main():
         e = expr.replace("always()", "True").replace("cancelled()", "True")
         check(not evaluate(e, {"event_name": "push", "verdict": "run", "hold": "", "presult": "success"}), "M11 a cancelled push run keeps !cancelled()")
 
-    sel = re.search(r'if \[ "\$\{POOL:-\}" != balanced \]; then\n(.*?)\n *fi\n', text, re.S)
+    # v1.86.1 (owner order 12-11): CI_RUNNER_POOL is hosted, self-hosted or
+    # balanced; any other value fails preflight; hosted emits hosted and exits.
+    val = re.search(r'case "\$\{POOL:-\}" in\n *hosted \| self-hosted \| balanced\) ;;\n *\*\)\n(.*?);;\n *esac\n', text, re.S)
+    check(val is not None and "::error::" in val.group(1) and "exit 1" in val.group(1),
+          "M12a the selection fails on a CI_RUNNER_POOL that is not hosted, self-hosted or balanced")
+    sel = re.search(r'if \[ "\$POOL" = hosted \]; then\n(.*?)\n *fi\n', text, re.S)
     check(sel is not None and 'emit "$HOSTED" "$HOSTED"' in sel.group(1) and "exit 0" in sel.group(1),
-          "M12 the selection emits hosted and exits unless CI_RUNNER_POOL is balanced")
+          "M12 the selection emits hosted and exits when CI_RUNNER_POOL is hosted")
     check("POOL: ${{ vars.CI_RUNNER_POOL }}" in text, "M13 the selection reads vars.CI_RUNNER_POOL")
-    i_pool, i_fork = text.find('"${POOL:-}" != balanced'), text.find("v1.52", text.find('"${POOL:-}" != balanced'))
+    i_pool, i_fork = text.find('"$POOL" = hosted'), text.find("v1.52", text.find('"$POOL" = hosted'))
     check(0 < i_pool < i_fork, "M14 the hosted default comes before the v1.52 fork case")
 
     # v1.67: the tier split.

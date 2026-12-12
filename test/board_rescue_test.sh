@@ -35,6 +35,104 @@ lacks() { ! has "$1" "$2"; }
 sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
+# --- the rescue's network drivers (scripts/board-rescue/net-drivers.txt) -------
+# netlist_check <net-drivers.txt> <kernel-required.txt> <manifest.lock>: the
+# list names each symbol of the xkmsd node section once and nothing else, each
+# with a module name or "-", at least one driver, and the kernel tag the
+# manifest pins. It prints one line per difference.
+netlist_check() {
+	local l s m x insec=0 rc=0 n=0 tag="" ref=""
+	local -A list=() sect=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# kernel_ref='*) tag=${l#\# kernel_ref=} ;;
+		'' | '#'*) ;;
+		*)
+			s="" m="" x=""
+			read -r s m x <<<"$l"
+			if ! [[ $s =~ ^[A-Z0-9_]+$ && $m =~ ^([a-z0-9_]+|-)$ && -z $x ]]; then
+				echo "bad line in the driver list: $l"
+				rc=1
+			elif [ -n "${list[$s]+x}" ]; then
+				echo "twice in the driver list: $s"
+				rc=1
+			else
+				list[$s]=$m
+				[ "$m" = - ] || n=$((n + 1))
+			fi
+			;;
+		esac
+	done <"$1"
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# xkmsd node '*) insec=1 ;;
+		'# End of the xkmsd node section.') insec=0 ;;
+		'#'* | '') ;;
+		*=*) [ "$insec" = 0 ] || sect[${l%%=*}]=1 ;;
+		esac
+	done <"$2"
+	for s in "${!sect[@]}"; do
+		[ -n "${list[$s]+x}" ] || { echo "not in the driver list: $s"; rc=1; }
+	done
+	for s in "${!list[@]}"; do
+		[ -n "${sect[$s]+x}" ] || { echo "not in the xkmsd node section: $s"; rc=1; }
+	done
+	[ "$n" -gt 0 ] || { echo "the driver list names no driver"; rc=1; }
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in kernel_ref=*) ref=${l#kernel_ref=} ;; esac
+	done <"$3"
+	[ -n "$tag" ] && [ "$tag" = "$ref" ] || { echo "the driver list's kernel_ref '$tag' is not the manifest's '$ref'"; rc=1; }
+	return "$rc"
+}
+# without_line <file> <line>: the file without that exact line
+without_line() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do [ "$l" = "$2" ] || printf '%s\n' "$l"; done <"$1"
+}
+netlist=$root/scripts/board-rescue/net-drivers.txt
+kreq=$root/platform-image/kernel-required.txt
+mlock=$root/platform-image/manifest.lock
+nlout=$(netlist_check "$netlist" "$kreq" "$mlock")
+ok "netlist: the driver list matches the xkmsd node section and the kernel pin" test "$?" -eq 0 -a -z "$nlout"
+for s in NXP_ENETC4 NXP_NETC_BLK_CTRL FSL_ENETC_MDIO MOTORCOMM_PHY; do
+	ok "netlist: $s is a driver of the list" has "$(<"$netlist")" $'\n'"$s "
+done
+# One negative per line of the list: a copy without it fails, naming it.
+mapfile -t nl_lines <"$netlist"
+for l in "${nl_lines[@]}"; do
+	case $l in '' | '#'*) continue ;; esac
+	without_line "$netlist" "$l" >"$tmp/nl-short.txt"
+	nlout=$(netlist_check "$tmp/nl-short.txt" "$kreq" "$mlock")
+	ok "netlist: a list without ${l%% *} fails" test "$?" -ne 0
+	ok "netlist: a list without ${l%% *} names it" has "$nlout" "not in the driver list: ${l%% *}"
+done
+# The section gains a driver the list lacks.
+without_line "$kreq" '# End of the xkmsd node section.' >"$tmp/kreq-extra.txt"
+printf '%s\n' NXP_TEST_EXTRA=y '# End of the xkmsd node section.' >>"$tmp/kreq-extra.txt"
+nlout=$(netlist_check "$netlist" "$tmp/kreq-extra.txt" "$mlock")
+ok "netlist: a section symbol the list lacks fails" has "$nlout" "not in the driver list: NXP_TEST_EXTRA"
+# The list gains a symbol the section lacks; a malformed line; a second line
+# for one symbol; no driver at all; another kernel tag.
+{ cat "$netlist"; echo "NXP_TEST_EXTRA nxp_test_extra"; } >"$tmp/nl-extra.txt"
+nlout=$(netlist_check "$tmp/nl-extra.txt" "$kreq" "$mlock")
+ok "netlist: a list symbol the section lacks fails" has "$nlout" "not in the xkmsd node section: NXP_TEST_EXTRA"
+for bad in "MOTORCOMM_PHY" "MOTORCOMM_PHY motor-comm" "MOTORCOMM_PHY motorcomm extra" "motorcomm_phy motorcomm"; do
+	{ without_line "$netlist" "MOTORCOMM_PHY motorcomm"; echo "$bad"; } >"$tmp/nl-bad.txt"
+	nlout=$(netlist_check "$tmp/nl-bad.txt" "$kreq" "$mlock")
+	ok "netlist: the line '$bad' fails" has "$nlout" "bad line in the driver list: $bad"
+done
+{ cat "$netlist"; echo "MOTORCOMM_PHY motorcomm"; } >"$tmp/nl-twice.txt"
+nlout=$(netlist_check "$tmp/nl-twice.txt" "$kreq" "$mlock")
+ok "netlist: a symbol listed twice fails" has "$nlout" "twice in the driver list: MOTORCOMM_PHY"
+while IFS= read -r l; do
+	case $l in '' | '#'*) printf '%s\n' "$l" ;; *) echo "${l%% *} -" ;; esac
+done <"$netlist" >"$tmp/nl-none.txt"
+nlout=$(netlist_check "$tmp/nl-none.txt" "$kreq" "$mlock")
+ok "netlist: a list with no driver fails" has "$nlout" "the driver list names no driver"
+{ without_line "$mlock" "$(while IFS= read -r l; do case $l in kernel_ref=*) echo "$l" ;; esac; done <"$mlock")"; echo kernel_ref=refs/tags/other; } >"$tmp/mlock-other.txt"
+nlout=$(netlist_check "$netlist" "$kreq" "$tmp/mlock-other.txt")
+ok "netlist: another kernel tag in the manifest fails" has "$nlout" "is not the manifest's 'refs/tags/other'"
+
 # --- fixtures ---------------------------------------------------------------
 # init's test switch: on a test host the handler never reboots and never drops
 # the page cache. Only rehearsal_reboots runs a handler without it.
@@ -473,6 +571,7 @@ case $* in
 	# the script sees only the tools in FAKE_BOARD_BIN.
 	script=$(cat)
 	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		RESCUE_MOD_CONFIG="$FAKE_BOARD_CONFIG" RESCUE_MOD_BUILTIN="${FAKE_BOARD_BUILTIN:-}" \
 		"$FAKE_SH" -c "${script//\/tmp\//$FAKE_TMP/}" sh rescue-modules "${*##* }" || exit 1
 	;;
 "sh -s -- rescue-key")
@@ -611,12 +710,48 @@ mk_modtree() { # mk_modtree <dir> <suffix of fsl-fec's file, "" .gz or .zst>; or
 	*) cp "$1/orig/fsl-fec.ko" "$k/ethernet/freescale/fsl-fec.ko$2" ;;
 	esac
 	cp "$1/orig/phy-helper.ko" "$1/orig/motorcomm.ko" "$k/phy/"
+	# Two modules no fake board binds: a listed driver and a supplier's.
+	mkdir -p "$k/ethernet/freescale/enetc" "$1/$fake_rel/kernel/drivers/clk/imx"
+	head -c 4004 /dev/urandom >"$1/orig/nxp-netc-blk-ctrl.ko"
+	head -c 5005 /dev/urandom >"$1/orig/clk-imx95-blk-ctl.ko"
+	cp "$1/orig/nxp-netc-blk-ctrl.ko" "$k/ethernet/freescale/enetc/"
+	cp "$1/orig/clk-imx95-blk-ctl.ko" "$1/$fake_rel/kernel/drivers/clk/imx/"
 	{
 		echo "kernel/drivers/net/ethernet/freescale/fsl-fec.ko$2:"
 		echo "kernel/drivers/net/other.ko:"
 		echo "kernel/drivers/net/phy/motorcomm.ko: kernel/drivers/net/phy/phy-helper.ko"
 		echo "kernel/drivers/net/phy/phy-helper.ko:"
+		echo "kernel/drivers/net/ethernet/freescale/enetc/nxp-netc-blk-ctrl.ko:"
+		echo "kernel/drivers/clk/imx/clk-imx95-blk-ctl.ko:"
 	} >"$1/$fake_rel/modules.dep"
+}
+# add_supplier <sys> <consumer device> <supplier device> [<mod:|builtin:><module>]:
+# a device link as the kernel shows it (supplier:<name> in the consumer, to a
+# devlink device whose supplier link leads to the supplier device).
+add_supplier() {
+	local l=$1/devices/virtual/devlink/platform:${3##*/}--platform:${2##*/}
+	mkdir -p "$3" "$l"
+	ln -s "$3" "$l/supplier"
+	ln -s "$2" "$l/consumer"
+	ln -s "$l" "$2/supplier:platform:${3##*/}"
+	[ -z "${4:-}" ] || link_driver "$1" "$3" "$1/bus/platform/drivers/${4#*:}" "$4"
+}
+# mk_kconfig <file> <SYMBOL=value>...: a kernel config with the four port
+# drivers built in but for the symbols given ("SYMBOL=" is "is not set"),
+# and a symbol whose name starts with a listed one.
+mk_kconfig() {
+	local f=$1 kv
+	shift
+	{
+		echo "# Automatically generated file; DO NOT EDIT."
+		for kv in NXP_ENETC4=y NXP_NETC_BLK_CTRL=y FSL_ENETC_MDIO=y MOTORCOMM_PHY=y; do
+			case " $* " in *" ${kv%%=*}="*) ;; *) echo "CONFIG_$kv" ;; esac
+		done
+		for kv in "$@"; do
+			case $kv in *=) echo "# CONFIG_${kv%=} is not set" ;; *) echo "CONFIG_$kv" ;; esac
+		done
+		echo "CONFIG_NXP_ENETC4_EXTRA=n"
+	} >"$f"
 }
 mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host links for the rest
 	local t
@@ -627,7 +762,9 @@ mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host link
 }
 mkboard "$tmp/bsys-builtin" builtin:fsl_fec builtin:motorcomm
 mk_boardbin "$tmp/boardbin"
+mk_kconfig "$tmp/kconfig-y"
 export FAKE_SH FAKE_BOARD_BIN=$tmp/boardbin FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none
+export FAKE_BOARD_CONFIG=$tmp/kconfig-y FAKE_BOARD_BUILTIN=""
 FAKE_SH=$(command -v sh)
 skey=$tmp/bk/rescue-session.key
 run_restore() { PATH="$tmp/fakebin:$PATH" bash "$restore" "$@" >"$tmp/out" 2>&1; RC=$?; OUT=$(<"$tmp/out"); }
@@ -663,6 +800,23 @@ done
 run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
 ok "restore: --net-wait 45 runs" test "$RC" -eq 0
 ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+# A port wait longer than the network wait plus 120 s leaves no wait: the
+# message says 0 s, never a negative number. Port 1 has no listener and
+# sleep is a no-op stub, so the 200 tries take no time.
+mkdir -p "$tmp/nosleep"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/nosleep/sleep"
+chmod +x "$tmp/nosleep/sleep"
+: >"$FAKE_SSH_LOG"
+PATH="$tmp/nosleep:$tmp/fakebin:$PATH" RESCUE_PORT=1 RESTORE_WAIT=200 bash "$restore" board "$tmp/bk" --verify-only \
+	--cpio "$tmp/rescue.cpio.gz" --net-wait 30 >"$tmp/out" 2>&1
+RC=$?
+OUT=$(<"$tmp/out")
+ok "restore: a port wait past the network wait fails" test "$RC" -ne 0
+ok "restore: the remaining wait is clamped to 0 s" has "$OUT" "wait 0 s more before ssh-ing back"
+ok "restore: the remaining wait is never negative" lacks "$OUT" "wait -"
+# The failed run keeps its session key file ($skey, set above) for a retry:
+# remove it so the runs below start without one.
+rm -f "$skey"
 
 # The modules step (board finding F5): the board script runs for real against
 # a fake sysfs and module tree. modrun <sys> <lib> <bin>: a verify-only run.
@@ -727,6 +881,103 @@ mkdir -p "$tmp/bsys-noif/class/net"
 modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
 ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
 ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# The archive's first step (cat of the uploaded initramfs) fails while the
+# later steps succeed: restore still stops, naming the archive.
+mk_boardbin "$tmp/boardbin-catfail"
+rm -f "$tmp/boardbin-catfail/cat"
+# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+printf '#!/bin/sh\ncase ${1:-} in *rescue.cpio.gz) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" >"$tmp/boardbin-catfail/cat"
+chmod +x "$tmp/boardbin-catfail/cat"
+modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
+ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
+ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
+ok "modules: a failed first archive step stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+
+# The drivers of net-drivers.txt against the running kernel's config
+# (FAKE_BOARD_CONFIG), modules.builtin (FAKE_BOARD_BUILTIN) and modules.dep.
+# cfgrun <config> <sys> <lib> <bin>: modrun with that config.
+cfgrun() {
+	FAKE_BOARD_CONFIG=$1
+	modrun "$2" "$3" "$4"
+	FAKE_BOARD_CONFIG=$tmp/kconfig-y
+}
+# (e) all four built in: the default config of the runs above
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "drivers: every listed driver built in exits 0" test "$RC" -eq 0
+ok "drivers: every listed driver built in is reported" test "$(echo "$OUT" | while IFS= read -r l; do case $l in "restore: driver CONFIG_"*"=y built in") echo x ;; esac; done | wc -l)" -eq 4
+# (f) a listed driver =m that nothing has bound is carried
+mk_kconfig "$tmp/kconfig-blk-m" NXP_NETC_BLK_CTRL=m
+cfgrun "$tmp/kconfig-blk-m" "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: an =m listed driver exits 0" test "$RC" -eq 0
+ok "drivers: an =m listed driver is reported" has "$OUT" "restore: driver CONFIG_NXP_NETC_BLK_CTRL=m module nxp_netc_blk_ctrl"
+ok "drivers: an =m listed driver is carried with the bound ones" has "$OUT" "restore: 4 driver module(s) for eth9 carried"
+ok "drivers: an =m listed driver is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/02-nxp-netc-blk-ctrl.ko" "$tmp/blib-mod/orig/nxp-netc-blk-ctrl.ko"
+ok "drivers: an =m listed driver is in the order file" has "$(cat "$FAKE_TMP/unpacked/$mods/order" 2>/dev/null)" "02-nxp-netc-blk-ctrl.ko"
+# (g) a listed driver the kernel lacks, and one =m without its module file
+mk_kconfig "$tmp/kconfig-nophy" MOTORCOMM_PHY=
+cfgrun "$tmp/kconfig-nophy" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a symbol not set stops restore" test "$RC" -ne 0
+ok "drivers: a symbol not set is named" has "$OUT" "board modules: the running kernel lacks CONFIG_MOTORCOMM_PHY (not set in $tmp/kconfig-nophy): the rescue system would have no motorcomm driver"
+ok "drivers: a symbol not set stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+ok "drivers: a symbol not set stops before the session key" lacks "$(<"$FAKE_SSH_LOG")" "rescue-key"
+mk_kconfig "$tmp/kconfig-mdio-n" FSL_ENETC_MDIO=n
+cfgrun "$tmp/kconfig-mdio-n" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a symbol =n is named" has "$OUT" "the running kernel lacks CONFIG_FSL_ENETC_MDIO (n in"
+ok "drivers: a symbol =n stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+mk_kconfig "$tmp/kconfig-mdio-m" FSL_ENETC_MDIO=m
+cfgrun "$tmp/kconfig-mdio-m" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: an =m driver without its module stops restore" has "$OUT" "board modules: module fsl_enetc_mdio drives eth9 but is not in $tmp/blib-mod/$fake_rel/modules.dep"
+ok "drivers: an =m driver without its module stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# a gzip config (as /proc/config.gz is) with and without gzip on the board
+gzip -c "$tmp/kconfig-nophy" >"$tmp/kconfig-nophy.gz"
+cfgrun "$tmp/kconfig-nophy.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin-gz"
+ok "drivers: a gzip config is read" has "$OUT" "the running kernel lacks CONFIG_MOTORCOMM_PHY (not set in $tmp/kconfig-nophy.gz)"
+gzip -c "$tmp/kconfig-y" >"$tmp/kconfig-y.gz"
+cfgrun "$tmp/kconfig-y.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin-gz"
+ok "drivers: a gzip config with every driver exits 0" test "$RC" -eq 0
+cfgrun "$tmp/kconfig-y.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a gzip config without gzip stops restore" has "$OUT" "is $tmp/kconfig-y.gz and the board has no gzip to read it"
+ok "drivers: a gzip config without gzip stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# no config: modules.builtin, then modules.dep, decide; neither readable refuses
+mkdir -p "$tmp/builtin"
+for m in nxp-enetc4 nxp-netc-blk-ctrl fsl-enetc-mdio motorcomm; do
+	echo "kernel/drivers/net/x/$m.ko"
+done >"$tmp/builtin/all"
+without_line "$tmp/builtin/all" kernel/drivers/net/x/nxp-netc-blk-ctrl.ko >"$tmp/builtin/no-blk"
+FAKE_BOARD_BUILTIN=$tmp/builtin/all
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config, all in modules.builtin exits 0" test "$RC" -eq 0
+ok "drivers: no config, modules.builtin is named" has "$OUT" "restore: driver CONFIG_MOTORCOMM_PHY motorcomm built in ($tmp/builtin/all)"
+FAKE_BOARD_BUILTIN=$tmp/builtin/no-blk
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config, a driver in modules.dep is carried" has "$OUT" "restore: driver CONFIG_NXP_NETC_BLK_CTRL nxp_netc_blk_ctrl module ($tmp/blib-mod/$fake_rel/modules.dep)"
+ok "drivers: no config, the modules.dep driver is the one module" has "$OUT" "restore: 1 driver module(s) for eth9 carried"
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "drivers: no config, a driver in neither file stops restore" has "$OUT" "the running kernel lacks CONFIG_NXP_NETC_BLK_CTRL: no $tmp/no-config, and nxp_netc_blk_ctrl is in neither"
+ok "drivers: no config, a driver in neither file stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+FAKE_BOARD_BUILTIN=$tmp/builtin/none
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config and no modules.builtin stops restore" has "$OUT" "neither the running kernel's config ($tmp/no-config) nor $tmp/builtin/none is readable"
+ok "drivers: no config and no modules.builtin stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+FAKE_BOARD_BUILTIN=""
+# (h) a module only a supplier of the MAC needs (a clock provider through a
+# device link) is carried; a supplier link back to the MAC ends the walk.
+mkboard "$tmp/bsys-sup" builtin:fsl_fec builtin:motorcomm
+bs=$(cd "$tmp/bsys-sup" && pwd -P)
+add_supplier "$bs" "$bs/devices/platform/soc/30be0000.ethernet" "$bs/devices/platform/soc/4c010000.clock-controller" mod:clk_imx95_blk_ctl
+add_supplier "$bs" "$bs/devices/platform/soc/4c010000.clock-controller" "$bs/devices/platform/soc/30be0000.ethernet"
+modrun "$tmp/bsys-sup" "$tmp/blib-mod" "$tmp/boardbin"
+ok "suppliers: a supplier's module exits 0" test "$RC" -eq 0
+ok "suppliers: a supplier's module is the one module" has "$OUT" "restore: 1 driver module(s) for eth9 carried"
+ok "suppliers: a supplier's module is printed" has "$OUT" "restore: module clk-imx95-blk-ctl $(sha "$tmp/blib-mod/orig/clk-imx95-blk-ctl.ko")"
+ok "suppliers: a supplier's module is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/01-clk-imx95-blk-ctl.ko" "$tmp/blib-mod/orig/clk-imx95-blk-ctl.ko"
+# (i) an interface without a phydev link
+mkboard "$tmp/bsys-nophy" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-nophy/devices/platform/soc/30be0000.ethernet/net/eth9/phydev"
+modrun "$tmp/bsys-nophy" "$tmp/blib-mod" "$tmp/boardbin"
+ok "phydev: an interface without a PHY stops restore" test "$RC" -ne 0
+ok "phydev: an interface without a PHY is named" has "$OUT" "board modules: eth9 has no phydev link on the running system"
+ok "phydev: an interface without a PHY stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
 reset_devs
@@ -1324,27 +1575,71 @@ rehearsal_forged_mode
 # fake .deb holds a minimal static aarch64 ELF as usr/bin/busybox; a stub
 # sha256sum on PATH gives the pinned hash for it alone (the real one otherwise).
 relative_busybox_deb() {
-	local d=$tmp/reldeb pin rc
-	rm -rf "$d"
-	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
-	python3 -I -c 'import struct,sys
-h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
-struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
-open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
-	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
-		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
-	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
-	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
-	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
-	chmod +x "$d/bin/sha256sum"
+	local d=$tmp/reldeb rc
+	fake_busybox_deb "$d" "$bb_all" || return 1
 	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
 	rc=$?
 	ok "build-initramfs: a relative BUSYBOX_DEB builds" [ "$rc" = 0 ]
 	ok "build-initramfs: a relative BUSYBOX_DEB unpacks" not_has "$(<"$d/log")" "cannot unpack the .deb"
 	ok "build-initramfs: a relative BUSYBOX_DEB writes its output" [ -n "$(ls -A "$d/out")" ]
 }
+
+# The applets the rescue system calls, as build-initramfs.sh lists them, and
+# a few more a real busybox has.
+bb_all="[ [[ ash blockdev cat dd echo head insmod ip ls mkdir mkfifo mount nc reboot rm sh sha256sum sleep sync tail test tr udhcpc umount wc"
+
+# fake_busybox_deb <dir> <applet names>: <dir>/cwd/fake.deb holds a static
+# aarch64 ELF header followed by busybox's applet table (sorted
+# NUL-separated names, an empty name last) of the given names, and
+# <dir>/bin/sha256sum gives fake.deb the pinned SHA-256. An empty list
+# writes no table.
+fake_busybox_deb() {
+	local d=$1 pin
+	rm -rf "$d"
+	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
+	python3 -I -c 'import struct,sys
+h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
+struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
+names=sorted(n.encode() for n in sys.argv[2].split())
+t=(b"\x00".join(names)+b"\x00\x00") if names else b""
+open(sys.argv[1],"wb").write(bytes(h)+b"usage text\x00"+t+b"zz other\x00")' "$d/pkg/usr/bin/busybox" "$2"
+	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
+		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
+	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
+	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
+	chmod +x "$d/bin/sha256sum"
+}
+
+# build_with_table <label> <applet names>: build from a fake .deb whose
+# busybox has that applet table; BT_RC and BT_LOG hold the result.
+build_with_table() {
+	local d=$tmp/bbtable-$1
+	fake_busybox_deb "$d" "$2" || return 1
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	BT_RC=$?
+	BT_LOG=$(<"$d/log")
+}
+
+busybox_applet_check() {
+	local no_insmod=" $bb_all "
+	no_insmod=${no_insmod/ insmod / }
+	build_with_table all "$bb_all"
+	ok "build-initramfs: a busybox with every applet builds" [ "$BT_RC" = 0 ]
+	build_with_table noinsmod "$no_insmod"
+	ok "build-initramfs: a busybox without insmod fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure names insmod" has "$BT_LOG" "lacks applets the rescue system calls: insmod"
+	ok "build-initramfs: no output is written without insmod" [ ! -e "$tmp/bbtable-noinsmod/out/rescue.cpio.gz" ]
+	# "insmodx" holds insmod as a substring, never as a whole entry
+	build_with_table substr "${no_insmod} insmodx"
+	ok "build-initramfs: insmod as a substring of another name is not insmod" [ "$BT_RC" != 0 ]
+	build_with_table none ""
+	ok "build-initramfs: a busybox without an applet table fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure says the table is unreadable" has "$BT_LOG" "cannot read the applet table of the pinned busybox"
+}
 not_has() { ! has "$1" "$2"; }
 relative_busybox_deb
+busybox_applet_check
 
 # --- network wait (row 382, board finding F5) ----------------------------------
 # init --net-wait runs main's network step with stubs first on PATH: sleep
