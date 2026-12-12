@@ -321,8 +321,8 @@ and sign across every request-flag set, the operator assertion and every device 
 all-zero form reaches the call, once per generate or delete and never on a sign (`read_form_only`). Every test checks
 that no call carried a nonzero field. Nothing here is run on a board.
 
-**The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen | sign
-<key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
+**The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen <key-params> |
+sign <key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
@@ -331,6 +331,16 @@ counter split is configured. It is recorded (`operator_split_asserted`) but neve
 from the device read above. Without the flag, generate is refused before any HSM call is made (a test asserts zero
 generate calls on the double). With the flag and a device split that is not configured or cannot be read, generate
 still fails (tests over the success double and over the shipped backend).
+
+**The key parameter** (`gen <key-params>`) names the key to generate, and it is required. The names the command
+accepts are `ecdsa-p256` (a NIST P-256 key signing with ECDSA over SHA-256) and `ecdsa-p384` (NIST P-384, ECDSA over
+SHA-384); the backend passes the matching key size and permitted algorithm to the generate call. A `gen` without a
+name, with an unknown name (`ecdsa-p521`, `ECDSA-P256`, an empty string, a name with a trailing space) or with an
+extra argument is a usage error: it exits 2 before the nonce is read and before any HSM call. Tests:
+`ele_cli_args_test.c` (both names set the parameter, the others are refused), `ele_client_test.c` (a missing
+parameter makes no backend call), `ele_hsm_backend_test.c` (the fake receives 256 bits and the SHA-256 algorithm for
+P-256, 384 bits and SHA-384 for P-384) and `test/ele_client_test.sh` (the refused names over the CLI, and the size
+and algorithm each name reaches the library fake with).
 
 **The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
@@ -406,7 +416,7 @@ a failed attest and unwritable target directories leaving no file of a pair, and
 fake only; no board run yet**, so the information buffer's size and layout on the i.MX 95 are unconfirmed.
 
 **The trace (`--trace-fd <fd>`).** `--trace-fd` comes before the command, in every form (`ele_client --trace-fd 8
---split-confirmed 5 3 gen 8>>trace.jsonl`, `ele_client --trace-fd 8 attest <challenge-hex>`). The descriptor is parsed
+--split-confirmed 5 3 gen ecdsa-p256 8>>trace.jsonl`, `ele_client --trace-fd 8 attest <challenge-hex>`). The descriptor is parsed
 like the others (strict decimal or `0x` hex, at most 1023) and must differ from `<nonce-fd>` and `<msg-fd>`; given
 twice, without a value, after the command or as `--trace-fd=N`, it is a usage error. Every run whose command line parses appends
 one JSON line to that descriptor, after the operation's own report and before the exit, in the fields

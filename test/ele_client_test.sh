@@ -276,9 +276,14 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	done
 	# gen takes exactly one key parameter, ecdsa-p256 or ecdsa-p384: none, an
 	# unknown name or an extra word is a usage error before any HSM call.
-	for kp in "" ecdsa ecdsa-p521 ECDSA-P256 p384 "ecdsa-p256 7"; do
-		# shellcheck disable=SC2086
-		cli 0 --split-confirmed 5 3 gen $kp
+	cli 0 --split-confirmed 5 3 gen
+	check "gen without a key parameter refused" 2 "usage"
+	no_hsm_call "gen without a key parameter"
+	cli 0 --split-confirmed 5 3 gen ecdsa-p256 7
+	check "gen with an extra word after the key parameter refused" 2 "usage"
+	no_hsm_call "gen with an extra word after the key parameter"
+	for kp in ecdsa ecdsa-p521 ECDSA-P256 p384; do
+		cli 0 --split-confirmed 5 3 gen "$kp"
 		check "gen with key parameter '$kp' refused" 2 "usage"
 		no_hsm_call "gen with key parameter '$kp'"
 	done
@@ -289,14 +294,16 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "gen with a trailing space in the key parameter refused" 2 "usage"
 	no_hsm_call "gen with a trailing space in the key parameter"
 	# Each key parameter reaches the library as its size and permitted algorithm.
-	for kp in "ecdsa-p256 256 0x6000609" "ecdsa-p384 384 0x600060a"; do
-		# shellcheck disable=SC2086
-		set -- $kp
-		cli 0 --split-confirmed 5 3 gen "$1"
-		check "gen $1 over the shipped backend fails closed" 1 "no key handle is released"
-		grep -q "^generate flags=0x[0-9a-f]* bits=$2 algo=$3\$" "$tmp/hsm.log" 2>/dev/null ||
-			fail "gen $1: the library did not get $2 bits and algorithm $3: $(cat "$tmp/hsm.log" 2>/dev/null)"
-		pass "gen $1: the library gets $2 bits and algorithm $3"
+	for kp in ecdsa-p256 ecdsa-p384; do
+		case $kp in
+		ecdsa-p256) bits=256 algo=0x6000609 ;;
+		*) bits=384 algo=0x600060a ;;
+		esac
+		cli 0 --split-confirmed 5 3 gen "$kp"
+		check "gen $kp over the shipped backend fails closed" 1 "no key handle is released"
+		grep -q "^generate flags=0x[0-9a-f]* bits=$bits algo=$algo\$" "$tmp/hsm.log" 2>/dev/null ||
+			fail "gen $kp: the library did not get $bits bits and algorithm $algo: $(cat "$tmp/hsm.log" 2>/dev/null)"
+		pass "gen $kp: the library gets $bits bits and algorithm $algo"
 	done
 	cli 0 --split-confirmed 5 1234 gen ecdsa-p256
 	check "a nonce in argv is not accepted" 2 "usage"
