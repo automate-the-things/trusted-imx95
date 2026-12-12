@@ -80,6 +80,10 @@ The board run of the collector is step D3 of [board-validation.md](board-validat
 
 The fixture helper's `vectors` subcommand writes labelled synthetic cases for this repository's own tests (`test/device_lifecycle_vectors_test.sh`). They are generated at test time and never committed: each run makes a fresh P-384 key in memory, writes only its public half, and signs synthetic regions with it. The real response layout is not public, so they prove the proposal's checks and nothing about the real enclave output. They are not a vector set offered to go-xkms, and not an interface of this repository.
 
+## Golden bundles (test-only)
+
+`test/golden/evidence-bundle/v1/` holds committed captures of step D3, one directory per case (`rsa-ek-v2`, `ecc-ek-v3`), for the version that `evidence_bundle_version` of `public-surface/surfaces.lock` lists ([public surface stability](../public-surface-stability/README.md)). Their bytes are synthetic and patterned: the signature is not a signature and the EK is no key. `test/public_surface_golden_test.sh` proves that `make device-lifecycle-capture-check` passes each case and that the collector, given the case's inputs, writes its `d3-bundle.json` byte for byte; a change to the fields breaks it. Like the vectors, the goldens prove nothing about the real enclave output and are not offered to go-xkms.
+
 ## Open items
 
 | Item | Belongs to |

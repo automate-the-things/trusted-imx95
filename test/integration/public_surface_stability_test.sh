@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The public-surface-stability row end to end through make: make
 # public-surface-check and make hdp-boundary-check on the repository (every
-# public surface listed with its version, the vendor formats pinned, the
-# protocol boundary kept), and make public-surface-check on copies that break
+# public surface listed with its version, the vendor formats pinned, golden
+# cases of each listed version, the protocol boundary kept), and make public-surface-check on copies that break
 # the list. Runs offline on a read-only root (make integration-test, make
 # integration-test-public-surface-stability); writes only under $TMP_ROOT.
 set -uo pipefail
@@ -11,18 +11,20 @@ set -uo pipefail
 
 PINNED=(public-surface/surfaces.lock scripts/ahab/requirements.txt boot-container/inputs.lock secure-key-handling/ele-lib.lock)
 
-# copy_tree <dir>: the list and every file it pins, under <dir>.
+# copy_tree <dir>: the list, every file it pins and the goldens, under <dir>.
 copy_tree() {
 	local f
 	for f in "${PINNED[@]}"; do
 		mkdir -p "$1/$(dirname "$f")"
 		cp "$ROOT/$f" "$1/$f"
 	done
+	mkdir -p "$1/test"
+	cp -R "$ROOT/test/golden" "$1/test/golden"
 }
 
 run make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: the repository lists every public surface with its version" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (2 checks)"
+	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks)"
 
 run make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: the protocol boundary guard passes on the repository" 0 \
@@ -58,7 +60,7 @@ open(p, "w", encoding="utf-8").write(s)' \
 	"$t/public-surface/surfaces.lock"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: a list naming another well-formed release passes its own check" 0 \
-	"public-surface-check: OK (2 checks)"
+	"public-surface-check: OK (3 checks)"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
 check "make hdp-boundary-check: a list naming another release than the recipe pins fails B6" nonzero \
 	"FAIL B6 version" "lists hdp_device_side_release=v999.0.0, but" "xkmsd_git.bb pins the go-xkms tag v"
@@ -69,6 +71,24 @@ rm "$t/boot-container/inputs.lock"
 run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
 check "make public-surface-check: a tree that lost a pinned vendor file fails" nonzero \
 	"ok L1 surfaces" "FAIL L2 vendor pins" "boot-container/inputs.lock is not a file in the tree"
+
+# A list that raises the evidence bundle's version with no goldens of the new
+# version fails G1, and passes once the goldens are moved to it.
+t="$TMP_ROOT/raised"
+copy_tree "$t"
+python3 -I -c 'import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s, n = re.subn(r"(?m)^evidence_bundle_version=.*$", "evidence_bundle_version=2", s)
+assert n == 1
+open(p, "w", encoding="utf-8").write(s)' \
+	"$t/public-surface/surfaces.lock"
+run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
+check "make public-surface-check: a raised bundle version without its goldens fails G1" nonzero \
+	"ok L1 surfaces" "FAIL G1 goldens" "test/golden/evidence-bundle/v2/ is missing: no golden of version 2"
+mv "$t/test/golden/evidence-bundle/v1" "$t/test/golden/evidence-bundle/v2"
+run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
+check "make public-surface-check: the raised version passes with its goldens" 0 "public-surface-check: OK (3 checks)"
 
 # PSS_TREE is a path, never shell source: a directory whose name holds a
 # backtick command, a $( ) command and a space reaches the check literally
@@ -82,7 +102,7 @@ t="$TMP_ROOT/inj/a \`touch \"\$PSS_MARK\"\` \$(touch \"\$PSS_MARK2\") b"
 copy_tree "$t"
 run env PSS_TREE="$t" make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: a tree path with a backtick, \$( ) and a space reaches the check literally" 0 \
-	"public-surface-check: OK (2 checks)"
+	"public-surface-check: OK (3 checks)"
 expect "make public-surface-check: no command in the tree path ran" \
 	test ! -e "$PSS_MARK" -a ! -e "$PSS_MARK2"
 run make -s -C "$ROOT" public-surface-check "PSS_TREE=$TMP_ROOT/\$(shell touch $PSS_MARK3)"

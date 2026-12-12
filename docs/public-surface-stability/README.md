@@ -40,10 +40,16 @@ pins, and each pinned file holds the key with a value.
 
 | Guard | What fails the build | Run it |
 |---|---|---|
-| The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
+| The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone (L1, L2); no golden case under `test/golden/evidence-bundle/v<evidence_bundle_version>/`, or anything but case directories there (G1) | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
+| The golden evidence bundles | A golden case that `make device-lifecycle-capture-check` fails, whose bundle carries another format or version than the list, or whose `d3-bundle.json` the current collector no longer writes byte for byte from the case's inputs | `bash test/public_surface_golden_test.sh` |
 | The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken (B1 to B4); a list that is missing or names another go-xkms release or commit than the xkmsd recipes pin, or a recipe whose tag or `SRCREV` is a variable or `AUTOREV` (B6) | `make hdp-boundary-check` |
 
-`make integration-test-public-surface-stability` runs both guards through `make` on the repository and on trees that
-break the list, one of them a list that names another go-xkms release than the recipe. The guards still to come are
-in the plan: golden evidence bundles and provisioning records that the current tools read, the rules that bind from the freeze, and an
-update from the previous release's image.
+`make integration-test-public-surface-stability` runs the list and boundary guards through `make` on the repository and
+on trees that break the list, one of them a list that names another go-xkms release than the recipe and one that
+raises the evidence bundle's version without goldens of the new version.
+
+The goldens are synthetic captures of board step D3 ([evidence-bundle.md](../device-lifecycle/evidence-bundle.md)).
+Before the freeze, a commit that changes the bundle's fields raises `evidence_bundle_version`, moves or regenerates the
+goldens under the new version's directory with the changed collector, and changes the capture check with them, all in
+the same commit; the old version's goldens go. The guards still to come are in the plan: golden provisioning records,
+the rules that bind from the freeze, and an update from the previous release's image.

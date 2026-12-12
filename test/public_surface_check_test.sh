@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Unit test of scripts/public-surface-check.py: the repository's list of public
 # surfaces passes, and scratch trees that break each rule of L1 (each surface
-# listed with its version) and L2 (the vendor formats pinned, not versioned)
-# fail with the fault named. Writes only under $TMP_ROOT.
+# listed with its version), L2 (the vendor formats pinned, not versioned) and
+# G1 (golden cases of each listed version) fail with the fault named. Writes
+# only under $TMP_ROOT.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -10,7 +11,8 @@ set -uo pipefail
 CHK="$ROOT/scripts/public-surface-check.py"
 PINNED=(public-surface/surfaces.lock scripts/ahab/requirements.txt boot-container/inputs.lock secure-key-handling/ele-lib.lock)
 
-# tree <name>: a fresh scratch tree holding the list and every file it pins.
+# tree <name>: a fresh scratch tree holding the list, every file it pins and
+# the goldens.
 tree() {
 	t="$TMP_ROOT/$1"
 	rm -rf "$t"
@@ -19,6 +21,8 @@ tree() {
 		mkdir -p "$t/$(dirname "$f")"
 		cp "$ROOT/$f" "$t/$f"
 	done
+	mkdir -p "$t/test"
+	cp -R "$ROOT/test/golden" "$t/test/golden"
 }
 
 # set_line <file> <key> [<line>]: drop every <key>= or <key>== line of <file>,
@@ -39,11 +43,11 @@ L="public-surface/surfaces.lock"
 
 run python3 "$CHK" "$ROOT"
 check "the repository's list passes" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (2 checks)"
+	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks)"
 
 tree base
 run python3 "$CHK" "$t"
-check "a scratch copy of the list and its pinned files passes" 0 "public-surface-check: OK (2 checks)"
+check "a scratch copy of the list and its pinned files passes" 0 "public-surface-check: OK (3 checks)"
 
 # L1: each surface listed with its version.
 for key in hdp_device_side_release hdp_device_side_commit evidence_bundle_format evidence_bundle_version \
@@ -69,7 +73,7 @@ done
 tree update-version
 set_line "$t/$L" update_interface_version "update_interface_version=2.1"
 run python3 "$CHK" "$t"
-check "L1: the update interface takes a version once one exists" 0 "public-surface-check: OK (2 checks)"
+check "L1: the update interface takes a version once one exists" 0 "public-surface-check: OK (3 checks)"
 
 tree bad-forms
 set_line "$t/$L" hdp_device_side_commit "hdp_device_side_commit=9f040ce"
@@ -101,9 +105,9 @@ check "L1: a line that is not key=value fails" 1 "FAIL L1" "is not a key=value l
 tree no-list
 rm "$t/$L"
 run python3 "$CHK" "$t"
-check "a tree without the list fails both checks" 1 \
+check "a tree without the list fails every check" 1 \
 	"FAIL L1" "public-surface/surfaces.lock is missing" "FAIL L2" "no vendor format is pinned" \
-	"public-surface-check: 2 of 2 checks fail"
+	"FAIL G1" "no golden directory is named" "public-surface-check: 3 of 3 checks fail"
 
 tree link-list
 mv "$t/$L" "$t/$L.real"
@@ -176,6 +180,53 @@ tree pin-dir
 set_line "$t/$L" vendor_pin_enclave_messages "vendor_pin_enclave_messages=secure-key-handling:ELE_COMMIT"
 run python3 "$CHK" "$t"
 check "L2: a pin naming a directory fails" 1 "FAIL L2" "secure-key-handling is not a file in the tree"
+
+# G1: golden cases of each listed version.
+G1="test/golden/evidence-bundle/v1"
+tree no-goldens
+rm -r "$t/test/golden"
+run python3 "$CHK" "$t"
+check "G1: a tree without the goldens fails" 1 "ok L1" "ok L2" "FAIL G1 goldens" \
+	"the evidence bundle: $G1/ is missing: no golden of version 1" "public-surface-check: 1 of 3 checks fail"
+
+tree new-version
+set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=2"
+run python3 "$CHK" "$t"
+check "G1: a version raised without goldens of the new version fails" 1 "ok L1" "FAIL G1" \
+	"the evidence bundle: test/golden/evidence-bundle/v2/ is missing: no golden of version 2"
+mv "$t/$G1" "$t/test/golden/evidence-bundle/v2"
+run python3 "$CHK" "$t"
+check "G1: the raised version passes once its goldens are in place" 0 "ok G1 goldens" "public-surface-check: OK (3 checks)"
+
+tree bad-version
+set_line "$t/$L" evidence_bundle_version "evidence_bundle_version=1.0"
+run python3 "$CHK" "$t"
+check "G1: a version not of its form names no golden directory" 1 "FAIL L1" "FAIL G1" \
+	"the evidence bundle: evidence_bundle_version names no version, so no golden directory can be named"
+
+tree empty-goldens
+rm -r "${t:?}/$G1"/*
+run python3 "$CHK" "$t"
+check "G1: a version directory without cases fails" 1 "FAIL G1" "the evidence bundle: $G1/ holds no golden case"
+
+tree stray-goldens
+printf 'note\n' >"$t/$G1/README"
+ln -s rsa-ek-v2 "$t/$G1/alias"
+run python3 "$CHK" "$t"
+check "G1: a file or a link beside the cases fails" 1 "FAIL G1" \
+	"the evidence bundle: $G1/ holds README, alias, not a case directory"
+
+tree link-goldens
+mv "$t/$G1" "$t/test/golden/evidence-bundle/real"
+ln -s real "$t/$G1"
+run python3 "$CHK" "$t"
+check "G1: a version directory that is a symlink fails" 1 "FAIL G1" "the evidence bundle: $G1 is not a directory"
+
+tree file-goldens
+rm -r "${t:?}/$G1"
+printf 'x\n' >"$t/$G1"
+run python3 "$CHK" "$t"
+check "G1: a version path that is a file fails" 1 "FAIL G1" "the evidence bundle: $G1 is not a directory"
 
 # Usage and unreadable trees exit 2.
 run python3 "$CHK"
