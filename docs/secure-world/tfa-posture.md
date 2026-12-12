@@ -53,8 +53,11 @@ the assignment; a condition; an include, `export` or `vpath` line; a rule's targ
 line; a line of references; a recipe, when it runs) runs every `$(eval ...)` and `$(call ...)` it reaches, written in
 it or held by a recursive variable it references, so `IGNORED := $(eval SDEI_SUPPORT := 1)` sets `SDEI_SUPPORT`. What
 they set is applied when they surely run, and UNKNOWN when they may not (inside another function, under a condition it
-cannot evaluate, in a recipe or a target-specific value); a computed function name, or a variable whose text is not
-known, makes the line not knowable. When a line may set
+cannot evaluate, in a recipe or a target-specific value, through a computed name it cannot expand). They run in the
+order make runs them: left to right, a reference's arguments first, a recursive variable's value read when its
+reference is reached (after what an earlier one set), and a variable referenced twice runs twice. A computed function
+name, a variable whose text is not known, a variable that references itself or an expansion too large to follow
+makes the line not knowable. When a line may set
 a name the checker cannot know, every item and every variable set so far outside the command line is UNKNOWN, and
 from then on so is a variable never set. Report mode exits 0; `--strict` exits 1 on
 any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is

@@ -634,13 +634,13 @@ class Resolver:
         condition, an include, a rule's targets and prerequisites, an
         export, vpath or $(info ...) line, a recipe (when it runs). Every
         $(eval ...) and $(call ...) it reaches runs then, written in it or
-        held by a recursive variable it references: each is read as
-        eval_line reads a line, so what it sets is applied, or UNKNOWN when
-        it is not certain to run (uncertain, or inside another function).
-        When what the text may run is not knowable, the line is not
-        knowable. Text that expands here reached none. own=False: the
-        $(eval ...) and $(call ...) written in text itself are read by the
-        caller."""
+        held by a recursive variable it references, in the order make
+        expands them (see reach): each is read as eval_line reads a line,
+        so what it sets is applied, or UNKNOWN when it is not certain to
+        run (uncertain, or inside another function). When what the text
+        may run is not knowable, the line is not knowable. Text that
+        expands here reached none. own=False: the $(eval ...) and
+        $(call ...) written in text itself are read by the caller."""
         try:
             self.expand(text)
             return
@@ -650,76 +650,100 @@ class Resolver:
         if self.reading > 20:
             self.not_knowable(words, where, "expansion side effects nested too deep", text.strip())
             return
-        pieces, why = self.reach(text, own)
-        if why:
-            self.not_knowable(words, where, why, text.strip())
-            return
         self.reading += 1
         try:
-            for piece, sure in pieces:
-                self.eval_line(piece, where, uncertain or not sure)
+            why = self.reach(text, where, uncertain, own)
         finally:
             self.reading -= 1
+        if why:
+            # What already ran is poisoned with everything else.
+            self.not_knowable(words, where, why, text.strip())
 
-    def reach(self, text, own=True):
-        """The $(eval ...) and $(call ...) references expanding text runs,
-        as (reference, sure) pairs; sure when it runs whenever text is
-        expanded (not inside another function's arguments, not in the body
-        of an UNKNOWN variable). Returns (pairs, None), or (None, why) when
-        expanding text may run text not knowable: a computed function name,
-        or an UNKNOWN variable whose body is not known."""
-        pieces, seen = [], set()
-        todo = [(text, True, False, own)]
+    def reach(self, text, where, uncertain, own=True):
+        """Run the $(eval ...) and $(call ...) references expanding text
+        runs, in the order make runs them: left to right, a reference's
+        arguments before the reference, a recursive variable's value where
+        the reference to it stands. Each is read as eval_line reads a line
+        when make would run it, so a later one sees what an earlier one set:
+        a variable's value is looked up when its reference is reached, a
+        variable referenced twice runs twice. One runs as UNKNOWN unless it
+        runs whenever text is expanded (uncertain; inside another function's
+        arguments; in the body of an UNKNOWN variable; through a computed
+        name not known). Returns None, or why when expanding text may run
+        text not knowable: a computed function name, an UNKNOWN variable
+        whose body is not known, a variable a line not knowable may have
+        set, a variable that references itself (make stops there), or an
+        expansion too large to follow."""
+        steps = [0]
 
-        def follow(name, sure):
+        def follow(name, sure, active):
             v = self.vars.get(name)
-            if v is None or name in seen:
+            if v is None:
+                if self.wild:
+                    return "$(%s) may be set by a line not knowable (%s)" % (name, self.wild)
                 return None
-            seen.add(name)
             if v.unknown:
                 if v.body is None:
                     return "$(%s) may expand text not knowable (%s)" % (name, v.unknown)
-                todo.append((v.body, False, True, True))
+                body, sure, loose = v.body, False, True
             elif v.flavor == "recursive":
-                todo.append((v.value, sure, False, True))
-            return None
+                body, loose = v.value, False
+            else:
+                return None
+            if name in active:
+                return "$(%s) references itself" % name
+            return walk(body, sure, loose, True, active | {name})
 
-        while todo:
-            t, sure, loose, keep = todo.pop()
+        def walk(t, sure, loose, keep, active):
+            steps[0] += 1
+            if steps[0] > 5000 or len(active) > 60:
+                return "expanding %s runs too much to follow" % text.strip()
             if loose:
                 # Text that may be read with one $ level removed: any $$
                 # may be a $ by then.
                 while "$$" in t:
                     t = t.replace("$$", "$")
             masked = t.replace("$$", "\0\0")
-            for start, end, depth in self.refs(masked):
-                inner = masked[start + 2:end - 1]
+            spans = self.refs(masked)
+            # Make runs a reference when it closes: by end position, the
+            # references inside one's arguments come first.
+            order = [(end, start, depth, None) for start, end, depth in spans]
+            for m in re.finditer(r"\$([^({$\0])", masked):
+                depth = sum(1 for s, e, _ in spans if s < m.start() < e)
+                order.append((m.end(), m.start(), depth, m.group(1)))
+            for end, start, depth, letter in sorted(order):
                 here = sure and depth == 0
-                why = None
+                if letter is not None:
+                    why = follow(letter, here, active)
+                    if why:
+                        return why
+                    continue
+                inner = masked[start + 2:end - 1]
                 if re.search(r"[\s,]", inner) and not re.fullmatch(r"[^\s,$]+", inner):
                     fn = re.split(r"[\s,]", inner, maxsplit=1)[0]
                     if "$" in fn or "\0" in fn:
-                        return None, "a computed function name in %s" % t[start:end]
+                        return "a computed function name in %s" % t[start:end]
                     if fn in ("eval", "call") and keep:
-                        pieces.append((t[start:end], here))
+                        self.eval_line(t[start:end], where, uncertain or not here)
                     continue
                 name = inner.replace("\0", "$")
+                names = [name]
                 if "$" in name:
                     try:
                         names = [self.expand(name)]
-                    except Unknown:
-                        names = self.candidates(name)
-                else:
-                    names = [name]
+                    except Unknown as e:
+                        if self.wild:
+                            return "the computed name %s may name a variable a line not knowable set (%s)" % (
+                                t[start:end], e)
+                        # Any one of them, or none: none runs for certain.
+                        names, here = self.candidates(name), False
                 for n in names:
-                    why = why or follow(n, here)
-                if why:
-                    return None, why
-            for m in re.finditer(r"\$([^({$\0])", masked):
-                why = follow(m.group(1), sure)
-                if why:
-                    return None, why
-        return pieces, None
+                    why = follow(n, here, active)
+                    if why:
+                        return why
+            return None
+
+        return walk(text, True, False, own, frozenset())
 
     @staticmethod
     def refs(text):

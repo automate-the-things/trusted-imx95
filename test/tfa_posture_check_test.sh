@@ -285,6 +285,31 @@ side_case 'an eval held by a variable set under a condition not evaluated' 'ifeq
 side_case 'a variable a macro not read sets, expanded in a := value' '$(eval $(call not_read_macro,HOOK))\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
 side_case 'a computed function name in a := value' 'F := $(shell echo eval)\nIGNORED := $($(F) SDEI_SUPPORT := 1)\n' "UNKNOWN SDEI_SUPPORT"
 
+# 10i. Side effects run in the order make expands them: left to right, a
+# reference's arguments first, a variable's value read when its reference
+# is reached, a variable referenced twice run twice. Each case ends with
+# SDEI_SUPPORT=1 under GNU make.
+HOOKS='RESET_HOOK = $(eval SDEI_SUPPORT := 0)\nENABLE_HOOK = $(eval SDEI_SUPPORT := 1)\n'
+side_case 'sibling hooks run left to right' "${HOOKS}"'IGNORED := $(RESET_HOOK)$(ENABLE_HOOK)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a hook then an eval written in the line' "${HOOKS}"'IGNORED := $(RESET_HOOK)$(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a hook then a one-letter variable' "${HOOKS}"'E = $(eval SDEI_SUPPORT := 1)\nIGNORED := $(RESET_HOOK)$E\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a hook referenced twice runs twice' "${HOOKS}"'IGNORED := $(ENABLE_HOOK)$(RESET_HOOK)$(ENABLE_HOOK)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'hooks inside a recursive variable keep their order' "${HOOKS}"'OUTER = $(RESET_HOOK)$(ENABLE_HOOK)\nIGNORED := $(OUTER)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'an eval redefines the hook a later reference expands' 'HOOK = $(eval SDEI_SUPPORT := 0)\nIGNORED := $(eval HOOK = $$(eval SDEI_SUPPORT := 1))$(HOOK)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'an eval changes the computed name a later reference reads' "${HOOKS}"'N := RESET_HOOK\nIGNORED := $(eval N := ENABLE_HOOK)$($(N))\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'sibling hooks run left to right in eval text' "${HOOKS}"'$(eval IGNORED := $$(RESET_HOOK)$$(ENABLE_HOOK))\n' "OPEN SDEI_SUPPORT got=1"
+# A computed name not known may name any one of its candidates: none of
+# them runs for certain.
+side_case 'a computed name not known with several candidate hooks' 'A_HOOK = $(eval SDEI_SUPPORT := 1)\nB_HOOK = $(eval SDEI_SUPPORT := 0)\nN := $(shell echo A)\nIGNORED := $($(N)_HOOK)\n' "UNKNOWN SDEI_SUPPORT"
+# After a line not knowable, a variable never set here may hold an eval.
+side_case 'a hook a line not knowable may have set' '$(eval $(shell printf '\''HOOK = $$(eval SDEI_SUPPORT := 1)'\''))\nSDEI_SUPPORT := 0\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
+# A one-letter reference inside another function's arguments may not run.
+side_case 'a one-letter hook in an $(if) branch not taken' 'R = $(eval SDEI_SUPPORT := 0)\nSDEI_SUPPORT := 1\nIGNORED := $(if ,$R)\n' "UNKNOWN SDEI_SUPPORT"
+# make stops on a variable that references itself; one too large to
+# follow is not followed.
+side_case 'a hook that references itself' 'LOOP = $(eval SDEI_SUPPORT := 0)$(LOOP)\nIGNORED := $(LOOP)\n' "UNKNOWN SDEI_SUPPORT"
+side_case 'an expansion too large to follow' 'V0 = $(eval SDEI_SUPPORT := 0)\nV1 = $(V0)$(V0)\nV2 = $(V1)$(V1)\nV3 = $(V2)$(V2)\nV4 = $(V3)$(V3)\nV5 = $(V4)$(V4)\nV6 = $(V5)$(V5)\nV7 = $(V6)$(V6)\nV8 = $(V7)$(V7)\nV9 = $(V8)$(V8)\nV10 = $(V9)$(V9)\nV11 = $(V10)$(V10)\nV12 = $(V11)$(V11)\nV13 = $(V12)$(V12)\nIGNORED := $(V13)\n' "UNKNOWN SDEI_SUPPORT"
+
 # 10a. An include under a condition not evaluated is read with every
 # assignment in it UNKNOWN: it may set SDEI_SUPPORT := 1 (#363 finding 1).
 fresh
