@@ -494,6 +494,24 @@ int main(void)
 			      cmd.params->sig_len == 96 && cmd.key_id == 4 && cmd.msg_fd == 5,
 		      "sign ecdsa-p384 accepted with a 96-byte signature length");
 	}
+	/* A known but unlisted parameter parses: the command refuses it as
+	 * unsupported (exit 4), not as a usage error. */
+	{
+		char *gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ml-dsa-65", NULL };
+		char *sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"ml-dsa-65",
+				 (char *)"4", (char *)"5", NULL };
+		struct ele_cli_cmd cmd;
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, gen, &cmd) == 0 && cmd.op == ELE_CLI_GEN &&
+			      cmd.params == ele_key_params_find("ml-dsa-65") && !cmd.params->listed,
+		      "gen ml-dsa-65 parses with an unlisted parameter");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(7, sign, &cmd) == 0 && cmd.op == ELE_CLI_SIGN &&
+			      cmd.params == ele_key_params_find("ml-dsa-65") && !cmd.params->listed,
+		      "sign ml-dsa-65 parses with an unlisted parameter");
+	}
+	CHECK(parse_sign("ml-dsa-66", "4", "5") != 0, "sign with an unknown ML-DSA name refused");
 	CHECK(parse_sign("ecdsa-p521", "4", "5") != 0, "sign with an unknown key parameter refused");
 	CHECK(parse_sign("4", "5", NULL) != 0, "sign in the old grammar (no key parameter) refused");
 	CHECK(parse_sign("ecdsa-p256", "4", NULL) != 0, "sign with a key parameter but no message fd refused");

@@ -156,6 +156,21 @@ run python3 "$CHK" "$TMP_ROOT/claim-host-gen.jsonl"
 check "a lesser claim keeps the other rules: a key generated outside the enclave fails" 1 \
 	"FAIL 1 key_generate:" "key not generated in the enclave"
 
+# Exit 4 (an unlisted key parameter, ele_client refuses it before any HSM
+# call): kept only when no request flag was sent.
+vec unsupported-flag "{$gen,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}"
+run python3 "$CHK" "$TMP_ROOT/unsupported-flag.jsonl"
+check "exit 4 with a request flag sent fails" 1 "FAIL 1 key_generate: refused" \
+	"exit 4 (unsupported key parameter" "strict, monotonic"
+vec unsupported-strict "{$gen,\"request_flags\":[\"strict\"],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}"
+run python3 "$CHK" "$TMP_ROOT/unsupported-strict.jsonl"
+check "exit 4 with the strict flag alone sent fails" 1 "FAIL 1 key_generate: refused" "with request flags sent: strict"
+vec unsupported-none \
+	"{$gen,\"request_flags\":[],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}" \
+	'{"op":"sign","api":"hsm","key_id":7,"exit":4}'
+run python3 "$CHK" "$TMP_ROOT/unsupported-none.jsonl"
+check "exit 4 with no flag sent passes" 0 "ok 1 key_generate: not rollback-protected (reported)" "ok 2 sign: ok"
+
 # Data storage (ele_client put/get): a store claims at most
 # committed-not-rollback-protected; a rollback-protected claim is a fault.
 vec data-kept \

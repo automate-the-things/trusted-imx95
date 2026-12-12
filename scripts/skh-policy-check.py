@@ -101,6 +101,12 @@ def check(rec):
         faults.append("key material in the clear (RM00284 §2.4, §3.2)")
     if op == "key_generate" and rec.get("generated_in") != "enclave":
         faults.append("key not generated in the enclave (RM00284 §2.4, §3.2)")
+    # Exit 4 is a key parameter no firmware lists, refused before any HSM
+    # call (docs/secure-key-handling/client.md): a flag sent contradicts it.
+    if rec.get("exit") == 4 and flag_list(rec, "request_flags"):
+        faults.append("exit 4 (unsupported key parameter, refused before any HSM call) with request flags sent: "
+                      + ", ".join(flag_list(rec, "request_flags")))
+        return faults, f"{op}: refused"
     if op == "data_storage":
         direction = rec.get("direction")
         if "direction" in rec and direction not in ("store", "retrieve"):
