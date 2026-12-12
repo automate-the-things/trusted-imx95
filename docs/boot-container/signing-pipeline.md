@@ -29,9 +29,14 @@ Set `AHAB_OUT_DIR` to keep a copy of the signed `container.bin`; nothing else le
 
 What one run does, in a `mktemp -d` work directory outside the clone that is removed on exit:
 
-1. `nxpcrypto key generate -k secp384r1` writes four test SRKs (`srkN.pem`, `srkN.pub`).
-2. `nxpimage ahab export -c container.yaml --no-fuse-scripts` builds and signs the container from
-   [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml) with SRK 0.
+1. `nxpcrypto key generate -k <curve>` writes four test SRKs (`srkN.pem`, `srkN.pub`). The curve is
+   `AHAB_TEST_CURVE`, `secp256r1` or `secp384r1` (default `secp384r1`); any other value is refused by
+   name before a key is made. The same variable sets the test PKI's curve of `sign-test.sh`,
+   `hsm-sign-test.sh` and `boot-image.sh`, and the throwaway signer's curve of `srk-hash-check.sh`.
+2. [scripts/ahab/key-set.py](../../scripts/ahab/key-set.py) reads the four public SRKs, and its
+   `hash_type` (`sha256` for P-256, `sha384` for P-384) goes into every image entry of the work copy of
+   [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml). `nxpimage ahab export -c
+   container.yaml --no-fuse-scripts` builds and signs the container from it with SRK 0.
 3. No `.bcf` fuse script is written, and the run fails if one is present after the export.
 4. `nxpimage ahab verify` checks the container.
 5. The run prints the SRK table hash, labelled as for this test PKI only. It is not a value for any
@@ -67,7 +72,7 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 | `load_address` | `0x0` | the M7's own view of its TCM (`m7-container.yaml`) |
 | `entry_point` | `0x303C0000` | the TCM seen from the system bus (`m7-container.yaml`) |
 | `image_type` | `executable` | `m7_image.bin` is firmware the core runs |
-| `hash_type` | `sha384` | the test PKI's P-384 (this page) |
+| `hash_type` | `sha384` | the default test PKI's P-384; the run writes the key set's hash (`sha256` for P-256) |
 
 The TCM lies in the M7MIX ranges the System Manager grants the M7
 ([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR is open, a question for the owner; this container uses the TCM.
@@ -82,17 +87,20 @@ The `boot-container` row of [SPEC.md](../SPEC.md) signs containers with keys hel
 AN14471's model for the custody of the signing keys (AN14471 §3.1, §3.6). `make ahab-hsm-test`
 (`scripts/ahab/hsm-sign-test.sh`) tests that model with the test PKI, before any real HSM:
 
-1. Four test SRKs are generated in an "HSM" directory (`mktemp -d`, outside the clone). Only the four
-   public keys move to the build directory, a second `mktemp -d`.
+1. Four test SRKs on the `AHAB_TEST_CURVE` curve (default `secp384r1`) are generated in an "HSM"
+   directory (`mktemp -d`, outside the clone). Only the four public keys move to the build directory,
+   a second `mktemp -d`, where `key-set.py` reads the key set's hash from them.
 2. [scripts/ahab/test-hsm.py](../../scripts/ahab/test-hsm.py), a test stand-in for the HSM, holds
    SRK 0's private key and serves SPSDK 3.14.1's `proxy` signature provider (REST API 2.0) on
-   the loopback interface, on an ephemeral port. It signs only a pre-hashed SHA-384 digest: it never sees the
-   container.
+   the loopback interface, on an ephemeral port. It signs only a pre-hashed digest of its key's curve
+   hash (SHA-256 for P-256, SHA-384 for P-384): it never sees the container.
 3. The M7 configuration ([m7-container.yaml](../../scripts/ahab/m7-container.yaml)) has its `signer`
-   set to `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384`.
+   set to `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=<hash>` and its `hash_type`
+   to `<hash>`, the key set's hash (`prehash=sha384` for the default P-384 set).
    `nxpimage ahab export` signs through the HSM, and `nxpimage ahab verify` checks the container.
 4. The run fails when the build directory holds a private key, before or after the export, or when
-   the HSM logged no SHA-384 sign request.
+   the HSM logged no sign request of the key set's hash (`sign <hash> <digest>`, the digest 64 hex
+   digits for SHA-256 and 96 for SHA-384).
 
 `test/ahab_hsm_test.sh` (in `make test`) also checks that a flipped payload byte is rejected, that an
 HSM holding a key other than the used SRK (`--hsm-key 1`) and no HSM at all (`--no-hsm`) both fail the
