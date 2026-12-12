@@ -16,9 +16,7 @@ offline); its tests are `test/sm_fault_posture_check_test.sh`.
 ## 1. What was read
 
 - **imx-sm** (`sm_repo` of `system-manager/sm.lock`) at `sm_commit`
-  `eec232878ab7dd460f5a8f3767d39dc7e9412efa` (`sm_tag` `lf-6.18.37-2.1.0`),
-  cloned into a temporary directory outside this repository; `git rev-parse
-  HEAD` gave that commit.
+  `eec232878ab7dd460f5a8f3767d39dc7e9412efa` (`sm_tag` `lf-6.18.37-2.1.0`).
 - **Digests.** `configs/other/mx95frdm-pro.cfg` as fetched has SHA-256
   `37d8f4c2…1d63`, equal to `sm_config_sha256`. After
   `system-manager/patches/0001` to `0003` applied in name order with
@@ -131,8 +129,7 @@ file is the default unless a configuration directory holds its own copy, so
 the PRO build takes that one.
 
 Whether the delayed reaction is enabled for each fault the PRO file lists
-is **not read**: the lane that wrote this page could not open C sources
-outside this repository, so `eMcem_Cfg.c` was not read line by line. What
+is **not read**: `eMcem_Cfg.c` is not read line by line (section 6). What
 the documentation gives instead: `sm/doc/debug.md` 133-157 lists DDR ECC,
 the WDOG2 to WDOG5 timeouts, the software faults and the three NoC mission
 faults among the faults the non-FuSa SM enables by default, and config.md
@@ -172,8 +169,7 @@ not edited here.
 - **`eMcem_Cfg.c`**: the per-fault enable bits and the immediate and
   delayed reaction sets were not read (section 4).
 - **`sm/lmm/lmm_sys.h`** and the configtool's accepted `FAULT_` names
-  (`configs/configtool.pl`, the i.MX 95 device headers): not read, for the
-  same reason. Reaction names come from config.md 412-428 and 809; fault
+  (`configs/configtool.pl`, the i.MX 95 device headers): not read. Reaction names come from config.md 412-428 and 809; fault
   numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
   FCCU fault number is therefore not confirmed here.
 - **What the SM does with a NoC mission fault that has no `FAULT_` line**
