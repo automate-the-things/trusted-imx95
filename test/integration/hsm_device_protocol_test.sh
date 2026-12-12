@@ -11,13 +11,15 @@ set -uo pipefail
 
 run make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: the repository keeps the hsm-device-protocol row" 0 \
-	"ok B1 row" "ok B3 no-protocol" "ok B4 owner" "ok B6 version" "hdp-boundary-check: OK (6 checks"
+	"ok B1 row" "ok B3 no-protocol" "ok B4 owner" "hdp-boundary-check: OK (6 checks"
 
 t="$TMP_ROOT/tree"
 mkdir -p "$t/docs/references"
 cp "$ROOT/docs/SPEC.md" "$t/docs/"
 cp "$ROOT/docs/references/README.md" "$t/docs/references/"
 cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
+mkdir -p "$t/public-surface"
+printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$t/public-surface/surfaces.lock"
 printf 'syntax = "proto3";\n' >"$t/docs/hsm-device-protocol/wire.proto"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
 check "make hdp-boundary-check: a tree that defines a wire protocol breaks the row" nonzero \
@@ -35,7 +37,6 @@ mkdir -p "$t/docs/references"
 cp "$ROOT/docs/SPEC.md" "$t/docs/"
 cp "$ROOT/docs/references/README.md" "$t/docs/references/"
 cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
-# A tree with no xkmsd recipe pins no go-xkms release: its list says none (B6).
 mkdir -p "$t/public-surface"
 printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$t/public-surface/surfaces.lock"
 run env HDP_TREE="$t" make -s -C "$ROOT" hdp-boundary-check

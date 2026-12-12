@@ -1,69 +1,75 @@
-# Public surface stability
+# public-surface-stability
 
-The public surfaces of this repository, each with its version, and the guards that fail the build on an incompatible
-change. The SPEC row is `public-surface-stability`; the plan is [759.md](../plans/759.md).
+> **Status: PROPOSED** · Scope: trusted-imx95 · Last verified: 2026-12-12
+> Conflicts with this document are defects. Fix them here first.
+
+## Scope
+
+Every public surface of this repository is listed with its version in one place,
+`public-surface/surfaces.lock`. Vendor formats are pinned there and never
+versioned here. `make public-surface-check` fails when the list and the tree
+disagree.
 
 ## The list
 
-[`public-surface/surfaces.lock`](../../public-surface/surfaces.lock) is the one place a version is listed: `key=value`
-lines, parsed and never sourced. A commit that changes a surface changes its version there in the same commit: a
-commit that moves the xkmsd recipe to another go-xkms tag or `SRCREV` changes `hdp_device_side_release` and
-`hdp_device_side_commit` with it, or B6 of `make hdp-boundary-check` fails.
-
-| Surface | Key | Version | State |
+| Key | Surface | Value is | State |
 |---|---|---|---|
-| The device side of the `hsm-device-protocol` wire protocol | `hdp_device_side_release`, `hdp_device_side_commit` | The go-xkms release the xkmsd recipe pins (`tag=` and `SRCREV` of [`xkmsd_git.bb`](../../platform-image/recipes-security/xkmsd/xkmsd_git.bb)) | go-xkms defines the protocol (go-xkms #1521); this repository defines none. Whether the protocol carries a version of its own is go-xkms's to answer |
-| The endorsement evidence bundle | `evidence_bundle_format`, `evidence_bundle_version` | `trusted-imx95/endorse-evidence`, version 1, in band ([evidence-bundle.md](../device-lifecycle/evidence-bundle.md)) | Proposed |
-| The provisioning record | `station_record_version` | 1: the [Fields](../oem-key-provisioning/record-format.md#fields) table of `record-format.md`. The record carries no version in band | Proposed |
-| The platform image's update interface | `update_interface_version` | `none` | No update path exists yet ([architecture.md](../platform-image/architecture.md#missing)) |
+| `hdp_device_side_release`, `hdp_device_side_commit` | Device side of `hsm-device-protocol` | The go-xkms release the xkmsd recipe pins: its tag and `SRCREV` | Pinned release |
+| `evidence_bundle_format`, `evidence_bundle_version` | Endorsement evidence bundle | `FORMAT` and `VERSION` of `scripts/device-lifecycle-capture-check.py` | **Proposed**: the bundle is not final |
+| `station_record_version` | Provisioning record | Version 1 names the Fields table of `docs/oem-key-provisioning/record-format.md`; the record carries no version in band | **Proposed**: the record is not final |
+| `update_interface_version` | Update interface of the platform image | `none`: no update interface exists yet | None |
+| `vendor_pin_boot_container` | Boot container (vendor format) | `<file>:<key>` pins: `scripts/ahab/requirements.txt` (`spsdk`), `boot-container/inputs.lock` (`ele_version`, `uboot_commit`, `meta_imx_commit`) | Pinned, not versioned |
+| `vendor_pin_enclave_messages` | Enclave messages (vendor format) | `secure-key-handling/ele-lib.lock` (`ELE_COMMIT`, `ELE_ARCHIVE_SHA256`), `boot-container/inputs.lock` (`ele_version`) | Pinned, not versioned |
 
-Vendor formats are the vendor's: they are pinned, and never given a version here. Each is listed as `<file>:<key>`
-pins, and each pinned file holds the key with a value.
+The file holds one `key=value` per line, blank and `#` lines ignored, each key
+once. It is parsed and never sourced.
 
-| Vendor format | Key | Pins |
-|---|---|---|
-| The boot container | `vendor_pin_boot_container` | `spsdk` of `scripts/ahab/requirements.txt`; `ele_version`, `uboot_commit` and `meta_imx_commit` of `boot-container/inputs.lock` |
-| The enclave's messages | `vendor_pin_enclave_messages` | `ELE_COMMIT` and `ELE_ARCHIVE_SHA256` of `secure-key-handling/ele-lib.lock`; `ele_version` of `boot-container/inputs.lock` |
-
-## The two regimes
+## Two regimes
 
 | Rule | Before the version 1 release-candidate freeze | From the freeze |
 |---|---|---|
-| Each surface listed with its version | Holds | Holds |
-| Vendor formats pinned, not versioned | Holds | Holds |
-| A surface may change with no compatibility or migration code | Yes: the change replaces the version in the same commit | No |
-| No removal or incompatible change within a major version; additive change only | Not yet: F1 to F3 and the major part of B6 print `pre-freeze` and pass | Holds from the commit that adds `public-surface/freeze.lock` (F1 to F3, B6) |
-| A deprecation period stated in the release notes | Not yet | Holds |
-| An upgrade from the previous release tested in CI | Not yet | Holds |
+| Each surface listed with its version | Binds | Binds |
+| Vendor formats pinned, not versioned | Binds | Binds |
+| A surface may change with no compatibility or migration code | Yes: a change replaces the version in the list in one commit | No |
+| No removal or incompatible change within a major version | Not yet: F1 to F3 and the major part of B6 print `pre-freeze` and pass | Binds from the commit that adds `public-surface/freeze.lock` (F1 to F3, B6) |
+| A deprecation period stated in the release notes | Not yet | Binds |
+| An upgrade from the previous release tested in CI | Not yet | Binds |
 
-## The guards
+The first two rules are built, and the checks of the third, which bind from the freeze. The freeze is not declared in
+this tree.
 
-| Guard | What fails the build | Run it |
-|---|---|---|
-| The list | A surface without a version, `none` for any surface but the update interface, an unknown key, a vendor format given a version, or a vendor pin whose file or key is gone (L1, L2); no golden case under `test/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/golden/station-record/v<station_record_version>/`, or anything there but case directories (bundles) or `<case>.json` files (records) (G1); from the freeze, a surface of the freeze record gone from the list or a record that is not well formed (F1), a surface whose major is not the recorded one (F2), a golden of the record edited, removed or replaced by a symlink (F3) | `make public-surface-check` (`PSS_TREE=<dir>` checks another tree; a path holding a dollar sign goes through the environment only) |
-| The golden evidence bundles | A golden case that `make device-lifecycle-capture-check` fails, whose bundle carries another format or version than the list, or whose `d3-bundle.json` the current collector no longer writes byte for byte from the case's inputs (from the freeze: whose bundle lacks a key or value of the golden; an added key passes) | `bash test/public_surface_golden_test.sh` |
-| The golden provisioning records | A golden record that `test/okp/record-check.py` refuses (a `pre-close-*` case in `--pre-close` mode), or a top-level key of the goldens that is not a field the checker prints with `--fields`, or a field it prints that no golden holds | `bash test/public_surface_golden_test.sh` |
-| The protocol boundary | A wire protocol or xkmsd defined here, or the row's facts broken (B1 to B4); a list that is missing or names another go-xkms release or commit than the xkmsd recipes pin, or a recipe whose tag or `SRCREV` is a variable or `AUTOREV` (B6); from the freeze, a recipe whose go-xkms tag is not of the major a section of the freeze record holds (B6) | `make hdp-boundary-check` |
+## Guards
 
-`make integration-test-public-surface-stability` runs the list and boundary guards through `make` on the repository and
-on trees that break the list, one of them a list that names another go-xkms release than the recipe and one that
-raises the evidence bundle's and the record's versions without goldens of the new version.
+`make public-surface-check` (`PSS_TREE=<dir>`, default this repository; a path
+holding a dollar sign only through the environment, never on the command line)
+prints one line per check and exits 0 only when none fails, 1 when one fails,
+2 when the tree is unreadable.
 
-The goldens are synthetic captures of board step D3 ([evidence-bundle.md](../device-lifecycle/evidence-bundle.md)).
-Before the freeze, a commit that changes the bundle's fields raises `evidence_bundle_version`, moves or regenerates the
-goldens under the new version's directory with the changed collector, and changes the capture check with them, all in
-the same commit; the old version's goldens go. The golden records are synthetic records written to the
-[Fields](../oem-key-provisioning/record-format.md#fields) table; a change to that table changes the checker and the
-goldens in the same commit, and raises `station_record_version` when a field is removed or changes meaning. The guard
-still to come is in the plan: an update from the previous release's image.
+| Check | Fails when |
+|---|---|
+| L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a key is unknown or repeated; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
+| L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
+| G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/fixtures/golden/station-record/v<station_record_version>/` is missing or empty |
+| F1 no removal | From the freeze: a surface a section of the freeze record holds is gone from the list, or the record is not well formed |
+| F2 majors | From the freeze: a surface's major is not the one the freeze record holds |
+| F3 golden digests | From the freeze: a golden of the freeze record is edited, removed or replaced by a symlink |
+
+`make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when
+there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
+from the tag or `SRCREV` of the xkmsd recipe (`none` for both when the recipe
+names no tag or the tree holds no recipe). A new go-xkms release changes the tag,
+`SRCREV`, `PV` and the list in one commit.
+From the freeze, B6 also fails when a go-xkms tag the xkmsd recipes pin is not of
+the major a section of the freeze record holds.
 
 ## The freeze record
 
 `python3 scripts/public-surface-check.py --freeze-record <release> .` prints, for a tree whose checks all pass, the
 record section of the release and writes nothing: a `release <release>` line, one `surface <key> <value>` line per
-surface of the list, and one `golden <sha256> <path>` line per file under `test/golden/`. The freeze commit adds it as
-`public-surface/freeze.lock` when the owner declares the freeze; this repository holds none yet. A later release of
-the same major appends its section; a new major replaces the file. With the record in the tree:
+surface of the list, and one `golden <sha256> <path>` line per file under `test/fixtures/golden/`. The freeze commit
+adds it as `public-surface/freeze.lock` when the owner declares the freeze; this repository holds none yet, and F1 to
+F3 and the major part of B6 print `pre-freeze` and pass. A later release of the same major appends its section; a new
+major replaces the file. With the record in the tree:
 
 - F1: every surface a section records is still in the list; a line that is not a `release`, `surface` or `golden`
   line, a release recorded twice, or a release recording no surface fails.
@@ -73,3 +79,28 @@ the same major appends its section; a new major replaces the file. With the reco
 - B6 of `make hdp-boundary-check`: every go-xkms tag the xkmsd recipes pin has the recorded major.
 - The golden test compares the collector's bundle with each golden additively: every key and value of the golden is
   in it.
+
+## Golden evidence bundles
+
+`test/fixtures/golden/evidence-bundle/v1/` holds two cases, `rsa-ek-v2` (response
+version 2, an RSA EK) and `ecc-ek-v3` (response version 3, an ECC EK). Each case is
+the collector's own output for patterned inputs: a directory of exactly the six
+files of the capture procedure. The signed region and the 96-byte signature the
+doubles return sit under `v1.inputs/<case>/`. They hold no key and no signature
+made with one. The version directory is named by `evidence_bundle_version`: a
+change of the bundle's version adds a new `v<N>` directory and changes the list in
+one commit.
+
+## Golden provisioning records
+
+`test/fixtures/golden/station-record/v1/` holds three synthetic records:
+`after-a1`, `after-b0` and `before-a1`. Their hashes are patterned and of
+the width the silicon revision gives; they hold no key and no signature made with
+one. The record checker (`test/okp/record-check.py`) accepts each (`--pre-close`
+for the last), and every top-level key of each is in the output of its
+`--fields` mode.
+
+Tests: `test/public_surface_check_test.sh`,
+`test/public_surface_golden_test.sh` (the reader passes every case; the collector
+writes each bundle byte for byte) and
+`test/integration/public_surface_stability_test.sh`.

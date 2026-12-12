@@ -6,7 +6,8 @@
 
 #include "ele_trace.h"
 
-static int tr_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int tr_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+		       struct ele_ack *ack)
 {
 	struct ele_trace_rec *t = ctx;
 	int rc;
@@ -15,7 +16,7 @@ static int tr_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_a
 		return -1;
 	t->flags_sent = flags;
 	memset(&t->ack, 0, sizeof(t->ack));
-	rc = t->inner->generate(t->inner_ctx, flags, key_id, ack);
+	rc = t->inner->generate(t->inner_ctx, kp, flags, key_id, ack);
 	if (rc == 0 && ack)
 		t->ack = *ack;
 	return rc;

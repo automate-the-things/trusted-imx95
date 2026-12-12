@@ -116,14 +116,14 @@ has notpin "peels to $(git -C "$k" rev-parse HEAD), pinned kernel_commit $pinned
 # 6. The repository's own fragments (the bbappend's SRC_URI) and required
 # table: a .config holding exactly the fragments keeps every symbol.
 frags=$root/platform-image/recipes-kernel/linux/files
-kernel "$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg" "$frags/xkmsd-node.cfg")"
+kernel "$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg" "$frags/xkmsd-node.cfg" "$frags/watchdog.cfg")"
 run repo || fail "repo: the repository's fragments did not all resolve kept: $(tail -n 3 "$tmp/repo.out")"
 has repo ' 0 dropped' || fail "repo: a symbol dropped"
 { read -r _ && read -r l; } <"$tmp/work/build/steps"
-[ "$l" = 'merge hardening.cfg ftpm.cfg ima.cfg xkmsd-node.cfg' ] || fail "repo: fragments not merged in SRC_URI order: $l"
+[ "$l" = 'merge hardening.cfg ftpm.cfg ima.cfg xkmsd-node.cfg watchdog.cfg' ] || fail "repo: fragments not merged in SRC_URI order: $l"
 has repo 'kept     required MOTORCOMM_PHY=y' || fail "repo: the fitted PHY driver MOTORCOMM_PHY=y not kept"
 # The same .config without the fitted PHY driver fails, naming it.
-nophy=$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg" "$frags/xkmsd-node.cfg" |
+nophy=$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg" "$frags/xkmsd-node.cfg" "$frags/watchdog.cfg" |
 	while IFS= read -r l; do [ "$l" = CONFIG_MOTORCOMM_PHY=y ] || printf '%s\n' "$l"; done)
 kernel "$nophy"
 if run repo-nophy; then fail "repo-nophy: exit 0 without MOTORCOMM_PHY"; fi

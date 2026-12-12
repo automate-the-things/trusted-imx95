@@ -77,6 +77,28 @@ RESCUE_MOD_DIR=${RESCUE_MOD_DIR:-/lib/modules/rescue}
 NETWAIT_DEFAULT=600
 NETWAIT_MIN=30
 NETWAIT_MAX=3600
+# The hardware watchdog (README.md, "Hardware watchdog"): the device the
+# feeder opens, the sysfs directory of its timeout, the clock (seconds since
+# boot) and the activity stamp (the clock's value at the last activity, kept
+# in RAM), and the written marker (wdog_mark_written: a chunk has been written
+# to the eMMC). The tests point all five at plain files.
+RESCUE_WDOG_DEV=${RESCUE_WDOG_DEV:-/dev/watchdog}
+RESCUE_WDOG_SYS=${RESCUE_WDOG_SYS:-/sys/class/watchdog/watchdog0}
+RESCUE_UPTIME=${RESCUE_UPTIME:-/proc/uptime}
+RESCUE_WDOG_STAMP=${RESCUE_WDOG_STAMP:-$RESCUE_TMP_DIR/rescue.active}
+RESCUE_WDOG_WRITTEN=${RESCUE_WDOG_WRITTEN:-$RESCUE_TMP_DIR/rescue.written}
+# The feeder stops feeding, so the watchdog resets the board, once
+# rescue.deadline seconds have passed since it started, or once no activity
+# has touched the stamp for rescue.idle seconds while nothing has been written
+# to the eMMC: their defaults and bounds.
+DEADLINE_DEFAULT=28800
+DEADLINE_MIN=600
+DEADLINE_MAX=86400
+IDLE_DEFAULT=1800
+IDLE_MIN=300
+IDLE_MAX=21600
+# How often a long command (a hash, a write's read-back) touches the stamp.
+WDOG_KEEPALIVE_SECS=${RESCUE_WDOG_KEEPALIVE_SECS:-60}
 # Fixed caps of the rehearsal's RAM devices, and the RAM left over for the
 # rescue system itself (a write's chunk, the tools).
 REHEARSE_MAX_USER_MIB=1024
@@ -87,8 +109,9 @@ RESCUE_CHUNK=1048576
 # There is one listener, so one client can shut every other one out: a
 # connection must send its "auth" line within RESCUE_AUTH_SECS of being
 # accepted, and an authenticated one is dropped RESCUE_LIFE_SECS later (6 h
-# covers writing a 64 GB eMMC at 3 MB/s). A watchdog (--watchdog) enforces
-# both, because the shell builtin read has no deadline in every sh.
+# covers writing a 64 GB eMMC at 3 MB/s). A connection watchdog (--watchdog,
+# not the hardware watchdog of --wdog-feed) enforces both, because the shell
+# builtin read has no deadline in every sh.
 RESCUE_AUTH_SECS=${RESCUE_AUTH_SECS:-30}
 RESCUE_LIFE_SECS=${RESCUE_LIFE_SECS:-21600}
 PATH=${PATH:+$PATH:}/bin:/sbin:/usr/bin:/usr/sbin
@@ -154,7 +177,10 @@ check_args() {
 cmd_hash() {
 	check_args "$1" "$2" || return 0
 	log "hash $1 $2"
-	if h=$(hash_dev "$1" "$2"); then say "$h"; else say "ERR hash failed"; fi
+	wdog_keepalive_start
+	h=$(hash_dev "$1" "$2") || h=""
+	wdog_keepalive_stop
+	if [ -n "$h" ]; then say "$h"; else say "ERR hash failed"; fi
 }
 
 # receive <bytes>: reads the payload chunk by chunk (the header) and writes
@@ -181,7 +207,12 @@ receive() {
 			why="chunk $k: bad MAC"
 			return 1
 		fi
+		# From the first chunk on the eMMC holds part of a restore: the
+		# idle limit stops applying (wdog_mark_written). A rehearsal writes
+		# RAM devices only, so its idle limit stays.
+		[ "$k" -ne 0 ] || [ "${mode:-}" = rehearsal ] || wdog_mark_written
 		dd if="$chunk" of="$path" bs="$RESCUE_CHUNK" seek="$k" count=1 conv=notrunc 2>/dev/null || { why="chunk $k: write failed"; return 1; }
+		wdog_touch
 		off=$((off + len))
 		k=$((k + 1))
 	done
@@ -208,8 +239,10 @@ cmd_write() {
 	receive "$bytes" || rc=2
 	rm -f "$chunk"
 	if [ "$rc" -eq 0 ]; then
+		wdog_keepalive_start
 		drop_caches
 		got=$(hash_dev "$dev" "$bytes") || rc=1
+		wdog_keepalive_stop
 	fi
 	if [ -n "$oldro" ]; then
 		echo "$oldro" >"$fro" || log "force_ro $dev restore failed"
@@ -358,6 +391,8 @@ check_token() {
 handle() {
 	arm "$RESCUE_AUTH_SECS" "no auth line"
 	authenticate || return 0
+	# Only an authenticated command is activity for the hardware watchdog.
+	wdog_touch
 	arm "$RESCUE_LIFE_SECS" "command still running"
 	if ! mode=$(system_mode); then
 		log "no usable mode (RESCUE_MODE ${RESCUE_MODE:-}): refused"
@@ -539,9 +574,12 @@ select_mode() {
 net_elapsed=0
 net_deadline=$NETWAIT_DEFAULT
 
+# The network wait is bounded by rescue.netwait, so every wait in it counts as
+# activity for the hardware watchdog's idle limit (wdog_touch).
 net_sleep() {
 	sleep "$1"
 	net_elapsed=$((net_elapsed + $1))
+	wdog_touch
 }
 
 net_time_left() {
@@ -638,6 +676,7 @@ net_up() {
 net_wait() {
 	net_deadline=$(net_wait_secs)
 	net_elapsed=0
+	wdog_touch
 	until net_up; do
 		if ! net_time_left; then
 			log "network not up after $net_elapsed s, rebooting"
@@ -670,6 +709,176 @@ load_modules() {
 	done <"$RESCUE_MOD_DIR/order"
 }
 
+# secs_val <string>: the whole seconds of "<digits>[.<digits>]", printed
+# without leading zeros (shell arithmetic reads 010 as octal); status 1 for
+# anything else, or for more than 12 digits.
+secs_val() {
+	_sv=${1%%.*}
+	case $_sv in '' | *[!0-9]*) return 1 ;; esac
+	while [ "${#_sv}" -gt 1 ] && [ "${_sv#0}" != "$_sv" ]; do _sv=${_sv#0}; done
+	[ "${#_sv}" -le 12 ] || return 1
+	echo "$_sv"
+}
+
+# uptime_secs: whole seconds since boot, from RESCUE_UPTIME (/proc/uptime, its
+# first field). No date arithmetic: the pinned busybox's date may lack it, and
+# the time of day may jump. Status 1 when the clock cannot be read.
+uptime_secs() {
+	_u=""
+	{ read -r _u _ <"$RESCUE_UPTIME"; } 2>/dev/null || [ -n "$_u" ] || return 1
+	secs_val "$_u"
+}
+
+# wdog_touch: records activity, the clock's value, in the stamp the feeder
+# reads (wdog_feed). Never fails: a stamp that cannot be written only goes
+# stale, and the watchdog then resets the board.
+wdog_touch() {
+	_t=$(uptime_secs) || return 0
+	{ echo "$_t" >"$RESCUE_WDOG_STAMP"; } 2>/dev/null || true
+}
+
+# wdog_mark_written: records that a chunk is about to be written to the eMMC.
+# From then on a reset by the idle limit would leave the board with a
+# half-written eMMC, maybe a half-written boot partition, and no rescue
+# listener either: the feeder ignores the idle limit once the marker exists,
+# so a dropped client can reconnect (restore.sh --no-kexec) until
+# rescue.deadline, which restore.sh sizes to the restore. A marker that cannot
+# be written only keeps the idle limit, which is logged.
+wdog_mark_written() {
+	[ ! -e "$RESCUE_WDOG_WRITTEN" ] || return 0
+	if { uptime_secs >"$RESCUE_WDOG_WRITTEN"; } 2>/dev/null || [ -e "$RESCUE_WDOG_WRITTEN" ]; then
+		log "watchdog: the eMMC is being written: the idle limit no longer applies, only rescue.deadline"
+	else
+		log "watchdog: cannot write $RESCUE_WDOG_WRITTEN: the idle limit still applies"
+	fi
+}
+
+# wdog_keepalive_start, wdog_keepalive_stop: while one long command runs (a
+# hash or a write's read-back reads up to the whole eMMC) a background loop
+# touches the stamp every WDOG_KEEPALIVE_SECS. The loop is a child of the
+# handler, so the connection watchdog's kill of the handler's tree (tree,
+# watchdog: every descendant, SIGKILL) ends it too, and the stamp then goes
+# stale. test/board_rescue_test.sh (keepalive_dies_with_handler) stalls a
+# hash with a 1 s keep-alive until the connection watchdog kills the handler,
+# then checks the loop's PID is gone and the stamp unchanged 3 s later; with
+# a watchdog that kills only the handler's PID the loop lives on and the
+# stamp keeps moving.
+wdog_keepalive_start() {
+	wdog_keepalive_stop
+	(
+		s=""
+		trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
+		while :; do
+			sleep "$WDOG_KEEPALIVE_SECS" &
+			s=$!
+			wait "$s"
+			wdog_touch
+		done
+	) </dev/null >/dev/null 2>&1 &
+	keepalive=$!
+}
+
+wdog_keepalive_stop() {
+	[ -z "${keepalive:-}" ] || kill "$keepalive" 2>/dev/null
+	keepalive=""
+	wdog_touch
+}
+
+# wdog_secs <key> <default> <min> <max>: the value of <key> on the command line
+# read by cmdline_read: a decimal number of seconds from <min> to <max>, no
+# leading zero. A missing word, a malformed or out-of-range value, or an
+# unread command line: <default>, logged. Never "feed forever".
+wdog_secs() {
+	if cmdline_has "$1"; then
+		_ws=$(cmdline_get "$1" "")
+		case $_ws in
+		'' | 0* | *[!0-9]*) ;;
+		*)
+			if [ "${#_ws}" -le 6 ] && [ "$_ws" -ge "$3" ] && [ "$_ws" -le "$4" ]; then
+				log "watchdog: $1 $_ws s"
+				echo "$_ws"
+				return 0
+			fi
+			;;
+		esac
+		log "cmdline: $1 '$_ws' is not $3 to $4: $1 $2 s (default)"
+	else
+		log "cmdline: no $1: $1 $2 s (default)"
+	fi
+	echo "$2"
+}
+
+# wdog_interval: how often the feeder writes, a quarter of the watchdog's
+# timeout (RESCUE_WDOG_SYS/timeout) and at least 1 s; 1 s when the timeout
+# cannot be read.
+wdog_interval() {
+	_wt=""
+	{ read -r _wt <"$RESCUE_WDOG_SYS/timeout"; } 2>/dev/null || true
+	if ! _wt=$(secs_val "$_wt") || [ "$_wt" -lt 1 ]; then
+		log "watchdog: timeout unreadable: feeding every 1 s"
+		echo 1
+		return 0
+	fi
+	_wi=$((_wt / 4))
+	[ "$_wi" -ge 1 ] || _wi=1
+	log "watchdog: timeout $_wt s, feeding every $_wi s"
+	echo "$_wi"
+}
+
+# wdog_feed: the hardware watchdog's feeder (--wdog-feed, a process of its own
+# that main starts). It opens RESCUE_WDOG_DEV once, on fd 3 (the open starts
+# the watchdog), and writes one byte, never "V", every wdog_interval seconds.
+# "V" is the magic close that would let a close stop the watchdog: it is never
+# written, and the device is never closed on purpose, so when this process
+# dies the watchdog keeps running and resets the board. (busybox's watchdog
+# applet is not used: it writes "V" when it is stopped.) Feeding stops once
+# rescue.deadline seconds have passed since the feeder started, once the
+# stamp (wdog_touch) is rescue.idle seconds old while the written marker
+# (wdog_mark_written) does not exist, or when the clock or the
+# device fails; then reboot_board, the soft path (the watchdog's reset is the
+# hard one). Status 1 when the clock cannot be read or the device cannot be
+# opened (nothing armed: the rescue runs on without it), else reboot_board's.
+wdog_feed() {
+	_dl=$(wdog_secs rescue.deadline "$DEADLINE_DEFAULT" "$DEADLINE_MIN" "$DEADLINE_MAX")
+	_id=$(wdog_secs rescue.idle "$IDLE_DEFAULT" "$IDLE_MIN" "$IDLE_MAX")
+	if ! _start=$(uptime_secs); then
+		log "watchdog: cannot read the clock $RESCUE_UPTIME: NOT ARMED"
+		return 1
+	fi
+	# command: a failed exec redirection ends a POSIX shell without it.
+	if ! command exec 3>"$RESCUE_WDOG_DEV"; then
+		log "watchdog: cannot open $RESCUE_WDOG_DEV: NOT ARMED, only rescue.netwait and the connection deadlines bound this rescue"
+		return 1
+	fi
+	_iv=$(wdog_interval)
+	log "watchdog: armed: feeding stops after $_dl s, or after $_id s without activity"
+	_last=$_start
+	_wr=""
+	while :; do
+		_now=$(uptime_secs) || { _why="the clock cannot be read"; break; }
+		[ $((_now - _start)) -lt "$_dl" ] || { _why="rescue.deadline $_dl s passed"; break; }
+		# The stamp counts only when it is a number from the last one up to
+		# now: a stamp being rewritten, or a bad one, keeps the last value,
+		# which only ages.
+		_st=""
+		{ read -r _st <"$RESCUE_WDOG_STAMP"; } 2>/dev/null || true
+		if _st=$(secs_val "$_st") && [ "$_st" -ge "$_last" ] && [ "$_st" -le "$_now" ]; then
+			_last=$_st
+		fi
+		# Once the eMMC is being written (wdog_mark_written) only the
+		# deadline above applies.
+		if [ -z "$_wr" ] && [ -e "$RESCUE_WDOG_WRITTEN" ]; then
+			_wr=1
+			log "watchdog: the eMMC is being written: rescue.idle no longer applies, feeding stops at rescue.deadline"
+		fi
+		[ -n "$_wr" ] || [ $((_now - _last)) -lt "$_id" ] || { _why="no activity for rescue.idle $_id s"; break; }
+		printf . >&3 || { _why="$RESCUE_WDOG_DEV cannot be written"; break; }
+		sleep "$_iv"
+	done
+	log "watchdog: $_why: feeding stopped, the watchdog resets the board"
+	reboot_board
+}
+
 serve() {
 	port=$(cmdline_get rescue.port 7777)
 	while :; do
@@ -697,7 +906,13 @@ boot_env() {
 	RESCUE_AUTH_SECS=30 RESCUE_LIFE_SECS=21600
 	RESCUE_CMDLINE=/proc/cmdline RESCUE_MEMINFO=/proc/meminfo RESCUE_REHEARSE_DIR=/rehearse
 	RESCUE_NET_DIR=/sys/class/net RESCUE_MOD_DIR=/lib/modules/rescue
+	RESCUE_WDOG_DEV=/dev/watchdog RESCUE_WDOG_SYS=/sys/class/watchdog/watchdog0
+	RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=/tmp/rescue.active
+	RESCUE_WDOG_WRITTEN=/tmp/rescue.written RESCUE_WDOG_KEEPALIVE_SECS=60
 	export PATH RESCUE_KEY_FILE RESCUE_TMP_DIR RESCUE_AUTH_SECS RESCUE_LIFE_SECS
+	export RESCUE_CMDLINE RESCUE_WDOG_DEV RESCUE_WDOG_SYS RESCUE_UPTIME RESCUE_WDOG_STAMP
+	export RESCUE_WDOG_WRITTEN RESCUE_WDOG_KEEPALIVE_SECS
+	WDOG_KEEPALIVE_SECS=60
 }
 
 main() {
@@ -707,6 +922,14 @@ main() {
 	mount -t devtmpfs devtmpfs /dev
 	exec >/dev/console 2>&1 </dev/console
 	log "start"
+	# The hardware watchdog, before anything that may wait or hang: its
+	# feeder (a process of its own, which reads the command line itself)
+	# stops at rescue.deadline, or rescue.idle after the last activity (the
+	# start, the network wait's steps, an authenticated command, each chunk),
+	# and the watchdog then resets the board. A feeder that cannot arm says
+	# so on the console, and the rescue runs on.
+	wdog_touch
+	sh "$0" --wdog-feed </dev/null &
 	# The mode and the device directories are fixed here, before the
 	# listener starts, and every handler inherits them.
 	select_mode
@@ -724,6 +947,7 @@ main() {
 	# network, bounded: past rescue.netwait the board reboots into its own
 	# system. Only a reboot -f that returns comes back here, to wait again.
 	load_modules
+	wdog_touch
 	until net_wait; do
 		log "still in the rescue system: waiting for the network again"
 	done
@@ -732,7 +956,7 @@ main() {
 
 case ${1:-} in
 --handle)
-	trap 'disarm; [ -z "${chunk:-}" ] || rm -f "$chunk"' EXIT
+	trap 'disarm; [ -z "${keepalive:-}" ] || kill "$keepalive" 2>/dev/null; [ -z "${chunk:-}" ] || rm -f "$chunk"' EXIT
 	handle_rc=0
 	handle
 	exit "$handle_rc"
@@ -767,6 +991,15 @@ case ${1:-} in
 	# The tests: main's module step on RESCUE_MOD_DIR, insmod on PATH.
 	load_modules
 	exit 0
+	;;
+--wdog-feed)
+	# main starts it; the tests run it on RESCUE_CMDLINE, RESCUE_WDOG_DEV,
+	# RESCUE_WDOG_SYS, RESCUE_UPTIME, RESCUE_WDOG_STAMP and RESCUE_WDOG_WRITTEN, with sleep, sync
+	# and reboot on PATH. Status 1 when nothing was armed, 3 when feeding
+	# stopped under the test switch, 4 when reboot -f returned.
+	cmdline_read || log "cmdline: cannot read $RESCUE_CMDLINE"
+	wdog_feed
+	exit $?
 	;;
 esac
 main

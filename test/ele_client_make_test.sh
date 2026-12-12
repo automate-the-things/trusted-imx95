@@ -128,6 +128,8 @@ typedef uint32_t hsm_signature_scheme_id_t;
 #define HSM_KEY_SIZE_ECC_NIST_256 256
 #define ALGO_ECDSA_SHA256 0x06000609
 #define PERMITTED_ALGO_ECDSA_SHA256 0x06000609
+#define HSM_KEY_SIZE_ECC_NIST_384 384
+#define PERMITTED_ALGO_ECDSA_SHA384 0x0600060A
 typedef struct { uint32_t session_priority; } open_session_args_t;
 typedef struct { uint32_t key_store_identifier; uint32_t authentication_nonce; uint8_t flags; } open_svc_key_store_args_t;
 typedef struct { uint8_t flags; } open_svc_key_management_args_t;

@@ -91,6 +91,9 @@ static const char *const seq_sign[] = { "open_session", "key_store", "open_sign_
 					"close_sign_gen", "close_key_store", "close_session" };
 #define NSEQ(a) (sizeof(a) / sizeof((a)[0]))
 
+/* The key parameter of every generate that is not about the parameter. */
+#define P256 ele_key_params_find("ecdsa-p256")
+
 static void begin(struct ele_hsm_ctx *x, struct ele_client *c, uint32_t *nonce, bool split)
 {
 	reset();
@@ -144,28 +147,74 @@ static void isolation(void)
 	/* Generate: HSM_NO_ERROR cannot show the counter advanced: refused, and
 	 * no key handle is released without the counter acknowledgement. */
 	begin(&x, &c, &nonce, true);
-	CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED && id == 0,
+	CHECK(ele_generate_key(&c, P256, &id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED && id == 0,
 	      "generate: not rollback-protected, refused, no key handle");
 	CHECK(one_child(seq_gen, NSEQ(seq_gen)), "generate: all vendor calls in one child pid, none in the parent");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after generate");
 	CHECK(fake.gen_flags == (HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION | HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER),
 	      "generate sends STRICT_OPERATION and MONOTONIC_COUNTER only");
 	CHECK(fake.gen_key_type == HSM_KEY_TYPE_ECC_NIST, "generate asks for an ECC NIST key");
+	CHECK(fake.gen_calls == 1 && fake.gen_bit_key_sz == HSM_KEY_SIZE_ECC_NIST_256 &&
+		      fake.gen_permitted_algo == PERMITTED_ALGO_ECDSA_SHA256,
+	      "gen ecdsa-p256: the library gets 256 bits and ECDSA with SHA-256");
 	ele_hsm_close(&x);
+
+	/* gen ecdsa-p384: the same request but for the size and the algorithm. */
+	begin(&x, &c, &nonce, true);
+	st = ELE_NOT_COMMITTED;
+	id = 0;
+	CHECK(ele_generate_key(&c, ele_key_params_find("ecdsa-p384"), &id, &st) != 0 &&
+		      st == ELE_COMMITTED_UNPROTECTED && id == 0,
+	      "generate P-384: not rollback-protected, refused, no key handle");
+	CHECK(one_child(seq_gen, NSEQ(seq_gen)), "generate P-384: all vendor calls in one child pid");
+	CHECK(fake.gen_calls == 1 && fake.gen_bit_key_sz == HSM_KEY_SIZE_ECC_NIST_384 &&
+		      fake.gen_permitted_algo == PERMITTED_ALGO_ECDSA_SHA384,
+	      "gen ecdsa-p384: the library gets 384 bits and ECDSA with SHA-384");
+	CHECK(fake.gen_key_type == HSM_KEY_TYPE_ECC_NIST &&
+		      fake.gen_flags == (HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION |
+					 HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER),
+	      "generate P-384: the key type and the flags are unchanged");
+	ele_hsm_close(&x);
+
+	/* No key parameter: the backend refuses before any fork or library call. */
+	{
+		struct ele_ack ack;
+		uint32_t kid = 0;
+
+		begin(&x, &c, &nonce, true);
+		CHECK(ele_hsm_ops.generate(&x, NULL, c.flags, &kid, &ack) != 0 && fake.calls == 0 &&
+			      fake.gen_calls == 0 && kid == 0,
+		      "generate without a key parameter: refused, no library call");
+		ele_hsm_close(&x);
+	}
+	/* A key parameter whose algorithm has no request entry: the child sends
+	 * no generate, and the outcome is not committed (before the marker). */
+	{
+		static const struct ele_key_params forged = { "forged", (enum ele_key_alg)99, 521, 132 };
+
+		begin(&x, &c, &nonce, true);
+		st = ELE_ROLLBACK_PROTECTED;
+		id = 7;
+		CHECK(ele_generate_key(&c, &forged, &id, &st) != 0 && st == ELE_NOT_COMMITTED && id == 0 &&
+			      fake.gen_calls == 0,
+		      "an algorithm without a request entry: no generate call, not committed, no key id");
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused generate");
+		ele_hsm_close(&x);
+	}
 
 	/* Generate on a counter warning and on another code. */
 	begin(&x, &c, &nonce, true);
 	fake.err = HSM_KEY_STORE_COUNTER;
 	st = ELE_NOT_COMMITTED;
 	id = 0;
-	CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
+	CHECK(ele_generate_key(&c, P256, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
 	      "HSM_KEY_STORE_COUNTER on generate after the marker: unknown outcome, no key id claimed");
 	ele_hsm_close(&x);
 	begin(&x, &c, &nonce, true);
 	fake.err = OTHER_ERR;
 	st = ELE_NOT_COMMITTED;
 	id = 0;
-	CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
+	CHECK(ele_generate_key(&c, P256, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
 	      "other code on generate after the started marker: unknown outcome");
 	ele_hsm_close(&x);
 	/* HSM_NO_ERROR with the key id left at the zero sentinel names no key. */
@@ -174,7 +223,7 @@ static void isolation(void)
 	setenv("ELE_FAKE_ID_ZERO", "1", 1);
 	st = ELE_NOT_COMMITTED;
 	id = 0;
-	CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
+	CHECK(ele_generate_key(&c, P256, &id, &st) != 0 && st == ELE_OUTCOME_UNKNOWN && id == 0,
 	      "HSM_NO_ERROR with key id zero on generate: unknown outcome, no key id claimed");
 	unsetenv("ELE_FAKE_ID_ZERO");
 	ele_hsm_close(&x);
@@ -197,7 +246,7 @@ static void isolation(void)
 			st = ELE_NOT_COMMITTED;
 			snprintf(msg, sizeof(msg), "split mode %u: generate refused, no key store, no generate",
 				 (unsigned)modes[k]);
-			CHECK(ele_generate_key(&c, &id, &st) != 0 && id == 0 && st == ELE_NOT_COMMITTED &&
+			CHECK(ele_generate_key(&c, P256, &id, &st) != 0 && id == 0 && st == ELE_NOT_COMMITTED &&
 				      fake.gen_calls == 0 && ks_seen->calls == 0,
 			      msg);
 			snprintf(msg, sizeof(msg), "split mode %u: open session, split read, close session, one child",
@@ -214,7 +263,7 @@ static void isolation(void)
 
 		begin(&x, &c, &nonce, false);
 		x.operator_split_asserted = true;
-		CHECK(ele_hsm_ops.generate(&x, c.flags, &kid, &ack) != 0 && fake.gen_calls == 0 && kid == 0,
+		CHECK(ele_hsm_ops.generate(&x, P256, c.flags, &kid, &ack) != 0 && fake.gen_calls == 0 && kid == 0,
 		      "operator assertion alone, device not configured: generate refused, no generate call");
 		ele_hsm_close(&x);
 	}
@@ -362,7 +411,7 @@ static void child_failures(void)
 			if (o == 0)
 				rc = ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n);
 			else if (o == 1)
-				rc = ele_generate_key(&c, &id, &st);
+				rc = ele_generate_key(&c, P256, &id, &st);
 			else
 				rc = ele_delete_key(&c, 7, &st);
 			ele_hsm_result_len_override = 0;
@@ -534,7 +583,7 @@ static void fail_closed_default(void)
 				begin(&x, &c, &nonce, true);
 				fake.err = codes[k];
 				fake.ks_mode = modes[m];
-				rc = o == 0 ? ele_generate_key(&c, &id, &st) : ele_delete_key(&c, 7, &st);
+				rc = o == 0 ? ele_generate_key(&c, P256, &id, &st) : ele_delete_key(&c, 7, &st);
 				snprintf(msg, sizeof(msg), "%s code 0x%x mode %u: never success, never protected",
 					 o == 0 ? "generate" : "delete", (unsigned)codes[k], (unsigned)modes[m]);
 				CHECK(rc != 0 && st != ELE_ROLLBACK_PROTECTED, msg);
@@ -559,7 +608,7 @@ static void fail_closed_default(void)
 					/* ack starts "true": a path that reports success must
 					 * overwrite it with false. */
 					if (o == 0)
-						orc = ele_hsm_ops.generate(&x, c.flags, &kid, &ack);
+						orc = ele_hsm_ops.generate(&x, P256, c.flags, &kid, &ack);
 					else
 						orc = ele_hsm_ops.del(&x, c.flags, 7, &ack);
 					snprintf(msg, sizeof(msg), "%s code 0x%x mode %u: backend result",
@@ -608,7 +657,7 @@ static void read_form_only(void)
 					x.operator_split_asserted = a != 0;
 					memset(&ack, 0, sizeof(ack));
 					if (o == 0)
-						(void)ele_hsm_ops.generate(&x, flags[f], &kid, &ack);
+						(void)ele_hsm_ops.generate(&x, P256, flags[f], &kid, &ack);
 					else if (o == 1)
 						(void)ele_hsm_ops.del(&x, flags[f], 7, &ack);
 					else

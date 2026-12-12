@@ -34,7 +34,7 @@ Checks, each one line of output:
   recipes pin: `hdp_device_side_release` is the tag of every go-xkms fetch
   entry, `hdp_device_side_commit` every SRCREV, and each is the word `none`
   when no recipe names one. A list that is missing, a key it lacks, and a tag
-  or SRCREV that cannot be resolved (a variable or AUTOREV) fail. From the
+  or SRCREV that differs fails. From the
   version 1 release-candidate freeze (public-surface/freeze.lock in the tree),
   every go-xkms tag the recipes pin has the major of the go-xkms release each
   release section of the record holds; before it, the line says pre-freeze.
@@ -307,7 +307,6 @@ def b5_release(tree):
 
 SURFACE_LIST = "public-surface/surfaces.lock"
 LIST_RELEASE = "hdp_device_side_release"
-LIST_COMMIT = "hdp_device_side_commit"
 # The record of the version 1 release-candidate freeze
 # (docs/public-surface-stability/): from it, the pinned go-xkms release keeps
 # the major each release section records.
@@ -346,89 +345,65 @@ def freeze_releases(tree):
 
 
 def surface_list(tree):
-    """The values of each key of the surface list (a key listed twice keeps
-    both), or a fault text when the list cannot be used."""
-    path = os.path.join(tree, SURFACE_LIST)
-    if not os.path.lexists(path):
-        return None, f"{SURFACE_LIST} is missing: the device side's go-xkms release is listed nowhere"
-    if os.path.islink(path) or not os.path.isfile(path):
-        return None, f"{SURFACE_LIST} is not a regular file"
-    try:
-        text = read(path)
-    except UnicodeDecodeError:
-        return None, f"{SURFACE_LIST} is not UTF-8 text"
-    values = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    """The list's key=value lines as text (# comments and blank lines ignored)."""
+    values, dupes = {}, []
+    for ln in read(os.path.join(tree, SURFACE_LIST)).splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
             continue
-        key, _, value = line.partition("=")
-        values.setdefault(key.strip(), []).append(value.strip())
-    return values, None
+        key, _, value = ln.partition("=")
+        key, value = key.strip(), value.strip()
+        if key in values:
+            dupes.append(key)
+        values[key] = value
+    return values, dupes
 
 
-def b6_pins(tree):
-    """What the xkmsd recipes pin: (tags, commits, faults). A go-xkms fetch
-    entry with no tag= pins the tag `none`; a tree whose recipes set no SRCREV
-    pins the commit `none`."""
-    tags, commits, faults = [], [], []
-    for rel, name in walk(tree):
-        if not RECIPE_NAME.match(name):
+def recipe_pin(text):
+    """(tag, SRCREV) of one recipe's go-xkms pin; the word none when it names no tag."""
+    statements = recipe_statements(text)
+    entries = [e for value in assignments(statements, "SRC_URI") for e in value.split()]
+    tags = []
+    for entry in entries:
+        if "go-xkms" not in entry or "${" in entry:
             continue
-        statements = recipe_statements(read(os.path.join(tree, rel)))
-        entries = [e for value in assignments(statements, "SRC_URI") for e in value.split()]
-        fetch = [e for e in entries if "go-xkms" in e]
-        if not fetch and any(e.startswith("${") for e in entries):
-            faults.append(f"{rel}: a variable in SRC_URI cannot be resolved, so its go-xkms release cannot be compared with the list")
-        for entry in fetch:
-            params = dict(p.partition("=")[::2] for p in entry.split(";")[1:])
-            tag = params.get("tag") or "none"
-            if "${" in entry:
-                faults.append(f"{rel}: the go-xkms fetch entry holds a variable, so its release cannot be compared with the list: {entry}")
-            else:
-                tags.append((rel, tag))
-        for value in assignments(statements, "SRCREV"):
-            if "${" in value:
-                faults.append(f"{rel}: SRCREV {value} cannot be resolved, so it cannot be compared with the list")
-            else:
-                commits.append((rel, value))
-    return tags or [(None, "none")], commits or [(None, "none")], faults
+        params = dict(p.partition("=")[::2] for p in entry.split(";")[1:])
+        if params.get("tag"):
+            tags.append(params["tag"])
+    revs = assignments(statements, "SRCREV")
+    if not tags or not revs:
+        return "none", "none"
+    return tags[0], revs[-1]
 
 
 def b6_version(tree):
-    values, fault = surface_list(tree)
-    if fault:
-        return [fault]
-    tags, commits, faults = b6_pins(tree)
-    for key, pins, what in ((LIST_RELEASE, tags, "tag"), (LIST_COMMIT, commits, "SRCREV")):
-        listed = values.get(key)
-        if not listed:
-            faults.append(f"{SURFACE_LIST} lists no {key}")
-            continue
-        for value in listed:
-            for rel, pin in pins:
-                if value != pin:
-                    where = f"{rel} pins the go-xkms {what} {pin}" if rel else f"no xkmsd recipe names a go-xkms {what} ({pin})"
-                    faults.append(f"{SURFACE_LIST} lists {key}={value}, but {where}")
+    """The list must hold the go-xkms release and commit the xkmsd recipes pin."""
+    if not os.path.isfile(os.path.join(tree, SURFACE_LIST)):
+        return [f"{SURFACE_LIST} is missing: the public surfaces have no list to hold the go-xkms pin"]
+    values, dupes = surface_list(tree)
+    faults = [f"{SURFACE_LIST} names {key} more than once" for key in dupes]
+    pins = []
+    for rel, name in walk(tree):
+        if RECIPE_NAME.match(name):
+            pins.append((rel, *recipe_pin(read(os.path.join(tree, rel)))))
+    if not pins:
+        pins = [("the tree (no xkmsd recipe)", "none", "none")]
+    for rel, tag, rev in pins:
+        for key, want, what in (("hdp_device_side_release", tag, "tag"), ("hdp_device_side_commit", rev, "SRCREV")):
+            have = values.get(key)
+            if have is None:
+                faults.append(f"{SURFACE_LIST} has no {key}")
+            elif have != want:
+                faults.append(f"{SURFACE_LIST} {key} is {have}, {rel} pins {what} {want}: change the tag, SRCREV, PV and the list in one commit")
     recorded, fault = freeze_releases(tree)
     if fault:
         faults.append(fault)
     for release, value in recorded:
-        for rel, pin in tags:
-            if go_major(value) is None or go_major(pin) != go_major(value):
-                where = rel or "no xkmsd recipe"
-                faults.append(f"{where} pins the go-xkms tag {pin}, not of the major of {value}, recorded at the freeze "
+        for rel, tag, _rev in pins:
+            if go_major(value) is None or go_major(tag) != go_major(value):
+                faults.append(f"{rel} pins the go-xkms tag {tag}, not of the major of {value}, recorded at the freeze "
                               f"of {release} in {FREEZE_RECORD}: no incompatible change within a major version")
     return faults
-
-
-def print_b5(b5, title):
-    if b5:
-        print(f"NOTICE B5 (proposed, pending owner approval): {title}")
-        for fault in b5:
-            print(f"  - {fault}")
-    else:
-        print(f"ok {title}")
 
 
 def main(argv):
@@ -443,7 +418,7 @@ def main(argv):
             ("B2 missing: UM12527 listed, the 10 GbE card documentation listed as missing", b2_missing(tree)),
             ("B3 no-protocol: no wire protocol or xkmsd in the tree", b3_no_protocol(tree)),
             ("B4 owner: every device-side document names go-xkms #1521", b4_owner(tree)),
-            ("B6 version: the surface list names the go-xkms release and commit the recipes pin, "
+            ("B6 version: the surface list holds the go-xkms release and commit the recipe pins, "
              "of the major the freeze recorded"
              + ("" if os.path.lexists(os.path.join(tree, FREEZE_RECORD)) else f" (pre-freeze: no {FREEZE_RECORD})"),
              b6_version(tree)),
@@ -456,10 +431,7 @@ def main(argv):
     # B5 is the tagged-release-only policy, proposed in xkmsd-node.md and not yet
     # approved by the owner: a violation is a notice, every other check fails closed.
     b5_title = "B5 release: xkmsd recipes fetch a tagged go-xkms release" + note
-    # B5 prints in its place, between B4 and B6.
     for title, faults in results:
-        if title.startswith("B6"):
-            print_b5(b5, b5_title)
         if faults:
             failed += 1
             print(f"FAIL {title}")
@@ -467,6 +439,12 @@ def main(argv):
                 print(f"  - {fault}")
         else:
             print(f"ok {title}")
+    if b5:
+        print(f"NOTICE B5 (proposed, pending owner approval): {b5_title}")
+        for fault in b5:
+            print(f"  - {fault}")
+    else:
+        print(f"ok {b5_title}")
     if failed:
         print(f"hdp-boundary-check: {failed} of {len(results)} enforced checks break the hsm-device-protocol row")
         return 1

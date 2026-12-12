@@ -14,11 +14,12 @@ static void fill_ack(struct ele_stub *s, uint32_t flags, struct ele_ack *ack)
 	ack->counter_acked = s->reply.counter_acked && (flags & ELE_REQ_MONOTONIC_COUNTER);
 }
 
-static int stub_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int stub_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			 struct ele_ack *ack)
 {
 	struct ele_stub *s = ctx;
 
-	if (s->fail)
+	if (s->fail || !kp)
 		return -1;
 	fill_ack(s, flags, ack);
 	*key_id = ++s->next_id;

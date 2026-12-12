@@ -46,6 +46,11 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 | `payload_hashes` | list of lowercase hex strings, 64 or 128 characters | optional |
 | `secure_object_ids` | list of strings | optional |
 
+The public-surface list holds this table's version (`station_record_version`); the record carries no version in
+band. Three synthetic records under `test/fixtures/golden/station-record/v1/` (`after-a1`, `after-b0` and
+`before-a1`, the last without `life_cycle_after`, `outcome` and `step_times`) show the table; their hashes are
+patterned and their hash width follows the silicon revision.
+
 Public keys are carried as a key ID and a hash, not as key material. A device ID that looks like
 hex or base64 of 32 bytes or more is refused, so write the UID in its reported text form.
 

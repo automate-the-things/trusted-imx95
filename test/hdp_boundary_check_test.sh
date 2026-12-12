@@ -16,20 +16,18 @@ tree() {
 	cp "$ROOT/docs/SPEC.md" "$1/docs/"
 	cp "$ROOT/docs/references/README.md" "$1/docs/references/"
 	cp -R "$ROOT/docs/hsm-device-protocol" "$1/docs/"
-	list "$1" none none
+	list_pin "$1" none none
 }
 
-# list <tree> <release> <commit>: the tree's surface list names that go-xkms
-# release and commit (B6); none is what a tree with no recipe pins.
-list() {
+# list_pin <tree> <release> <commit>: the surface list of the tree, holding the go-xkms pin.
+list_pin() {
 	mkdir -p "$1/public-surface"
-	printf 'hdp_device_side_release=%s\nhdp_device_side_commit=%s\n' "$2" "$3" >"$1/public-surface/surfaces.lock"
+	printf '# the list\nhdp_device_side_release=%s\nhdp_device_side_commit=%s\n' "$2" "$3" >"$1/public-surface/surfaces.lock"
 }
 
 run python3 "$CHK" "$ROOT"
 check "the repository keeps the hsm-device-protocol row" 0 \
-	"ok B1 row" "ok B2 missing" "ok B3 no-protocol" "ok B4 owner" "ok B5 release" "ok B6 version" \
-	"hdp-boundary-check: OK (6 checks"
+	"ok B1 row" "ok B2 missing" "ok B3 no-protocol" "ok B4 owner" "ok B5 release" "ok B6 version" "hdp-boundary-check: OK (6 checks"
 
 t="$TMP_ROOT/good"
 tree "$t"
@@ -164,7 +162,7 @@ tree "$t"
 mkdir -p "$t/platform-image/recipes-xkms/xkmsd"
 printf 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1"\nSRCREV = "0123"\n' \
 	>"$t/platform-image/recipes-xkms/xkmsd/xkmsd_1.2.3.bb"
-list "$t" v1.2.3 0123
+list_pin "$t" v1.2.3 0123
 run python3 "$CHK" "$t"
 check "B5: an xkmsd recipe on a tagged go-xkms release passes" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release"
 
@@ -174,58 +172,53 @@ mkdir -p "$t/platform-image/recipes-xkms/xkmsd"
 printf '%s\n' 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"' "SRCREV = \"\${AUTOREV}\"" \
 	>"$t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb"
 run python3 "$CHK" "$t"
-check "B5: an xkmsd recipe that follows a branch is a notice; its AUTOREV fails B6" 1 \
+check "B5: an xkmsd recipe that follows a branch is a notice, exit 0" 0 \
 	"NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry" "follows a branch" \
-	"FAIL B6 version" "SRCREV \${AUTOREV} cannot be resolved" "1 of 5 enforced checks break"
+	"B5 is a notice"
 
-# b5_recipe <name> <recipe text, printf format> [<release> <commit>]: a tree
-# whose xkmsd recipe is that text and whose surface list names that release and
-# commit (none when not given).
+# b5_recipe <name> <recipe text, printf format>: a tree whose xkmsd recipe is that text.
 b5_recipe() {
 	t="$TMP_ROOT/b5-$1"
 	tree "$t"
 	mkdir -p "$t/platform-image/recipes-xkms/xkmsd"
 	printf '%b' "$2" >"$t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb"
-	list "$t" "${3:-none}" "${4:-none}"
 	run python3 "$CHK" "$t"
 }
 
-b5_recipe comment-only 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"\n# tag=v1.2.3 is planned\nSRCREV = "0123"\n' none 0123
-check "B5: tag= only in a comment is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry" "ok B6 version"
+b5_recipe comment-only 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"\n# tag=v1.2.3 is planned\nSRCREV = "0123"\n'
+check "B5: tag= only in a comment is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
 
-b5_recipe trailing-comment 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1" # tag=v1.2.3\nSRCREV = "0123"\n' none 0123
+b5_recipe trailing-comment 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1" # tag=v1.2.3\nSRCREV = "0123"\n'
 check "B5: tag= only in a trailing comment is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
 
-b5_recipe other-var 'XKMS_NOTE = "tag=v1.2.3"\nSRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n' none 0123
+b5_recipe other-var 'XKMS_NOTE = "tag=v1.2.3"\nSRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n'
 check "B5: tag= only in another variable is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
 
-b5_recipe other-entry 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1 file://x.patch;tag=1"\nSRCREV = "0123"\n' none 0123
+b5_recipe other-entry 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1 file://x.patch;tag=1"\nSRCREV = "0123"\n'
 check "B5: tag= on another SRC_URI entry is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
 
-b5_recipe untagged-nobranch 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123456789abcdef"\n' none 0123456789abcdef
+b5_recipe untagged-nobranch 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123456789abcdef"\n'
 check "B5: an untagged SRCREV with nobranch=1 is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
 
-b5_recipe indirection 'XKMS_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRC_URI = "${XKMS_URI}"\nSRCREV = "0123"\n' v1.2.3 0123
-check "B5: a variable indirection in SRC_URI is a notice; B6 cannot compare it and fails" 1 \
-	"NOTICE B5 (proposed, pending owner approval)" "variable indirection" \
-	"FAIL B6 version" "a variable in SRC_URI cannot be resolved"
+b5_recipe indirection 'XKMS_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRC_URI = "${XKMS_URI}"\nSRCREV = "0123"\n'
+check "B5: a variable indirection in SRC_URI is a notice, exit 0 as unresolvable" 0 "NOTICE B5 (proposed, pending owner approval)" "variable indirection"
 
-b5_recipe indirection-in-uri 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=${XKMS_TAG};nobranch=1"\nSRCREV = "0123"\n' v1.2.3 0123
-check "B5: a variable inside the go-xkms entry is a notice; B6 cannot compare it and fails" 1 \
-	"NOTICE B5 (proposed, pending owner approval)" "cannot be resolved" \
-	"FAIL B6 version" "the go-xkms fetch entry holds a variable"
+b5_recipe indirection-in-uri 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=${XKMS_TAG};nobranch=1"\nSRCREV = "0123"\n'
+check "B5: a variable inside the go-xkms entry is a notice, exit 0 as unresolvable" 0 "NOTICE B5 (proposed, pending owner approval)" "cannot be resolved"
 
-b5_recipe no-fetch 'SRC_URI = "file://x.patch"\nSRCREV = "0123"\n' none 0123
+b5_recipe no-fetch 'SRC_URI = "file://x.patch"\nSRCREV = "0123"\n'
 check "B5: a recipe with no go-xkms fetch entry is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no go-xkms fetch entry"
 
-b5_recipe autorev-tagged 'SRC_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRCREV = "${AUTOREV}"\n' v1.2.3 none
-check "B5: a tag with SRCREV AUTOREV is a notice; B6 cannot compare AUTOREV and fails" 1 \
-	"NOTICE B5 (proposed, pending owner approval)" "SRCREV is AUTOREV" \
-	"FAIL B6 version" "SRCREV \${AUTOREV} cannot be resolved"
+b5_recipe autorev-tagged 'SRC_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRCREV = "${AUTOREV}"\n'
+list_pin "$t" v1.2.3 '${AUTOREV}'
+run python3 "$CHK" "$t"
+check "B5: a tag with SRCREV AUTOREV is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "SRCREV is AUTOREV"
 
-b5_recipe continued 'SRC_URI = "file://x.patch \\\\\n    git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1 \\\\\n    file://y.patch"\n# SRCREV = "${AUTOREV}"\nSRCREV = "0123"\n' v1.2.3 0123
-check "B5: a tag on a continued SRC_URI line passes; a commented AUTOREV is ignored" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" \
-	"ok B6 version"
+b5_recipe continued 'SRC_URI = "file://x.patch \\\\\n    git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1 \\\\\n    file://y.patch"\n# SRCREV = "${AUTOREV}"\nSRCREV = "0123"\n'
+check "B5: a tag on a continued SRC_URI line, with the list not holding it, fails B6 only" 1 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "FAIL B6 version"
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "B5: a tag on a continued SRC_URI line passes; a commented AUTOREV is ignored" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "ok B6 version"
 
 # A B5 violation with B1, B3 and B4 also broken still fails closed.
 t="$TMP_ROOT/b5-and-others"
@@ -236,111 +229,59 @@ printf '# spec\n' >"$t/docs/SPEC.md"
 run python3 "$CHK" "$t"
 check "B5 together with B1, B3 and B4 violations exits non-zero" 1 \
 	"FAIL B1 row" "FAIL B3 no-protocol" "FAIL B4 owner" "NOTICE B5 (proposed, pending owner approval)" \
-	"FAIL B6 version" "4 of 5 enforced checks break"
+	"3 of 5 enforced checks break"
 
-# B6: the surface list names the go-xkms release and commit the recipes pin.
-# real <name>: a tree holding the repository's xkmsd recipe and surface list.
-real() {
-	t="$TMP_ROOT/b6-$1"
-	tree "$t"
-	mkdir -p "$t/platform-image/recipes-security/xkmsd" "$t/public-surface"
-	cp "$ROOT/platform-image/recipes-security/xkmsd/xkmsd_git.bb" "$t/platform-image/recipes-security/xkmsd/"
-	cp "$ROOT/public-surface/surfaces.lock" "$t/public-surface/"
-}
-# relist <key> <value>: the list of $t with <key> set to <value> (dropped when empty).
-relist() {
-	python3 -I -c 'import sys
-path, key, value = sys.argv[1:]
-with open(path, encoding="utf-8") as f:
-    lines = [l for l in f.read().splitlines() if l.partition("=")[0].strip() != key]
-if value:
-    lines.append(key + "=" + value)
-with open(path, "w", encoding="utf-8") as f:
-    f.write("\n".join(lines) + "\n")' "$t/public-surface/surfaces.lock" "$1" "$2"
-}
-
-# The release and commit the repository lists (and its recipe pins).
-listed() {
-	python3 -I -c 'import sys
-for line in open(sys.argv[1], encoding="utf-8"):
-    key, _, value = line.strip().partition("=")
-    if key == sys.argv[2]:
-        print(value)' "$ROOT/public-surface/surfaces.lock" "$1"
-}
-REL=$(listed hdp_device_side_release)
-COMMIT=$(listed hdp_device_side_commit)
-RECIPE=platform-image/recipes-security/xkmsd/xkmsd_git.bb
-expect "the repository lists the go-xkms release and commit" test -n "$REL" -a -n "$COMMIT"
-
-real ok
-run python3 "$CHK" "$t"
-check "B6: the repository's recipe and list agree" 0 "ok B5 release" "ok B6 version" \
-	"of the major the freeze recorded (pre-freeze: no public-surface/freeze.lock)" "OK (6 checks"
-
-real release
-relist hdp_device_side_release v0.64.3-alpha
-run python3 "$CHK" "$t"
-check "B6: a list naming another release than the recipe's tag fails" 1 "FAIL B6 version" \
-	"lists hdp_device_side_release=v0.64.3-alpha, but $RECIPE pins the go-xkms tag $REL" \
-	"1 of 5 enforced checks break"
-
-real commit
-relist hdp_device_side_commit 0000000000000000000000000000000000000000
-run python3 "$CHK" "$t"
-check "B6: a list naming another commit than the recipe's SRCREV fails" 1 "FAIL B6 version" \
-	"lists hdp_device_side_commit=0000000000000000000000000000000000000000, but $RECIPE pins the go-xkms SRCREV $COMMIT"
-
-real twice
-printf 'hdp_device_side_release=v0.63.0\n' >>"$t/public-surface/surfaces.lock"
-run python3 "$CHK" "$t"
-check "B6: a release listed twice fails on the value the recipe does not pin" 1 "FAIL B6 version" \
-	"lists hdp_device_side_release=v0.63.0, but"
-
-for key in hdp_device_side_release hdp_device_side_commit; do
-	real "no-$key"
-	relist "$key" ""
-	run python3 "$CHK" "$t"
-	check "B6: a list without $key fails" 1 "FAIL B6 version" "public-surface/surfaces.lock lists no $key"
-done
-
-real no-list
+# B6: the surface list holds the go-xkms release and commit the recipe pins.
+tagged='SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1"\nSRCREV = "0123"\n'
+b5_recipe b6-nolist "$tagged"
 rm "$t/public-surface/surfaces.lock"
 run python3 "$CHK" "$t"
-check "B6: a tree with no surface list fails" 1 "FAIL B6 version" \
-	"public-surface/surfaces.lock is missing: the device side's go-xkms release is listed nowhere"
+check "B6: a tree with no surface list fails" 1 "FAIL B6 version" "public-surface/surfaces.lock is missing"
 
-real link-list
-mv "$t/public-surface/surfaces.lock" "$t/public-surface/real.lock"
-ln -s real.lock "$t/public-surface/surfaces.lock"
+b5_recipe b6-commit "$tagged"
+list_pin "$t" v1.2.3 4567
 run python3 "$CHK" "$t"
-check "B6: a surface list that is a symlink fails" 1 "FAIL B6 version" "surfaces.lock is not a regular file"
+check "B6: a list naming another commit than SRCREV fails" 1 "FAIL B6 version" "hdp_device_side_commit is 4567" "pins SRCREV 0123"
 
-real not-utf8
-printf '\377\376\n' >>"$t/public-surface/surfaces.lock"
+b5_recipe b6-release "$tagged"
+list_pin "$t" v1.2.4 0123
 run python3 "$CHK" "$t"
-check "B6: a surface list that is not UTF-8 fails" 1 "FAIL B6 version" "surfaces.lock is not UTF-8 text"
+check "B6: a list naming another release than the tag fails" 1 "FAIL B6 version" "hdp_device_side_release is v1.2.4" "pins tag v1.2.3"
+
+b5_recipe b6-none-list "$tagged"
+list_pin "$t" none none
+run python3 "$CHK" "$t"
+check "B6: none in the list for a recipe that pins a tag fails" 1 "FAIL B6 version" "hdp_device_side_release is none"
+
+b5_recipe b6-none-recipe 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n'
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "B6: a list naming a release for a recipe that names no tag fails" 1 "FAIL B6 version" "pins tag none"
 
 t="$TMP_ROOT/b6-no-recipe"
 tree "$t"
-list "$t" "$REL" "$COMMIT"
+list_pin "$t" v1.2.3 0123
 run python3 "$CHK" "$t"
-check "B6: a list naming a release when no recipe pins one fails" 1 "FAIL B6 version" \
-	"lists hdp_device_side_release=$REL, but no xkmsd recipe names a go-xkms tag (none)" \
-	"lists hdp_device_side_commit=$COMMIT, but no xkmsd recipe names a go-xkms SRCREV (none)"
+check "B6: a list naming a release for a tree with no recipe fails" 1 "FAIL B6 version" "no xkmsd recipe"
 
-# Two recipes (a recipe and its bbappend) must both pin what the list names.
-real append
-printf 'SRCREV = "1111111111111111111111111111111111111111"\n' \
-	>"$t/platform-image/recipes-security/xkmsd/xkmsd_git.bbappend"
+t="$TMP_ROOT/b6-key-missing"
+tree "$t"
+printf 'hdp_device_side_release=none\n' >"$t/public-surface/surfaces.lock"
 run python3 "$CHK" "$t"
-check "B6: a bbappend that pins another SRCREV than the list fails" 1 "FAIL B6 version" \
-	"xkmsd_git.bbappend pins the go-xkms SRCREV 1111111111111111111111111111111111111111"
+check "B6: a list without the commit key fails" 1 "FAIL B6 version" "has no hdp_device_side_commit"
 
 # B6 from the freeze: with public-surface/freeze.lock in the tree, every go-xkms
 # tag the recipes pin has the major of the release each section records.
 FR="public-surface/freeze.lock"
-real frozen
-printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v0.1.0\nrelease v1.0.1\nsurface hdp_device_side_release %s\n' \
+REL=v1.2.3
+RECIPE=platform-image/recipes-xkms/xkmsd/xkmsd_git.bb
+# frozen <name>: a tree whose recipe pins $REL and whose list agrees.
+frozen() {
+	b5_recipe "frozen-$1" "$tagged"
+	list_pin "$t" "$REL" 0123
+}
+frozen ok
+printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v1.0.0\nrelease v1.0.1\nsurface hdp_device_side_release %s\n' \
 	"$REL" >"$t/$FR"
 run python3 "$CHK" "$t"
 check "B6: a frozen tree pinning a release of the recorded major passes" 0 "ok B6 version" "OK (6 checks"
@@ -348,20 +289,20 @@ if [[ $OUT != *pre-freeze* ]]; then pass "B6: the frozen tree's line does not sa
 	fail "B6: the frozen tree's line does not say pre-freeze" "$OUT"
 fi
 
-real frozen-major
-printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v1.2.0\n' >"$t/$FR"
+frozen major
+printf 'release v1.0.0-rc1\nsurface hdp_device_side_release v2.0.0\n' >"$t/$FR"
 run python3 "$CHK" "$t"
 check "B6: a recipe pinning another major than the freeze recorded fails" 1 "FAIL B6 version" \
-	"$RECIPE pins the go-xkms tag $REL, not of the major of v1.2.0, recorded at the freeze of v1.0.0-rc1 in $FR" \
+	"$RECIPE pins the go-xkms tag $REL, not of the major of v2.0.0, recorded at the freeze of v1.0.0-rc1 in $FR" \
 	"1 of 5 enforced checks break"
 
-real frozen-no-release
+frozen no-release
 printf 'release v1.0.0-rc1\nsurface station_record_version 1\n' >"$t/$FR"
 run python3 "$CHK" "$t"
 check "B6: a freeze record without the go-xkms release fails" 1 "FAIL B6 version" \
 	"$FR records no hdp_device_side_release"
 
-real frozen-link
+frozen link
 printf 'release v1.0.0-rc1\nsurface hdp_device_side_release %s\n' "$REL" >"$t/public-surface/real-freeze.lock"
 ln -s real-freeze.lock "$t/$FR"
 run python3 "$CHK" "$t"

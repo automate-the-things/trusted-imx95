@@ -124,6 +124,7 @@ struct op_req {
 	enum op_kind kind;
 	uint32_t store_id;
 	uint32_t flags;
+	enum ele_key_alg key_alg;	/* generate: the key parameter (ele_key_params) */
 	uint32_t key_id;
 	uint32_t data_id;	/* data storage */
 	const uint8_t *msg;	/* sign: the message; put: the data (by pointer) */
@@ -166,14 +167,15 @@ static void ack_from_res(const struct op_res *r, struct ele_ack *a)
 	a->split_configured = r->split_configured != 0;
 }
 
-static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int hsm_generate(void *p, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			struct ele_ack *ack)
 {
 	struct ele_hsm_ctx *c = p;
 	struct op_req rq;
 	struct op_res r;
 	int rc;
 
-	if (!c->open)
+	if (!c->open || !kp)
 		return -1;
 	/* The counter split is not taken from the caller: the operation's child
 	 * reads it from the device (read_split) before the key store opens, and
@@ -181,6 +183,7 @@ static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ac
 	memset(&rq, 0, sizeof(rq));
 	rq.kind = OP_GEN;
 	rq.flags = flags;
+	rq.key_alg = kp->alg;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -385,6 +388,25 @@ static void op_data(const struct op_req *rq, hsm_hdl_t store, struct op_res *res
 	(void)hsm_close_data_storage_service(svc);
 }
 
+/* The generate request's size and permitted algorithm for a key parameter
+ * (ele_hsm_consts_check.c pins the values): -1 for an algorithm without an
+ * entry, and then nothing is sent. Key type, lifetime and usage do not
+ * depend on it. */
+static int gen_key_params(enum ele_key_alg alg, op_generate_key_args_t *a)
+{
+	switch (alg) {
+	case ELE_KEY_ECDSA_P256:
+		a->bit_key_sz = HSM_KEY_SIZE_ECC_NIST_256;
+		a->permitted_algo = PERMITTED_ALGO_ECDSA_SHA256;
+		return 0;
+	case ELE_KEY_ECDSA_P384:
+		a->bit_key_sz = HSM_KEY_SIZE_ECC_NIST_384;
+		a->permitted_algo = PERMITTED_ALGO_ECDSA_SHA384;
+		return 0;
+	}
+	return -1;
+}
+
 static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;
@@ -434,6 +456,12 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			hsm_err_t err;
 
 			memset(&a, 0, sizeof(a));
+			/* The size and the permitted algorithm come from the key
+			 * parameter; an algorithm without an entry sends nothing. */
+			if (gen_key_params(rq->key_alg, &a) != 0) {
+				(void)hsm_close_key_management_service(svc);
+				return;
+			}
 			a.key_identifier = &id;	/* 0: the enclave picks the identifier */
 			a.flags = gen_flags(rq->flags);
 			/* No plaintext export: HSM_OP_KEY_GENERATION_FLAGS_PLAINTEXT_KEY is never set. */
@@ -441,8 +469,6 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			a.key_group = 0;
 			a.key_lifetime = HSM_SE_KEY_STORAGE_PERSISTENT;
 			a.key_usage = HSM_KEY_USAGE_SIGN_HASH;
-			a.permitted_algo = PERMITTED_ALGO_ECDSA_SHA256;
-			a.bit_key_sz = HSM_KEY_SIZE_ECC_NIST_256;
 			mark_started(wfd);
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero

@@ -169,20 +169,20 @@ out=$(CHK="$scratch/no-secrets.py" expect "scratch" "$work/key-token.json" 1 "\$
 if [[ $out == FAIL* ]]; then ok "scratch without the deny-list pass lets a secret through"
 else bad "no deny-list pass still fails the secret fixture"; fi
 
-# --fields: the name of every FIELDS row, required or optional, one per line, and nothing else
-out=$(python3 -I "$chk" --fields 2>&1) && rc=0 || rc=$?
-want=$(python3 -I -c '
+# --fields prints the FIELDS names, one per line, and reads no file
+want=$(python3 -I - "$chk" <<'EOF'
 import re, sys
-src = open(sys.argv[1], encoding="utf-8").read()
-block = src.split("FIELDS = (", 1)[1].split("\n)", 1)[0]
-print("\n".join(re.findall(r"^    \(\"([a-z_0-9]+)\",", block, flags=re.M)))
-' "$chk")
-if [ "$rc" = 0 ] && [ -n "$want" ] && [ "$out" = "$want" ]; then ok "--fields prints the FIELDS names and nothing else"
-else bad "--fields output is not the FIELDS names (rc=$rc)"; fi
-for f in "${fields[@]}" pqc_srk_hash enclave_lib_version key_policy payload_hashes secure_object_ids; do
-  [[ $'\n'$out$'\n' == *$'\n'"$f"$'\n'* ]] || bad "--fields lacks $f"
-done
-expect "--fields leaves record checking unchanged" "$valid" 0 "ok"
+text = open(sys.argv[1]).read()
+block = text.split("FIELDS = (", 1)[1].split("\n)\n", 1)[0]
+print("\n".join(re.findall(r'^    \("([a-z_0-9]+)", ', block, re.M)))
+EOF
+)
+got=$(python3 -I "$chk" --fields)
+if [[ -n $want && $got == "$want" ]]; then ok "--fields prints the FIELDS names and nothing else"
+else bad "--fields output differs from the FIELDS names"; fi
+python3 -I "$chk" --fields extra >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 2 ]]; then ok "--fields with an extra argument is a usage error"
+else bad "--fields with an extra argument exits $rc, not 2"; fi
 
 # the doc says what it is
 d=$(<"$doc")

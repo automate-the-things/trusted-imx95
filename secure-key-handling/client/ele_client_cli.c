@@ -3,7 +3,8 @@
  * never runs it on a board. It prints the commit state of every update, and
  * never a key: a key is an id.
  *
- *   ele_client <store-id> <nonce-fd> gen
+ *   ele_client <store-id> <nonce-fd> gen <key-params>
+ *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key
  *   ele_client [--raw] <store-id> <nonce-fd> sign <key-id> <msg-fd>
  *       the signature on stdout: one line of lowercase hex, or --raw bytes
  *   ele_client <store-id> <nonce-fd> del <key-id>
@@ -35,7 +36,8 @@
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
+	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-id> <msg-fd> | del <key-id>\n"
+			"       <key-params> is ecdsa-p256 or ecdsa-p384: the curve and size of the key gen asks for\n"
 			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id>\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
@@ -398,7 +400,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	ele_client_init(&cl, &ele_trace_ops, tr);
 	switch (cmd.op) {
 	case ELE_CLI_GEN:
-		rc = ele_generate_key(&cl, &id, &st) == 0 ? 0 : 1;
+		rc = ele_generate_key(&cl, cmd.params, &id, &st) == 0 ? 0 : 1;
 		if (rc == 0 && (printf("key %u %s\n", id, ele_commit_name(st)) < 0 || fflush(stdout) != 0)) {
 			/* The key exists whatever stdout did: name it on stderr. */
 			fprintf(stderr, "ele_client: cannot write the result; key %u was generated, commit state %s\n",

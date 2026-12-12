@@ -5,18 +5,22 @@
 #
 #   hsm-sign-test.sh [--hsm-key <0..3>] [--no-hsm]
 #
-# Four throwaway ECDSA P-384 test SRKs are generated in an "HSM" directory
+# Four throwaway ECDSA test SRKs on the curve AHAB_TEST_CURVE names (secp256r1
+# or secp384r1, default secp384r1; any other value is refused before a key is
+# made) are generated in an "HSM" directory
 # (mktemp -d, outside the clone). scripts/ahab/test-hsm.py, a TEST stand-in for
 # the HSM, holds one private key (srk<--hsm-key>, default srk0) and serves
 # SPSDK's `proxy` signature provider on 127.0.0.1. The build directory (another
 # mktemp -d) receives only the four public SRKs and m7-container.yaml with its
-# signer set to that proxy, pre-hashing with SHA-384: the HSM sees a digest,
+# signer set to that proxy. The image entry's hash_type and the proxy's prehash
+# are the key set's hash, as scripts/ahab/key-set.py reads it from the four
+# public SRKs (SHA-256 for P-256, SHA-384 for P-384): the HSM sees a digest,
 # never the container. Before the export, the four public SRKs and the SRK
 # table hash are checked against scripts/ahab/srk-denylist.txt (the public test
 # SRKs of okp-fixed-keys.py); a deny-listed one stops the run with nothing
 # signed, with no override, in every mode. The run then requires that
 #   - nxpimage ahab export signs the container through the HSM (its log holds
-#     a sha384 sign request) and nxpimage ahab verify accepts it;
+#     a sign request of the key set's hash) and nxpimage ahab verify accepts it;
 #   - no private key is in the build directory, before or after the export.
 # --hsm-key 1 makes the HSM hold a key that is not the container's used SRK
 # (used_srk_id 0); --no-hsm starts no HSM. Both must fail: there is no
@@ -35,6 +39,11 @@ die() {
 	echo "hsm-sign-test: $*" >&2
 	exit 1
 }
+
+# The test PKI's curve: AHAB_TEST_CURVE, default secp384r1.
+curve=${AHAB_TEST_CURVE:-secp384r1}
+[[ "$curve" =~ ^secp(256|384)r1$ ]] ||
+	die "AHAB_TEST_CURVE=$curve: the test PKI's curve is secp256r1 or secp384r1; no key made"
 
 hsm_key=0
 start_hsm=1
@@ -85,11 +94,33 @@ no_private_key() {
 }
 
 for i in 0 1 2 3; do
-	"$nxpcrypto" key generate -k secp384r1 -o "$hsm/srk$i.pem" >/dev/null 2>"$hsm/keygen.log" ||
+	"$nxpcrypto" key generate -k "$curve" -o "$hsm/srk$i.pem" >/dev/null 2>"$hsm/keygen.log" ||
 		{ cat "$hsm/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 	[ -s "$hsm/srk$i.pub" ] || die "nxpcrypto wrote no srk$i.pub"
 	mv "$hsm/srk$i.pub" "$work/srk$i.pub"
 done
+
+# The hash follows the key set: scripts/ahab/key-set.py on the four public SRKs,
+# its stdout read as name=value lines, never evaluated.
+keyset=$("$venv/bin/python" -I "$here/key-set.py" "$work"/srk[0-3].pub) ||
+	die "key-set.py refused the test SRK set: nothing signed"
+srk_type=''
+set_curve=''
+hash_type=''
+prehash=''
+while IFS='=' read -r name value; do
+	case "$name" in
+	srk_type) srk_type=$value ;;
+	curve) set_curve=$value ;;
+	hash_type) hash_type=$value ;;
+	prehash) prehash=$value ;;
+	*) die "key-set.py printed an unknown line ($name): nothing signed" ;;
+	esac
+done <<<"$keyset"
+[ "$srk_type" = ecdsa ] && [ "$set_curve" = "$curve" ] && [[ "$hash_type" =~ ^sha(256|384)$ ]] &&
+	[ "$prehash" = "$hash_type" ] ||
+	die "key-set.py gave '$srk_type $set_curve $hash_type $prehash' for a $curve test PKI: nothing signed"
+hash_bits=${hash_type#sha}
 
 port=
 if [ "$start_hsm" = 1 ]; then
@@ -110,18 +141,24 @@ else
 fi
 [[ "$port" =~ ^[0-9]+$ ]] || die "no port for the test HSM"
 
-# m7-container.yaml with the file signer replaced by the HSM proxy.
-signer="type=proxy;host=127.0.0.1;port=$port;url_prefix=api;prehash=sha384"
+# m7-container.yaml with the file signer replaced by the HSM proxy, and the
+# image entry's hash_type set to the key set's hash.
+signer="type=proxy;host=127.0.0.1;port=$port;url_prefix=api;prehash=$prehash"
 replaced=0
+hashed=0
 while IFS= read -r l; do
 	if [[ "$l" =~ ^([[:space:]]+)signer:\ type=file\; ]]; then
 		printf '%ssigner: %s\n' "${BASH_REMATCH[1]}" "$signer"
 		replaced=$((replaced + 1))
+	elif [[ "$l" =~ ^([[:space:]]+)hash_type: ]]; then
+		printf '%shash_type: %s\n' "${BASH_REMATCH[1]}" "$hash_type"
+		hashed=$((hashed + 1))
 	else
 		printf '%s\n' "$l"
 	fi
 done <"$here/m7-container.yaml" >"$work/m7-container.yaml"
 [ "$replaced" = 1 ] || die "m7-container.yaml has $replaced file signer lines, expected 1"
+[ "$hashed" -ge 1 ] || die "m7-container.yaml has no hash_type line"
 head -c 4096 /dev/urandom >"$work/payload.bin"
 
 no_private_key "$work" "before export"
@@ -150,10 +187,11 @@ for f in "$work"/*.bcf; do
 done
 [ -s "$work/m7-container.bin" ] || die "nxpimage ahab export wrote no m7-container.bin"
 no_private_key "$work" "after export"
-if [ ! -s "$hsm/hsm.log" ] || ! grep -q '^sign sha384 [0-9a-f]\{96\}$' "$hsm/hsm.log"; then
-	die "the test HSM received no SHA-384 sign request"
+# The HSM log line is "sign <hash> <digest hex>", the digest as long as the hash.
+if [ ! -s "$hsm/hsm.log" ] || ! grep -q "^sign $hash_type [0-9a-f]\{$((hash_bits / 4))\}\$" "$hsm/hsm.log"; then
+	die "the test HSM received no SHA-$hash_bits sign request"
 fi
-echo "test HSM: signed a SHA-384 digest ($(grep -c '^sign sha384' "$hsm/hsm.log") request(s))"
+echo "test HSM: signed a SHA-$hash_bits digest ($(grep -c "^sign $hash_type " "$hsm/hsm.log") request(s))"
 
 if ! (cd "$work" && "$nxpimage" ahab verify -f "$FAMILY" -r "$REVISION" -b m7-container.bin) >"$work/verify.log" 2>&1; then
 	tail -n 3 "$work/verify.log" >&2

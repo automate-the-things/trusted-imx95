@@ -210,7 +210,7 @@ gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSI
 gosec_bad "gosec 2.29.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.29.0" "not 2.30.0"
 gosec_bad "gosec 2.31.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.31.0" "not 2.30.0"
 gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSION=0.63.0" "not vMAJOR.MINOR.PATCH"
-gosec_bad "Go image digest short" "GO_DIGEST=sha256:70bd" "GO_DIGEST=sha256:" "GO_DIGEST"
+gosec_bad "Go image digest short" "GO_DIGEST=sha256:116c" "GO_DIGEST=sha256:" "GO_DIGEST"
 gosec_bad "gosec sum not h1" "GOSEC_SUM=h1:" "GOSEC_SUM=h2:" "GOSEC_SUM is not"
 gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:HCoT" "GOSEC_XNET_SUM=h1:XCoT" \
 	"lacks 'ARG GOSEC_XNET_SUM="

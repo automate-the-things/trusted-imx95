@@ -90,6 +90,8 @@ want_pass=(
 	"require recipes-core/images/trusted-imx95-image-debug.bb"
 	"require recipes-core/images/trusted-imx95-image.bb"
 	"licence recipes-core/systemd/systemd_%.bbappend"
+	"local-file recipes-core/systemd-watchdog/systemd-watchdog.bb"
+	"licence recipes-core/systemd-watchdog/systemd-watchdog.bb"
 	"local-file recipes-kernel/linux/linux-imx_%.bbappend"
 	"licence recipes-kernel/linux/linux-imx_%.bbappend"
 	"local-file recipes-security/enclave-access/enclave-access.bb"
@@ -671,6 +673,55 @@ L=$(fresh no-layer-conf)
 rm "$L/conf/layer.conf"
 checker "$L"
 check "layer without conf/layer.conf exits 2" 2 "no conf/layer.conf"
+
+# --- the hardware watchdog (issue #204) ------------------------------------------
+
+# wdog_conf <conf> <image recipe>: prints one line per fault of the systemd
+# watchdog drop-in and of the image that installs it; returns 1 on any.
+wdog_conf() {
+	local conf=$1 image=$2 line key val rc=0 rt='' rb=''
+	[ -f "$conf" ] || { echo "missing drop-in: $conf"; return 1; }
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in RuntimeWatchdogSec=* | RebootWatchdogSec=*) ;; *) continue ;; esac
+		key=${line%%=*} val=${line#*=}
+		case $val in '' | off | 0 | 0s | 0ms | 0min) echo "$key is off: '$val'"; rc=1 ;; esac
+		[ "$key" = RuntimeWatchdogSec ] && rt=$val
+		[ "$key" = RebootWatchdogSec ] && rb=$val
+	done <"$conf"
+	[ -n "$rt" ] || { echo "no RuntimeWatchdogSec"; rc=1; }
+	[ -n "$rb" ] || { echo "no RebootWatchdogSec"; rc=1; }
+	line=''
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in 'IMAGE_INSTALL:append = '*' systemd-watchdog'*) line=1 ;; esac
+	done <"$image"
+	[ -n "$line" ] || { echo "the image does not install systemd-watchdog"; rc=1; }
+	return "$rc"
+}
+WD=$ROOT/platform-image/recipes-core/systemd-watchdog
+WIMG=$ROOT/platform-image/recipes-core/images/trusted-imx95-image.bb
+if [ -f "$WD/systemd-watchdog.bb" ] && [[ $(<"$WD/systemd-watchdog.bb") == *"\${systemd_unitdir}/system.conf.d/watchdog.conf"* ]]; then
+	pass "watchdog: the recipe installs system.conf.d/watchdog.conf"
+else
+	fail "watchdog: the recipe does not install system.conf.d/watchdog.conf"
+fi
+run wdog_conf "$WD/files/watchdog.conf" "$WIMG"
+check "watchdog: the drop-in arms both timeouts and the image installs it" 0
+wd_tmp=$TMP_ROOT/wdog
+mkdir -p "$wd_tmp"
+for bad in 'RuntimeWatchdogSec=off' 'RuntimeWatchdogSec=0' 'RebootWatchdogSec=0'; do
+	{ printf '[Manager]\n'; for l in RuntimeWatchdogSec=30s RebootWatchdogSec=10min; do
+		[ "${l%%=*}" = "${bad%%=*}" ] && l=$bad
+		printf '%s\n' "$l"
+	done; } >"$wd_tmp/conf"
+	run wdog_conf "$wd_tmp/conf" "$WIMG"
+	check "watchdog: $bad fails" 1 "${bad%%=*} is off"
+done
+printf '[Manager]\nRuntimeWatchdogSec=30s\n' >"$wd_tmp/conf"
+run wdog_conf "$wd_tmp/conf" "$WIMG"
+check "watchdog: a drop-in without RebootWatchdogSec fails" 1 "no RebootWatchdogSec"
+printf 'IMAGE_INSTALL = "packagegroup-core-boot"\n' >"$wd_tmp/image.bb"
+run wdog_conf "$WD/files/watchdog.conf" "$wd_tmp/image.bb"
+check "watchdog: an image without systemd-watchdog fails" 1 "the image does not install systemd-watchdog"
 
 # --- usage -----------------------------------------------------------------------
 
