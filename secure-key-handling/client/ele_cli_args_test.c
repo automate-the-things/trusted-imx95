@@ -495,8 +495,9 @@ int main(void)
 		      "sign ecdsa-p384 accepted with a 96-byte signature length");
 	}
 	CHECK(parse_sign("ecdsa-p521", "4", "5") != 0, "sign with an unknown key parameter refused");
-	CHECK(parse_sign("4", "5", NULL) != 0, "sign without a key parameter refused");
-	CHECK(parse_sign("ecdsa-p256", "4", "5") != 0, "sign in the old grammar (no key parameter) refused");
+	CHECK(parse_sign("4", "5", NULL) != 0, "sign in the old grammar (no key parameter) refused");
+	CHECK(parse_sign("ecdsa-p256", "4", NULL) != 0, "sign with a key parameter but no message fd refused");
+	CHECK(parse_sign("ecdsa-p256", "ecdsa-p256", "5") != 0, "sign with a key parameter for the key id refused");
 	CHECK(parse("1", "3", "del", "4294967297", NULL) != 0, "del 4294967297 refused");
 	CHECK(parse("1", "3", "del", "1junk", NULL) != 0, "del 1junk refused");
 	CHECK(parse("1", "3", "del", "-1", NULL) != 0, "del -1 refused");

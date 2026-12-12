@@ -358,15 +358,15 @@ hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_a
 	(void)signature_gen_hdl;
 	fake.sign_calls++;
 	fake.sign_scheme = (uint32_t)args->scheme_id;
-	if (args->scheme_id == ALGO_ECDSA_SHA256)
+	if (fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA256)
 		want = 64;
-	else if (args->scheme_id == ALGO_ECDSA_SHA384)
+	else if (fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA384)
 		want = 96;
 	else
 		want = 0;
 	/* Like the device, a key signs only with the scheme it was generated
 	 * for: any other scheme is refused and nothing is written. */
-	if (want == 0 || (uint32_t)args->scheme_id != key_scheme()) {
+	if (want == 0 || fake.sign_scheme != key_scheme()) {
 		note("sign refused key=%u scheme=0x%x", (unsigned)args->key_identifier, (unsigned)args->scheme_id);
 		return HSM_INVALID_PARAM;
 	}
