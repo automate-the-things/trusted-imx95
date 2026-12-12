@@ -1,0 +1,22 @@
+# The hardware watchdog (issue #204): one drop-in for the system manager that
+# arms /dev/watchdog0 at runtime and across a reboot, so a hung platform image
+# resets itself. The kernel side is the fragment
+# platform-image/recipes-kernel/linux/files/watchdog.cfg. What the System
+# Manager does on an A55 watchdog timeout is open
+# (docs/hsm-self-defence/a55-self-defence-design.md); this recipe changes no
+# System Manager configuration and no fuse.
+SUMMARY = "systemd drop-in arming the hardware watchdog"
+# MISSING: no license is chosen for image configuration; documentation only.
+LICENSE = "CLOSED"
+
+SRC_URI = "file://watchdog.conf"
+S = "${UNPACKDIR}"
+
+inherit allarch
+
+do_install() {
+    install -d ${D}${systemd_unitdir}/system.conf.d
+    install -m 0644 ${UNPACKDIR}/watchdog.conf ${D}${systemd_unitdir}/system.conf.d/
+}
+
+FILES:${PN} = "${systemd_unitdir}/system.conf.d/watchdog.conf"
