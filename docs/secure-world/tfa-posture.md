@@ -36,8 +36,15 @@ assignment that is not `override`), expands `$(VAR)` and `${VAR}`, and evaluates
 it, or a condition it cannot evaluate is UNKNOWN with the file and line. A makefile included under a condition it
 cannot evaluate is still read, with every assignment in it UNKNOWN. A macro's computed target (`$(1) := 1`) is bound
 to the call's arguments, so a helper variable it sets is UNKNOWN too, and a computed function name (`$(X)_RULE`) is
-bound to every `define` it can name. When a macro may set a name the checker cannot know, every item and every
-variable set so far outside the command line is UNKNOWN, and from then on so is a variable never set. Report mode exits 0; `--strict` exits 1 on
+bound to every `define` it can name. A line that is one `$(eval TEXT)` without a `$(call ...)` is read as make reads
+it: TEXT is expanded (a `define`d variable reads as its body) and the result is read as makefile lines, so
+`POSTURE = SDEI_SUPPORT := 1` then `$(eval $(POSTURE))` sets `SDEI_SUPPORT`. An `$(eval ...)` whose text cannot be
+expanded, expands to a conditional, include or `define`, or assigns a computed name inside another function is not
+knowable; so is a macro body line that is an `$(eval ...)` of anything but an assignment or a `$(call ...)`, and a
+macro body line that is one variable reference it cannot expand or that expands to an assignment with a computed
+name (one that expands to a literal assignment makes that name UNKNOWN). When a line may set
+a name the checker cannot know, every item and every variable set so far outside the command line is UNKNOWN, and
+from then on so is a variable never set. Report mode exits 0; `--strict` exits 1 on
 any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is
 `test/tfa_posture_check_test.sh` (a synthetic tree built at run time; no TF-A source is committed).
 
