@@ -367,11 +367,35 @@ wait_for() {
 }
 
 # term_stop LOG WANT UNWANTED: SIGTERM to $pid; the stop must take under 30 s,
-# exit with status 0, panic nowhere, log WANT and not UNWANTED (fixed strings,
-# exact text). A failure is recorded in sigterm_fail, not fatal: steps 3b and 4
+# exit with status 0, panic nowhere, log WANT as a message of its own (exact
+# text, see log_msg_is) and UNWANTED nowhere (a fixed string). A failure is recorded in sigterm_fail, not fatal: steps 3b and 4
 # below are security checks of their own and must run and report whatever the
 # stop does. The script fails after them (see the end).
 sigterm_fail=
+# log_msg_is FILE TEXT: a line of FILE whose message is TEXT, exactly: the
+# "msg" string of a JSON log line, else the whole line. TEXT with more words
+# after it ("... complete with errors") is another message.
+log_msg_is() {
+	python3 -I - "$1" "$2" <<'PY'
+import json
+import sys
+
+want = sys.argv[2]
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        line = line.rstrip("\r\n")
+        msg = line
+        try:
+            o = json.loads(line)
+        except ValueError:
+            o = None
+        if isinstance(o, dict):
+            msg = o.get("msg")
+        if type(msg) is str and msg == want:
+            sys.exit(0)
+sys.exit(1)
+PY
+}
 term_stop() {
 	local i rc=0 why='' off s=''
 	# The stop is proved by what follows the signal: the process must still
@@ -401,7 +425,7 @@ term_stop() {
 			why="stopped on SIGTERM with status $rc, not 0"
 		elif grep -q -E 'panic:|^goroutine ' "$1.after"; then
 			why="panicked on SIGTERM"
-		elif ! grep -q -F -- "$2" "$1.after"; then
+		elif ! log_msg_is "$1.after" "$2"; then
 			why="stopped on SIGTERM without logging '$2'"
 		elif grep -q -F -- "$3" "$1.after"; then
 			why="logged '$3' on SIGTERM"
@@ -532,8 +556,8 @@ last_tls() {
 }
 # sealed_is FILE true|false: FILE is one JSON object, no key in it twice,
 # whose top-level "sealed" is that JSON boolean. Otherwise prints why and
-# fails: a truncated body, a nested or string "sealed" or text that is not
-# JSON is no barrier status.
+# fails: a truncated body, a nested or string "sealed", NaN or Infinity
+# anywhere, or text that is not JSON is no barrier status.
 sealed_is() {
 	python3 -I - "$1" "$2" <<'PY'
 import json
@@ -549,6 +573,10 @@ def pairs(kv):
     return d
 
 
+def constant(name):
+    raise ValueError("%s is not a JSON number" % name)
+
+
 path, want = sys.argv[1], sys.argv[2] == "true"
 try:
     with open(path, "rb") as f:
@@ -557,7 +585,7 @@ except OSError:
     print("no body")
     sys.exit(1)
 try:
-    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
 except ValueError as e:
     print("not JSON: %s" % e)
     sys.exit(1)

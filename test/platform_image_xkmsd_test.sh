@@ -829,6 +829,18 @@ else
 	smoke_run sealedshutdown FAKE_DAEMON=sealed-shutdown
 	check "smoke: a sealed stop that logs 'Server shutdown complete' (the pre-v0.67 behaviour) fails" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'"
+	# The message is compared whole: 'Server shutdown complete with errors'
+	# is another message, as a plain line and as a JSON line's msg; the
+	# exact text as a JSON msg passes.
+	for m in shutdown-qualified shutdown-json-qualified; do
+		smoke_run "$m" FAKE_DAEMON=$m
+		check "smoke: an unsealed stop that logs 'Server shutdown complete with errors' ($m) fails; the sealed stop passes" nonzero \
+			"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
+			"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
+	done
+	smoke_run shutdown-json FAKE_DAEMON=shutdown-json
+	check "smoke: an unsealed stop that logs 'Server shutdown complete' as a JSON line's msg passes" 0 \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" "xkmsd-smoke: all passed"
 	smoke_run nounseal FAKE_UI=sealed
 	check "smoke: a node that refuses the unseal (503) fails the unsealed stop; the sealed stop passes" nonzero \
 		"FAIL: unsealed: the unseal answered 503, not 2xx" \
@@ -857,7 +869,7 @@ else
 	# The status is decoded as JSON: only a top-level boolean "sealed":
 	# false is ready. Each body below holds the text a match would take for
 	# it, and fails at the deadline.
-	for b in truncated string number nested array invalid dup; do
+	for b in truncated string number nested array invalid dup nan inf neginf; do
 		smoke_run "statusbody-$b" FAKE_STATUS_BODY=$b
 		check "smoke: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
 			"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200" \
@@ -867,7 +879,7 @@ else
 	smoke_run sealedbody-ok FAKE_SEALED_BODY=ok
 	check "smoke: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 \
 		"xkmsd-smoke: all passed"
-	for b in truncated string nested invalid dup; do
+	for b in truncated string nested invalid dup nan inf; do
 		smoke_run "sealedbody-$b" FAKE_SEALED_BODY=$b
 		check "smoke: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
 			"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true ("
@@ -1119,7 +1131,7 @@ else
 	nf_run FAKE_UNSEAL=status-sealed
 	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
-	for b in truncated string number nested array invalid dup; do
+	for b in truncated string number nested array invalid dup nan inf neginf; do
 		nf_run FAKE_STATUS_BODY=$b
 		check "netface: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
 			"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200" \
@@ -1128,7 +1140,7 @@ else
 	done
 	nf_run FAKE_SEALED_BODY=ok
 	check "netface: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 "${nf_pass[@]}"
-	for b in truncated string nested invalid dup; do
+	for b in truncated string nested invalid dup nan inf; do
 		nf_run FAKE_SEALED_BODY=$b
 		check "netface: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
 			"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true ("

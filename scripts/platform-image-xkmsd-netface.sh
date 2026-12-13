@@ -417,8 +417,8 @@ last_tls() {
 
 # sealed_is FILE true|false: FILE is one JSON object, no key in it twice,
 # whose top-level "sealed" is that JSON boolean. Otherwise prints why and
-# fails: a truncated body, a nested or string "sealed" or text that is not
-# JSON is no barrier status.
+# fails: a truncated body, a nested or string "sealed", NaN or Infinity
+# anywhere, or text that is not JSON is no barrier status.
 sealed_is() {
 	python3 -I - "$1" "$2" <<'PY'
 import json
@@ -434,6 +434,10 @@ def pairs(kv):
     return d
 
 
+def constant(name):
+    raise ValueError("%s is not a JSON number" % name)
+
+
 path, want = sys.argv[1], sys.argv[2] == "true"
 try:
     with open(path, "rb") as f:
@@ -442,7 +446,7 @@ except OSError:
     print("no body")
     sys.exit(1)
 try:
-    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
 except ValueError as e:
     print("not JSON: %s" % e)
     sys.exit(1)

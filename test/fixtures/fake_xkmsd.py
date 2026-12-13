@@ -16,7 +16,8 @@ Environment:
   FAKE_DAEMON            noready, serve-any, ignore-ro, rekey (one more line
                          in admin-key.pem at every start), sigterm-silent,
                          sigterm-nonzero, sigterm-die, sealed-shutdown,
-                         sealed-text (see the term handler); exit-early (right
+                         sealed-text, shutdown-qualified, shutdown-json,
+                         shutdown-json-qualified (see the term handler); exit-early (right
                          after its first ready status answer the node logs
                          'Server shutdown complete' and exits 0, before any
                          signal)
@@ -198,8 +199,9 @@ lock = threading.Lock()
 tls_mode = os.environ.get("FAKE_TLS", "")
 status_slow = float(os.environ.get("FAKE_STATUS_SLOW", "0"))
 # Barrier status bodies: V is the state the body reports, W the other one,
-# N the state as a number. Only "ok" is a status; each other one only looks
-# like one to a text match.
+# N the state as a number (each a word of its own: NaN is kept). Only "ok"
+# is a status; each other one only looks like one to a text match or to a
+# JSON reader that takes NaN and Infinity.
 STATUS_BODIES = {
     "ok": '{"sealed": V, "initialized": true}',
     "truncated": '{"sealed": V',
@@ -209,6 +211,9 @@ STATUS_BODIES = {
     "array": '[{"sealed": V}]',
     "invalid": '{"sealed": V,}',
     "dup": '{"sealed": W, "sealed": V}',
+    "nan": '{"sealed": V, "progress": NaN}',
+    "inf": '{"sealed": V, "progress": Infinity}',
+    "neginf": '{"sealed": V, "progress": -Infinity}',
 }
 status_body_mode = os.environ.get("FAKE_STATUS_BODY", "")
 sealed_body_mode = os.environ.get("FAKE_SEALED_BODY", "")
@@ -216,7 +221,8 @@ sealed_body_mode = os.environ.get("FAKE_SEALED_BODY", "")
 
 def status_body(name, sealed):
     v, w, n = ("true", "false", "1") if sealed else ("false", "true", "0")
-    return (STATUS_BODIES[name].replace("V", v).replace("W", w).replace("N", n) + "\n").encode()
+    sub = {"V": v, "W": w, "N": n}
+    return (re.sub(r"\b[VWN]\b", lambda m: sub[m.group(0)], STATUS_BODIES[name]) + "\n").encode()
 
 
 tls_dir = storage + "/unified-tls"
@@ -401,7 +407,9 @@ def term(*_):
     # sigterm-nonzero logs the right line and exits 1; sealed-shutdown logs
     # the unsealed line while sealed (the v0.64.2-alpha behaviour);
     # sealed-text logs other words for the sealed wait; exit-early ignores
-    # the signal once unsealed (it exits by itself).
+    # the signal once unsealed (it exits by itself). Once unsealed,
+    # shutdown-qualified adds " with errors" to the line; shutdown-json logs
+    # it as a JSON line's msg, shutdown-json-qualified both.
     if mode == "exit-early" and unsealed[0]:
         return
     line = "Server shutdown complete" if unsealed[0] else SEALED
@@ -409,6 +417,10 @@ def term(*_):
         line = "Server shutdown complete"
     if not unsealed[0] and mode == "sealed-text":
         line = "Shutdown signal received while sealed; exiting"
+    if unsealed[0] and mode in ("shutdown-qualified", "shutdown-json-qualified"):
+        line += " with errors"
+    if mode.startswith("shutdown-json"):
+        line = json.dumps({"level": "INFO", "msg": line})
     if mode != "sigterm-silent":
         print(line, flush=True)
     os._exit(1 if mode == "sigterm-nonzero" else 0)
