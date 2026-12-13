@@ -103,6 +103,7 @@ K1_PUB_LEN = 2 * P384_LEN  # X||Y
 P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + b"\x04"
 UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
 K2_PARAMS = "ml-dsa-65"  # the K2 command of docs/plans/764.md: gen ml-dsa-65
+K1_PARAMS = "ecdsa-p384"  # the probe's volatile key: K1 verifies a P-384 signature
 # The most bytes ele_client signs (ELE_MSG_MAX of ele_cli_args.h): a larger
 # message is refused before any enclave call, so K1 never verifies one.
 ELE_MSG_MAX = 65536
@@ -364,7 +365,8 @@ def probe_records(name, records):
     key_generate record or without it. The probe stops at its first failure,
     so a failed record, a repeat, a missing step or another order is a trace
     it cannot write. Each record exits the JSON integer 0 and names the same
-    integer key_id. A generate record, when present, keeps the key in RAM:
+    integer key_id. A generate record, when present, asks for the key the
+    signature is judged as (key_params ecdsa-p384) and keeps it in RAM:
     claimed not-committed, no flag requested or acknowledged, no warning, no
     counter split."""
     import json
@@ -391,6 +393,11 @@ def probe_records(name, records):
                      + "; one probe run uses one key")
     if ops == K1_GEN_OPS:
         gen, faults = records[0], []
+        if "key_params" not in gen:
+            faults.append(f"no key_params, expected {json.dumps(K1_PARAMS)} (K1 verifies a P-384 signature)")
+        elif gen["key_params"] != K1_PARAMS:
+            faults.append(f"key_params {json.dumps(gen['key_params'])}, expected {json.dumps(K1_PARAMS)} "
+                          "(K1 verifies a P-384 signature)")
         if gen.get("claimed") != "not-committed":
             faults.append(f"claimed {json.dumps(gen.get('claimed'))}, expected \"not-committed\" "
                           "(the probe's key stays in RAM)")

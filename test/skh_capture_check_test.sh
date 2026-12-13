@@ -89,10 +89,10 @@ expect_check() { # expect_check <name> <check> <dir> <message text>: all pass or
 }
 
 # One K1 probe run (out of image, as for B4): generate, sign, pub_key_recovery, in order.
-k1_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":0}'
+k1_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p384","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":0}'
 k1_sign='{"api":"hsm","op":"sign","key_id":7,"exit":0}'
 k1_pub='{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}'
-gen_head='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_id":7'
+gen_head='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p384","key_id":7'
 
 # B3 reads a split and records it.
 d=$(case_dir); echo "counter_split=0:0" >"$d/b3-split.txt"
@@ -396,7 +396,7 @@ expect_fail "a K1 trace with pub_key_recovery before sign" k1-signature "$d" "$s
 d=$(k_dir); printf '%s\n' "$k1_pub" "$k1_sign" "$k1_gen" >"$d/k1-trace.jsonl"
 expect_fail "a K1 trace in reverse order" k1-signature "$d" "$seq_msg"
 d=$(k_dir); printf '%s\n' \
-	'{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":8,"claimed":"not-committed","exit":0}' \
+	'{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p384","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":8,"claimed":"not-committed","exit":0}' \
 	"$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
 expect_fail "a K1 generate of another key" k1-signature "$d" "name keys 7, 8; one probe run uses one key"
 d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_sign" "$k1_pub" \
@@ -424,6 +424,15 @@ expect_fail "a K1 generate with a warning" k1-signature "$d"
 d=$(k_dir); printf '%s\n' "$gen_head,\"request_flags\":[],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":1}" \
 	"$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
 expect_fail "a K1 generate that failed" k1-signature "$d" "the key_generate record exit 1, expected the integer 0"
+# The generate asks for the key K1 judges: a P-384 signature and key next to
+# a generate of another parameter, or of none named, fail (Codex round 4 at
+# 5d4627c2).
+d=$(k_dir); printf '%s\n' "${k1_gen/\"key_params\":\"ecdsa-p384\"/\"key_params\":\"ecdsa-p256\"}" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 generate of ecdsa-p256 next to a valid P-384 signature" k1-signature "$d" \
+	'the key_generate record has key_params "ecdsa-p256", expected "ecdsa-p384"'
+d=$(k_dir); printf '%s\n' "${k1_gen/\"key_params\":\"ecdsa-p384\",/}" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 generate that names no key parameter" k1-signature "$d" \
+	'the key_generate record has no key_params, expected "ecdsa-p384"'
 
 # A message larger than ele_client signs (ELE_MSG_MAX, 65536 bytes) fails K1
 # before openssl, even with a good signature over it; 65536 bytes pass.
