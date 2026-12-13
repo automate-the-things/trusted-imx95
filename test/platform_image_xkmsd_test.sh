@@ -829,6 +829,18 @@ else
 	smoke_run sealedshutdown FAKE_DAEMON=sealed-shutdown
 	check "smoke: a sealed stop that logs 'Server shutdown complete' (the pre-v0.67 behaviour) fails" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'"
+	# The message is compared whole: 'Server shutdown complete with errors'
+	# is another message, as a plain line and as a JSON line's msg; the
+	# exact text as a JSON msg passes.
+	for m in shutdown-qualified shutdown-json-qualified; do
+		smoke_run "$m" FAKE_DAEMON=$m
+		check "smoke: an unsealed stop that logs 'Server shutdown complete with errors' ($m) fails; the sealed stop passes" nonzero \
+			"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
+			"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
+	done
+	smoke_run shutdown-json FAKE_DAEMON=shutdown-json
+	check "smoke: an unsealed stop that logs 'Server shutdown complete' as a JSON line's msg passes" 0 \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" "xkmsd-smoke: all passed"
 	smoke_run nounseal FAKE_UI=sealed
 	check "smoke: a node that refuses the unseal (503) fails the unsealed stop; the sealed stop passes" nonzero \
 		"FAIL: unsealed: the unseal answered 503, not 2xx" \
@@ -857,7 +869,7 @@ else
 	# The status is decoded as JSON: only a top-level boolean "sealed":
 	# false is ready. Each body below holds the text a match would take for
 	# it, and fails at the deadline.
-	for b in truncated string number nested array invalid dup; do
+	for b in truncated string number nested array invalid dup nan inf neginf; do
 		smoke_run "statusbody-$b" FAKE_STATUS_BODY=$b
 		check "smoke: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
 			"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200" \
@@ -867,7 +879,7 @@ else
 	smoke_run sealedbody-ok FAKE_SEALED_BODY=ok
 	check "smoke: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 \
 		"xkmsd-smoke: all passed"
-	for b in truncated string nested invalid dup; do
+	for b in truncated string nested invalid dup nan inf; do
 		smoke_run "sealedbody-$b" FAKE_SEALED_BODY=$b
 		check "smoke: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
 			"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true ("
@@ -1119,7 +1131,7 @@ else
 	nf_run FAKE_UNSEAL=status-sealed
 	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
-	for b in truncated string number nested array invalid dup; do
+	for b in truncated string number nested array invalid dup nan inf neginf; do
 		nf_run FAKE_STATUS_BODY=$b
 		check "netface: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
 			"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200" \
@@ -1128,7 +1140,7 @@ else
 	done
 	nf_run FAKE_SEALED_BODY=ok
 	check "netface: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 "${nf_pass[@]}"
-	for b in truncated string nested invalid dup; do
+	for b in truncated string nested invalid dup nan inf; do
 		nf_run FAKE_SEALED_BODY=$b
 		check "netface: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
 			"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true ("
@@ -1283,6 +1295,81 @@ else
 	else
 		fail "smoke: the production check gives the listeners loopback ports" "no '$noports' in the smoke script"
 	fi
+fi
+
+# The provisioning step on its own, with a stub xkmsd whose init writes the
+# three files one by one and a node key (FAKE_INIT=die: the init is killed
+# with the helper after the first file, as a power loss would leave it). An
+# interrupted init (the pending mark, or storage without the CA bundle) is
+# provisioned again on the next start; a completed one is never touched.
+pv=$scratch/prov
+mkdir -p "$pv"
+cat >"$pv/xkmsd" <<'EOF'
+#!/bin/sh
+echo init >>"$PROV_LOG"
+while [ $# -gt 0 ]; do
+	case $1 in -data-dir) d=$2; shift ;; esac
+	shift
+done
+mkdir -p "$d"
+echo "admin cert" >"$d/admin-cert.pem"
+if [ "${FAKE_INIT:-}" = die ]; then kill -9 "$PPID"; exit 1; fi
+echo "admin key" >"$d/admin-key.pem"
+echo "node key $$" >"$d/node-key.pem"
+echo "ca bundle" >"$d/ca-bundle.pem"
+EOF
+chmod +x "$pv/xkmsd"
+# prov_run DIR [VAR=value...]: one start of the helper over DIR/state.
+prov_run() {
+	local d=$1
+	shift
+	mkdir -p "$d/state"
+	env PROV_LOG="$d/log" "$@" sh "$ROOT/$provision_rel" "$pv/xkmsd" /dev/null "$d/state" >"$d/out" 2>&1
+}
+prov_inits() { [ -f "$1/log" ] && wc -l <"$1/log" | tr -d ' ' || echo 0; }
+prov_done() { # DIR: the three files are there and no pending mark is left
+	local f
+	for f in admin-cert.pem admin-key.pem ca-bundle.pem; do [ -s "$1/state/storage/$f" ] || return 1; done
+	[ ! -e "$1/state/dev-provision.pending" ]
+}
+d=$pv/fresh
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && prov_done "$d"; then
+	pass "provision: an empty state is initialised, no pending mark left"
+else
+	fail "provision: an empty state is initialised, no pending mark left" "$(cat "$d/out")"
+fi
+k0=$(cat "$d/state/storage/node-key.pem" 2>/dev/null)
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && [ "$(cat "$d/state/storage/node-key.pem" 2>/dev/null)" = "$k0" ]; then
+	pass "provision: a completed init is left alone on restart (no init, node key unchanged)"
+else
+	fail "provision: a completed init is left alone on restart (no init, node key unchanged)" "$(cat "$d/out")"
+fi
+d=$pv/killed
+(prov_run "$d" FAKE_INIT=die) 2>/dev/null
+if [ -d "$d/state/storage" ] && [ ! -e "$d/state/storage/ca-bundle.pem" ] && [ -e "$d/state/dev-provision.pending" ]; then
+	if prov_run "$d" && [ "$(prov_inits "$d")" = 2 ] && prov_done "$d"; then
+		pass "provision: an init killed after the storage directory exists is provisioned again on the next start"
+	else
+		fail "provision: an init killed after the storage directory exists is provisioned again on the next start" "$(cat "$d/out")"
+	fi
+else
+	fail "provision: the killed init leaves a partial storage and the pending mark" "$(ls -A "$d/state" 2>&1)"
+fi
+d=$pv/partial
+mkdir -p "$d/state/storage"
+echo "admin cert" >"$d/state/storage/admin-cert.pem"
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && prov_done "$d"; then
+	pass "provision: a storage directory without ca-bundle.pem (no pending mark) is provisioned again"
+else
+	fail "provision: a storage directory without ca-bundle.pem (no pending mark) is provisioned again" "$(cat "$d/out")"
+fi
+d=$pv/marked
+prov_run "$d" >/dev/null
+: >"$d/state/dev-provision.pending"
+if prov_run "$d" && [ "$(prov_inits "$d")" = 2 ] && prov_done "$d"; then
+	pass "provision: complete files under a pending mark (killed before the check) are provisioned again"
+else
+	fail "provision: complete files under a pending mark (killed before the check) are provisioned again" "$(cat "$d/out")"
 fi
 
 finish
