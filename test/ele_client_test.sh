@@ -1168,12 +1168,12 @@ EOF
 	ELE_FAKE_SPLIT=1 "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" \
 		>/dev/null 2>&1 || rc=$?
 	[ "$rc" = 1 ] || fail "gen with the device split not configured and --trace-fd exited $rc, want 1"
-	want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"rollback-protected","exit":0}
+	want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p256","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"rollback-protected","exit":0}
 {"api":"hsm","op":"key_delete","request_flags":["strict"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"committed-not-rollback-protected","exit":0}
 {"api":"hsm","op":"sign","key_id":7,"exit":1}
 {"api":"hsm","op":"attest","exit":0}
-{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}
-{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":false,"key_id":7,"claimed":"committed-not-rollback-protected","exit":1}'
+{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p256","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}
+{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p256","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":false,"key_id":7,"claimed":"committed-not-rollback-protected","exit":1}'
 	got_tr=$(cat "$tmp/tr_ok.jsonl" 2>/dev/null || true)
 	if [ "$got_tr" = "$want_tr" ]; then
 		pass "--trace-fd over the success double: one line per command, in the policy check's fields"
@@ -1210,7 +1210,7 @@ EOF
 	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256
 	n=$(wc -l <"$tmp/tr_fake.jsonl" 2>/dev/null || echo 0)
 	[ "$n" -eq 7 ] || fail "the fake's trace has $n lines, want one per command (7)"
-	for want in '"op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"]' \
+	for want in '"op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p256","request_flags":["strict","monotonic"]' \
 		'{"api":"hsm","op":"sign","key_id":7,"exit":0}' '"op":"key_delete","request_flags":["strict"]' \
 		'{"api":"hsm","op":"attest","exit":0}' '{"api":"hsm","op":"attest","exit":1}'; do
 		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the fake's trace lacks $want"
@@ -1227,7 +1227,7 @@ EOF
 	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
 	trun 4 --trace-fd 8 5 3 sign ml-dsa-65 7 6
 	[ ! -e "$tmp/hsm.log" ] || fail "an unsupported request over the fake made a library call"
-	for want in '"op":"key_generate","generated_in":"enclave","request_flags":[],' \
+	for want in '"op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],' \
 		'{"api":"hsm","op":"sign","key_id":7,"exit":4}'; do
 		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the unsupported trace lacks $want"
 	done

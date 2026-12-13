@@ -2,7 +2,8 @@
  * scripts/skh-policy-check.py reads (docs/secure-key-handling/architecture.md,
  * "The policy check"; client.md, "The trace").
  *
- * The record holds the operation, the flags the update sent and the
+ * The record holds the operation, the key parameter a generate asked for
+ * (its request name, e.g. ecdsa-p384 or ml-dsa-65), the flags the update sent and the
  * acknowledgement the enclave returned for it, the counter warning, the
  * counter split, the numeric key identifier, the commit state the command
  * reported ("claimed", on an update only) and the exit status. It never holds
@@ -48,6 +49,10 @@ enum ele_trace_op {
 struct ele_trace_line {
 	enum ele_trace_op op;
 	const struct ele_trace_rec *rec;	/* generate, delete: the recorder (NULL: nothing sent) */
+	/* generate: the request name of the key parameter asked for (lowercase
+	 * letters, digits and hyphens), written as "key_params"; NULL on every
+	 * other operation. */
+	const char *key_params;
 	bool has_key_id;
 	uint32_t key_id;	/* the data identifier on data storage */
 	/* The reported commit state: required on generate, delete and data put
