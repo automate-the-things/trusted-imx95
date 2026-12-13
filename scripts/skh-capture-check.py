@@ -20,13 +20,20 @@ P-384 signature with SHA-384 over k1-msg.bin, checked with `openssl dgst
 sections 3.4 and 3.21); a host without openssl fails K1, it does not skip it.
 Each client trace is passed through scripts/skh-policy-check.py.
 
-B4 and K1 stay blocked even when their files pass every content check: they
-were to run only after B3 showed no counter split configured, and no B3 result
-can show that (NO_UNCONFIGURED_REPLY). Their checks still run in full, then
-fail as blocked, until the owner decides what evidence stands in for B3.
+The verdicts are the host's: a K1 capture whose files pass every content check
+passes here. Running B4 or K1 on the board stays blocked by
+docs/plans/764.md: they run only after B3 shows no counter split configured,
+and no B3 result can show that (NO_UNCONFIGURED_REPLY); the board-validation
+client refuses its probe for the same reason. A B3 reading of a configured
+split next to a K1 capture contradicts the probe's own record and fails K1.
+B4 is judged as before the probe existed: a sign record that exited 0 and a
+64-byte signature.
+The files check takes the inventory: which steps were captured and the
+identity of each of their files. Every later check works from it, so a step
+whose file disappears or changes after the inventory fails, never SKIPs.
 Each capture file is checked by lstat and read once, bounded; the bytes of
 that one read serve every check, and a file whose identity changes between
-the first lstat and the read, or between checks, is refused.
+the inventory and the read, or between checks, is refused.
 """
 
 import base64
@@ -101,11 +108,18 @@ LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
 RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
 SPLIT_LINE = re.compile(r"counter_split=([0-9]+:[0-9]+)")
 
+# The most a probe's key_id can be: ele_client takes and traces a uint32_t
+# key identifier, and 0 names no key.
+KEY_ID_MAX = 0xFFFFFFFF
+
 # Per run of main: the (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns) of
-# each input as regular_inputs first saw it, and the one snapshot of each
-# input read_snapshot took, keyed by (capture, name).
+# each input as the inventory (check_files) or regular_inputs first saw it,
+# the one snapshot of each input read_snapshot took, keyed by (capture, name),
+# and whether each optional step was present at the inventory, keyed by
+# (capture, step).
 IDENTITY = {}
 SNAPSHOTS = {}
+INVENTORY = {}
 
 
 class UsageError(Exception):
@@ -148,8 +162,27 @@ def present(capture, name):
     return (capture / name).is_file() and not (capture / name).is_symlink()
 
 
+def take_inventory(capture, entries):
+    """Record which optional steps the capture holds and the identity of each
+    named regular file, once, before any check reads a file: a later check
+    judges a step by this record, so a file removed or replaced after it
+    fails that step rather than skipping it."""
+    for step, names in OPTIONAL_STEPS.items():
+        INVENTORY[(capture, step)] = any(n in entries for n in names)
+    for name in entries:
+        if name not in NAMED:
+            continue
+        try:
+            st = os.lstat(capture / name)
+        except OSError:
+            continue  # gone already: the checks of its step report it missing
+        if stat.S_ISREG(st.st_mode):
+            IDENTITY.setdefault((capture, name), file_identity(st))
+
+
 def check_files(capture):
     entries = sorted(os.listdir(capture))
+    take_inventory(capture, entries)
     unnamed = [e for e in entries if e not in NAMED]
     not_files = [e for e in entries if e in NAMED and not present(capture, e)]
     missing = [n for n in REQUIRED if n not in entries]
@@ -326,9 +359,10 @@ def probe_records(name, records):
         if type(code) is not int or code != 0:
             raise Failed(f"{name}: the {op} record exit {json.dumps(code)}, expected the integer 0 "
                          "(a probe run that failed proves nothing)")
-        if type(rec.get("key_id")) is not int:
-            raise Failed(f"{name}: the {op} record key_id {json.dumps(rec.get('key_id'))}, "
-                         "expected an integer")
+        key_id = rec.get("key_id")
+        if type(key_id) is not int or not 1 <= key_id <= KEY_ID_MAX:
+            raise Failed(f"{name}: the {op} record key_id {json.dumps(key_id)}, "
+                         f"expected an integer in 1..{KEY_ID_MAX}")
         ids.add(rec["key_id"])
     if len(ids) != 1:
         raise Failed(f"{name}: the records name keys " + ", ".join(str(i) for i in sorted(ids))
@@ -385,12 +419,12 @@ def policy_check(name, data, op, want=0):
 
 def check_trace(capture):
     details = [policy_check("b2-trace.jsonl", read_bytes(capture, "b2-trace.jsonl"), "attest")]
-    if captured(capture, OPTIONAL_STEPS["B4"]):
+    if captured(capture, "B4"):
+        # B4 as the row first wrote it: the trace keeps the row and records
+        # a sign that exited 0 (one ele_client sign run, not the probe).
         regular_inputs(capture, "B4 not judged", OPTIONAL_STEPS["B4"])
         trace = read_snapshot(capture, "b4-trace.jsonl")
         details.append(policy_check("b4-trace.jsonl", trace, "sign"))
-        key_id = probe_records("b4-trace.jsonl", trace_records("b4-trace.jsonl", trace))
-        details.append(f"b4-trace.jsonl holds one successful probe run of key {key_id}")
     return "; ".join(details)
 
 
@@ -411,42 +445,37 @@ def split_reading(capture):
 
 
 def check_split(capture):
-    if not captured(capture, OPTIONAL_STEPS["B3"]):
+    if not captured(capture, "B3"):
         raise Skipped("B3 not captured (owner question Q5)")
     return f"read as {split_reading(capture)} (recorded; the split is provisioning's to judge)"
 
 
-def probe_gate(capture, step):
-    """B4 and K1 stay blocked: they were to run only after B3 showed no split
-    configured, and no B3 result can show that (NO_UNCONFIGURED_REPLY). A
-    B3 reading of a configured split contradicts the probe's own record."""
-    if not captured(capture, OPTIONAL_STEPS["B3"]):
-        why = "b3-split.txt not captured"
-    else:
-        try:
-            split = split_reading(capture)
-        except Failed as err:
-            why = f"b3-split.txt not usable ({err})"
-        else:
-            raise Failed(f"{step}: B3 read the configured split {split}, and the probe's key_generate record "
-                         "reports counter_split false: the evidence disagrees, and a probe runs only where no "
-                         "split is configured")
-    raise Failed(f"{step} blocked: {why}; {NO_UNCONFIGURED_REPLY}; {step} waits for an owner decision")
+def split_agrees(capture, step):
+    """A probe's key_generate record reports counter_split false. A B3
+    reading of a configured split in the same capture contradicts it, and an
+    unusable B3 file cannot be weighed against it: both fail the step. No B3
+    file leaves the probe's record standing alone (the board run itself is
+    blocked by docs/plans/764.md, not judged here)."""
+    if not captured(capture, "B3"):
+        return
+    try:
+        split = split_reading(capture)
+    except Failed as err:
+        raise Failed(f"{step}: b3-split.txt not usable next to the probe's record ({err})") from err
+    raise Failed(f"{step}: B3 read the configured split {split}, and the probe's key_generate record "
+                 "reports counter_split false: the evidence disagrees, and a probe runs only where no "
+                 "split is configured")
 
 
 def check_signature(capture):
     names = OPTIONAL_STEPS["B4"]
-    if not captured(capture, names):
+    if not captured(capture, "B4"):
         raise Skipped("B4 not captured (owner question Q6)")
     regular_inputs(capture, "B4 not judged", names)
     sig = read_snapshot(capture, "b4-sig.bin")
     if len(sig) != SIGN_LEN:
         raise Failed(f"b4-sig.bin is {len(sig)} bytes, not {SIGN_LEN}")
-    # The signature counts only from a probe run that succeeded to its end:
-    # a run whose write or close failed records that exit.
-    trace = read_snapshot(capture, "b4-trace.jsonl")
-    probe_records("b4-trace.jsonl", trace_records("b4-trace.jsonl", trace))
-    probe_gate(capture, "B4")
+    return f"{SIGN_LEN} bytes (verified off the board, not here)"
 
 
 def der_integer(value):
@@ -501,9 +530,14 @@ def openssl_verify(sig, xy, msg):
                      f"openssl exit {proc.returncode}: " + (out[0] if out else "no output"))
 
 
-def captured(capture, names):
-    """True when any file of a step exists, whatever its type."""
-    return any(os.path.lexists(capture / name) for name in names)
+def captured(capture, step):
+    """True when the inventory found any file of the step, whatever its type.
+    Without an inventory of this capture (a check called on its own), any
+    file of the step that exists now."""
+    key = (capture, step)
+    if key in INVENTORY:
+        return INVENTORY[key]
+    return any(os.path.lexists(capture / name) for name in OPTIONAL_STEPS[step])
 
 
 def file_identity(st):
@@ -594,7 +628,7 @@ def read_once(capture, name, limit, why):
 
 def check_k1(capture):
     names = OPTIONAL_STEPS["K1"]
-    if not captured(capture, names):
+    if not captured(capture, "K1"):
         raise Skipped("K1 not captured (physical board; owner question Q6)")
     regular_inputs(capture, "K1 not judged", names)
     sig = read_snapshot(capture, "k1-sig.bin")
@@ -608,11 +642,12 @@ def check_k1(capture):
     trace = read_snapshot(capture, "k1-trace.jsonl")
     policy_check("k1-trace.jsonl", trace, "sign")
     policy_check("k1-trace.jsonl", trace, "pub_key_recovery")
-    probe_records("k1-trace.jsonl", trace_records("k1-trace.jsonl", trace))
+    key_id = probe_records("k1-trace.jsonl", trace_records("k1-trace.jsonl", trace))
     openssl_verify(sig, xy, msg)
-    # Every content check passed; K1 still waits for B3 evidence that no
-    # result can give.
-    probe_gate(capture, "K1")
+    split_agrees(capture, "K1")
+    return (f"k1-sig.bin verifies over k1-msg.bin ({len(msg)} bytes) as ECDSA P-384 with SHA-384 under "
+            f"k1-pub.bin; k1-trace.jsonl holds one successful probe run of key {key_id} "
+            "(running K1 on the board stays blocked: board-validation.md)")
 
 
 def check_k2(capture):
@@ -622,7 +657,7 @@ def check_k2(capture):
     import json
 
     names = OPTIONAL_STEPS["K2"]
-    if not captured(capture, names):
+    if not captured(capture, "K2"):
         raise Skipped("K2 not captured (physical board)")
     regular_inputs(capture, "K2 not judged", names)
     trace = read_snapshot(capture, "k2-trace.jsonl")
@@ -682,6 +717,7 @@ def main(argv):
         return 2
     IDENTITY.clear()
     SNAPSHOTS.clear()
+    INVENTORY.clear()
     checks = (
         ("files", check_files),
         ("enclave-node", lambda c: check_node(c, rule)),
