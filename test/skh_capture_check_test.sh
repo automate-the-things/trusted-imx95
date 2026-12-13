@@ -88,7 +88,7 @@ expect_check() { # expect_check <name> <check> <dir> <message text>: all pass or
 	fi
 }
 
-# One probe run of ele_client_bv: generate, sign, pub_key_recovery, in order.
+# One K1 probe run (out of image, as for B4): generate, sign, pub_key_recovery, in order.
 k1_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":0}'
 k1_sign='{"api":"hsm","op":"sign","key_id":7,"exit":0}'
 k1_pub='{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}'
@@ -186,8 +186,11 @@ expect_fail "an empty trace" trace "$d"
 # counter-split (B3): one bounded line; no B3 reply shows no split configured.
 d=$(case_dir); echo "split ok" >"$d/b3-split.txt"
 expect_fail "a split read in no known form" counter-split "$d"
+# A B3-only capture reading counter_split=unconfigured, with no K1 or K2
+# files, judges as on main: the format check records it.
 d=$(case_dir); echo "counter_split=unconfigured" >"$d/b3-split.txt"
-expect_fail "counter_split=unconfigured is refused" counter-split "$d" "reads counter_split=unconfigured, which no B3 reply shows"
+expect_check "a B3-only counter_split=unconfigured passes as on main" counter-split "$d" \
+	"read as unconfigured (recorded; the split is provisioning's to judge)"
 d=$(case_dir); printf 'counter_split=0:0\ncounter_split=1:1\n' >"$d/b3-split.txt"
 expect_fail "two B3 lines" counter-split "$d" "b3-split.txt: 2 lines, one expected"
 d=$(case_dir); binfile "$d/b3-split.txt" 'b"counter_split=0:0" + b" " * 240 + b"\n"'
@@ -238,7 +241,7 @@ open(os.path.join(d, "k1-pub.bin"), "wb").write(pub[-96:])
 EOF
 printf '%s\n' "$k1_gen" "$k1_sign" "$k1_pub" >"$k1/k1-trace.jsonl"
 # The client's record of the refused generate (ele_trace.c), and parts of it.
-k2_head='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[]'
+k2_head='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[]'
 k2_tail='"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
 k2_line="$k2_head,\"ack_flags\":[],$k2_tail"
 printf '%s\n' "$k2_line" >"$k1/k2-trace.jsonl"
@@ -256,29 +259,6 @@ d=$(k_dir)
 expect_check "a valid K1 capture passes; K2 passes" k1-signature "$d" \
 	"k1-sig.bin verifies over k1-msg.bin (285 bytes) as ECDSA P-384 with SHA-384 under k1-pub.bin; k1-trace.jsonl holds one successful probe run of key 7"
 grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not judged"; fail=1; }
-# The K1 files as the procedure writes them: ele_client probe over the
-# success double (no enclave), which returns the openssl-made signature and
-# public key; the signature, the public key and the trace are the CLI's own.
-cli_src="$root/secure-key-handling/client"
-if cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror -I"$cli_src" -o "$work/ele_cli_ok" \
-	"$cli_src/ele_hsm_cli_double.c" "$cli_src/ele_client.c" "$cli_src/ele_cli_args.c" \
-	"$cli_src/ele_client_cli.c" "$cli_src/ele_trace.c" 2>"$work/cc.err"; then
-	d=$(k_dir)
-	rm "$d/k1-sig.bin" "$d/k1-pub.bin" "$d/k1-trace.jsonl"
-	printf '1234\n' >"$work/nonce"
-	ulimit -S -l "$(ulimit -H -l)" 2>/dev/null || true
-	# ELE_TEST_PROBE_B3=met: the test build's stand-in for the B3 condition the
-	# probe refuses to run without.
-	if ELE_TEST_PROBE_B3=met ELE_DBL_PROBE_SIG="$k1/k1-sig.bin" ELE_DBL_PROBE_PUB="$k1/k1-pub.bin" "$work/ele_cli_ok" --trace-fd 8 \
-		5 3 probe ecdsa-p384 6 4 7 3<"$work/nonce" 6<"$d/k1-msg.bin" 4>"$d/k1-sig.bin" 7>"$d/k1-pub.bin" \
-		8>"$d/k1-trace.jsonl" 2>"$work/probe.err"; then
-		expect_check "K1 from ele_client probe passes" k1-signature "$d" "k1-sig.bin verifies over k1-msg.bin"
-	else
-		echo "FAIL ele_client probe over the double: $(cat "$work/probe.err")"; fail=1
-	fi
-else
-	echo "FAIL the success-double ele_client does not compile: $(cat "$work/cc.err")"; fail=1
-fi
 d=$(k_dir); python3 -I -c 'import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[95] ^= 1; open(p, "wb").write(bytes(b))' "$d/k1-sig.bin"
 expect_fail "an altered K1 signature" k1-signature "$d" "does not verify"
 d=$(k_dir); echo "another message" >"$d/k1-msg.bin"
@@ -307,6 +287,15 @@ d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"encl
 expect_fail "a K2 record that sent a flag" k2-unsupported "$d"
 d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":true}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 exit of true" k2-unsupported "$d" "is a bool, expected the integer 4"
+# K2 is bound to its command, gen ml-dsa-65: a refusal of another parameter,
+# of another command, or a record that names no parameter fails.
+k2_bare='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[]'
+d=$(k_dir); printf '%s\n' "${k2_line/\"key_params\":\"ml-dsa-65\"/\"key_params\":\"ecdsa-p384\"}" >"$d/k2-trace.jsonl"
+expect_fail "a K2 refusal of another key parameter" k2-unsupported "$d" 'key_params "ecdsa-p384", expected "ml-dsa-65"'
+d=$(k_dir); printf '%s\n' "$k2_bare,\"ack_flags\":[],$k2_tail" >"$d/k2-trace.jsonl"
+expect_fail "a K2 record that names no key parameter" k2-unsupported "$d" 'no key_params, expected "ml-dsa-65"'
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":4}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 refusal from another command (sign)" k2-unsupported "$d" "no key_generate record that exited 4"
 
 # A K1 input that is not a regular file is refused before anything is opened:
 # a FIFO would block the read.
@@ -330,6 +319,10 @@ expect_fail "a symlinked K2 trace" k2-unsupported "$d" "K2 not judged, nothing o
 d=$(k_dir); echo "counter_split=3:1" >"$d/b3-split.txt"
 expect_fail "K1 after B3 read a configured split" k1-signature "$d" "K1: B3 read the configured split 3:1"
 grep -q "^PASS counter-split: read as 3:1" "$work/out" || { echo "FAIL counter-split not read as 3:1"; cat "$work/out"; fail=1; }
+# B3 reading unconfigured is no evidence K1 may use: no B3 reply shows it.
+d=$(k_dir); echo "counter_split=unconfigured" >"$d/b3-split.txt"
+expect_fail "K1 next to B3 reading unconfigured" k1-signature "$d" "K1: b3-split.txt reads counter_split=unconfigured, which no B3 reply shows"
+grep -q "^PASS counter-split: read as unconfigured" "$work/out" || { echo "FAIL counter-split not read as unconfigured"; cat "$work/out"; fail=1; }
 
 # The signing key and the recovered key are one key.
 d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_sign" '{"api":"hsm","op":"pub_key_recovery","key_id":8,"exit":0}' >"$d/k1-trace.jsonl"
@@ -382,9 +375,16 @@ expect_fail "a K2 record with counter_split 0" k2-unsupported "$d" "counter_spli
 
 # The K1 trace holds the one probe run: generate, sign, pub_key_recovery,
 # once each and in that order; the probe stops at its first failure.
-seq_msg="one probe run writes exactly key_generate, sign, pub_key_recovery, once each and in that order"
+seq_msg="one probe run writes exactly sign, pub_key_recovery, once each and in that order, after one key_generate or without it"
+# The two records the plan names, sign and pub_key_recovery of one key with
+# exit 0, pass without a key_generate record (Codex round 3 at b9dd9737).
 d=$(k_dir); printf '%s\n' "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
-expect_fail "a K1 trace without the generate" k1-signature "$d" "$seq_msg"
+expect_check "a K1 trace of sign and pub_key_recovery only passes" k1-signature "$d" \
+	"k1-sig.bin verifies over k1-msg.bin (285 bytes) as ECDSA P-384 with SHA-384 under k1-pub.bin; k1-trace.jsonl holds one successful probe run of key 7"
+d=$(k_dir); printf '%s\n' "$k1_sign" '{"api":"hsm","op":"pub_key_recovery","key_id":8,"exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "a K1 sign and pub_key_recovery of different keys, no generate" k1-signature "$d" "name keys 7, 8; one probe run uses one key"
+d=$(k_dir); printf '%s\n' "$k1_pub" "$k1_sign" >"$d/k1-trace.jsonl"
+expect_fail "a K1 trace of pub_key_recovery before sign, no generate" k1-signature "$d" "$seq_msg"
 d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_gen" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
 expect_fail "a K1 trace with two generates" k1-signature "$d" "$seq_msg"
 d=$(k_dir); printf '%s\n' "$k1_gen" '{"api":"hsm","op":"sign","key_id":7,"exit":1}' "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
@@ -506,7 +506,8 @@ mod.regular_inputs, mod.read_snapshot, mod.check_files = swapped_inputs, swapped
 sys.exit(mod.main(["skh-capture-check", d]))
 EOF
 for swap in "k1-msg.bin fifo K1 k1-signature" "k1-trace.jsonl link K1 k1-signature" "k2-trace.jsonl fifo K2 k2-unsupported" \
-	"k2-trace.jsonl link K2 k2-unsupported" "k1-trace.jsonl regular K1 k1-signature" "k2-trace.jsonl regular K2 k2-unsupported"; do
+	"k2-trace.jsonl link K2 k2-unsupported" "k1-trace.jsonl regular K1 k1-signature" "k2-trace.jsonl regular K2 k2-unsupported" \
+	"b1-node.txt regular B1 enclave-node" "b1-node.txt fifo B1 enclave-node" "b2-challenge.hex regular B2 attestation"; do
 	# shellcheck disable=SC2086 # four words: file, kind, step, check
 	set -- $swap
 	case "$2" in
@@ -524,6 +525,24 @@ for swap in "k1-msg.bin fifo K1 k1-signature" "k1-trace.jsonl link K1 k1-signatu
 	fi
 done
 
+# A required input that is a FIFO is refused before anything is opened, and
+# one larger than its bound is not read in full.
+for fifo in "b1-unit.txt B1 daemon-unit" "b2-trace.jsonl B2 trace"; do
+	# shellcheck disable=SC2086 # three words: file, step, check
+	set -- $fifo
+	d=$(case_dir); rm "$d/$1"; mkfifo "$d/$1"
+	rc=0; timeout 20 python3 -I "$check" "$d" >"$work/out" 2>&1 || rc=$?
+	if [ "$rc" = 124 ]; then
+		echo "FAIL a FIFO at $1: the checker hung"; fail=1
+	elif [ "$rc" = 1 ] && grep -qF "FAIL $3: $2 not judged, nothing opened: $1 is not a regular file" "$work/out"; then
+		echo "ok   a FIFO at the required $1 fails $3 without a read"
+	else
+		echo "FAIL a FIFO at the required $1: rc=$rc"; cat "$work/out"; fail=1
+	fi
+done
+d=$(case_dir); binfile "$d/b1-node.txt" 'b"crw-rw---- 1 root xkmsd 245, 0 Jan  1 00:00 /dev/hsm0_ch0" + b" " * 5000 + b"\n"'
+expect_fail "a b1-node.txt over 4096 bytes" enclave-node "$d" "b1-node.txt is larger than 4096 bytes"
+
 # A file replaced or rewritten between two checks that judge it: the later
 # check refuses it instead of reading other bytes. B3's one reading is the one
 # K1 judges.
@@ -538,7 +557,7 @@ fi
 d=$(k_dir); echo "counter_split=3:1" >"$d/b3-split.txt"
 rc=0; timeout 20 python3 -I "$work/swap.py" "$check" "$d" b3-split.txt rewrite B3 "$k1" read >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^PASS counter-split: read as 3:1" "$work/out" &&
-	grep -qF "FAIL k1-signature: K1: b3-split.txt not usable next to the probe's record (B3 not judged, nothing opened: b3-split.txt was replaced or changed after the first check)" "$work/out"; then
+	grep -qF "FAIL k1-signature: K1: b3-split.txt not usable next to the K1 capture (B3 not judged, nothing opened: b3-split.txt was replaced or changed after the first check)" "$work/out"; then
 	echo "ok   b3-split.txt rewritten to unconfigured after B3 read it fails K1"
 else
 	echo "FAIL b3-split.txt rewritten after B3: rc=$rc"; cat "$work/out"; fail=1

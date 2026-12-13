@@ -23,17 +23,24 @@ Each client trace is passed through scripts/skh-policy-check.py.
 The verdicts are the host's: a K1 capture whose files pass every content check
 passes here. Running B4 or K1 on the board stays blocked by
 docs/plans/764.md: they run only after B3 shows no counter split configured,
-and no B3 result can show that (NO_UNCONFIGURED_REPLY); the board-validation
-client refuses its probe for the same reason. A B3 reading of a configured
-split next to a K1 capture contradicts the probe's own record and fails K1.
-B4 is judged as before the probe existed: a sign record that exited 0 and a
+and no B3 result can show that (NO_UNCONFIGURED_REPLY). K1 is the run of an
+out-of-image probe, built outside the image as for B4; its trace records the
+sign and the public-key recovery of one key, after its generate or without
+it. B3 on its own is judged as the format check always judged it,
+counter_split=unconfigured or <n>:<n>; next to a K1 capture either reading
+fails K1, since neither shows that no split is configured.
+B4 is judged as the row first wrote it: a sign record that exited 0 and a
 64-byte signature.
+K2 is the client's trace of `gen ml-dsa-65`: the one key_generate record
+names the key parameter it asked for (key_params, ele_trace.c), so a refusal
+of another command or parameter does not pass.
 The files check takes the inventory: which steps were captured and the
 identity of each of their files. Every later check works from it, so a step
 whose file disappears or changes after the inventory fails, never SKIPs.
-Each capture file is checked by lstat and read once, bounded; the bytes of
-that one read serve every check, and a file whose identity changes between
-the inventory and the read, or between checks, is refused.
+Each capture file, B1 and B2 included, is checked by lstat and read once,
+bounded; the bytes of that one read serve every check, and a file whose
+identity changes between the inventory and the read, or between checks, is
+refused.
 """
 
 import base64
@@ -69,6 +76,18 @@ OPTIONAL_STEPS = {
     "K1": ("k1-sig.bin", "k1-pub.bin", "k1-msg.bin", "k1-trace.jsonl"),
     "K2": ("k2-trace.jsonl",),
 }
+# The most bytes read of each required file: an ls -l line, a few systemctl
+# show lines, one hex line, one digit, the signed region (the check then
+# holds it to ATTEST_INFO_MAX), a 96-byte signature and a short trace.
+REQUIRED_MAX = {
+    "b1-node.txt": 4096,
+    "b1-unit.txt": 65536,
+    "b2-challenge.hex": 4096,
+    "b2-response-version.txt": 256,
+    "b2-info.bin": 4096,
+    "b2-sig.bin": 4096,
+    "b2-trace.jsonl": 1 << 20,
+}
 NAMED = REQUIRED + tuple(name for names in OPTIONAL_STEPS.values() for name in names)
 
 CHALLENGE_LEN = 16  # bytes, attestation API versions 2 and 3 (RM00284 Rev. 4.5, §3.12)
@@ -83,6 +102,7 @@ K1_PUB_LEN = 2 * P384_LEN  # X||Y
 # point: id-ecPublicKey with the named curve secp384r1 (RFC 5480).
 P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + b"\x04"
 UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
+K2_PARAMS = "ml-dsa-65"  # the K2 command of docs/plans/764.md: gen ml-dsa-65
 # The most bytes ele_client signs (ELE_MSG_MAX of ele_cli_args.h): a larger
 # message is refused before any enclave call, so K1 never verifies one.
 ELE_MSG_MAX = 65536
@@ -91,10 +111,12 @@ ELE_MSG_MAX = 65536
 SNAPSHOT_MAX = 1 << 20
 # The most bytes read of b3-split.txt: one counter_split=<a>:<b> line.
 B3_MAX = 256
-# The records of one successful probe run (ele_client_cli.c, trace_probe):
-# generate the volatile key, sign, recover its public key, once each and in
-# that order. A failed step ends the run, so a retry is a second run.
-PROBE_OPS = ("key_generate", "sign", "pub_key_recovery")
+# The records of one successful K1 probe run: sign, then recover the public
+# key of the same key, once each and in that order, after the generate of the
+# volatile key or without its record. A failed step ends the run, so a retry
+# is a second run.
+K1_OPS = ("sign", "pub_key_recovery")
+K1_GEN_OPS = ("key_generate",) + K1_OPS
 # Why no capture can show that no counter split is configured: the pinned
 # library's hsm_dev_mono_counter.h says the all-zero query fails when no split
 # is configured, so no success reply reports one, and a zero enclave
@@ -106,7 +128,7 @@ NO_UNCONFIGURED_REPLY = ("no B3 result shows that no counter split is configured
 UNIT_STATE = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}
 LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
 RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
-SPLIT_LINE = re.compile(r"counter_split=([0-9]+:[0-9]+)")
+SPLIT_LINE = re.compile(r"counter_split=(unconfigured|[0-9]+:[0-9]+)")
 
 # The most a probe's key_id can be: ele_client takes and traces a uint32_t
 # key identifier, and 0 names no key.
@@ -139,11 +161,11 @@ class Skipped(Exception):
 
 
 def read_bytes(capture, name):
-    path = capture / name
-    try:
-        return path.read_bytes()
-    except OSError as err:
-        raise Failed(f"{name}: {err.strerror or err}") from err
+    """A required B1 or B2 file, through the same lstat, identity and bounded
+    read as every other input (regular_inputs, read_snapshot): a FIFO is never
+    opened, and a file replaced after the inventory is refused."""
+    regular_inputs(capture, ("B1" if name.startswith("b1-") else "B2") + " not judged", (name,))
+    return read_snapshot(capture, name, REQUIRED_MAX[name])
 
 
 def text_lines(capture, name):
@@ -337,21 +359,21 @@ def trace_records(name, data):
 
 
 def probe_records(name, records):
-    """The key_id of one probe run of ele_client_bv that succeeded to its end.
-    The probe writes exactly a key_generate, a sign and a pub_key_recovery
-    record, once each and in that order, and stops at its first failure, so a
-    failed record, a repeat, a missing step or another order is a trace it
-    cannot write. Each record exits the JSON integer 0 and names the same
-    integer key_id; a step whose output write failed records that exit. The
-    generate keeps the key in RAM: claimed not-committed, no flag requested or
-    acknowledged, no warning, no counter split."""
+    """The key_id of one K1 probe run that succeeded to its end: a sign and a
+    pub_key_recovery record, once each and in that order, after one
+    key_generate record or without it. The probe stops at its first failure,
+    so a failed record, a repeat, a missing step or another order is a trace
+    it cannot write. Each record exits the JSON integer 0 and names the same
+    integer key_id. A generate record, when present, keeps the key in RAM:
+    claimed not-committed, no flag requested or acknowledged, no warning, no
+    counter split."""
     import json
 
     ops = tuple(rec.get("op") for rec in records)
-    if ops != PROBE_OPS:
+    if ops not in (K1_OPS, K1_GEN_OPS):
         raise Failed(f"{name}: records " + (", ".join(json.dumps(op) for op in ops) or "none")
-                     + "; one probe run writes exactly " + ", ".join(PROBE_OPS)
-                     + ", once each and in that order")
+                     + "; one probe run writes exactly " + ", ".join(K1_OPS)
+                     + ", once each and in that order, after one key_generate or without it")
     ids = set()
     for rec in records:
         op = rec["op"]
@@ -367,19 +389,20 @@ def probe_records(name, records):
     if len(ids) != 1:
         raise Failed(f"{name}: the records name keys " + ", ".join(str(i) for i in sorted(ids))
                      + "; one probe run uses one key")
-    gen, faults = records[0], []
-    if gen.get("claimed") != "not-committed":
-        faults.append(f"claimed {json.dumps(gen.get('claimed'))}, expected \"not-committed\" "
-                      "(the probe's key stays in RAM)")
-    for field in ("request_flags", "ack_flags", "warnings"):
-        if field not in gen:
-            faults.append(f"no {field}, expected the explicit empty list")
-        elif type(gen[field]) is not list or gen[field] != []:
-            faults.append(f"{field} {json.dumps(gen[field])}, expected []")
-    if gen.get("counter_split", None) is not False:
-        faults.append(f"counter_split {json.dumps(gen.get('counter_split'))}, expected false")
-    if faults:
-        raise Failed(f"{name}: the key_generate record has " + "; ".join(faults))
+    if ops == K1_GEN_OPS:
+        gen, faults = records[0], []
+        if gen.get("claimed") != "not-committed":
+            faults.append(f"claimed {json.dumps(gen.get('claimed'))}, expected \"not-committed\" "
+                          "(the probe's key stays in RAM)")
+        for field in ("request_flags", "ack_flags", "warnings"):
+            if field not in gen:
+                faults.append(f"no {field}, expected the explicit empty list")
+            elif type(gen[field]) is not list or gen[field] != []:
+                faults.append(f"{field} {json.dumps(gen[field])}, expected []")
+        if gen.get("counter_split", None) is not False:
+            faults.append(f"counter_split {json.dumps(gen.get('counter_split'))}, expected false")
+        if faults:
+            raise Failed(f"{name}: the key_generate record has " + "; ".join(faults))
     return ids.pop()
 
 
@@ -418,6 +441,8 @@ def policy_check(name, data, op, want=0):
 
 
 def check_trace(capture):
+    # The one bounded snapshot of b2-trace.jsonl: the policy check reads it on
+    # its standard input, never the path.
     details = [policy_check("b2-trace.jsonl", read_bytes(capture, "b2-trace.jsonl"), "attest")]
     if captured(capture, "B4"):
         # B4 as the row first wrote it: the trace keeps the row and records
@@ -429,18 +454,16 @@ def check_trace(capture):
 
 
 def split_reading(capture):
-    """The <a>:<b> of b3-split.txt, from its one bounded snapshot: B3, B4 and
-    K1 judge the same bytes, read once."""
+    """unconfigured or the <a>:<b> of b3-split.txt, from its one bounded
+    snapshot: B3 and K1 judge the same bytes, read once."""
     regular_inputs(capture, "B3 not judged", OPTIONAL_STEPS["B3"])
     data = read_snapshot(capture, "b3-split.txt", B3_MAX, ", one counter_split line")
     lines = [line.strip() for line in decode_lines("b3-split.txt", data)]
     if len(lines) != 1:
         raise Failed(f"b3-split.txt: {len(lines)} lines, one expected")
-    if lines[0] == "counter_split=unconfigured":
-        raise Failed("b3-split.txt reads counter_split=unconfigured, which no B3 reply shows: " + NO_UNCONFIGURED_REPLY)
     m = SPLIT_LINE.fullmatch(lines[0])
     if m is None:
-        raise Failed("b3-split.txt: not counter_split=<n>:<n>")
+        raise Failed("b3-split.txt: not counter_split=unconfigured or counter_split=<n>:<n>")
     return m.group(1)
 
 
@@ -451,20 +474,23 @@ def check_split(capture):
 
 
 def split_agrees(capture, step):
-    """A probe's key_generate record reports counter_split false. A B3
-    reading of a configured split in the same capture contradicts it, and an
-    unusable B3 file cannot be weighed against it: both fail the step. No B3
-    file leaves the probe's record standing alone (the board run itself is
-    blocked by docs/plans/764.md, not judged here)."""
+    """K1 runs only after B3 shows no counter split configured. No B3 file
+    leaves the K1 capture standing alone (the board run itself is blocked by
+    docs/plans/764.md, not judged here). A B3 reading next to it fails the
+    step: a configured split contradicts the condition K1 ran on, no B3 reply
+    shows counter_split=unconfigured (NO_UNCONFIGURED_REPLY), and an unusable
+    B3 file cannot be weighed."""
     if not captured(capture, "B3"):
         return
     try:
         split = split_reading(capture)
     except Failed as err:
-        raise Failed(f"{step}: b3-split.txt not usable next to the probe's record ({err})") from err
-    raise Failed(f"{step}: B3 read the configured split {split}, and the probe's key_generate record "
-                 "reports counter_split false: the evidence disagrees, and a probe runs only where no "
-                 "split is configured")
+        raise Failed(f"{step}: b3-split.txt not usable next to the K1 capture ({err})") from err
+    if split == "unconfigured":
+        raise Failed(f"{step}: b3-split.txt reads counter_split=unconfigured, which no B3 reply shows: "
+                     + NO_UNCONFIGURED_REPLY)
+    raise Failed(f"{step}: B3 read the configured split {split}, and K1 runs only where no split is "
+                 "configured: the evidence disagrees")
 
 
 def check_signature(capture):
@@ -573,7 +599,7 @@ def regular_inputs(capture, what, names):
 
 
 def read_snapshot(capture, name, limit=SNAPSHOT_MAX, why=""):
-    """The one read of a B3, B4, K1 or K2 file, after regular_inputs: opened
+    """The one read of a capture file, after regular_inputs: opened
     with O_NOFOLLOW and O_NONBLOCK and judged by fstat on that descriptor, so
     an entry replaced by a symbolic link, a FIFO or another regular file after
     the lstat is refused, never followed and never waited on. At most `limit`
@@ -651,9 +677,11 @@ def check_k1(capture):
 
 
 def check_k2(capture):
-    """The client's trace of the refused generate (ele_trace.c): one
-    key_generate record, exit 4, no flag sent or acknowledged, no key
-    returned, not committed."""
+    """The client's trace of `gen ml-dsa-65` (ele_trace.c): one key_generate
+    record that names the key parameter ml-dsa-65, exit 4, no flag sent or
+    acknowledged, no key returned, not committed. The parameter binds the
+    record to the K2 command: a refusal of another command or parameter, or a
+    record that names none, fails."""
     import json
 
     names = OPTIONAL_STEPS["K2"]
@@ -670,6 +698,11 @@ def check_k2(capture):
                      f"key_generate refused with exit {UNSUPPORTED_EXIT}")
     rec = records[0]
     faults = []
+    if "key_params" not in rec:
+        faults.append(f"no key_params, expected {json.dumps(K2_PARAMS)} (the K2 command, gen {K2_PARAMS})")
+    elif rec["key_params"] != K2_PARAMS:
+        faults.append(f"key_params {json.dumps(rec['key_params'])}, expected {json.dumps(K2_PARAMS)} "
+                      f"(the K2 command, gen {K2_PARAMS})")
     for field in ("request_flags", "ack_flags"):
         if field not in rec:
             faults.append(f"no {field}, expected the explicit empty list")
@@ -690,7 +723,7 @@ def check_k2(capture):
         faults.append(f"claimed {json.dumps(rec.get('claimed'))}, expected \"not-committed\"")
     if faults:
         raise Failed("k2-trace.jsonl: the key_generate record has " + "; ".join(faults))
-    return detail + (f" refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, no warning, "
+    return detail + (f" for gen {K2_PARAMS}, refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, no warning, "
                      "no counter split, no key, not committed")
 
 
