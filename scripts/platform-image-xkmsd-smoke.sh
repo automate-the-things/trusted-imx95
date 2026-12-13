@@ -241,7 +241,7 @@ wait_for() {
 # stop does. The script fails after them (see the end).
 sigterm_fail=
 term_stop() {
-	local i rc=0 why= off s=
+	local i rc=0 why='' off s=''
 	# The stop is proved by what follows the signal: the process must still
 	# run when it is sent (a zombie no one has waited for yet counts as gone,
 	# kill succeeds on it), and only the log written from here on counts.
