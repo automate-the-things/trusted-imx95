@@ -26,7 +26,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 |---|---|---|---|
 | B1 | `ls -l /dev/hsm0_ch0 > b1-node.txt` | `b1-node.txt` | read-only (listing and status commands) |
 | B1 | `systemctl show -p Id -p LoadState -p ActiveState -p SubState <daemon-unit> > b1-unit.txt` | `b1-unit.txt` | read-only (listing and status commands) |
-| B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
+| B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex` in the capture directory, `$capture`; then, in an empty working directory on the tmpfs outside it, `ele_client --trace-fd 3 attest "$(cat "$capture"/b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl && cp b2-info.bin b2-sig.bin b2-trace.jsonl "$capture"/` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the attest writes into its working directory there and only the named files are copied into the capture after it exits 0; nothing is installed |
 | B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
 | B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` only when the query itself succeeded with no warning; on an enclave error or a warning nothing is written. No result of it shows that no split is configured, so it never authorizes B4 or K1 (below) | `b3-split.txt` | owner question Q5, accepted (below): once, after B1 and B2; [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
 | B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign ecdsa-p256 <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only under the owner's answer to Q6, accepted (below): only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe built outside the image that is never installed. No B3 result shows that, so B4 is not run (B3, below) |
@@ -45,7 +45,10 @@ attestation API version of the response, 2 or 3, as the operator reads it on the
 [evidence-bundle.md](../device-lifecycle/evidence-bundle.md#checks-a-verifier-makes): the challenge is 16 bytes and
 occurs exactly once in the signed region, the signature is 96 bytes, the response version is 2 or 3. The signature is
 not verified on the host. The trace must keep the row under `scripts/skh-policy-check.py` and hold an `attest` record
-that exited 0.
+that exited 0. The two-path attest leaves its lock file, `b2-info.bin.lock`, beside the information file
+([client.md](client.md), "One writer per pair"), and the capture holds only the files the steps name, so the attest
+runs in its own working directory and only `b2-info.bin`, `b2-sig.bin` and `b2-trace.jsonl` are copied into the
+capture directory, and only after it exits 0. A capture with the lock file in it fails `files`.
 
 **B3.** The counter split as the device reports it. The file is checked for its form only; the split itself is the
 `oem-key-provisioning` row's to judge. Without the file the check reports `SKIP`. Owner question Q5 of the
@@ -91,7 +94,8 @@ to its end: a `sign` and a `pub_key_recovery` record, once each and in that orde
 without it, each with `exit` the integer 0 and the same integer `key_id`, from 1 to 4,294,967,295 (a 32-bit key
 identifier; 0 names no key). The probe stops at its first failure, so a failed record followed by a successful one, a
 repeated record, another order or any other record, a `key_delete` or `key_update` among them, fails the step. A
-`key_generate` record, when the trace holds one, must claim `not-committed`, with `request_flags`, `ack_flags` and
+`key_generate` record, when the trace holds one, must name `key_params` `ecdsa-p384`, the P-384 key the signature
+is verified with, and claim `not-committed`, with `request_flags`, `ack_flags` and
 `warnings` present and empty and `counter_split` the JSON `false`. K1 runs on the conditions of B4 and writes nothing
 to the eMMC; running it on the board is blocked as B4 is (B3, above), and a capture that passes every check above
 passes K1. Every K1 file must be a regular file and not a symbolic link; otherwise the step fails before any of them
@@ -121,7 +125,9 @@ command asked for (`ele_trace.c`), so the record is bound to `gen ml-dsa-65`; `e
 `claimed` `not-committed`. Both `warnings` and `counter_split` come from the enclave's acknowledgement, which the
 refusal never receives (`ele_trace.c`). A second record, a refusal of another command or of another key parameter, a
 record that names no key parameter, a record with any other exit, a flag sent or acknowledged, a warning, a counter
-split, a key id or a committed outcome fails the step. `k2-trace.jsonl` must be a regular file and
+split, a key id or a committed outcome fails the step. K2 evidence needs an `ele_client` built from the change that
+added `key_params` to the trace or a later one, because earlier clients do not name the requested parameters.
+`k2-trace.jsonl` must be a regular file and
 not a symbolic link; otherwise the step fails before it is opened; it is then read once, and refused if replaced, as
 K1's files are. Without
 the file the check reports `SKIP`.
@@ -150,7 +156,7 @@ against, the default rule or the one given with `--rule`:
 | `trace` | a trace that `scripts/skh-policy-check.py` refuses, an `attest` or `sign` record whose `exit` is not a JSON integer (`false`, `0.0`, `"0"` or no `exit` at all), no `attest` (B2) or `sign` (B4) record that exited with the integer 0, or a B2 or B4 trace that is not a regular file (nothing is opened), is gone or is replaced after the inventory, or is over 1 MiB |
 | `counter-split` | B3 captured in another form than one `counter_split=unconfigured` or `counter_split=<a>:<b>` line, a file over 256 bytes, or a file that is not a regular file, is gone or is replaced after the inventory (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes, or a B4 file that is not a regular file, is gone or is replaced after the inventory (skipped without it) |
-| `k1-signature` | a K1 signature or public key that is not 96 bytes, a signature that does not verify over `k1-msg.bin` as ECDSA P-384 with SHA-384, no `openssl` on the host, a trace that `scripts/skh-policy-check.py` refuses, a trace that is not exactly `sign` and `pub_key_recovery`, once each and in that order, after one `key_generate` record or without it, each exiting with the integer 0 and naming one integer `key_id`, a `key_generate` record that does not claim `not-committed` or whose `request_flags`, `ack_flags` or `warnings` are missing or not empty or whose `counter_split` is not `false`, a message over 65,536 bytes, a K1 file that is not a regular file (nothing is opened) or is replaced or rewritten after that check, a temporary directory that cannot be written, a `key_id` outside 1 to 4,294,967,295, a K1 file gone after the inventory, `b3-split.txt` reading a configured split or `counter_split=unconfigured`, or not usable (skipped without K1) |
+| `k1-signature` | a K1 signature or public key that is not 96 bytes, a signature that does not verify over `k1-msg.bin` as ECDSA P-384 with SHA-384, no `openssl` on the host, a trace that `scripts/skh-policy-check.py` refuses, a trace that is not exactly `sign` and `pub_key_recovery`, once each and in that order, after one `key_generate` record or without it, each exiting with the integer 0 and naming one integer `key_id`, a `key_generate` record that does not claim `not-committed` or whose `request_flags`, `ack_flags` or `warnings` are missing or not empty or whose `counter_split` is not `false`, a message over 65,536 bytes, a K1 file that is not a regular file (nothing is opened) or is replaced or rewritten after that check, a temporary directory that cannot be written, a `key_id` outside 1 to 4,294,967,295, a `key_generate` record whose `key_params` is missing or not `ecdsa-p384`, a K1 file gone after the inventory, `b3-split.txt` reading a configured split or `counter_split=unconfigured`, or not usable (skipped without K1) |
 | `k2-unsupported` | a trace that `scripts/skh-policy-check.py` refuses, a trace that is not a regular file (it is not opened), is gone or is replaced after the inventory, no `key_generate` record that exited with the integer 4, a record whose `key_params` is missing or not `ml-dsa-65`, any second record, `request_flags`, `ack_flags` or `warnings` missing or not empty, `counter_split` other than `false`, a `key_id`, or `claimed` other than `not-committed` (skipped without K2) |
 
 `test/skh_capture_check_test.sh` builds a passing capture at run time and one failing capture per rule.

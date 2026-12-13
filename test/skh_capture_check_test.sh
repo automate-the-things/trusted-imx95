@@ -123,6 +123,30 @@ expect_fail "a missing B1 file" files "$d"
 d=$(case_dir); binfile "$d/b4-sig.bin" 'bytes(64)'
 expect_fail "B4 captured in part" files "$d"
 
+# B2 as the procedure stages it: the attest writes its two files, its trace
+# and its lock file, b2-info.bin.lock, in a working directory of its own, and
+# only the named files are copied into the capture. An attest run in the
+# capture directory leaves the lock there, and the capture fails.
+# shellcheck disable=SC2016 # the documented command, expanded where it runs
+b2_cp='cp b2-info.bin b2-sig.bin b2-trace.jsonl "$capture"/'
+if grep -qF -- "&& $b2_cp" "$root/docs/secure-key-handling/board-validation.md"; then
+	echo "ok   the B2 step copies only the named files after the attest succeeds"
+else
+	echo "FAIL board-validation.md does not stage B2 with: && $b2_cp"; fail=1
+fi
+attest="$work/attest"
+rm -rf "$attest"; mkdir "$attest"
+for f in b2-info.bin b2-sig.bin b2-trace.jsonl; do cp "$good/$f" "$attest/$f"; done
+: >"$attest/b2-info.bin.lock"
+capture=$(case_dir)
+for f in b2-info.bin b2-sig.bin b2-trace.jsonl; do rm "$capture/$f"; done
+(cd "$attest" && eval "$b2_cp")
+expect_pass "B2 staged from its own working directory passes" "$capture"
+[ ! -e "$capture/b2-info.bin.lock" ] || { echo "FAIL the staged B2 copied the lock file"; fail=1; }
+d=$(case_dir); : >"$d/b2-info.bin.lock"
+expect_fail "the attest's lock file beside B2 in the capture" files "$d" "b2-info.bin.lock"
+rm -rf "$attest"
+
 # enclave-node
 d=$(case_dir); echo "crw-rw---- 1 root xkmsd 245, 0 Jan  1 00:00 /dev/hsm0_ch1" >"$d/b1-node.txt"
 expect_fail "another node name" enclave-node "$d"
