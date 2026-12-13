@@ -8,7 +8,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 script="$ROOT/scripts/ahab/spsdk-venv.sh"
-pin=3.14.0
+pin=3.14.1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fails=0

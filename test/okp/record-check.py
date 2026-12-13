@@ -5,6 +5,8 @@ Proposed, pending owner approval: see docs/oem-key-provisioning/record-format.md
 Internal and test-only (owner default): it lives under test/, nothing installs
 it, no Makefile target runs it, and no SPEC row names it. Only the okp tests under
 test/ call it; it is not a command of this repository.
+The mode --fields prints the record's field names, one per line; its caller is
+test/public_surface_golden_test.sh, which compares the golden records to it.
 Reads the one file named on the command line and nothing else: no network, no
 device, no subprocess. The signature envelope around the payload is
 go-trusted-platform's and is not read here.
@@ -94,7 +96,17 @@ TIMESTAMP_RE = re.compile(
 
 
 def usage():
-    return "usage: record-check.py RECORD.json   (test-only helper; reads one file, touches no device)"
+    return (
+        "usage: record-check.py [--pre-close] RECORD.json | --fields   "
+        "(test-only helper; reads one file, touches no device; --fields prints the record field names)"
+    )
+
+
+def print_fields():
+    """One record field name per line, from FIELDS; reads no file."""
+    for name, _typ, _required, _src in FIELDS:
+        print(name)
+    return 0
 
 
 def type_ok(value, typ):
@@ -296,6 +308,8 @@ def main(argv):
     if len(argv) == 2 and argv[1] in ("-h", "--help"):
         print(usage())
         return 0
+    if len(argv) == 2 and argv[1] == "--fields":
+        return print_fields()
     pre_close = len(argv) == 3 and argv[1] == "--pre-close"
     if len(argv) != 2 and not pre_close:
         print(usage(), file=sys.stderr)

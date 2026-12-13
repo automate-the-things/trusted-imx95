@@ -2,7 +2,7 @@
 
 Status: **PROVISIONAL**, the assembly slice of issue #161 in the `boot-container` row of
 [docs/SPEC.md](../SPEC.md). Every value marked *default* below is a provisional choice, not the owner's, and is open to
-change. Signing tool: SPSDK 3.14.0, the owner's decision ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
+change. Signing tool: SPSDK 3.14.1, the owner's decision ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
 family `mimx9596`, revision `b0`).
 
 `make boot-image-test` assembles the full boot image from its inputs, signs it with a throwaway
@@ -91,7 +91,7 @@ Container 3's addresses:
   written out in the yaml, because the `tee` shorthand cannot carry an address; its other fields equal what
   the shorthand produced.
 - `atf` `0x8A200000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/include/platform_def.h:33`
-  (`BL31_BASE U(0x8A200000)`). SPSDK 3.14.0's `atf` default is the same address, so the shorthand stays.
+  (`BL31_BASE U(0x8A200000)`). SPSDK 3.14.1's `atf` default is the same address, so the shorthand stays.
 - `uboot` is a stand-in with SPSDK's default address.
 
 `test/boot_image_test.sh` reads the parse of the built image: container 3 holds three entries, all
@@ -100,7 +100,7 @@ load address and entry point equal the values above.
 
 The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set
 the image gives the boot ROM to load and verify follows IMX95RM §13.5 and IMX95RM §13.12.3. O1 follows the order of
-SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
+SPSDK 3.14.1's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
 `scripts/ahab/boot-image-manifest.yaml` is the one manifest, and the policy checker's default.
 
 ## Inputs and their pins
@@ -326,7 +326,7 @@ departs from the RM facts as held here; a board run or the Security Reference Ma
 |---|---|---|---|
 | `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM §13.5 |
 | `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM §3.2, IMX95RM §13.5 |
-| `sig-align-4` | unconfirmed | SPSDK 3.14.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the layout check wants each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM §13.5 |
+| `sig-align-4` | unconfirmed | SPSDK 3.14.1 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the layout check wants each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM §13.5 |
 
 Not deviations: the image carries no DDR firmware, which the layout
 check does not require (IMX95RM §13.5); the order, the vendor container V1 first and then the OEM container O1, is the

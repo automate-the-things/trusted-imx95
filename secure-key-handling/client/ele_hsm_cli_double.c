@@ -32,19 +32,24 @@ static void ack_all(uint32_t flags, bool split, struct ele_ack *ack)
 	ack->split_configured = split;
 }
 
-static int dbl_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int dbl_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			struct ele_ack *ack)
 {
 	struct ele_hsm_ctx *x = ctx;
 
 	(void)x;
+	if (!kp)
+		return -1;
 	ack_all(flags, device_split(), ack);
 	*key_id = 7;
 	return 0;
 }
 
-static int dbl_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len)
+static int dbl_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		    size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	(void)ctx;
+	(void)kp;
 	(void)key_id;
 	(void)msg;
 	(void)msg_len;
@@ -97,7 +102,17 @@ static int dbl_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve };
+static int dbl_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	(void)ctx;
+	(void)kp;
+	(void)key_id;
+	(void)out;
+	(void)out_len;
+	return -1;
+}
+
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve, dbl_pubkey };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {

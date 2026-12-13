@@ -296,6 +296,63 @@ def b5_release(tree):
     return faults, recipes
 
 
+SURFACE_LIST = "public-surface/surfaces.lock"
+
+
+def surface_list(tree):
+    """The list's key=value lines as text (# comments and blank lines ignored)."""
+    values, dupes = {}, []
+    for ln in read(os.path.join(tree, SURFACE_LIST)).splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
+            continue
+        key, _, value = ln.partition("=")
+        key, value = key.strip(), value.strip()
+        if key in values:
+            dupes.append(key)
+        values[key] = value
+    return values, dupes
+
+
+def recipe_pin(text):
+    """(tag, SRCREV) of one recipe's go-xkms pin; the word none when it names no tag."""
+    statements = recipe_statements(text)
+    entries = [e for value in assignments(statements, "SRC_URI") for e in value.split()]
+    tags = []
+    for entry in entries:
+        if "go-xkms" not in entry or "${" in entry:
+            continue
+        params = dict(p.partition("=")[::2] for p in entry.split(";")[1:])
+        if params.get("tag"):
+            tags.append(params["tag"])
+    revs = assignments(statements, "SRCREV")
+    if not tags or not revs:
+        return "none", "none"
+    return tags[0], revs[-1]
+
+
+def b6_version(tree):
+    """The list must hold the go-xkms release and commit the xkmsd recipes pin."""
+    if not os.path.isfile(os.path.join(tree, SURFACE_LIST)):
+        return [f"{SURFACE_LIST} is missing: the public surfaces have no list to hold the go-xkms pin"]
+    values, dupes = surface_list(tree)
+    faults = [f"{SURFACE_LIST} names {key} more than once" for key in dupes]
+    pins = []
+    for rel, name in walk(tree):
+        if RECIPE_NAME.match(name):
+            pins.append((rel, *recipe_pin(read(os.path.join(tree, rel)))))
+    if not pins:
+        pins = [("the tree (no xkmsd recipe)", "none", "none")]
+    for rel, tag, rev in pins:
+        for key, want, what in (("hdp_device_side_release", tag, "tag"), ("hdp_device_side_commit", rev, "SRCREV")):
+            have = values.get(key)
+            if have is None:
+                faults.append(f"{SURFACE_LIST} has no {key}")
+            elif have != want:
+                faults.append(f"{SURFACE_LIST} {key} is {have}, {rel} pins {what} {want}: change the tag, SRCREV, PV and the list in one commit")
+    return faults
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: hdp-boundary-check.py <tree>", file=sys.stderr)
@@ -308,6 +365,7 @@ def main(argv):
             ("B2 missing: UM12527 listed, the 10 GbE card documentation listed as missing", b2_missing(tree)),
             ("B3 no-protocol: no wire protocol or xkmsd in the tree", b3_no_protocol(tree)),
             ("B4 owner: every device-side document names go-xkms #1521", b4_owner(tree)),
+            ("B6 version: the surface list holds the go-xkms release and commit the recipe pins", b6_version(tree)),
         ]
         b5, recipes = b5_release(tree)
     except OSError as err:

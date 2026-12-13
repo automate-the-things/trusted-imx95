@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# sign-test.sh [verify <bin>]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway P-384 test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# sign-test.sh [verify <bin>]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# AHAB_TEST_CURVE names the test SRKs' curve, secp256r1 or secp384r1 (default
+# secp384r1); any other value is refused before a key is made. Each image
+# entry's hash_type is the key set's hash, as scripts/ahab/key-set.py reads it
+# from the four public SRKs (sha256 for P-256, sha384 for P-384).
 # Before the export, the four SRKs and the SRK table hash are checked against
 # scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py): a
 # deny-listed one stops the run with nothing signed, with no override.
@@ -14,6 +18,11 @@ die() {
 	echo "sign-test: $*" >&2
 	exit 1
 }
+
+# The test PKI's curve: AHAB_TEST_CURVE, default secp384r1.
+curve=${AHAB_TEST_CURVE:-secp384r1}
+[[ "$curve" =~ ^secp(256|384)r1$ ]] ||
+	die "AHAB_TEST_CURVE=$curve: the test PKI's curve is secp256r1 or secp384r1; no key made"
 
 venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
@@ -61,13 +70,42 @@ if [ "$mode" = m7 ]; then
 	cfg=m7-container.yaml
 	out=m7-container.bin
 fi
-cp "$here/$cfg" "$work/"
 for i in 0 1 2 3; do
 	# Writes srk$i.pem (the private key) and srk$i.pub, both in $work only.
-	"$nxpcrypto" key generate -k secp384r1 -o "$work/srk$i.pem" >/dev/null 2>"$work/keygen.log" ||
+	"$nxpcrypto" key generate -k "$curve" -o "$work/srk$i.pem" >/dev/null 2>"$work/keygen.log" ||
 		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 	[ -s "$work/srk$i.pub" ] || die "nxpcrypto wrote no srk$i.pub"
 done
+
+# The hash follows the key set: scripts/ahab/key-set.py on the four public SRKs,
+# its stdout read as name=value lines, never evaluated.
+keyset=$("$venv/bin/python" -I "$here/key-set.py" "$work"/srk[0-3].pub) ||
+	die "key-set.py refused the test SRK set: nothing signed"
+srk_type=''
+set_curve=''
+hash_type=''
+while IFS='=' read -r name value; do
+	case "$name" in
+	srk_type) srk_type=$value ;;
+	curve) set_curve=$value ;;
+	hash_type) hash_type=$value ;;
+	prehash) ;;
+	*) die "key-set.py printed an unknown line ($name): nothing signed" ;;
+	esac
+done <<<"$keyset"
+[ "$srk_type" = ecdsa ] && [ "$set_curve" = "$curve" ] && [[ "$hash_type" =~ ^sha(256|384)$ ]] ||
+	die "key-set.py gave '$srk_type $set_curve $hash_type' for a $curve test PKI: nothing signed"
+# The work copy of the configuration, every image entry's hash_type the key set's.
+hashed=0
+while IFS= read -r l; do
+	if [[ "$l" =~ ^([[:space:]]+)hash_type: ]]; then
+		printf '%shash_type: %s\n' "${BASH_REMATCH[1]}" "$hash_type"
+		hashed=$((hashed + 1))
+	else
+		printf '%s\n' "$l"
+	fi
+done <"$here/$cfg" >"$work/$cfg"
+[ "$hashed" -ge 1 ] || die "$cfg has no hash_type line"
 if [ "$mode" = m7 ] && [ -n "$payload_src" ]; then
 	cp "$payload_src" "$work/payload.bin"
 else

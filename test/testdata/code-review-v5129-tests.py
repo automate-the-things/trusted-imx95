@@ -68,6 +68,17 @@ HOLDS = ("needs-owner", "needs-coordinator")
 GATE = SHARED[:-1] + "".join(f"\n|| github.event.label.name == '{h}'" for h in HOLDS) + ")"
 
 
+def v5205(src):
+    """v5.20.5 (Tenant order): on GitHub the codex job runs only on a round or carry event."""
+    m = re.search(r"^# code-review-template: v5\.(\d+)\.(\d+)\b", src, re.M)
+    return m is not None and (int(m.group(1)), int(m.group(2))) >= (20, 5)
+
+
+NOROUND = ("\n|| !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'"
+           "\n|| (github.event.action == 'labeled' && github.event.label.name == 'code-review')"
+           "\n|| (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))")
+
+
 def fatal(msg):
     print(f"FATAL: {msg}")
     sys.exit(9)
@@ -356,6 +367,9 @@ def main():
     # required check for an absent runner last.
     if re.search(r"^# code-review-template: v5\.(19|[2-9]\d)\.\d+\b", src, re.M) is not None:
         known = known[:2] + ["runner"] + known[2:] + ["norunner"]
+    # v5.20.3: the API-only status job of the codex review, before the queue job.
+    if re.search(r"^# code-review-template: v5\.(20\.([3-9]|\d\d)|2[1-9]\.\d+|[3-9]\d\.\d+)\b", src, re.M) is not None:
+        known.insert(known.index("queue"), "review-status")
     check(ids == known, f"S1 the jobs are the known ({ids})")
     # v5.12.11 (ruling 1079): scope runs on every non-draft event the gate
     # runs on; its shared-condition check is superseded by
@@ -408,7 +422,9 @@ def main():
             b_bad.append(tag)
         if (action == "labeled" and lab in ("code-review", "task:ready", "agent:opencode") and not draft
                 and "dept:software" not in labels and {"code-review", "task:ready"} <= set(labels)
-                and not all(ran[j] for j in ("scope", "review", "gate"))):
+                and not (all(ran[j] for j in ("scope", "gate"))
+                         # v5.20.5: on GitHub only `labeled` code-review runs the codex job; the others run the hosted scope and gate.
+                         and ran["review"] == (lab == "code-review" or not (v5205(src) and server == GH)))):
             c_bad.append(tag)
         if (name == REQUIRED) != ran["gate"] or not isinstance(name, str) or not name:
             d_bad.append(f"{tag}: gate ran={ran['gate']} name={name!r}")
@@ -419,7 +435,7 @@ def main():
             h_bad.append(tag)
     gate_check(not a_bad, f"A labeled dept:software or ci:full runs no job ({len(a_bad)} bad: {a_bad[:2]})")
     check(not b_bad, f"B a draft runs no job on any event ({len(b_bad)} bad: {b_bad[:2]})")
-    check(not c_bad, f"C labeled code-review/task:ready/agent:opencode runs scope, review, gate ({len(c_bad)} bad: {c_bad[:2]})")
+    check(not c_bad, f"C labeled code-review/task:ready/agent:opencode runs scope, review, gate (v5.20.5 GitHub: review on code-review only; {len(c_bad)} bad: {c_bad[:2]})")
     gate_check(not d_bad, f"D the gate is named {REQUIRED} exactly when it runs ({len(d_bad)} bad: {d_bad[:2]})")
     check(not e_bad, f"E opened/synchronize/reopened/ready_for_review on a non-draft run scope and gate ({len(e_bad)} bad: {e_bad[:2]})")
     gate_check(not h_bad, f"H labeled needs-owner/needs-coordinator on a non-draft re-runs the gate alone, as {REQUIRED} ({len(h_bad)} bad: {h_bad[:2]})")

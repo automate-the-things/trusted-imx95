@@ -284,6 +284,20 @@ check(SC.count('echo "number=$issue" >> "$GITHUB_OUTPUT"') == 1, "F0 scans.yml: 
 
 FI = read("failure-issue.yml")
 check(FI.startswith("# failure-issue-template: v1.2 "), "F3 failure-issue.yml line 1 is v1.2")
+# v1.2: optional `title` and `labels` inputs; a caller that passes neither keeps
+# the stable per-workflow title and main-fix task:ready.
+check(re.search(r"\n      title:\n        description: [^\n]*\n        type: string\n        default: ''\n", FI) is not None
+      and re.search(r"\n      labels:\n        description: [^\n]*\n        type: string\n        default: ''\n", FI) is not None,
+      "F3 v1.2 failure-issue.yml takes optional title and labels inputs, empty by default")
+check("\n      ISSUE_TITLE: ${{ inputs.title }}\n" in FI
+      and "\n      ISSUE_LABELS: ${{ inputs.labels || 'main-fix task:ready' }}\n" in FI,
+      "F3 v1.2 the inputs reach the step through env; labels default to main-fix task:ready")
+# v1.1: a called workflow may ask for no scope its caller does not grant; every caller grants
+# issues: write alone (F0), so the workflow level grants nothing, in block form.
+check("\npermissions:\n  contents: none\n\njobs:\n" in FI and re.search(r"^ *contents: read", FI, re.M) is None,
+      "F3 failure-issue.yml's workflow permissions grant nothing (contents: none, block form)")
+_fi_scopes = set(re.findall(r"^ {4,6}([a-z-]+): (?:read|write)$", FI, re.M))
+check(_fi_scopes == {"issues"}, f"F3 failure-issue.yml asks for no scope beyond its callers' issues: write ({sorted(_fi_scopes)})")
 check(re.search(r"^  workflow_call:\n", FI, re.M) is not None and not re.search(r"^  (pull_request|merge_group|push|schedule)", FI, re.M),
       "F3 failure-issue.yml is reusable only")
 fij = job_block(FI, "issue")
@@ -367,7 +381,7 @@ def needs(**res):
 
 
 FENV = {"REPO": "o/r", "WORKFLOW": "Nightly", "EVENT": "schedule", "REF_NAME": "main", "SHA": "abc123",
-        "GATE_JOB": "", "MILESTONE_TITLE": "Dev complete", "ISSUE_LABELS": "main-fix task:ready",
+        "GATE_JOB": "", "MILESTONE_TITLE": "Dev complete", "ISSUE_LABELS": "main-fix task:ready", "ISSUE_TITLE": "",
         "RUN_URL": "https://github.com/o/r/actions/runs/1", "GH_TOKEN": "x"}
 MS = [{"title": "Other", "number": 3}, {"title": "Dev complete", "number": 7}]
 TITLE = "[failure-issue] Nightly failed on main"
@@ -483,6 +497,30 @@ rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": []},
                           dict(FENV, NEEDS_JSON=needs(scans=("failure", "x;rm -rf /"))))
 cr = creates(calls)
 check(len(cr) == 1 and "rm -rf" not in cr[0]["body"], "F11 an output that holds no number is not a link: the job is reported")
+
+# F12 (v1.2): a caller's title and labels replace the defaults; the issue is
+# still ONE, found, updated and closed by that title.
+BT = "ci: budget exceeded"
+BENV = dict(FENV, WORKFLOW="CI Budget", EVENT="workflow_run", ISSUE_TITLE=BT, ISSUE_LABELS="ci task:ready")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": [{"number": 61, "title": "[failure-issue] CI Budget failed on main"}]},
+                          dict(BENV, NEEDS_JSON=needs(report="failure", measure="success")))
+cr = creates(calls)
+check(rc == 0 and len(cr) == 1 and cr[0]["title"] == BT and cr[0]["labels"] == ["ci", "task:ready"],
+      f"F12 the caller's title and labels open the issue, without main-fix (rc {rc}), got {cr}")
+check(comments(calls) == [], "F12 an issue under the default title is not the caller's issue")
+budget_open = [{"number": 62, "title": BT}, {"number": 63, "title": BT, "pull_request": {}}]
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": budget_open}, dict(BENV, NEEDS_JSON=needs(report="failure")))
+check(rc == 0 and creates(calls) == [] and comments(calls) == ["repos/o/r/issues/62/comments"],
+      f"F12 a later breach updates the open issue #62 by its title, got {comments(calls)}")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": budget_open}, dict(BENV, NEEDS_JSON=needs(report="success")))
+pt = patches(calls)
+check(rc == 0 and len(pt) == 1 and pt[0][0] == "repos/o/r/issues/62" and "state=closed" in pt[0][1],
+      f"F12 a run within the budget closes #62, got {pt}")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": []},
+                          dict(BENV, ISSUE_LABELS="main-fix task:ready", NEEDS_JSON=needs(report="failure")))
+cr = creates(calls)
+check(len(cr) == 1 and cr[0]["title"] == BT and cr[0]["labels"] == ["main-fix", "task:ready"],
+      f"F12 enforce passes main-fix: the issue carries it, got {cr}")
 
 # --- P: pr-closed.yml ------------------------------------------------------------
 PC = read("pr-closed.yml")

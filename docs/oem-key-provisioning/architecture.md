@@ -277,7 +277,7 @@ This custody does not rely on a blob being useless on another device.
 
 ## Station tooling
 
-The station uses NXP's SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
+The station uses NXP's SPSDK, pinned at 3.14.1 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
 from the same hashed lock file. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in agreement.
 The tools are installed with hash checking required. A hash mismatch stops the step, and so does a step that needs
 a tool whose location variable is unset.

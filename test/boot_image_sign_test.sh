@@ -23,10 +23,11 @@ venv=$("$AHAB/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
 py=$venv/bin/python
 
-hsm_pid=
+hsm_pids=
 cleanup() {
-	[ -z "$hsm_pid" ] || kill "$hsm_pid" 2>/dev/null || true
-	[ -z "$hsm_pid" ] || wait "$hsm_pid" 2>/dev/null || true
+	local p
+	for p in $hsm_pids; do kill "$p" 2>/dev/null || true; done
+	for p in $hsm_pids; do wait "$p" 2>/dev/null || true; done
 	rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
@@ -40,8 +41,16 @@ for k in srk0 srk1 srk2 srk3 vnd0 vnd1 vnd2 vnd3; do
 done
 pubs="$keys/srk0.pub $keys/srk1.pub $keys/srk2.pub $keys/srk3.pub"
 
+# rnd <bytes> <file>: four zero bytes, then <bytes>-4 random bytes. SPSDK
+# "nxpimage ahab verify" reads a fourth container slot at 0xC000, where the
+# first payload of a three-container image sits; a payload whose byte 3 is
+# 0x82 or 0x87 looks like a container tag there and fails the verify.
+rnd() {
+	{ printf '\0\0\0\0'; head -c $(($1 - 4)) /dev/urandom; } >"$2"
+}
+
 # --- the fixture V1: an ELE container signed with the vendor set ---
-head -c 8192 /dev/urandom >"$keys/ele-fw.bin"
+rnd 8192 "$keys/ele-fw.bin"
 cat >"$keys/v1.yaml" <<'EOF'
 family: mimx9596
 revision: b0
@@ -74,7 +83,7 @@ mv "$keys/ele.bin" "$fx/ele.bin"
 # --- the other inputs, real by the input check ---
 pi=$fx/pi
 mkdir "$pi"
-for f in u-boot.bin u-boot-spl.bin oei.bin; do head -c 4096 /dev/urandom >"$pi/$f"; done
+for f in u-boot.bin u-boot-spl.bin oei.bin; do rnd 4096 "$pi/$f"; done
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 lock=$fx/inputs.lock
 cp "$ROOT/boot-container/inputs.lock" "$lock"
@@ -90,7 +99,7 @@ done <"$lock"
 	echo "uboot_commit=$uboot_pin"
 	echo "platform_image_dirty=no"
 } >"$pi/build-info.txt"
-for f in m7.bin sm.bin bl31.bin tee.bin; do head -c 4096 /dev/urandom >"$fx/$f"; done
+for f in m7.bin sm.bin bl31.bin tee.bin; do rnd 4096 "$fx/$f"; done
 echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)" >>"$lock"
 echo "ele_container_sha256=$(sha256sum "$fx/ele.bin" | cut -d' ' -f1)" >>"$lock"
 real=(--platform-image "$pi" --m7 "$fx/m7.bin" --ele "$fx/ele.bin" --accept-ele-licence
@@ -100,12 +109,16 @@ check "fixtures: the input check takes all eight inputs as real" 0 "ele.bin real
 
 # --- the reference policy: a TEST fixture written from an image the test signs
 # with its own copy of srk0 (the policy names payload digests, not signatures) ---
-ref=$TMP_ROOT/ref
-mkdir -m 700 "$ref"
-"$ROOT/scripts/boot-image-inputs.sh" --collect "$ref/in" --require-real "${real[@]}" >/dev/null
-for f in ele.bin oei.bin m33_image.bin m7_image.bin spl.bin bl31.bin u-boot.bin tee.bin; do cp "$ref/in/$f" "$ref/$f"; done
-cp "$keys"/srk[0-3].pub "$keys/srk0.pem" "$ref/"
-"$py" -I - "$AHAB/boot-image.yaml" "$ref/ref.yaml" <<'PY'
+# ref_policy <key dir> <hash_type> <policy file>: the policy of the image signed
+# with <key dir>/srk0.pem over <key dir>/srk[0-3].pub, its O1 and O2 image
+# entries hashed with <hash_type>; sets ref_srk_hash, leaves run's OUT.
+ref_policy() {
+	local kd=$1 ht=$2 ref=$TMP_ROOT/ref f
+	mkdir -m 700 "$ref"
+	"$ROOT/scripts/boot-image-inputs.sh" --collect "$ref/in" --require-real "${real[@]}" >/dev/null
+	for f in ele.bin oei.bin m33_image.bin m7_image.bin spl.bin bl31.bin u-boot.bin tee.bin; do cp "$ref/in/$f" "$ref/$f"; done
+	cp "$kd"/srk[0-3].pub "$kd/srk0.pem" "$ref/"
+	"$py" -I - "$AHAB/boot-image.yaml" "$ref/ref.yaml" "$ht" <<'PY'
 import sys
 
 import yaml
@@ -115,28 +128,39 @@ conf["containers"][0] = {"binary_container": {"path": "ele.bin"}}
 for c in conf["containers"][1:]:
     c["container"]["signer"] = "type=file;file_path=srk0.pem"
     c["container"]["srk_table"] = {"srk_array": ["srk0.pub", "srk1.pub", "srk2.pub", "srk3.pub"]}
+    for img in c["container"]["images"]:
+        img["hash_type"] = sys.argv[3]
 conf["output"] = "ref.bin"
 yaml.safe_dump(conf, open(sys.argv[2], "w"), sort_keys=False)
 PY
-(cd "$ref" && "$nxpimage" ahab export -c ref.yaml --no-fuse-scripts) >"$TMP_ROOT/ref.log" 2>&1
-srk_hash=$(cd "$ref" && "$py" -I "$AHAB/srk-hash.py" --srk-set oem ref.yaml)
+	(cd "$ref" && "$nxpimage" ahab export -c ref.yaml --no-fuse-scripts) >"$TMP_ROOT/ref.log" 2>&1
+	ref_srk_hash=$(cd "$ref" && "$py" -I "$AHAB/srk-hash.py" --srk-set oem ref.yaml)
+	run "$AHAB/boot-image.sh" policy "$ref/ref.bin" "$ref_srk_hash" "$vnd_hash" "$3"
+	rm -rf "$ref"
+}
 policy=$TMP_ROOT/policy.txt
-run "$AHAB/boot-image.sh" policy "$ref/ref.bin" "$srk_hash" "$vnd_hash" "$policy"
+ref_policy "$keys" sha384 "$policy"
+srk_hash=$ref_srk_hash
 check "fixtures: the reference policy is written" 0 "TEST fixture"
-rm -rf "$ref"
 
 # --- the test HSM: srk0 on 127.0.0.1, an ephemeral port ---
 hsm=$TMP_ROOT/hsm
 mkdir -m 700 "$hsm"
 mv "$keys/srk0.pem" "$hsm/srk0.pem"
-"$py" -I "$AHAB/test-hsm.py" "$hsm/srk0.pem" "$hsm/port" "$hsm/hsm.log" 2>"$hsm/hsm.err" &
-hsm_pid=$!
-for _ in $(seq 1 100); do
-	[ -s "$hsm/port" ] && break
-	kill -0 "$hsm_pid" 2>/dev/null || break
-	sleep 0.1
-done
-port=$(tr -d '[:space:]' <"$hsm/port")
+# start_hsm <dir>: test-hsm.py on <dir>/srk0.pem; sets port once it listens
+start_hsm() {
+	local pid
+	"$py" -I "$AHAB/test-hsm.py" "$1/srk0.pem" "$1/port" "$1/hsm.log" 2>"$1/hsm.err" &
+	pid=$!
+	hsm_pids="$hsm_pids $pid"
+	for _ in $(seq 1 100); do
+		[ -s "$1/port" ] && break
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 0.1
+	done
+	port=$(tr -d '[:space:]' <"$1/port")
+}
+start_hsm "$hsm"
 expect "test HSM: listens on an ephemeral loopback port" [ -n "$port" ]
 signer="type=proxy;host=127.0.0.1;port=$port;url_prefix=api;prehash=sha384"
 
@@ -198,6 +222,102 @@ done
 expect "sign: BI_OUT holds no private key and no fuse script" [ "$leak" -eq 0 ]
 run "$ROOT/scripts/ahab/boot-image.sh" verify "$out/boot-image.bin"
 check "sign: nxpimage ahab verify accepts the image" 0 "verify: OK"
+expect "sign: record.txt names the SRK type and the hash of the key set" \
+	rec_has "srk_type ecdsa secp384r1" "hash_type sha384"
+
+# layout <image> <dir>: rm-layout-check.py's reading of O1 and O2 (containers 1
+# and 2, one header slot apart): per container "c<k> <hash of each entry>
+# <coordinate size of the SRK record used>", and each container from its
+# header on written to <dir>/c<k>.bin for msg-sig-check.py.
+layout() {
+	mkdir -p "$2"
+	run "$py" -I - "$AHAB/rm-layout-check.py" "$1" "$2" <<'PY'
+import runpy
+import struct
+import sys
+
+rm = runpy.run_path(sys.argv[1])
+d = open(sys.argv[2], "rb").read()
+for k in (1, 2):
+    start = k * rm["SLOT"]
+    w2, w3 = struct.unpack_from("<2I", d, start + 8)
+    n, sigoff = w2 >> 24, w3 & 0xFFFF
+    flags = struct.unpack_from("<I", d, start + 4)[0]
+    sel = (flags >> 4) & 0x3
+    names = set()
+    for i in range(n):
+        fl = struct.unpack_from("<I", d, start + rm["ARRAY_START"] + rm["ENTRY_SIZE"] * i + 24)[0]
+        names.add(rm["HASHES"][(fl >> 8) & 0xF][0])
+    sb = start + sigoff
+    srk = struct.unpack_from("<H", d, sb + 6)[0]
+    q = sb + srk + 8 + 4
+    for _ in range(sel):
+        q += struct.unpack_from("<H", d, q + 1)[0]
+    coord = rm["ECDSA_COORD"][d[q + 5]]
+    print("c%d %s %d" % (k, " ".join(sorted(names)), coord))
+    open("%s/c%d.bin" % (sys.argv[3], k), "wb").write(d[start:])
+PY
+}
+layout "$out/boot-image.bin" "$TMP_ROOT/c384"
+check "sign: a P-384 set: O1 and O2 hash with SHA-384, 48-byte coordinates" 0 "c1 sha384 48" "c2 sha384 48"
+run "$py" -I "$AHAB/msg-sig-check.py" "$TMP_ROOT/c384/c1.bin" "$keys/srk0.pub"
+check "sign: msg-sig-check.py accepts the signature of O1 (P-384)" 0
+
+# --- a P-256 SRK set: the hash, the signature and its coordinates follow the
+# keys. Its own reference policy and its own test HSM ---
+k256=$TMP_ROOT/k256
+mkdir -m 700 "$k256"
+for k in srk0 srk1 srk2 srk3; do
+	"$venv/bin/nxpcrypto" key generate -k secp256r1 -o "$k256/$k.pem" >/dev/null 2>&1
+done
+rm -f "$k256"/srk[1-3].pem
+pubs256="$k256/srk0.pub $k256/srk1.pub $k256/srk2.pub $k256/srk3.pub"
+policy256=$TMP_ROOT/policy-p256.txt
+ref_policy "$k256" sha256 "$policy256"
+srk_hash256=$ref_srk_hash
+check "fixtures: the P-256 reference policy is written" 0 "TEST fixture"
+hsm256=$TMP_ROOT/hsm256
+mkdir -m 700 "$hsm256"
+mv "$k256/srk0.pem" "$hsm256/srk0.pem"
+start_hsm "$hsm256"
+expect "test HSM: the P-256 signer listens on an ephemeral loopback port" [ -n "$port" ]
+signer256="type=proxy;host=127.0.0.1;port=$port;url_prefix=api;prehash=sha256"
+sign "$TMP_ROOT/p256" BI_SIGNER="$signer256" BI_SRK_PUBKEYS="$pubs256" BI_POLICY="$policy256" -- "${real[@]}"
+check "sign: a P-256 set is signed with SHA-256 and accepted" 0 \
+	"key set: srk_type=ecdsa curve=secp256r1 hash_type=sha256" "accept: OK" "SRK table hash: $srk_hash256" "boot-image-sign: OK"
+img256=$TMP_ROOT/p256/current/boot-image.bin
+run python3 -I "$AHAB/rm-layout-check.py" "$img256" --profile "$AHAB/boot-image-rm-profile.txt" \
+	--srk-hash "$srk_hash256" --nxp-srk-hash "$vnd_hash"
+check "sign: rm-layout-check.py passes the P-256 image" 0 "rm-layout: OK"
+layout "$img256" "$TMP_ROOT/c256"
+check "sign: a P-256 set: O1 and O2 hash with SHA-256, 32-byte coordinates" 0 "c1 sha256 32" "c2 sha256 32"
+for c in 1 2; do
+	run "$py" -I "$AHAB/msg-sig-check.py" "$TMP_ROOT/c256/c$c.bin" "$k256/srk0.pub"
+	check "sign: msg-sig-check.py accepts the signature of O$c (P-256)" 0
+done
+rec=$(cat "$TMP_ROOT/p256/current/record.txt")
+expect "sign: the P-256 record.txt names the SRK type and SHA-256" rec_has "srk_type ecdsa secp256r1" "hash_type sha256"
+n=0
+while IFS= read -r l; do [[ "$l" != "sign sha256 "* ]] || n=$((n + 1)); done <"$hsm256/hsm.log"
+expect "sign: the P-256 test HSM signed the two OEM containers (SHA-256 digests)" [ "$n" -eq 2 ]
+rm -rf "$TMP_ROOT/c384" "$TMP_ROOT/c256" "$TMP_ROOT/p256"
+
+# --- the key set refuses: nothing signed, nothing written ---
+nsig() { local l c=0; while IFS= read -r l; do [[ "$l" != "sign "* ]] || c=$((c + 1)); done <"$1"; echo "$c"; }
+before=$(($(nsig "$hsm/hsm.log") + $(nsig "$hsm256/hsm.log")))
+sign "$TMP_ROOT/o50" BI_SRK_PUBKEYS="$k256/srk0.pub $k256/srk1.pub $k256/srk2.pub $keys/srk3.pub" -- "${real[@]}"
+check "refuse: a mixed P-256/P-384 SRK set" nonzero "mixed set" "key-set.py refused the SRK set: nothing signed"
+expect "refuse: a mixed SRK set writes nothing" nothing_in "$TMP_ROOT/o50"
+sign "$TMP_ROOT/o51" BI_SIGNER="${signer%prehash=sha384}prehash=sha256" -- "${real[@]}"
+check "refuse: a signer prehash other than the SRK set's" nonzero \
+	"BI_SIGNER prehash=sha256 is not the SRK set's prehash=sha384 (secp384r1): nothing signed"
+expect "refuse: a signer prehash other than the set's writes nothing" nothing_in "$TMP_ROOT/o51"
+sign "$TMP_ROOT/o52" BI_SIGNER="$signer" BI_SRK_PUBKEYS="$pubs256" BI_POLICY="$policy256" -- "${real[@]}"
+check "refuse: a P-256 set with a prehash=sha384 signer" nonzero \
+	"BI_SIGNER prehash=sha384 is not the SRK set's prehash=sha256 (secp256r1): nothing signed"
+expect "refuse: a P-256 set with a SHA-384 signer writes nothing" nothing_in "$TMP_ROOT/o52"
+expect "refuse: the key set refusals send nothing to a signer" \
+	[ "$(($(nsig "$hsm/hsm.log") + $(nsig "$hsm256/hsm.log")))" -eq "$before" ]
 
 # --- refusals: nothing signed, nothing written ---
 sign "$TMP_ROOT/o1" BI_SIGNER= -- "${real[@]}"

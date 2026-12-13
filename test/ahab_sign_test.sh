@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails; (f) every export runs with --no-fuse-scripts, and a fuse script found after it fails the run; (g) the nxpele-ro.sh option table agrees with the pinned nxpele --help.
+# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails; (f) every export runs with --no-fuse-scripts, and a fuse script found after it fails the run; (g) the nxpele-ro.sh option table agrees with the pinned nxpele --help; (h) AHAB_TEST_CURVE secp256r1 and secp384r1 both sign and verify with the key set's hash_type, any other curve is refused.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -32,7 +32,7 @@ touch "$stamp"
 # verifies again through the same step.
 run env AHAB_OUT_DIR="$out" make -C "$ROOT" --no-print-directory ahab-sign-test
 check "(a) make ahab-sign-test builds, signs and verifies a mimx9596 b0 container" 0 \
-	"nxpimage, version 3.14.0" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
+	"nxpimage, version 3.14.1" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
 bin="$out/container.bin"
 if [ -s "$bin" ]; then
 	run "$SIGN" verify "$bin"
@@ -137,6 +137,33 @@ else
 	pass "(e2) no command injected through M7_PAYLOAD ran"
 fi
 
+# (h) AHAB_TEST_CURVE: a test PKI on secp256r1 and one on secp384r1 both sign
+# and verify, and the M7 image entry's hash_type is the key set's (sha256,
+# sha384); a curve outside the two is refused by name before SPSDK runs.
+for curve in secp256r1 secp384r1; do
+	case "$curve" in secp256r1) h=sha256 ;; *) h=sha384 ;; esac
+	cout="$TMP_ROOT/curve-$curve"
+	mkdir -p "$cout"
+	run env AHAB_TEST_CURVE="$curve" AHAB_OUT_DIR="$cout" "$SIGN" m7
+	check "(h) $curve: sign-test.sh m7 signs and verifies with image hash_type $h" 0 \
+		"verify: OK" "hash_type: $h" "ahab-m7-test: OK"
+	if [ -s "$cout/m7-container.bin" ]; then
+		run "$SIGN" verify "$cout/m7-container.bin"
+		check "(h) $curve: the handed-back M7 container passes nxpimage ahab verify" 0 "verify: OK"
+	else
+		fail "(h) $curve: the run handed back no container in AHAB_OUT_DIR"
+	fi
+done
+run env AHAB_TEST_CURVE=secp256r1 "$SIGN"
+check "(h) secp256r1: sign-test.sh signs and verifies container.yaml" 0 "verify: OK" "ahab-sign-test: OK"
+for s in sign-test.sh boot-image.sh; do
+	run env AHAB_TEST_CURVE=secp521r1 "$ROOT/scripts/ahab/$s" --out "$TMP_ROOT/curve-refused"
+	check "(h) $s: AHAB_TEST_CURVE=secp521r1 is refused by name" nonzero "AHAB_TEST_CURVE=secp521r1"
+	if [[ "$OUT" == *"nxpimage, version"* ]] || [ -e "$TMP_ROOT/curve-refused" ]; then
+		fail "(h) $s: the refused curve reached SPSDK" "$OUT"
+	fi
+done
+
 # (f) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
 # records the arguments of each "ahab export", and after a real export puts a
 # stand-in .bcf file (plain text, no fuse command) in the export's work
@@ -191,13 +218,13 @@ keys=$(git -C "$ROOT" ls-files -z --cached --others --exclude-standard | xargs -
 if [ -z "$keys" ]; then pass "(c) no private key under the clone"; else
 	fail "(c) private key material under the clone" "$keys"; fi
 
-# (d) a venv whose SPSDK is not 3.14.0 fails the run, naming the pin.
+# (d) a venv whose SPSDK is not 3.14.1 fails the run, naming the pin.
 fake="$TMP_ROOT/fake-venv"
 mkdir -p "$fake/bin"
 printf '#!/bin/sh\necho "nxpimage, version 3.12.1"\n' >"$fake/bin/nxpimage"
 chmod +x "$fake/bin/nxpimage"
 run env SPSDK_VENV="$fake" "$SIGN"
-check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.14.0" "3.12.1"
+check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.14.1" "3.12.1"
 
 # (g) The option table of scripts/ahab/nxpele-ro.sh agrees with the pinned
 # nxpele: a value option the wrapper skips with its value must take a value in

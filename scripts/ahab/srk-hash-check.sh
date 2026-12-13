@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>: compares the SRK table hash of four PEM keys or certificates; exit 0 match, 1 mismatch, 2 refused input. Nothing is signed or fused.
+# SPSDK needs a signer to load the configuration: a throwaway key on the curve
+# AHAB_TEST_CURVE names (secp256r1 or secp384r1, default secp384r1; any other
+# value is refused, exit 2, before a key is made) stands in and never signs.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -10,6 +13,11 @@ refuse() {
 	echo "srk-hash-check: $*" >&2
 	exit 2
 }
+
+# The throwaway signer's curve: AHAB_TEST_CURVE, default secp384r1.
+curve=${AHAB_TEST_CURVE:-secp384r1}
+[[ "$curve" =~ ^secp(256|384)r1$ ]] ||
+	refuse "AHAB_TEST_CURVE=$curve: the test PKI's curve is secp256r1 or secp384r1; no key made"
 
 [ $# -eq $((SRK_COUNT + 1)) ] ||
 	refuse "usage: srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3> (exactly $SRK_COUNT SRK files, got $(($# - 1)))"
@@ -51,7 +59,7 @@ for f in "$@"; do
 done
 
 # SPSDK needs a signer to load the config; a throwaway key stands in and never signs.
-"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$work/signer.pem" >/dev/null 2>"$work/keygen.log" ||
+"$venv/bin/nxpcrypto" key generate -k "$curve" -o "$work/signer.pem" >/dev/null 2>"$work/keygen.log" ||
 	{ tail -n 3 "$work/keygen.log" >&2; refuse "nxpcrypto key generate failed"; }
 
 cat >"$work/srk.yaml" <<EOF

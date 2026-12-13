@@ -73,8 +73,9 @@ __attribute__((noinline)) static void scrub_stack(void)
 #endif
 }
 
-/* P-256 r||s; provisional, the library does not report the length. */
-#define ELE_SIG_LEN 64u
+/* The largest raw r||s signature a key parameter names: 96 bytes (P-384);
+ * P-256 is 64. Provisional: the library does not report the length. */
+#define ELE_SIG_MAX 96u
 
 /* The request flags of the client, mapped to the library's. */
 static uint8_t gen_flags(uint32_t f)
@@ -118,12 +119,13 @@ static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *a
  * session, open the key store with the nonce, do the operation, close
  * everything, write this fixed-size result to the parent, _exit. The parent
  * holds no session or key-store handle and calls the vendor library never. */
-enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET };
+enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET, OP_PUB };
 
 struct op_req {
 	enum op_kind kind;
 	uint32_t store_id;
 	uint32_t flags;
+	enum ele_key_alg key_alg;	/* generate, sign, pub: the key parameter (ele_key_params) */
 	uint32_t key_id;
 	uint32_t data_id;	/* data storage */
 	const uint8_t *msg;	/* sign: the message; put: the data (by pointer) */
@@ -137,12 +139,14 @@ struct op_res {
 	uint32_t key_id;	/* generate */
 	uint32_t sig_len;	/* sign: the length the library reported */
 	uint8_t strict_acked, counter_warning, counter_acked, split_configured;
-	uint8_t sig[ELE_SIG_LEN];
+	uint8_t sig[ELE_SIG_MAX];
 	uint16_t att_info_len, att_sig_len;	/* attest */
 	uint8_t att_info[ELE_ATTEST_INFO_MAX];
 	uint8_t att_sig[ELE_ATTEST_SIG_LEN];
 	uint32_t data_len;	/* get: the length the library reported */
 	uint8_t data[ELE_DATA_MAX];
+	uint32_t pub_len;	/* pub: the size the library reported (exp_out_key_size) */
+	uint8_t pub[ELE_PUB_MAX];
 };
 
 /* The result frame goes through one pipe: keep it within PIPE_BUF. */
@@ -166,14 +170,15 @@ static void ack_from_res(const struct op_res *r, struct ele_ack *a)
 	a->split_configured = r->split_configured != 0;
 }
 
-static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int hsm_generate(void *p, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			struct ele_ack *ack)
 {
 	struct ele_hsm_ctx *c = p;
 	struct op_req rq;
 	struct op_res r;
 	int rc;
 
-	if (!c->open)
+	if (!c->open || !kp)
 		return -1;
 	/* The counter split is not taken from the caller: the operation's child
 	 * reads it from the device (read_split) before the key store opens, and
@@ -181,6 +186,7 @@ static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ac
 	memset(&rq, 0, sizeof(rq));
 	rq.kind = OP_GEN;
 	rq.flags = flags;
+	rq.key_alg = kp->alg;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -189,34 +195,37 @@ static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ac
 	return 0;
 }
 
-static int hsm_sign(void *p, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-		    uint8_t *sig, size_t *sig_len)
+static int hsm_sign(void *p, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		    size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	struct ele_hsm_ctx *c = p;
 	struct op_req rq;
 	struct op_res r;
 	int rc;
 
-	/* A buffer under 64 bytes (P-256 r||s, provisional) is refused before
-	 * the call: the library does not report the size back (see client.md). */
-	if (!c->open || msg_len > UINT32_MAX || *sig_len > UINT16_MAX || *sig_len < ELE_SIG_LEN)
+	/* The key parameter names the length (64 for P-256, 96 for P-384 r||s,
+	 * provisional); a buffer under it is refused before the call: the
+	 * library does not report the size back (see client.md). */
+	if (!c->open || !kp || kp->sig_len == 0 || kp->sig_len > ELE_SIG_MAX || msg_len > UINT32_MAX ||
+	    *sig_len > UINT16_MAX || *sig_len < kp->sig_len)
 		return -1;
 	memset(&rq, 0, sizeof(rq));
 	rq.kind = OP_SIGN;
+	rq.key_alg = kp->alg;
 	rq.key_id = key_id;
 	rq.msg = msg;
 	rq.msg_len = msg_len;
 	rc = run_op(c, &rq, &r);
-	/* The child refuses a length other than 64 (this binding supports P-256
-	 * only); the parent checks again and returns nothing on any mismatch. */
-	if (rc != 0 || r.sig_len != ELE_SIG_LEN) {
+	/* The child refuses a length other than the scheme's; the parent checks
+	 * again against the parameter and returns nothing on any mismatch. */
+	if (rc != 0 || r.sig_len != kp->sig_len) {
 		ele_secure_zero(&r, sizeof(r));
 		ele_secure_zero(sig, *sig_len);
 		return -1;
 	}
-	memcpy(sig, r.sig, ELE_SIG_LEN);
+	memcpy(sig, r.sig, kp->sig_len);
 	ele_secure_zero(&r, sizeof(r));
-	*sig_len = ELE_SIG_LEN;
+	*sig_len = kp->sig_len;
 	return 0;
 }
 
@@ -301,7 +310,43 @@ static int hsm_data_retrieve(void *p, uint32_t data_id, uint8_t *out, size_t *ou
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve };
+static int hsm_pubkey(void *p, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_hsm_ctx *c = p;
+	struct op_req rq;
+	struct op_res r;
+	size_t want;
+	int rc;
+
+	if (!out || !out_len)
+		return -1;
+	want = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+	if (!c->open || want == 0 || want > ELE_PUB_MAX || *out_len < want) {
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_PUB;
+	rq.key_alg = kp->alg;
+	rq.key_id = key_id;
+	rc = run_op(c, &rq, &r);
+	/* The child refuses a size other than twice the coordinate size; the
+	 * parent checks again against the parameter. A read: a failure is a
+	 * plain failure, never an unknown outcome. */
+	if (rc != 0 || r.pub_len != want) {
+		ele_secure_zero(&r, sizeof(r));
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memcpy(out, r.pub, want);
+	*out_len = want;
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
+}
+
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey };
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
@@ -385,6 +430,55 @@ static void op_data(const struct op_req *rq, hsm_hdl_t store, struct op_res *res
 	(void)hsm_close_data_storage_service(svc);
 }
 
+/* The generate request's size and permitted algorithm for a key parameter
+ * (ele_hsm_consts_check.c pins the values): -1 for an algorithm without an
+ * entry, and then nothing is sent. Key type, lifetime and usage do not
+ * depend on it. */
+static int gen_key_params(enum ele_key_alg alg, op_generate_key_args_t *a)
+{
+	switch (alg) {
+	case ELE_KEY_ECDSA_P256:
+		a->bit_key_sz = HSM_KEY_SIZE_ECC_NIST_256;
+		a->permitted_algo = PERMITTED_ALGO_ECDSA_SHA256;
+		return 0;
+	case ELE_KEY_ECDSA_P384:
+		a->bit_key_sz = HSM_KEY_SIZE_ECC_NIST_384;
+		a->permitted_algo = PERMITTED_ALGO_ECDSA_SHA384;
+		return 0;
+	}
+	return -1;
+}
+
+/* The sign scheme and raw r||s length of a key parameter (the scheme names
+ * the hash of the key's permitted algorithm, gen_key_params). */
+static int sign_key_params(enum ele_key_alg alg, hsm_signature_scheme_id_t *scheme, uint16_t *len)
+{
+	switch (alg) {
+	case ELE_KEY_ECDSA_P256:
+		*scheme = (hsm_signature_scheme_id_t)ALGO_ECDSA_SHA256;
+		*len = 64u;
+		return 0;
+	case ELE_KEY_ECDSA_P384:
+		*scheme = (hsm_signature_scheme_id_t)ALGO_ECDSA_SHA384;
+		*len = 96u;
+		return 0;
+	}
+	return -1;
+}
+
+static int pub_key_len(enum ele_key_alg alg, uint16_t *len)
+{
+	switch (alg) {
+	case ELE_KEY_ECDSA_P256:
+		*len = 64u;
+		return 0;
+	case ELE_KEY_ECDSA_P384:
+		*len = 96u;
+		return 0;
+	}
+	return -1;
+}
+
 static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;
@@ -395,10 +489,39 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 		op_data(rq, store, res, wfd);
 		return;
 	}
+	if (rq->kind == OP_PUB) {
+		op_pub_key_recovery_args_t a;
+		uint16_t len;
+
+		/* Twice the coordinate size of the key parameter: 64 for P-256, 96
+		 * for P-384. A read: no started marker is written. */
+		if (pub_key_len(rq->key_alg, &len) != 0)
+			return;
+		memset(&a, 0, sizeof(a));
+		a.key_identifier = rq->key_id;
+		a.out_key = res->pub;
+		a.out_key_size = len;
+		/* The reply size is exp_out_key_size (sab_key_recovery.c:66); any
+		 * size other than the parameter's is refused and nothing returned. */
+		if (hsm_pub_key_recovery(store, &a) == HSM_NO_ERROR && a.exp_out_key_size == len) {
+			res->pub_len = len;
+			res->status = 0;
+		} else {
+			res->pub_len = a.exp_out_key_size;
+			ele_secure_zero(res->pub, sizeof(res->pub));
+		}
+		return;
+	}
 	if (rq->kind == OP_SIGN) {
 		open_svc_sign_gen_args_t sg;
 		op_generate_sign_args_t a;
+		hsm_signature_scheme_id_t scheme;
+		uint16_t len;
 
+		/* The scheme and the size come from the key parameter; an
+		 * algorithm without an entry opens nothing and sends nothing. */
+		if (sign_key_params(rq->key_alg, &scheme, &len) != 0)
+			return;
 		memset(&sg, 0, sizeof(sg));
 		if (hsm_open_signature_generation_service(store, &sg, &svc) != HSM_NO_ERROR)
 			return;
@@ -407,14 +530,15 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 		a.message = (uint8_t *)rq->msg;
 		a.message_size = (uint32_t)rq->msg_len;
 		a.signature = res->sig;
-		a.signature_size = ELE_SIG_LEN;
-		a.scheme_id = (hsm_signature_scheme_id_t)ALGO_ECDSA_SHA256;
+		a.signature_size = len;
+		a.scheme_id = scheme;
 		a.flags = HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE;
 		/* A successful sign does not update signature_size (sab_sign_gen.c:178);
-		 * the response size is exp_signature_size. This binding supports P-256
-		 * only: any length other than 64 is refused and nothing is returned. */
-		if (hsm_generate_signature(svc, &a) == HSM_NO_ERROR && a.exp_signature_size == ELE_SIG_LEN) {
-			res->sig_len = ELE_SIG_LEN;
+		 * the response size is exp_signature_size. Any length other than the
+		 * scheme's (64 for P-256, 96 for P-384) is refused and nothing is
+		 * returned. */
+		if (hsm_generate_signature(svc, &a) == HSM_NO_ERROR && a.exp_signature_size == len) {
+			res->sig_len = len;
 			res->status = 0;
 		} else {
 			res->sig_len = a.exp_signature_size;
@@ -434,6 +558,12 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			hsm_err_t err;
 
 			memset(&a, 0, sizeof(a));
+			/* The size and the permitted algorithm come from the key
+			 * parameter; an algorithm without an entry sends nothing. */
+			if (gen_key_params(rq->key_alg, &a) != 0) {
+				(void)hsm_close_key_management_service(svc);
+				return;
+			}
 			a.key_identifier = &id;	/* 0: the enclave picks the identifier */
 			a.flags = gen_flags(rq->flags);
 			/* No plaintext export: HSM_OP_KEY_GENERATION_FLAGS_PLAINTEXT_KEY is never set. */
@@ -441,8 +571,6 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			a.key_group = 0;
 			a.key_lifetime = HSM_SE_KEY_STORAGE_PERSISTENT;
 			a.key_usage = HSM_KEY_USAGE_SIGN_HASH;
-			a.permitted_algo = PERMITTED_ALGO_ECDSA_SHA256;
-			a.bit_key_sz = HSM_KEY_SIZE_ECC_NIST_256;
 			mark_started(wfd);
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero

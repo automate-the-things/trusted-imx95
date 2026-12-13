@@ -11,14 +11,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET };
+#include "ele_client.h"
+
+enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET, ELE_CLI_PUB };
 
 struct ele_cli_cmd {
 	bool split_confirmed;	/* --split-confirmed: the caller confirmed the counter split on the device */
-	bool raw;		/* --raw (sign only): the signature as raw bytes, not lowercase hex */
+	bool raw;		/* --raw (sign, get, pub, attest): raw bytes, not lowercase hex */
 	uint32_t store_id;
 	int nonce_fd;
 	enum ele_cli_op op;
+	/* gen, sign and pub <key-params>: the key parameter
+	 * (ele_key_params_find), never NULL for gen, sign and pub; NULL for
+	 * every other command. */
+	const struct ele_key_params *params;
 	uint32_t key_id;
 	uint32_t data_id; /* put, get: the data object's id */
 	int msg_fd; /* sign: the message, put: the data, is read from this descriptor */
@@ -42,7 +48,8 @@ struct ele_cli_cmd {
  * character, no overflow, at most UINT32_MAX. Returns 0 or -1. */
 int ele_parse_u32(const char *s, uint32_t *out);
 
-/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>.
+/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>.
+ * <key-params> is ecdsa-p256 or ecdsa-p384; gen or sign without it or with another name is refused.
  * --raw is for sign only. Both descriptors are at most 1023 and differ; the
  * message is never an argument. Returns 0 or -1; nothing is opened here. */
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd);

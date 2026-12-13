@@ -80,6 +80,8 @@ The board run of the collector is step D3 of [board-validation.md](board-validat
 
 The fixture helper's `vectors` subcommand writes labelled synthetic cases for this repository's own tests (`test/device_lifecycle_vectors_test.sh`). They are generated at test time and never committed: each run makes a fresh P-384 key in memory, writes only its public half, and signs synthetic regions with it. The real response layout is not public, so they prove the proposal's checks and nothing about the real enclave output. They are not a vector set offered to go-xkms, and not an interface of this repository.
 
+The golden bundles under `test/fixtures/golden/evidence-bundle/v<version>/` are the other kind: they are committed. Each case is the collector's own output for patterned inputs, holds no key and no signature made with one (the 96-byte signature is a counter pattern), and `public-surface/surfaces.lock` names the version of the set (`evidence_bundle_version`). `test/public_surface_golden_test.sh` has the reader pass every case and the collector write each bundle byte for byte.
+
 ## Open items
 
 | Item | Belongs to |

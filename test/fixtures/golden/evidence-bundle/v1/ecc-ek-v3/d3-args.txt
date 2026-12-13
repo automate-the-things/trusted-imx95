@@ -1,0 +1,3 @@
+response_version=3
+ek_handle=0x81010002
+ek_template=golden-ecc-ek

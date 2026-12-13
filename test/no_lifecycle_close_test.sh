@@ -85,6 +85,11 @@ PATTERNS=(
   "(>|tee[[:space:]]+(-[[:alnum:]-]+[[:space:]]+)*|of=)[[:space:]]*${Q}[^[:space:]]*/sys/[^[:space:]]*(nvmem|ocotp)"
 )
 
+# GNU grep may print "binary file matches" for a line that is not valid in the
+# locale; -a keeps it printing the line. BusyBox grep has no -a and no such rule.
+GREP_TEXT=()
+if printf 'x\n' | grep -a -q x 2>/dev/null; then GREP_TEXT=(-a); fi
+
 # scan <root>: print "<relative path>:<line>:<text>" for every hit, rc 0 when none.
 scan() {
   local root=$1 rel hits=0 re f
@@ -93,8 +98,9 @@ scan() {
     rel=${f#"$root"/}
     case "$rel" in docs/* | *.md | .git/* | .serena/*) continue ;; esac
     if [[ $'\n'$ALLOW == *$'\n'"$rel"$'\t'* ]]; then continue; fi
-    # A file with a NUL byte is binary: skip it, as grep -I did.
-    if [ "$(tr -d '\000' <"$f" | wc -c)" != "$(wc -c <"$f")" ]; then continue; fi
+    # A file with a NUL byte is binary: skip it, as grep -I did. read -d '' succeeds
+    # only when it reads up to a NUL byte.
+    if IFS= read -r -d '' _ <"$f"; then continue; fi
     scan_file "$f" "$rel" "$re" || hits=1
   done < <(find "$root" -type f -not -path '*/.git/*' -print0 | sort -z)
   return $hits
@@ -103,16 +109,21 @@ scan() {
 # scan_file <path> <relative path> <regex>: join each backslash-continued command
 # into one logical line, then match the regex case-insensitively on every logical
 # line that does not start with a comment. Prints "<rel>:<first line>:<text>" per
-# hit; rc 1 when there is any.
+# hit; rc 1 when there is any. The logical lines are matched by one grep -E -i per
+# file: bash's =~ compiles the long regex again for every line, which made this
+# test's run time follow the runner's CPU speed (#767).
 scan_file() {
-  local f=$1 rel=$2 re=$3 line acc="" n=0 start=0 cont=0 rc=0 depth=0 o c
+  local f=$1 rel=$2 re=$3 line acc="" n=0 start=0 cont=0 rc=0 depth=0 o c k
+  local -a starts=() accs=()
   shopt -s nocasematch
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if ((cont == 0)); then
       acc=""
       start=$n
-      if [[ $line =~ ^[[:space:]]*(#|//) ]]; then continue; fi
+      # A comment: # or // after leading blanks (a glob, not a regex compiled per line).
+      o=${line#"${line%%[![:space:]]*}"}
+      if [[ $o == '#'* || $o == '//'* ]]; then continue; fi
     fi
     # Bracket depth: a line that ends inside an open ( or [ continues onto the next
     # line (Python and JSON argument lists, shell arrays). A simple count, not a
@@ -135,16 +146,20 @@ scan_file() {
       continue
     fi
     cont=0
-    if [[ $acc =~ $re ]]; then
-      echo "$rel:$start:$acc"
-      rc=1
-    fi
+    starts+=("$start")
+    accs+=("$acc")
   done <"$f"
-  if ((cont == 1)) && [[ $acc =~ $re ]]; then
-    echo "$rel:$start:$acc"
-    rc=1
+  if ((cont == 1)); then
+    starts+=("$start")
+    accs+=("$acc")
   fi
   shopt -u nocasematch
+  ((${#accs[@]} > 0)) || return 0
+  # grep -n numbers the logical lines from 1; a logical line holds no newline.
+  while IFS=: read -r k _; do
+    echo "$rel:${starts[k - 1]}:${accs[k - 1]}"
+    rc=1
+  done < <(printf '%s\n' "${accs[@]}" | grep "${GREP_TEXT[@]}" -n -E -i -e "$re" || :)
   return $rc
 }
 

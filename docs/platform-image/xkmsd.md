@@ -93,7 +93,9 @@ depends on the `xkmsd` package for the daemon, fetches only those two local
 files and builds nothing. Its name does not start with `xkmsd`, so
 `make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
 `xkmsd*` and `go-xkms*` recipe, does not read it; B5 is unchanged for every
-recipe that fetches or builds xkmsd.
+recipe that fetches or builds xkmsd. B6 of the same check holds the pin to
+`public-surface/surfaces.lock`: a new go-xkms release changes the tag, `SRCREV`,
+`PV` and the list in one commit.
 
 Checks:
 

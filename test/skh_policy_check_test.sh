@@ -156,6 +156,21 @@ run python3 "$CHK" "$TMP_ROOT/claim-host-gen.jsonl"
 check "a lesser claim keeps the other rules: a key generated outside the enclave fails" 1 \
 	"FAIL 1 key_generate:" "key not generated in the enclave"
 
+# Exit 4 (an unlisted key parameter, ele_client refuses it before any HSM
+# call): kept only when no request flag was sent.
+vec unsupported-flag "{$gen,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}"
+run python3 "$CHK" "$TMP_ROOT/unsupported-flag.jsonl"
+check "exit 4 with a request flag sent fails" 1 "FAIL 1 key_generate: refused" \
+	"exit 4 (unsupported key parameter" "strict, monotonic"
+vec unsupported-strict "{$gen,\"request_flags\":[\"strict\"],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}"
+run python3 "$CHK" "$TMP_ROOT/unsupported-strict.jsonl"
+check "exit 4 with the strict flag alone sent fails" 1 "FAIL 1 key_generate: refused" "with request flags sent: strict"
+vec unsupported-none \
+	"{$gen,\"request_flags\":[],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}" \
+	'{"op":"sign","api":"hsm","key_id":7,"exit":4}'
+run python3 "$CHK" "$TMP_ROOT/unsupported-none.jsonl"
+check "exit 4 with no flag sent passes" 0 "ok 1 key_generate: not rollback-protected (reported)" "ok 2 sign: ok"
+
 # Data storage (ele_client put/get): a store claims at most
 # committed-not-rollback-protected; a rollback-protected claim is a fault.
 vec data-kept \
@@ -183,6 +198,16 @@ done
 vec data-retrieve-no-claim '{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
 run python3 "$CHK" "$TMP_ROOT/data-retrieve-no-claim.jsonl"
 check "a data storage retrieve record without a claim is ok" 0 "ok 1 data_storage: ok"
+
+# Public key recovery (ele_client pub): a read of the key's public
+# coordinates (RM00284 §3.21), no update and no claim.
+vec pub-key \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":0}' \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":1}' \
+	'{"op":"pub_key_recovery","api":"hsm","key_id":7,"exit":4}'
+run python3 "$CHK" "$TMP_ROOT/pub-key.jsonl"
+check "a pub_key_recovery record that exited 0 passes, and failed reads too" 0 \
+	"ok 1 pub_key_recovery: ok" "skh-policy-check: OK (3 records"
 
 # Without `claimed`, a record is judged exactly as before: a generate is ok,
 # and an update with one flag fails whatever its exit status.

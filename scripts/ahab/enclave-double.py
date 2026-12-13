@@ -25,7 +25,7 @@ Steps, each refusing with "enclave-double: refused at <step>":
 Exit codes: 0 accepted, 1 refused, 2 input unusable. Prints no key, master key
 or shared secret.
 
-The layout and constants follow the SPSDK 3.14.0 source by file:
+The layout and constants follow the SPSDK 3.14.1 source by file:
 spsdk/image/ahab/signed_msg.py (MessageKeyExchange: payload layout, the
 derivation and its salts), spsdk/crypto/hkdf.py (HKDF-SHA256) and
 spsdk/crypto/keys.py (PublicKeyEcc.key_hash: SHA-256 over X then Y).

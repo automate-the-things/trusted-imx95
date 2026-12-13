@@ -3,7 +3,7 @@
 #
 #   nxpele-ro.sh [global options] <command> [command options]
 #
-# The allowed commands are the reads of nxpele 3.14.0 (`nxpele --help`):
+# The allowed commands are the reads of nxpele 3.14.1 (`nxpele --help`):
 # get-info, get-events, read-common-fuse and read-shadow-fuse. Every other
 # command, an unknown one included, is refused (exit 2) before nxpele starts.
 # The global options are nxpele's own: the ones taking a value take it as the

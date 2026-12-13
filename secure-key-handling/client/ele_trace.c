@@ -6,7 +6,8 @@
 
 #include "ele_trace.h"
 
-static int tr_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int tr_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+		       struct ele_ack *ack)
 {
 	struct ele_trace_rec *t = ctx;
 	int rc;
@@ -15,20 +16,21 @@ static int tr_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_a
 		return -1;
 	t->flags_sent = flags;
 	memset(&t->ack, 0, sizeof(t->ack));
-	rc = t->inner->generate(t->inner_ctx, flags, key_id, ack);
+	rc = t->inner->generate(t->inner_ctx, kp, flags, key_id, ack);
 	if (rc == 0 && ack)
 		t->ack = *ack;
 	return rc;
 }
 
-static int tr_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len)
+static int tr_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		   size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	struct ele_trace_rec *t = ctx;
 
 	/* Passed through: neither the message nor the signature is kept. */
 	if (!t || !t->inner || !t->inner->sign)
 		return -1;
-	return t->inner->sign(t->inner_ctx, key_id, msg, msg_len, sig, sig_len);
+	return t->inner->sign(t->inner_ctx, kp, key_id, msg, msg_len, sig, sig_len);
 }
 
 static int tr_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack)
@@ -69,7 +71,16 @@ static int tr_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *o
 	return t->inner->data_retrieve(t->inner_ctx, data_id, out, out_len);
 }
 
-const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve };
+static int tr_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_trace_rec *t = ctx;
+
+	if (!t || !t->inner || !t->inner->pubkey)
+		return -1;
+	return t->inner->pubkey(t->inner_ctx, kp, key_id, out, out_len);
+}
+
+const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve, tr_pubkey };
 
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx)
 {
@@ -107,7 +118,7 @@ static bool plain_name(const char *s)
 int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 {
 	static const char *const names[] = { "key_generate", "key_delete", "sign", "attest", "data_storage",
-					     "data_storage" };
+					     "data_storage", "pub_key_recovery" };
 	size_t n = 0;
 	int w;
 	bool update, data;
@@ -120,7 +131,7 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 		n += (size_t)w;                                         \
 	} while (0)
 
-	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_DATA_GET)
+	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_PUB_KEY)
 		return -1;
 	update = l->op == ELE_TRACE_GENERATE || l->op == ELE_TRACE_DELETE;
 	data = l->op == ELE_TRACE_DATA_PUT || l->op == ELE_TRACE_DATA_GET;

@@ -3,7 +3,7 @@
 > **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #381
 
 A host-side exercise of the whole chain: `make okp-chain-test` builds a `key_exchange_req` signed message and a
-`key_import` blob for `mimx9596` (revision `b0`) with the pinned SPSDK 3.14.0 on throwaway keys, and a host-only enclave
+`key_import` blob for `mimx9596` (revision `b0`) with the pinned SPSDK 3.14.1 on throwaway keys, and a host-only enclave
 double derives the master key on its own side and accepts the blob only if the key it unwraps is the test key.
 
 **This proves nothing about a device.** The chain matches SPSDK with itself, not the vendor's specification of the
@@ -49,7 +49,7 @@ The P-256 ECDH the double uses is checked against the published vector of RFC 59
 
 ## Sources
 
-The double follows the SPSDK 3.14.0 source by file: `spsdk/image/ahab/signed_msg.py` (the key exchange payload and
+The double follows the SPSDK 3.14.1 source by file: `spsdk/image/ahab/signed_msg.py` (the key exchange payload and
 the derivation), `spsdk/crypto/hkdf.py` and `spsdk/crypto/keys.py` (the public key digest). The vendor flow the row
 plans is described in AN14861 Rev. 1.0 §2, §5.2 and §5.3 (written for the RT1180) and RM00284 Rev. 4.5 §3.20 and
 §3.2.6.3; this exercise has not been checked against them. Primitives: RFC 5903 §8.1, RFC 5869, RFC 3394, RFC 4493.

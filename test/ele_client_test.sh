@@ -141,7 +141,7 @@ if command -v cc >/dev/null 2>&1; then
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
 	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
-		"$d/ele_cli_args.c" "$d/ele_cli_args_test.c"
+		"$d/ele_cli_args.c" "$d/ele_client.c" "$d/ele_cli_args_test.c"
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
 	check "cli args: strict numbers (4294967297, 1junk, -1, '' refused), nonce never from argv" 0 "all passed"
@@ -239,16 +239,16 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# Control for the nm check above: the success double's symbols do show in its own build.
 	nm "$tmp/ele_cli_ok" >"$tmp/ele_cli_ok.nm" 2>&1 || fail "nm could not read the success-double CLI"
 	grep -qw dbl_generate "$tmp/ele_cli_ok.nm" || fail "the nm control did not find dbl_generate in the success-double build"
-	run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen 3<"$tmp/nonce"
+	run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen ecdsa-p256 3<"$tmp/nonce"
 	check "gen that commits with both acknowledgements prints the key and exits 0" 0 "key 7 rollback-protected"
 	run "$tmp/ele_cli_ok" --split-confirmed 5 3 del 7 3<"$tmp/nonce"
 	check "del that commits with the strict acknowledgement exits 0" 0 "deleted "
-	run "$tmp/ele_cli_ok" 5 3 gen 3<"$tmp/nonce"
+	run "$tmp/ele_cli_ok" 5 3 gen ecdsa-p256 3<"$tmp/nonce"
 	check "gen with the split unconfirmed still fails on the double" 1 "refused"
 	# The split comes from the device (here the double's ELE_FAKE_SPLIT): the
 	# operator flag alone does not make the update rollback-protected.
 	for sm in 1 2; do
-		ELE_FAKE_SPLIT=$sm run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen 3<"$tmp/nonce"
+		ELE_FAKE_SPLIT=$sm run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen ecdsa-p256 3<"$tmp/nonce"
 		check "gen with --split-confirmed but the device split not configured ($sm) is refused" 1 "NOT rollback-protected"
 		case $OUT in *"key 7 rollback-protected"*) fail "the operator flag alone marked the split configured" ;; esac
 	done
@@ -274,26 +274,138 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		check "del '$bad' refused" 2 "usage"
 		no_hsm_call "del '$bad'"
 	done
-	cli 0 --split-confirmed 5 1234 gen
+	# gen takes exactly one key parameter, ecdsa-p256 or ecdsa-p384: none, an
+	# unknown name or an extra word is a usage error before any HSM call.
+	cli 0 --split-confirmed 5 3 gen
+	check "gen without a key parameter refused" 2 "usage"
+	no_hsm_call "gen without a key parameter"
+	cli 0 --split-confirmed 5 3 gen ecdsa-p256 7
+	check "gen with an extra word after the key parameter refused" 2 "usage"
+	no_hsm_call "gen with an extra word after the key parameter"
+	for kp in ecdsa ecdsa-p521 ECDSA-P256 p384; do
+		cli 0 --split-confirmed 5 3 gen "$kp"
+		check "gen with key parameter '$kp' refused" 2 "usage"
+		no_hsm_call "gen with key parameter '$kp'"
+	done
+	# A known name no firmware lists (ML-DSA): exit 4 before the nonce is
+	# read, with no library call (no fake log line, so no generate or sign
+	# call and no started marker), with or without --split-confirmed.
+	for kp in ml-dsa-44 ml-dsa-65 ml-dsa-87; do
+		cli 0 --split-confirmed 5 3 gen "$kp"
+		check "gen $kp refused as unsupported" 4 "ele_client: unsupported $kp"
+		no_hsm_call "gen $kp"
+	done
+	cli 0 5 3 gen ml-dsa-65
+	check "gen ml-dsa-65 without --split-confirmed: still unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "gen ml-dsa-65 without --split-confirmed"
+	cli 0 5 3 sign ml-dsa-65 7 6
+	check "sign ml-dsa-65 refused as unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "sign ml-dsa-65"
+	case $OUT in
+	*"outcome unknown"* | *failed*) fail "sign ml-dsa-65 reported a failure besides unsupported: $OUT" ;;
+	*) pass "sign ml-dsa-65 reports unsupported only" ;;
+	esac
+	cli 0 5 3 sign ml-dsa-66 7 6
+	check "sign with an unknown ML-DSA name stays a usage error" 2 "usage"
+	no_hsm_call "sign ml-dsa-66"
+	# pub <key-params> <key-id>: the key's public coordinates, X then Y,
+	# from hsm_pub_key_recovery. The double's enclave key is the curve of
+	# ELE_FAKE_KEY_PARAMS (P-256 without it); byte i is (key id + 5*i).
+	pub_hex() { awk -v n="$1" -v k="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%02x", (k + 5 * i) % 256 }'; }
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 pub ecdsa-p384 7
+	check "pub ecdsa-p384 7 exits 0" 0
+	if [ "$OUT" = "$(pub_hex 96 7)" ]; then
+		pass "pub ecdsa-p384 prints 96 bytes, X then Y, as one hex line"
+	else
+		fail "pub ecdsa-p384 printed something else" "$OUT"
+	fi
+	if grep -q "pub key=7 size=96" "$tmp/hsm.log" 2>/dev/null; then
+		pass "pub ecdsa-p384 asks the library for 96 bytes of key 7"
+	else
+		fail "pub ecdsa-p384 made no 96-byte recovery call"
+	fi
+	cli 0 5 3 pub ecdsa-p256 0x9
+	check "pub ecdsa-p256 9 exits 0" 0
+	if [ "$OUT" = "$(pub_hex 64 9)" ]; then
+		pass "pub ecdsa-p256 prints 64 bytes as one hex line"
+	else
+		fail "pub ecdsa-p256 printed something else" "$OUT"
+	fi
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 pub ecdsa-p384 7 \
+		3<"$tmp/nonce" >"$tmp/pub.raw" 2>"$tmp/pub.err" && RC=0 || RC=$?
+	if [ "$RC" = 0 ] && [ "$(wc -c <"$tmp/pub.raw" | tr -d ' ')" = 96 ] &&
+		[ "$(od -An -tx1 -v "$tmp/pub.raw" | tr -d ' \n')" = "$(pub_hex 96 7)" ]; then
+		pass "--raw pub ecdsa-p384 writes exactly the 96 bytes"
+	else
+		fail "--raw pub ecdsa-p384 wrote something else (rc $RC)" "$(cat "$tmp/pub.err")"
+	fi
+	# A reply of the wrong size (64 bytes to a P-384 request) is refused:
+	# exit 1, nothing on stdout but the failure, never outcome unknown.
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_PUB_SIZE=64 cli 0 5 3 pub ecdsa-p384 7
+	check "pub ecdsa-p384 with a 64-byte reply fails, exit 1" 1 "ele_client: failed"
+	case $OUT in
+	*"outcome unknown"* | *[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+		fail "the refused reply printed key bytes or claimed an unknown outcome" "$OUT" ;;
+	*) pass "the refused reply prints no key bytes" ;;
+	esac
+	# A curve mismatch the other way: a P-256 key read as P-384 gets 64 bytes.
+	cli 0 5 3 pub ecdsa-p384 7
+	check "pub ecdsa-p384 of a P-256 key fails, exit 1" 1 "ele_client: failed"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 pub ml-dsa-65 7
+	check "pub ml-dsa-65 refused as unsupported" 4 "ele_client: unsupported ml-dsa-65"
+	no_hsm_call "pub ml-dsa-65"
+	for bad in ecdsa-p521 ECDSA-P256 ""; do
+		cli 0 5 3 pub "$bad" 7
+		check "pub with key parameter '$bad' refused" 2 "usage"
+		no_hsm_call "pub with key parameter '$bad'"
+	done
+	for bad in -1 1junk 4294967296 ""; do
+		cli 0 5 3 pub ecdsa-p256 "$bad"
+		check "pub with key id '$bad' refused" 2 "usage"
+		no_hsm_call "pub with key id '$bad'"
+	done
+	cli 0 --split-confirmed 5 3 pub ecdsa-p256 7
+	check "--split-confirmed pub refused: a read, no update" 2 "usage"
+	no_hsm_call "--split-confirmed pub"
+	cli 0 --split-confirmed 5 3 gen ""
+	check "gen with an empty key parameter refused" 2 "usage"
+	no_hsm_call "gen with an empty key parameter"
+	cli 0 --split-confirmed 5 3 gen "ecdsa-p256 "
+	check "gen with a trailing space in the key parameter refused" 2 "usage"
+	no_hsm_call "gen with a trailing space in the key parameter"
+	# Each key parameter reaches the library as its size and permitted algorithm.
+	for kp in ecdsa-p256 ecdsa-p384; do
+		case $kp in
+		ecdsa-p256) bits=256 algo=0x6000609 ;;
+		*) bits=384 algo=0x600060a ;;
+		esac
+		cli 0 --split-confirmed 5 3 gen "$kp"
+		check "gen $kp over the shipped backend fails closed" 1 "no key handle is released"
+		grep -q "^generate flags=0x[0-9a-f]* bits=$bits algo=$algo\$" "$tmp/hsm.log" 2>/dev/null ||
+			fail "gen $kp: the library did not get $bits bits and algorithm $algo: $(cat "$tmp/hsm.log" 2>/dev/null)"
+		pass "gen $kp: the library gets $bits bits and algorithm $algo"
+	done
+	cli 0 --split-confirmed 5 1234 gen ecdsa-p256
 	check "a nonce in argv is not accepted" 2 "usage"
 	no_hsm_call "nonce in argv"
-	cli 0 --split-confirmed 5 99 gen
+	cli 0 --split-confirmed 5 99 gen ecdsa-p256
 	check "an unreadable nonce descriptor is refused before the store opens" 2 "cannot read the nonce"
 	no_hsm_call "bad nonce fd"
-	cli 0 --split-confirmed 5 3 gen
+	cli 0 --split-confirmed 5 3 gen ecdsa-p256
 	# HSM_NO_ERROR cannot show the counter advanced (a success-tagged warning maps to it): fail closed.
 	check "gen with a confirmed split is refused, never reported rollback-protected" 1 "no key handle is released without the counter acknowledgement"
 	case $OUT in *"key 7"*) fail "gen released a key handle without the counter acknowledgement" ;; esac
-	cli 0 5 3 gen
+	cli 0 5 3 gen ecdsa-p256
 	check "gen with the split unconfirmed fails" 1 "refused"
 	no_hsm_call "gen with the split unconfirmed (no session, no service, no generate)"
-	cli 0 --split-confirmed 5 3 gen
+	cli 0 --split-confirmed 5 3 gen ecdsa-p256
 	check "gen with a confirmed split releases no key handle" 1 "no key handle"
 	# Over the shipped backend: the split is read from the device before the
 	# key store opens; not configured (1) or a failed read (2) refuses the
 	# generate before any update, whatever --split-confirmed says.
 	for sm in 1 2; do
-		ELE_FAKE_SPLIT=$sm cli 0 --split-confirmed 5 3 gen
+		ELE_FAKE_SPLIT=$sm cli 0 --split-confirmed 5 3 gen ecdsa-p256
 		[ "$RC" = 1 ] || fail "gen with the device split mode $sm: exit $RC, want 1"
 		grep -q '^dev_mono_counter' "$tmp/hsm.log" 2>/dev/null || fail "gen with the device split mode $sm: the split was not read"
 		if grep -q -e '^generate' -e '^key_store' "$tmp/hsm.log" 2>/dev/null; then
@@ -305,7 +417,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
 	for i in $(seq 0 63); do want+=$(printf '%02x' $(((3 * i + 1) & 255))); done
-	cli 0 5 3 sign 7 6
+	cli 0 5 3 sign ecdsa-p256 7 6
 	check "sign of a message read from fd 6 prints the signature as one line of lowercase hex" 0 "$want"
 	[ "$OUT" = "$want" ] || fail "sign output is not exactly the signature hex"
 	# The library got exactly the bytes and the length of the input.
@@ -317,18 +429,52 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		esac
 	}
 	check_len 7 "sign of a 7-byte binary message"
+	# sign ecdsa-p384 on a P-384 key prints 96 known bytes.
+	want384=
+	for i in $(seq 0 95); do want384+=$(printf '%02x' $(((3 * i + 1) & 255))); done
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 sign ecdsa-p384 7 6
+	check "sign ecdsa-p384 prints the 96-byte signature as one line of lowercase hex" 0 "$want384"
+	[ "$OUT" = "$want384" ] || fail "sign ecdsa-p384 output is not exactly the 96-byte signature hex"
+	# A 64-byte reply to a P-384 request is refused: exit 1, no signature.
+	want_head=$(printf '%s' "$want" | cut -c1-32)
+	refused() { # refused NAME [LOG-TEXT]: exit 1, no signature bytes, the double's log has LOG-TEXT
+		if [ "$RC" != 1 ]; then
+			fail "$1 exited $RC, want 1"
+		else
+			case $OUT in
+			*"$want_head"*) fail "$1 printed signature bytes" ;;
+			*)
+				if [ -n "${2:-}" ] && ! awk -v t="$2" 'index($0, t) { f = 1 } END { exit !f }' "$tmp/hsm.log"; then
+					fail "$1: the double's log lacks '$2'"
+				else
+					pass "$1"
+				fi
+				;;
+			esac
+		fi
+	}
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_SIGN_SIZE=64 cli 0 5 3 sign ecdsa-p384 7 6
+	refused "a 64-byte reply to a P-384 sign is refused: exit 1, no signature" "sign key=7"
+	# The double refuses a scheme other than the key's: exit 1, no signature.
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 cli 0 5 3 sign ecdsa-p256 7 6
+	refused "sign ecdsa-p256 on a P-384 key is refused by the library: exit 1, no signature" "sign refused key=7"
+	cli 0 5 3 sign ecdsa-p384 7 6
+	refused "sign ecdsa-p384 on a P-256 key is refused by the library: exit 1, no signature" "sign refused key=7"
+	cli 0 5 3 sign 7 6
+	check "sign without a key parameter is refused" 2 "usage"
+	no_hsm_call "sign without a key parameter"
 	# The argv form is gone: a message on the command line is a usage error,
 	# and nothing is read or opened.
-	cli 0 5 3 sign 7 msg
+	cli 0 5 3 sign ecdsa-p256 7 msg
 	check "a message on argv is refused" 2 "usage"
 	[ ! -e "$tmp/hsm.log" ] || fail "a message on argv reached the key store"
-	cli 0 5 3 sign 7 3
+	cli 0 5 3 sign ecdsa-p256 7 3
 	check "the message fd must differ from the nonce fd" 2 "usage"
-	cli 0 5 3 sign 7 1024
+	cli 0 5 3 sign ecdsa-p256 7 1024
 	check "a message fd above 1023 is refused" 2 "usage"
 	signfd() { # signfd FILE: sign with the message on fd 6 from FILE, capturing what the library got
 		rm -f "$tmp/hsm.log" "$tmp/got.msg"
-		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$1"
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce" 6<"$1"
 	}
 	signfd /dev/null
 	check "an empty message from fd 6 is signed" 0 "$want"
@@ -342,25 +488,25 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check_len 65536 "65536-byte message"
 	head -c 65537 /dev/urandom >"$tmp/msg.big"
 	rm -f "$tmp/hsm.log" "$tmp/got.msg"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
 	check "a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
 	[ ! -e "$tmp/hsm.log" ] && [ ! -e "$tmp/got.msg" ] || fail "an over-long message reached the key store"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<"$tmp/nonce"
 	check "a closed message fd is refused" 2 "cannot read the message from fd 6"
 	# A producer that writes the nonce line and keeps its end open (no EOF):
 	# the client must stop at the newline. The timeout turns a hang into a failure.
 	mkfifo "$tmp/nfifo"
 	exec 4<>"$tmp/nfifo"
 	printf '1234\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "the nonce line is read without waiting for EOF (producer keeps its end open)" 0 "$want"
 	# Over-length, empty and newline-only input still fail.
 	printf '12345678901234567\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an over-long nonce line is refused" 2 "cannot read the nonce"
 	printf '\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an empty nonce line is refused" 2 "cannot read the nonce"
 	exec 4>&-
 	# A refused message leaves the credential unread: the nonce comes from a
@@ -374,7 +520,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	}
 	printf '4321\n' >&8
 	rm -f "$tmp/hsm.log" "$tmp/got.msg"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg.big" 3<&8
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg.big" 3<&8
 	check "an over-long message is refused with the nonce pipe open" 2 "cannot read the message from fd 6"
 	no_hsm_call "over-long message, nonce on a pipe"
 	nonce_unread "over-long message"
@@ -391,9 +537,9 @@ m, s = os.openpty()
 os.set_inheritable(m, True)
 os.dup2(s, 6)
 os.execvp(sys.argv[1], sys.argv[1:])
-' timeout 5 "$tmp/ele_cli" 5 3 sign 7 6 3<&8
+' timeout 5 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 3<&8
 	elif command -v script >/dev/null 2>&1; then
-		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign 7 6 6<>/dev/tty 3<&8" /dev/null
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign ecdsa-p256 7 6 6<>/dev/tty 3<&8" /dev/null
 	else
 		echo "SKIP: a terminal on the message fd: neither python3 nor script(1) is installed"
 		OUT=skip
@@ -408,19 +554,19 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	exec 8>&-
 	for i in $(seq 0 63); do printf '%b' "\\x$(printf '%02x' $(((3 * i + 1) & 255)))"; done >"$tmp/sig.bin"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
 	cmp -s "$tmp/sig.out" "$tmp/sig.bin" || fail "sign --raw is not exactly the signature bytes"
 	cli 0 --raw 5 3 del 7
 	check "--raw on del refused" 2 "usage"
-	cli 0x10 --split-confirmed 5 3 gen
+	cli 0x10 --split-confirmed 5 3 gen ecdsa-p256
 	check "counter warning (0x10) after the marker on generate: exit 3, unknown outcome" 3 "outcome unknown"
 	case $OUT in *"was generated"* | *"key 7"*) fail "0x10 on generate claimed a key" ;; esac
 	cli 0x10 --split-confirmed 5 3 del 7
 	check "counter warning (0x10) after the marker on delete: exit 3, unknown outcome" 3 "the key store may have changed"
-	cli 0xfe --split-confirmed 5 3 gen
+	cli 0xfe --split-confirmed 5 3 gen ecdsa-p256
 	check "other HSM error after the started marker: exit 3, unknown outcome" 3 "outcome unknown"
 	# HSM_NO_ERROR with the key id left at zero names no key: unknown outcome, never a committed key.
-	ELE_FAKE_ID_ZERO=1 cli 0 --split-confirmed 5 3 gen
+	ELE_FAKE_ID_ZERO=1 cli 0 --split-confirmed 5 3 gen ecdsa-p256
 	check "generate, HSM_NO_ERROR with key id zero: exit 3, unknown outcome" 3 "outcome unknown"
 	case $OUT in *"was generated"* | *"key 0"*) fail "key id zero on generate claimed a key" ;; esac
 	cli 0 --split-confirmed 5 3 del 7
@@ -430,13 +576,13 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	# fake returning HSM_NO_ERROR, gen and del exit 1, stdout is empty, and
 	# stderr names the key, "NOT rollback-protected" and the fixed reason.
 	ctr_reason='the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)'
-	for op in "gen" "del 7"; do
+	for op in "gen ecdsa-p256" "del 7"; do
 		rc=0
 		# shellcheck disable=SC2086
 		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --split-confirmed 5 3 $op 3<"$tmp/nonce" >"$tmp/fc.out" 2>"$tmp/fc.err" || rc=$?
 		[ "$rc" = 1 ] || fail "$op over the shipped backend (HSM_NO_ERROR): exit $rc, want 1"
 		[ ! -s "$tmp/fc.out" ] || fail "$op over the shipped backend: stdout is not empty"
-		if [ "$op" = gen ]; then
+		if [ "$op" = "gen ecdsa-p256" ]; then
 			# No counter acknowledgement: no key handle is released (Q2 (c)).
 			grep -q 'no key handle is released' "$tmp/fc.err" || fail "gen fail-closed: 'no key handle is released' is missing on stderr"
 			if grep -q 'key 7' "$tmp/fc.err"; then fail "gen fail-closed: a key handle was released"; fi
@@ -462,18 +608,18 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# The child dies after the started marker (mode 3: SIGKILL, 4: exit 3 inside
 	# the update call): the outcome is unknown, exit 3, never a plain failure.
 	for mode in 3 4; do
-		ELE_FAKE_MODE=$mode cli 0 --split-confirmed 5 3 gen
+		ELE_FAKE_MODE=$mode cli 0 --split-confirmed 5 3 gen ecdsa-p256
 		check "generate, child dies after the started marker (mode $mode): exit 3" 3 "outcome unknown"
 		ELE_FAKE_MODE=$mode cli 0 --split-confirmed 5 3 del 7
 		check "delete, child dies after the started marker (mode $mode): exit 3" 3 "the key store may have changed"
 	done
 	# Any vendor error after the marker is the same unknown outcome.
-	cli 0xfe --split-confirmed 5 3 gen
+	cli 0xfe --split-confirmed 5 3 gen ecdsa-p256
 	check "generate, vendor error after the started marker: exit 3" 3 "outcome unknown"
 	cli 0xfe --split-confirmed 5 3 del 7
 	check "delete, vendor error after the started marker: exit 3" 3 "outcome unknown"
 	# A death before the marker (mode 2: the key store open) is a plain failure.
-	ELE_FAKE_MODE=2 cli 0 --split-confirmed 5 3 gen
+	ELE_FAKE_MODE=2 cli 0 --split-confirmed 5 3 gen ecdsa-p256
 	check "generate, child dies before the started marker: exit 1" 1 "failed"
 	case $OUT in *"outcome unknown"*) fail "a death before the marker was reported as unknown" ;; esac
 	# Data storage over the fake's file-per-id store (ELE_FAKE_DATA): a put in
@@ -566,13 +712,13 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with an unbuffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with a buffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign ecdsa-p256 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "raw sign with a full stdout exited 0"
 	else
 		fail "/dev/full or stdbuf is not available here"
@@ -580,7 +726,7 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# A result that cannot be written: exit 1, the key id and its state on stderr.
 	if [ -w /dev/full ]; then
 		rc=0
-		"$tmp/ele_cli_ok" --split-confirmed 5 3 gen 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		"$tmp/ele_cli_ok" --split-confirmed 5 3 gen ecdsa-p256 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" = 1 ] || fail "gen with a full stdout: exit $rc, want 1"
 		grep -q 'cannot write the result; key 7 was generated' "$tmp/full.err" || fail "gen with a full stdout: the write-failure diagnostic with the key id is missing"
 		rc=0
@@ -592,7 +738,7 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	fi
 	# A reader that has gone away: EPIPE reaches the checked write (SIGPIPE is
 	# ignored), so the exit is 1 and the key id is on stderr, not a signal death.
-	for op in "gen" "del 7"; do
+	for op in "gen ecdsa-p256" "del 7"; do
 		rm -f "$tmp/pipe.rc" "$tmp/pipe.err"
 		{
 			sleep 0.5 # the reader below has closed its end by now
@@ -766,6 +912,21 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left the new information file"
 	[ ! -e "$tmp/ap/sig.bin" ] || fail "a failed second rename left the previous signature file"
 	no_tmp "$tmp/ap" "a failed second rename"
+	# The one exception: the previous signature cannot be removed. The seam
+	# also puts a non-empty directory where the signature was (unlink fails
+	# on a directory, as root too). The run exits 1 and says so, and no
+	# information file is left beside it, so nothing pairs with it.
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the pair before the unremovable-signature case"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.* $tmp/ap/sig.bin && mkdir $tmp/ap/sig.bin && : >$tmp/ap/sig.bin/keep" \
+		run "$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename over an unremovable signature exits 1 and says so" 1 "could not be removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left an information file beside an unremovable signature"
+	[ -d "$tmp/ap/sig.bin" ] && [ -e "$tmp/ap/sig.bin/keep" ] ||
+		fail "the unremovable signature (a non-empty directory) is not in place"
+	no_tmp "$tmp/ap" "a failed second rename over an unremovable signature"
+	rm -rf "$tmp/ap"
 
 	# A failed attestation: exit 1, neither file created, an existing target
 	# byte for byte as it was, no temporary file.
@@ -991,20 +1152,20 @@ EOF
 
 	# Over the success double: every command, one exact line each.
 	rm -f "$tmp/tr_ok.jsonl"
-	"$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+	"$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
 		fail "gen over the success double with --trace-fd exited nonzero"
 	"$tmp/ele_cli_ok" --trace-fd 8 5 3 del 7 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
 		fail "del over the success double with --trace-fd exited nonzero"
 	rc=0
-	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign ecdsa-p256 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
 	[ "$rc" = 1 ] || fail "sign over the success double (which refuses every sign) exited $rc, want 1"
 	"$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
 		fail "attest over the success double with --trace-fd exited nonzero"
 	rc=0
-	"$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
 	[ "$rc" = 1 ] || fail "gen with the split unconfirmed and --trace-fd exited $rc, want 1"
 	rc=0
-	ELE_FAKE_SPLIT=1 "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" \
+	ELE_FAKE_SPLIT=1 "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" \
 		>/dev/null 2>&1 || rc=$?
 	[ "$rc" = 1 ] || fail "gen with the device split not configured and --trace-fd exited $rc, want 1"
 	want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"rollback-protected","exit":0}
@@ -1035,8 +1196,8 @@ EOF
 			>"$tmp/trun.out" 2>&1 || rc=$?
 		[ "$rc" = "$want" ] || fail "ele_client $* over the fake with --trace-fd exited $rc, want $want"
 	}
-	trun 1 --split-confirmed --trace-fd 8 5 3 gen
-	trun 0 --trace-fd 8 5 3 sign 7 6
+	trun 1 --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256
+	trun 0 --trace-fd 8 5 3 sign ecdsa-p256 7 6
 	[ "$(head -n 1 "$tmp/trun.out")" = "$tsig" ] || fail "sign with --trace-fd did not print the signature as before"
 	trun 1 --trace-fd 8 5 3 del 7
 	trun 0 --trace-fd 8 attest "$ch"
@@ -1046,7 +1207,7 @@ EOF
 	fi
 	# A failed attest: its target directory does not exist.
 	trun 1 --trace-fd 8 attest "$ch" "$tmp/tr_none/i" "$tmp/tr_none/s"
-	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen
+	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256
 	n=$(wc -l <"$tmp/tr_fake.jsonl" 2>/dev/null || echo 0)
 	[ "$n" -eq 7 ] || fail "the fake's trace has $n lines, want one per command (7)"
 	for want in '"op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"]' \
@@ -1059,6 +1220,37 @@ EOF
 	fi
 	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
+
+	# An unlisted key parameter (ML-DSA): exit 4 with a trace line that
+	# carries exit 4 and no flag sent, which the policy check keeps.
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log"
+	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
+	trun 4 --trace-fd 8 5 3 sign ml-dsa-65 7 6
+	[ ! -e "$tmp/hsm.log" ] || fail "an unsupported request over the fake made a library call"
+	for want in '"op":"key_generate","generated_in":"enclave","request_flags":[],' \
+		'{"api":"hsm","op":"sign","key_id":7,"exit":4}'; do
+		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the unsupported trace lacks $want"
+	done
+	grep -qF '"exit":4}' "$tmp/tr_fake.jsonl" || fail "the unsupported generate's trace line lacks exit 4"
+	tr_policy "make skh-policy-check keeps an unsupported request with no flag sent" 0 "$tmp/tr_fake.jsonl" \
+		"OK (2 records"
+
+	# pub: a read, so a record with the key id and the exit, no flags and
+	# no claim; the coordinates never enter the trace.
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 trun 0 --trace-fd 8 5 3 pub ecdsa-p384 7
+	[ "$(head -n 1 "$tmp/trun.out")" = "$(pub_hex 96 7)" ] || fail "pub with --trace-fd did not print the key as before"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_PUB_SIZE=64 trun 1 --trace-fd 8 5 3 pub ecdsa-p384 7
+	trun 4 --trace-fd 8 5 3 pub ml-dsa-65 7
+	for want in '{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}' \
+		'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' \
+		'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":4}'; do
+		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the pub trace lacks $want"
+	done
+	if grep -qF -e "$(pub_hex 96 7 | cut -c1-16)" "$tmp/tr_fake.jsonl"; then
+		fail "the pub trace holds public key bytes"
+	fi
+	tr_policy "make skh-policy-check accepts a pub_key_recovery record" 0 "$tmp/tr_fake.jsonl" "OK (3 records"
 
 	# A double changed to claim protection without the counter acknowledgement
 	# (test-only copies: the double withholds the counter acknowledgement and
@@ -1079,7 +1271,7 @@ EOF
 		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c"
 	check "the claiming double compiles" 0
 	rm -f "$tmp/tr_mut.jsonl"
-	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
+	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
 	check "the claiming double reports rollback protection" 0 "rollback-protected"
 	grep -qF '"ack_flags":["strict"],' "$tmp/tr_mut.jsonl" || fail "the claiming double's trace does not show the counter unacknowledged"
 	# make exits 2 when the check's recipe fails (the check itself exits 1).
@@ -1090,10 +1282,10 @@ EOF
 	# is refused before any HSM call: no update commits in the enclave
 	# behind a nonzero exit, and a closed number cannot be reused by a
 	# descriptor the run opens later.
-	cli 0 --split-confirmed --trace-fd 8 5 3 gen 8</dev/null
+	cli 0 --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 8</dev/null
 	check "gen with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
 	no_hsm_call "gen with a read-only trace descriptor"
-	cli 0 --split-confirmed --trace-fd 9 5 3 gen 9<&-
+	cli 0 --split-confirmed --trace-fd 9 5 3 gen ecdsa-p256 9<&-
 	check "gen with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
 	no_hsm_call "gen with a closed trace descriptor"
 	cli 0 --trace-fd 8 5 3 del 7 8</dev/null
@@ -1102,10 +1294,10 @@ EOF
 	cli 0 --trace-fd 9 5 3 del 7 9<&-
 	check "del with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
 	no_hsm_call "del with a closed trace descriptor"
-	cli 0 --trace-fd 8 5 3 sign 7 6 8</dev/null
+	cli 0 --trace-fd 8 5 3 sign ecdsa-p256 7 6 8</dev/null
 	check "sign with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
 	no_hsm_call "sign with a read-only trace descriptor"
-	cli 0 --trace-fd 9 5 3 sign 7 6 9<&-
+	cli 0 --trace-fd 9 5 3 sign ecdsa-p256 7 6 9<&-
 	check "sign with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
 	no_hsm_call "sign with a closed trace descriptor"
 	cli 0 --trace-fd 8 attest "$ch" 8</dev/null
@@ -1117,23 +1309,23 @@ EOF
 	# A trace that cannot be written at the end (a full device) makes the
 	# exit nonzero, after the operation's own report.
 	if [ -w /dev/full ]; then
-		run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>/dev/full
 		check "gen with a full trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
 		case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
 		run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>/dev/full
 		check "attest with a full trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
-		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign ecdsa-p256 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
 		check "sign with a full trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
 		# An update that already failed keeps its own exit status.
-		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen ecdsa-p256 3<"$tmp/tnonce" 8>/dev/full
 		check "a refused gen with a full trace descriptor keeps exit 1" 1 "refused" "cannot write the trace"
 	fi
 	# The trace never shares the nonce or the message descriptor: a usage
 	# error before any HSM call.
-	cli 0 --split-confirmed --trace-fd 3 5 3 gen
+	cli 0 --split-confirmed --trace-fd 3 5 3 gen ecdsa-p256
 	check "--trace-fd on the nonce descriptor is a usage error" 2 "usage"
 	no_hsm_call "--trace-fd on the nonce descriptor"
-	cli 0 --trace-fd 6 5 3 sign 7 6
+	cli 0 --trace-fd 6 5 3 sign ecdsa-p256 7 6
 	check "--trace-fd on the message descriptor is a usage error" 2 "usage"
 	no_hsm_call "--trace-fd on the message descriptor"
 	cli 0 --trace-fd 1024 attest "$ch"

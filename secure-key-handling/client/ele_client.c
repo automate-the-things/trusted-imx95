@@ -2,6 +2,8 @@
 #include "ele_client.h"
 #include "ele_secure.h"
 
+#include <string.h>
+
 enum ele_commit ele_classify(uint32_t flags_sent, const struct ele_ack *ack)
 {
 	bool strict = (flags_sent & ELE_REQ_STRICT_OPERATION) && ack && ack->strict_acked;
@@ -53,7 +55,37 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
 	c->flags = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
 }
 
-int ele_generate_key(struct ele_client *c, uint32_t *key_id, enum ele_commit *state)
+/* An unlisted entry has no algorithm: a value outside enum ele_key_alg, which
+ * every backend mapping of the algorithm refuses, should one ever be reached. */
+#define ELE_KEY_NO_ALG ((enum ele_key_alg) - 1)
+
+/* The ML-DSA names are known so that a request for one is refused as
+ * unsupported (exit 4), not as an unknown name (exit 2): no firmware the
+ * client supports lists them, and the entry carries no vendor key type and no
+ * size (architecture.md, "Algorithms": a header constant does not show
+ * firmware support). */
+static const struct ele_key_params ele_key_table[] = {
+	{ "ecdsa-p256", ELE_KEY_ECDSA_P256, 256, 64, true },
+	{ "ecdsa-p384", ELE_KEY_ECDSA_P384, 384, 96, true },
+	{ "ml-dsa-44", ELE_KEY_NO_ALG, 0, 0, false },
+	{ "ml-dsa-65", ELE_KEY_NO_ALG, 0, 0, false },
+	{ "ml-dsa-87", ELE_KEY_NO_ALG, 0, 0, false },
+};
+
+const struct ele_key_params *ele_key_params_find(const char *name)
+{
+	size_t i;
+
+	if (!name)
+		return NULL;
+	for (i = 0; i < sizeof(ele_key_table) / sizeof(ele_key_table[0]); i++)
+		if (!strcmp(ele_key_table[i].name, name))
+			return &ele_key_table[i];
+	return NULL;
+}
+
+int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,
+		     enum ele_commit *state)
 {
 	struct ele_ack ack = { 0 };
 	uint32_t id = 0;
@@ -65,7 +97,13 @@ int ele_generate_key(struct ele_client *c, uint32_t *key_id, enum ele_commit *st
 	 * state and the identifier are reset before the backend is called. */
 	*state = ELE_NOT_COMMITTED;
 	*key_id = 0;
-	rc = c->ops->generate(c->ctx, c->flags, &id, &ack);
+	/* No key parameter, no call: the curve and size are never guessed. */
+	if (!kp)
+		return -1;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed)
+		return ELE_OP_UNSUPPORTED;
+	rc = c->ops->generate(c->ctx, kp, c->flags, &id, &ack);
 	if (rc == ELE_OP_UNKNOWN) {
 		*state = ELE_OUTCOME_UNKNOWN;
 		return -1;
@@ -87,12 +125,15 @@ int ele_generate_key(struct ele_client *c, uint32_t *key_id, enum ele_commit *st
 	return 0;
 }
 
-int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-	     uint8_t *sig, size_t *sig_len)
+int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+	     size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
-	if (!c || !c->ops || !c->ops->sign || !msg || !sig || !sig_len)
+	if (!c || !c->ops || !c->ops->sign || !kp || !msg || !sig || !sig_len)
 		return -1;
-	return c->ops->sign(c->ctx, key_id, msg, msg_len, sig, sig_len) == 0 ? 0 : -1;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed)
+		return ELE_OP_UNSUPPORTED;
+	return c->ops->sign(c->ctx, kp, key_id, msg, msg_len, sig, sig_len) == 0 ? 0 : -1;
 }
 
 int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state)
@@ -172,4 +213,42 @@ int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size
 fail:
 	ele_secure_zero(out, cap);
 	return -1;
+}
+
+size_t ele_pub_len(const struct ele_key_params *kp)
+{
+	if (!kp || !kp->listed)
+		return 0;
+	return 2u * (((size_t)kp->bits + 7u) / 8u);
+}
+
+int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out,
+		   size_t *out_len)
+{
+	size_t cap, n, want;
+	int rc = -1;
+
+	if (!out || !out_len)
+		return -1;
+	cap = *out_len;
+	*out_len = 0;
+	if (!kp)
+		goto fail;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed) {
+		rc = ELE_OP_UNSUPPORTED;
+		goto fail;
+	}
+	want = ele_pub_len(kp);
+	if (!c || !c->ops || !c->ops->pubkey || want == 0 || want > ELE_PUB_MAX || cap < want)
+		goto fail;
+	n = cap;
+	/* Only the parameter's length is accepted: X then Y, no prefix. */
+	if (c->ops->pubkey(c->ctx, kp, key_id, out, &n) != 0 || n != want)
+		goto fail;
+	*out_len = n;
+	return 0;
+fail:
+	ele_secure_zero(out, cap);
+	return rc;
 }

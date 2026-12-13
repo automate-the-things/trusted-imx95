@@ -14,11 +14,12 @@ static void fill_ack(struct ele_stub *s, uint32_t flags, struct ele_ack *ack)
 	ack->counter_acked = s->reply.counter_acked && (flags & ELE_REQ_MONOTONIC_COUNTER);
 }
 
-static int stub_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack)
+static int stub_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			 struct ele_ack *ack)
 {
 	struct ele_stub *s = ctx;
 
-	if (s->fail)
+	if (s->fail || !kp)
 		return -1;
 	fill_ack(s, flags, ack);
 	*key_id = ++s->next_id;
@@ -26,12 +27,12 @@ static int stub_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele
 	return 0;
 }
 
-static int stub_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-		     uint8_t *sig, size_t *sig_len)
+static int stub_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		     size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	struct ele_stub *s = ctx;
 
-	if (s->fail || key_id == 0 || key_id > s->next_id || *sig_len < 1)
+	if (s->fail || !kp || key_id == 0 || key_id > s->next_id || *sig_len < 1)
 		return -1;
 	/* Not a signature: one byte derived from the message, enough to see the call. */
 	sig[0] = msg_len ? msg[0] : 0;
@@ -83,4 +84,18 @@ static int stub_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t 
 	return 0;
 }
 
-const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve };
+static int stub_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_stub *s = ctx;
+	size_t i, n = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+
+	if (s->fail || n == 0 || key_id == 0 || key_id > s->next_id || *out_len < n)
+		return -1;
+	/* Not a public key: bytes derived from the key id, enough to see the call. */
+	for (i = 0; i < n; i++)
+		out[i] = (uint8_t)(key_id + i);
+	*out_len = n;
+	return 0;
+}
+
+const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve, stub_pubkey };

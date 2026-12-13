@@ -47,23 +47,56 @@ enum ele_commit {
  * ELE_NOT_COMMITTED is only for failures before the started marker. */
 #define ELE_OP_UNKNOWN (-2)
 
+/* ele_generate_key and ele_sign return this (not -1) for a key parameter the
+ * client holds but no firmware it supports lists (struct ele_key_params,
+ * listed false): refused before any ops-table call, so nothing is sent, the
+ * state stays ELE_NOT_COMMITTED and the CLI exits 4 (client.md, "Key
+ * parameters"). */
+#define ELE_OP_UNSUPPORTED (-3)
+
 /* The decision, a pure function: rollback-protected only with both flags sent
  * and acknowledged for this operation, no counter warning and the counter
  * split configured (architecture.md, "Key store rollback protection"). */
 enum ele_commit ele_classify(uint32_t flags_sent, const struct ele_ack *ack);
 const char *ele_commit_name(enum ele_commit c);
 
+/* The key parameter of a request: curve and size of an enclave device key
+ * (docs/secure-key-handling/client.md, "Key parameters"). */
+enum ele_key_alg { ELE_KEY_ECDSA_P256, ELE_KEY_ECDSA_P384 };
+
+struct ele_key_params {
+	const char *name;    /* the request name: ecdsa-p256, ecdsa-p384 */
+	enum ele_key_alg alg;
+	uint32_t bits;	     /* the key size in bits: 256, 384 */
+	size_t sig_len;	     /* the raw r||s signature length in bytes: 64, 96 */
+	bool listed;	     /* a firmware the client supports lists it; false:
+			      * the name is known and every request with it is
+			      * refused (ELE_OP_UNSUPPORTED), alg, bits and
+			      * sig_len carry no value */
+};
+
+/* The entry for a request name, or NULL for a name the client does not hold.
+ * An entry with listed false is returned too: the caller refuses it. */
+const struct ele_key_params *ele_key_params_find(const char *name);
+
 /* The library side. Each call returns 0 or a negative error and fills ack
  * for the update calls. */
 struct ele_ops {
-	int (*generate)(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_ack *ack);
-	int (*sign)(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-		    uint8_t *sig, size_t *sig_len);
+	int (*generate)(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
+			struct ele_ack *ack);
+	/* kp is the parameter the key was generated with: it names the scheme
+	 * and the signature length (kp->sig_len); any other length is refused. */
+	int (*sign)(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		    size_t msg_len, uint8_t *sig, size_t *sig_len);
 	int (*del)(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack);
 	/* Data storage (RM00284 Rev. 4.5 §3.8): data only, never a key. */
 	int (*data_store)(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
 			  struct ele_ack *ack);
 	int (*data_retrieve)(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len);
+	/* The public key of key_id (RM00284 Rev. 4.5 §3.21): X then Y, each
+	 * coordinate kp->bits / 8 bytes; a read, never an update. On entry
+	 * *out_len is the capacity; on success the length written. */
+	int (*pubkey)(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len);
 };
 
 /* The largest data object put or get moves (bytes). */
@@ -80,10 +113,15 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
 /* Generate a key in the key store. A failed call or a not-committed update
  * returns -1 and no key id counts. *state is set whenever the call reached
  * the library. No generate succeeds through the shipped backend, which cannot
- * show the counter acknowledgement (fail closed, the owner's decision, client.md). */
-int ele_generate_key(struct ele_client *c, uint32_t *key_id, enum ele_commit *state);
-int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-	     uint8_t *sig, size_t *sig_len);
+ * show the counter acknowledgement (fail closed, the owner's decision, client.md).
+ * kp is the key parameter (ele_key_params_find); NULL makes no call, and an
+ * unlisted kp makes none either and returns ELE_OP_UNSUPPORTED. */
+int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,
+		     enum ele_commit *state);
+/* Sign with the key's parameter kp (ele_key_params_find); NULL makes no call,
+ * an unlisted kp makes none and returns ELE_OP_UNSUPPORTED. */
+int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+	     size_t msg_len, uint8_t *sig, size_t *sig_len);
 /* Delete a key. The library's delete has the strict-operation flag and no
  * monotonic-counter flag, so the counter is never acknowledged and *state is
  * never ELE_ROLLBACK_PROTECTED for a delete. Under the owner's fail-closed rule this
@@ -105,5 +143,20 @@ int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, 
  * zeroed, a capacity of ELE_DATA_MAX + 1 and above included (it is refused
  * before any call, and still zeroed). */
 int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len);
+
+/* The largest public key pub returns: X then Y of P-384 (bytes). */
+#define ELE_PUB_MAX 96u
+
+/* The public key length of a listed parameter: twice the coordinate size
+ * (64 for P-256, 96 for P-384); 0 for NULL or an unlisted parameter. */
+size_t ele_pub_len(const struct ele_key_params *kp);
+
+/* Read the public key of key_id, generated with kp: X then Y. A read, not an
+ * update: no rollback state. 0 with *out_len = ele_pub_len(kp); -1 on any
+ * failure, a reply of another length included, with out zeroed up to the
+ * capacity and *out_len 0. kp NULL makes no call; an unlisted kp makes none
+ * and returns ELE_OP_UNSUPPORTED (out zeroed). */
+int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out,
+		   size_t *out_len);
 
 #endif

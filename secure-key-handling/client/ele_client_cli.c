@@ -3,8 +3,11 @@
  * never runs it on a board. It prints the commit state of every update, and
  * never a key: a key is an id.
  *
- *   ele_client <store-id> <nonce-fd> gen
- *   ele_client [--raw] <store-id> <nonce-fd> sign <key-id> <msg-fd>
+ *   ele_client <store-id> <nonce-fd> gen <key-params>
+ *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key;
+ *       sign takes the key's parameter, which sets the scheme and the
+ *       signature length (64 or 96 bytes)
+ *   ele_client [--raw] <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>
  *       the signature on stdout: one line of lowercase hex, or --raw bytes
  *   ele_client <store-id> <nonce-fd> del <key-id>
  * The nonce is a credential: read from the descriptor, never from argv.
@@ -35,8 +38,12 @@
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
-			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id>\n"
+	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>\n"
+			"       <key-params> is ecdsa-p256 or ecdsa-p384: the curve and size of the key gen asks for;\n"
+			"       sign takes the key's parameter: the signature is 64 bytes for ecdsa-p256, 96 for ecdsa-p384\n"
+			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id> | pub <key-params> <key-id>\n"
+			"       pub prints the key's public coordinates, X then Y (64 bytes for ecdsa-p256, 96 for ecdsa-p384),\n"
+			"       as hex, or exactly with --raw\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
@@ -53,11 +60,6 @@ static int usage(void)
 			"       never the nonce, a message, a signature or a challenge; an unwritable trace makes the exit nonzero\n");
 	return 2;
 }
-
-/* The enclave's attestation response, as returned: one "info <hex>" line
- * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
- * --raw writes the information bytes then the signature bytes. Nothing is
- * verified here. */
 
 /* Resolves path's directory entry: the real path of its parent directory
  * and its last component. Returns -1 when the parent does not resolve. */
@@ -184,7 +186,10 @@ static void between_renames(void)
  * renamed onto their targets only after the call and both writes
  * succeeded. A failure leaves neither target changed, except when the second
  * rename fails: the new first target and any previous second target are
- * then removed, so no failure leaves one file of a pair. Neither target may
+ * then removed, so a failure leaves no file of a pair, with one exception:
+ * when the previous second target cannot be removed, the run exits 1 and
+ * says so, and no information file is left beside that old signature, so
+ * nothing pairs with it. Neither target may
  * name the other's lock file (checked before any HSM call). Writers of one pair are serialized by an exclusive flock
  * on <info-out>.lock (left in place: removing it would let two writers lock
  * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
@@ -267,6 +272,11 @@ out:
 	return rc;
 }
 
+/* attest <challenge-hex> [<info-out> <sig-out>]: the enclave's attestation
+ * response, as returned. With the two paths, attest_files writes it; else
+ * one "info <hex>" line (the signed information buffer) and one "sig <hex>"
+ * line, lowercase hex, and --raw writes the information bytes then the
+ * signature bytes. Nothing is verified here. */
 static int attest(const struct ele_cli_cmd *cmd)
 {
 	static struct ele_attest_resp r;
@@ -340,6 +350,15 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		}
 		return attest(&cmd);
 	}
+	/* A key parameter the client knows but no firmware it supports lists
+	 * (ML-DSA): refused first, before the split check, the message, the
+	 * nonce and any HSM call. Exit 4, distinct from a usage error (2, an
+	 * unknown name) and a failure (1); the trace line has nothing sent. */
+	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN || cmd.op == ELE_CLI_PUB) && cmd.params &&
+	    !cmd.params->listed) {
+		fprintf(stderr, "ele_client: unsupported %s\n", cmd.params->name);
+		return 4;
+	}
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
@@ -395,7 +414,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	ele_client_init(&cl, &ele_trace_ops, tr);
 	switch (cmd.op) {
 	case ELE_CLI_GEN:
-		rc = ele_generate_key(&cl, &id, &st) == 0 ? 0 : 1;
+		rc = ele_generate_key(&cl, cmd.params, &id, &st) == 0 ? 0 : 1;
 		if (rc == 0 && (printf("key %u %s\n", id, ele_commit_name(st)) < 0 || fflush(stdout) != 0)) {
 			/* The key exists whatever stdout did: name it on stderr. */
 			fprintf(stderr, "ele_client: cannot write the result; key %u was generated, commit state %s\n",
@@ -405,7 +424,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		}
 		break;
 	case ELE_CLI_SIGN:
-		rc = ele_sign(&cl, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
+		rc = ele_sign(&cl, cmd.params, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
 		if (rc == 0 && cmd.raw) {
 			/* The signature bytes, exactly, on stdout. */
 			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))
@@ -462,6 +481,27 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 			rc = 1;
 		if (rc == 1 && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the data to stdout\n");
+		break;
+	case ELE_CLI_PUB:
+		/* A read: no started marker, so a failure is a plain failure.
+		 * X then Y, each the curve's coordinate size, as one line of
+		 * lowercase hex or exactly with --raw. */
+		n = ELE_PUB_MAX;
+		rc = ele_public_key(&cl, cmd.params, cmd.key_id, sig, &n) == 0 ? 0 : 1;
+		if (rc == 0 && cmd.raw) {
+			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))
+				rc = 1;
+		} else if (rc == 0) {
+			for (i = 0; i < n && rc == 0; i++)
+				if (printf("%02x", sig[i]) < 0)
+					rc = 1;
+			if (rc == 0 && putchar('\n') == EOF)
+				rc = 1;
+		}
+		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
+			rc = 1;
+		if (rc == 1 && ferror(stdout))
+			fprintf(stderr, "ele_client: cannot write the public key to stdout\n");
 		break;
 	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
 		break;
@@ -552,6 +592,11 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		l.op = ELE_TRACE_DATA_GET;
 		l.has_key_id = true;
 		l.key_id = cmd->data_id;
+		break;
+	case ELE_CLI_PUB:
+		l.op = ELE_TRACE_PUB_KEY;
+		l.has_key_id = true;
+		l.key_id = cmd->key_id;
 		break;
 	}
 	if (ele_trace_write(cmd->trace_fd, &l) != 0) {

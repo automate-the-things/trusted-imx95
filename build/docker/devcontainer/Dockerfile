@@ -11,13 +11,13 @@
 # CST_PATH at build time and never enters the image (docs/references/README.md
 # §The Code Signing Tool in the build).
 
-ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG ALPINE_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # The secure-world stage's glibc base (below). Must equal scripts/tool-pins.sh's
 # SW_PYTHON_VERSION@SW_PYTHON_DIGEST, which `make build` checks.
 ARG SW_IMAGE=python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
 # The gosec and go-tools stages' Go toolchain (below). Must equal scripts/tool-pins.sh's
 # GO_VERSION-alpine<ALPINE_VERSION major.minor>@GO_DIGEST, which `make build` checks.
-ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=golang:1.27.5-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 
 FROM ${ALPINE_IMAGE} AS base
 # coreutils: the scripts and tests use GNU date -d. safe.directory: the
@@ -115,7 +115,7 @@ ENV ELE_SRC=/opt/ele-src
 ENV REQUIRE_ELE_SRC=1
 # BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
 ENV REQUIRE_CPIO=1
-# SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
+# SPSDK 3.14.1 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
 # the venv is built here. py3-pip is a normal package and stays in the image: the

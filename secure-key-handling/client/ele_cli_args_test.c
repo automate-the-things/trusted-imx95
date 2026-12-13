@@ -30,6 +30,17 @@ static int parse(const char *a, const char *b, const char *c, const char *d, con
 	return ele_cli_parse(argc, argv, &cmd);
 }
 
+/* sign <key-params> <key-id> <msg-fd> on store 1, nonce fd 3; a NULL last
+ * word drops it. */
+static int parse_sign(const char *kp, const char *id, const char *fd)
+{
+	char *argv[8] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign",
+			  (char *)kp, (char *)id, (char *)fd, NULL };
+	struct ele_cli_cmd cmd;
+
+	return ele_cli_parse(fd ? 7 : 6, argv, &cmd);
+}
+
 /* attest <challenge-hex>: 8 or 32 hex digits, nothing after, no
  * --split-confirmed, and no credential or message descriptors. */
 static void attest_args(void)
@@ -135,24 +146,24 @@ static void trace_fd_args(void)
 	struct ele_cli_cmd cmd;
 
 	{
-		char *gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", NULL };
-		char *sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"7", (char *)"6", NULL };
+		char *gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256", NULL };
+		char *sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"ecdsa-p256", (char *)"7", (char *)"6", NULL };
 		char *att[] = { (char *)"ele_client", (char *)"attest", (char *)ch, NULL };
 
 		memset(&cmd, 0xaa, sizeof(cmd));
-		CHECK(ele_cli_parse(4, gen, &cmd) == 0 && cmd.trace_fd == -1, "gen without --trace-fd has no trace");
+		CHECK(ele_cli_parse(5, gen, &cmd) == 0 && cmd.trace_fd == -1, "gen without --trace-fd has no trace");
 		memset(&cmd, 0xaa, sizeof(cmd));
-		CHECK(ele_cli_parse(6, sign, &cmd) == 0 && cmd.trace_fd == -1, "sign without --trace-fd has no trace");
+		CHECK(ele_cli_parse(7, sign, &cmd) == 0 && cmd.trace_fd == -1, "sign without --trace-fd has no trace");
 		memset(&cmd, 0xaa, sizeof(cmd));
 		CHECK(ele_cli_parse(3, att, &cmd) == 0 && cmd.trace_fd == -1, "attest without --trace-fd has no trace");
 	}
 	{
 		char *gen[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"1", (char *)"3",
-				(char *)"gen", NULL };
+				(char *)"gen", (char *)"ecdsa-p256", NULL };
 		char *gen2[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"--trace-fd", (char *)"1023",
-				 (char *)"1", (char *)"3", (char *)"gen", NULL };
+				 (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256", NULL };
 		char *sign[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0x9", (char *)"--raw", (char *)"1",
-				 (char *)"3", (char *)"sign", (char *)"7", (char *)"6", NULL };
+				 (char *)"3", (char *)"sign", (char *)"ecdsa-p256", (char *)"7", (char *)"6", NULL };
 		char *del[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0", (char *)"1", (char *)"3",
 				(char *)"del", (char *)"7", NULL };
 		char *att[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"attest", (char *)ch, NULL };
@@ -160,14 +171,14 @@ static void trace_fd_args(void)
 				 (char *)"i", (char *)"s", NULL };
 
 		memset(&cmd, 0xaa, sizeof(cmd));
-		CHECK(ele_cli_parse(6, gen, &cmd) == 0 && cmd.op == ELE_CLI_GEN && cmd.trace_fd == 9 && cmd.nonce_fd == 3 &&
+		CHECK(ele_cli_parse(7, gen, &cmd) == 0 && cmd.op == ELE_CLI_GEN && cmd.trace_fd == 9 && cmd.nonce_fd == 3 &&
 			      cmd.store_id == 1 && !cmd.split_confirmed,
 		      "--trace-fd 9 gen: the trace descriptor is 9");
 		memset(&cmd, 0xaa, sizeof(cmd));
-		CHECK(ele_cli_parse(7, gen2, &cmd) == 0 && cmd.trace_fd == 1023 && cmd.split_confirmed,
+		CHECK(ele_cli_parse(8, gen2, &cmd) == 0 && cmd.trace_fd == 1023 && cmd.split_confirmed,
 		      "--trace-fd 1023 with --split-confirmed is accepted");
 		memset(&cmd, 0xaa, sizeof(cmd));
-		CHECK(ele_cli_parse(9, sign, &cmd) == 0 && cmd.op == ELE_CLI_SIGN && cmd.trace_fd == 9 && cmd.raw &&
+		CHECK(ele_cli_parse(10, sign, &cmd) == 0 && cmd.op == ELE_CLI_SIGN && cmd.trace_fd == 9 && cmd.raw &&
 			      cmd.msg_fd == 6,
 		      "--trace-fd 0x9 --raw sign is accepted");
 		memset(&cmd, 0xaa, sizeof(cmd));
@@ -188,43 +199,43 @@ static void trace_fd_args(void)
 
 		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 			char *gen[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)bad[i], (char *)"1", (char *)"3",
-					(char *)"gen", NULL };
+					(char *)"gen", (char *)"ecdsa-p256", NULL };
 
-			CHECK(ele_cli_parse(6, gen, &cmd) != 0, "--trace-fd with a value that is not a number up to 1023 is refused");
+			CHECK(ele_cli_parse(7, gen, &cmd) != 0, "--trace-fd with a value that is not a number up to 1023 is refused");
 		}
 	}
 	{
 		char *nonce[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"3", (char *)"1", (char *)"3",
-				  (char *)"gen", NULL };
+				  (char *)"gen", (char *)"ecdsa-p256", NULL };
 		char *nonce_hex[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0x3", (char *)"1", (char *)"3",
 				      (char *)"del", (char *)"7", NULL };
 		char *msg[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"6", (char *)"1", (char *)"3",
-				(char *)"sign", (char *)"7", (char *)"6", NULL };
+				(char *)"sign", (char *)"ecdsa-p256", (char *)"7", (char *)"6", NULL };
 		char *twice[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"--trace-fd", (char *)"8",
-				  (char *)"1", (char *)"3", (char *)"gen", NULL };
+				  (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256", NULL };
 		char *novalue[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"--trace-fd", NULL };
 		char *last[] = { (char *)"ele_client", (char *)"--trace-fd", NULL };
 		char *opt_value[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"--raw", (char *)"1", (char *)"3",
-				      (char *)"gen", NULL };
-		char *after_gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"--trace-fd",
-				      (char *)"9", NULL };
-		char *after_sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"7", (char *)"6",
+				      (char *)"gen", (char *)"ecdsa-p256", NULL };
+		char *after_gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256",
+				      (char *)"--trace-fd", (char *)"9", NULL };
+		char *after_sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"ecdsa-p256", (char *)"7", (char *)"6",
 				       (char *)"--trace-fd", (char *)"9", NULL };
 		char *after_store[] = { (char *)"ele_client", (char *)"1", (char *)"--trace-fd", (char *)"9", (char *)"3",
-					(char *)"gen", NULL };
-		char *joined[] = { (char *)"ele_client", (char *)"--trace-fd=9", (char *)"1", (char *)"3", (char *)"gen", NULL };
+					(char *)"gen", (char *)"ecdsa-p256", NULL };
+		char *joined[] = { (char *)"ele_client", (char *)"--trace-fd=9", (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256", NULL };
 
-		CHECK(ele_cli_parse(6, nonce, &cmd) != 0, "--trace-fd equal to the nonce descriptor is refused");
+		CHECK(ele_cli_parse(7, nonce, &cmd) != 0, "--trace-fd equal to the nonce descriptor is refused");
 		CHECK(ele_cli_parse(7, nonce_hex, &cmd) != 0, "--trace-fd 0x3 equal to the nonce descriptor 3 is refused");
-		CHECK(ele_cli_parse(8, msg, &cmd) != 0, "--trace-fd equal to the message descriptor is refused");
-		CHECK(ele_cli_parse(8, twice, &cmd) != 0, "--trace-fd given twice is refused");
+		CHECK(ele_cli_parse(9, msg, &cmd) != 0, "--trace-fd equal to the message descriptor is refused");
+		CHECK(ele_cli_parse(9, twice, &cmd) != 0, "--trace-fd given twice is refused");
 		CHECK(ele_cli_parse(4, novalue, &cmd) != 0, "--trace-fd without a value is refused");
 		CHECK(ele_cli_parse(2, last, &cmd) != 0, "--trace-fd alone is refused");
-		CHECK(ele_cli_parse(6, opt_value, &cmd) != 0, "--trace-fd followed by another option is refused");
-		CHECK(ele_cli_parse(6, after_gen, &cmd) != 0, "--trace-fd after gen is refused");
-		CHECK(ele_cli_parse(8, after_sign, &cmd) != 0, "--trace-fd after sign is refused");
-		CHECK(ele_cli_parse(6, after_store, &cmd) != 0, "--trace-fd after the store identifier is refused");
-		CHECK(ele_cli_parse(5, joined, &cmd) != 0, "--trace-fd=9 (one word) is refused");
+		CHECK(ele_cli_parse(7, opt_value, &cmd) != 0, "--trace-fd followed by another option is refused");
+		CHECK(ele_cli_parse(7, after_gen, &cmd) != 0, "--trace-fd after gen is refused");
+		CHECK(ele_cli_parse(9, after_sign, &cmd) != 0, "--trace-fd after sign is refused");
+		CHECK(ele_cli_parse(7, after_store, &cmd) != 0, "--trace-fd after the store identifier is refused");
+		CHECK(ele_cli_parse(6, joined, &cmd) != 0, "--trace-fd=9 (one word) is refused");
 	}
 }
 
@@ -335,6 +346,59 @@ static void data_args(void)
 	}
 }
 
+/* pub <key-params> <key-id>: a read of the public coordinates; the
+ * parameter is a known name, the key id a strict number, --raw accepted,
+ * --split-confirmed refused (no update). */
+static void pub_args(void)
+{
+	struct ele_cli_cmd cmd;
+	char *pub[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ecdsa-p384", (char *)"7",
+			NULL };
+	char *rpub[] = { (char *)"ele_client", (char *)"--raw", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"0x7", NULL };
+	char *spub[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *tpub[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"1", (char *)"3", (char *)"pub",
+			 (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *tnonce[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"3", (char *)"1", (char *)"3",
+			   (char *)"pub", (char *)"ecdsa-p256", (char *)"7", NULL };
+	char *mldsa[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ml-dsa-65", (char *)"7",
+			  NULL };
+	static const char *const bad[] = { "-1", "+1", " 1", "1x", "", "0x", "4294967296" };
+	size_t i;
+
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(6, pub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.params &&
+		      !strcmp(cmd.params->name, "ecdsa-p384") && cmd.key_id == 7 && cmd.store_id == 1 &&
+		      cmd.nonce_fd == 3 && cmd.msg_fd == -1 && !cmd.raw && !cmd.split_confirmed && cmd.trace_fd == -1,
+	      "pub ecdsa-p384 7: key 7, parameter ecdsa-p384");
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(7, rpub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.raw && cmd.key_id == 7 &&
+		      !strcmp(cmd.params->name, "ecdsa-p256"),
+	      "--raw pub is accepted");
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(8, tpub, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.trace_fd == 9,
+	      "--trace-fd 9 pub is accepted");
+	/* A known but unlisted parameter parses: the CLI refuses it, exit 4. */
+	memset(&cmd, 0xaa, sizeof(cmd));
+	CHECK(ele_cli_parse(6, mldsa, &cmd) == 0 && cmd.op == ELE_CLI_PUB && cmd.params && !cmd.params->listed,
+	      "pub ml-dsa-65 parses; the parameter is not listed");
+	CHECK(ele_cli_parse(7, spub, &cmd) != 0, "--split-confirmed pub is refused");
+	CHECK(ele_cli_parse(8, tnonce, &cmd) != 0, "--trace-fd equal to the nonce descriptor is refused for pub");
+	CHECK(parse("1", "3", "pub", "ecdsa-p521", "7") != 0, "pub with an unknown key parameter is refused (exit 2)");
+	CHECK(parse("1", "3", "pub", "ECDSA-P256", "7") != 0, "pub with a parameter in another case is refused");
+	CHECK(parse("1", "3", "pub", "7", NULL) != 0, "pub without a key parameter is refused");
+	CHECK(parse("1", "3", "pub", "ecdsa-p256", NULL) != 0, "pub without a key id is refused");
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		CHECK(parse("1", "3", "pub", "ecdsa-p256", bad[i]) != 0, "pub with a key id that is not a strict number is refused");
+	{
+		char *extra[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"pub", (char *)"ecdsa-p256",
+				  (char *)"7", (char *)"6", NULL };
+
+		CHECK(ele_cli_parse(7, extra, &cmd) != 0, "pub with an extra argument is refused");
+	}
+}
+
 static int nonce_from(const char *text, uint32_t *v)
 {
 	int p[2];
@@ -387,6 +451,7 @@ int main(void)
 	attest_files_args();
 	trace_fd_args();
 	data_args();
+	pub_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");
@@ -410,7 +475,7 @@ int main(void)
 	CHECK(ele_parse_u32("0x7", &v) == 0 && v == 7, "0x7 accepted");
 	CHECK(ele_parse_u32("0X7", &v) == 0 && v == 7, "0X7 accepted");
 	CHECK(parse("1", "3", "del", "0x0x7", NULL) != 0, "del 0x0x7 refused");
-	CHECK(parse("0x0x1", "3", "gen", NULL, NULL) != 0, "store id 0x0x1 refused");
+	CHECK(parse("0x0x1", "3", "gen", "ecdsa-p256", NULL) != 0, "store id 0x0x1 refused");
 	CHECK(nonce_from("0x0x7\n", &v) != 0, "nonce 0x0x7 refused");
 	CHECK(ele_parse_u32(NULL, &v) != 0, "null refused");
 
@@ -444,24 +509,83 @@ int main(void)
 		CHECK(ele_parse_u32_calls == before + 1, "the call counter counts the generic parser");
 	}
 
-	CHECK(parse("1", "3", "gen", NULL, NULL) == 0, "gen accepted");
+	CHECK(parse("1", "3", "gen", "ecdsa-p256", NULL) == 0, "gen ecdsa-p256 accepted");
+	/* gen takes exactly one key parameter, by its full name. */
+	{
+		static const char *const unknown[] = { "", "ecdsa", "ecdsa-p521", "ECDSA-P256", "ecdsa-p256 ",
+							"p256", "ecdsa-p25", "rsa-2048" };
+		char *p384[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p384", NULL };
+		char *p256[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ecdsa-p256", NULL };
+		struct ele_cli_cmd cmd;
+		size_t i;
+
+		CHECK(parse("1", "3", "gen", NULL, NULL) != 0, "gen without a key parameter refused");
+		for (i = 0; i < sizeof(unknown) / sizeof(unknown[0]); i++)
+			CHECK(parse("1", "3", "gen", unknown[i], NULL) != 0, "gen with an unknown key parameter refused");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, p384, &cmd) == 0 && cmd.op == ELE_CLI_GEN && cmd.params &&
+			      cmd.params == ele_key_params_find("ecdsa-p384") && cmd.params->alg == ELE_KEY_ECDSA_P384,
+		      "gen ecdsa-p384 sets the P-384 parameter");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, p256, &cmd) == 0 && cmd.op == ELE_CLI_GEN &&
+			      cmd.params == ele_key_params_find("ecdsa-p256") && cmd.params->alg == ELE_KEY_ECDSA_P256,
+		      "gen ecdsa-p256 sets the P-256 parameter");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, (char *[]){ (char *)"ele_client", (char *)"1", (char *)"3", (char *)"del",
+						   (char *)"7", NULL },
+				    &cmd) == 0 &&
+			      cmd.params == NULL,
+		      "del sets no key parameter");
+	}
 	CHECK(parse("1", "3", "del", "4", NULL) == 0, "del accepted");
-	CHECK(parse("1", "3", "sign", "4", "5") == 0, "sign accepted");
+	CHECK(parse_sign("ecdsa-p256", "4", "5") == 0, "sign ecdsa-p256 accepted");
+	{
+		char *p384[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"ecdsa-p384",
+				 (char *)"4", (char *)"5", NULL };
+		struct ele_cli_cmd cmd;
+
+		CHECK(ele_cli_parse(7, p384, &cmd) == 0 && cmd.op == ELE_CLI_SIGN && cmd.params &&
+			      cmd.params->sig_len == 96 && cmd.key_id == 4 && cmd.msg_fd == 5,
+		      "sign ecdsa-p384 accepted with a 96-byte signature length");
+	}
+	/* A known but unlisted parameter parses: the command refuses it as
+	 * unsupported (exit 4), not as a usage error. */
+	{
+		char *gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"ml-dsa-65", NULL };
+		char *sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"ml-dsa-65",
+				 (char *)"4", (char *)"5", NULL };
+		struct ele_cli_cmd cmd;
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, gen, &cmd) == 0 && cmd.op == ELE_CLI_GEN &&
+			      cmd.params == ele_key_params_find("ml-dsa-65") && !cmd.params->listed,
+		      "gen ml-dsa-65 parses with an unlisted parameter");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(7, sign, &cmd) == 0 && cmd.op == ELE_CLI_SIGN &&
+			      cmd.params == ele_key_params_find("ml-dsa-65") && !cmd.params->listed,
+		      "sign ml-dsa-65 parses with an unlisted parameter");
+	}
+	CHECK(parse_sign("ml-dsa-66", "4", "5") != 0, "sign with an unknown ML-DSA name refused");
+	CHECK(parse_sign("ecdsa-p521", "4", "5") != 0, "sign with an unknown key parameter refused");
+	CHECK(parse_sign("4", "5", NULL) != 0, "sign in the old grammar (no key parameter) refused");
+	CHECK(parse_sign("ecdsa-p256", "4", NULL) != 0, "sign with a key parameter but no message fd refused");
+	CHECK(parse_sign("ecdsa-p256", "ecdsa-p256", "5") != 0, "sign with a key parameter for the key id refused");
 	CHECK(parse("1", "3", "del", "4294967297", NULL) != 0, "del 4294967297 refused");
 	CHECK(parse("1", "3", "del", "1junk", NULL) != 0, "del 1junk refused");
 	CHECK(parse("1", "3", "del", "-1", NULL) != 0, "del -1 refused");
 	CHECK(parse("1", "3", "del", "", NULL) != 0, "del '' refused");
-	CHECK(parse("1", "3", "sign", "-1", "5") != 0, "sign -1 refused");
-	CHECK(parse("1", "3", "sign", "4", "m") != 0, "a message on argv refused");
-	CHECK(parse("1", "3", "sign", "4", "3") != 0, "message fd equal to the nonce fd refused");
-	CHECK(parse("1", "3", "sign", "4", "1024") != 0, "message fd above 1023 refused");
-	CHECK(parse("1x", "3", "gen", NULL, NULL) != 0, "bad store id refused");
-	CHECK(parse("1", "99999", "gen", NULL, NULL) != 0, "bad nonce fd refused");
+	CHECK(parse_sign("ecdsa-p256", "-1", "5") != 0, "sign -1 refused");
+	CHECK(parse_sign("ecdsa-p256", "4", "m") != 0, "a message on argv refused");
+	CHECK(parse_sign("ecdsa-p256", "4", "3") != 0, "message fd equal to the nonce fd refused");
+	CHECK(parse_sign("ecdsa-p256", "4", "1024") != 0, "message fd above 1023 refused");
+	CHECK(parse("1x", "3", "gen", "ecdsa-p256", NULL) != 0, "bad store id refused");
+	CHECK(parse("1", "99999", "gen", "ecdsa-p256", NULL) != 0, "bad nonce fd refused");
 	CHECK(parse("1", "3", "gen", "4", NULL) != 0, "gen with a key id refused");
+	CHECK(parse("1", "3", "gen", "ecdsa-p256", "4") != 0, "gen with a key parameter and a key id refused");
 	CHECK(parse("1", "3", "frob", NULL, NULL) != 0, "unknown command refused");
 	/* The nonce is never an argument: a number where the fd goes is a descriptor, and
 	 * a nonce-sized value there is refused as one. */
-	CHECK(parse("1", "305419896", "gen", NULL, NULL) != 0, "a nonce in argv is not accepted");
+	CHECK(parse("1", "305419896", "gen", "ecdsa-p256", NULL) != 0, "a nonce in argv is not accepted");
 
 	CHECK(nonce_from("1234\n", &v) == 0 && v == 1234, "nonce from a descriptor");
 	CHECK(nonce_from("0xdeadbeef", &v) == 0 && v == 0xdeadbeefu, "hex nonce, no newline");
@@ -479,12 +603,12 @@ int main(void)
 	}
 
 	{
-		char *ok[] = { "x", "--raw", "1", "3", "sign", "4", "5" };
+		char *ok[] = { "x", "--raw", "1", "3", "sign", "ecdsa-p256", "4", "5" };
 		char *bad[] = { "x", "--raw", "1", "3", "del", "4" };
 		char *unk[] = { "x", "--rw", "1", "3", "gen" };
 		struct ele_cli_cmd cmd;
 
-		CHECK(ele_cli_parse(7, ok, &cmd) == 0 && cmd.raw && cmd.op == ELE_CLI_SIGN, "--raw sign accepted");
+		CHECK(ele_cli_parse(8, ok, &cmd) == 0 && cmd.raw && cmd.op == ELE_CLI_SIGN, "--raw sign accepted");
 		CHECK(ele_cli_parse(6, bad, &cmd) != 0, "--raw on del refused");
 		CHECK(ele_cli_parse(5, unk, &cmd) != 0, "unknown option refused");
 	}

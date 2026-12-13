@@ -62,7 +62,7 @@ monotonic-counter flag were sent and acknowledged for that same operation, with 
 | Neither | n/a | not committed (the call fails) |
 
 The table is for an update that can carry both flags (key generate). A delete cannot, so it is at best committed, never
-rollback-protected ([below](#delete-is-never-rollback-protected-an-open-gap-for-the-owner)).
+rollback-protected ([below](#delete-is-never-rollback-protected-a-gap-accepted-as-reported)).
 
 **The call fails, and the command exits nonzero, whenever the update is not what was asked for:** a counter warning
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
@@ -100,7 +100,8 @@ The key-store child writes a one-byte marker to the parent just before the vendo
   failure. If the marker itself cannot be written, the update is not run.
 
 Exit codes: 0 success, 1 failure (including a generate or delete that ran on the device and is reported failed), 2 usage or setup (including a lock or nonce read failure), 3
-outcome unknown (the key store may have changed; check it before retrying). Tests: the backend test splits the
+outcome unknown (the key store may have changed; check it before retrying), 4 unsupported (a key parameter the client
+knows but no firmware it supports lists, refused before any HSM call; see "The key parameter" below). Tests: the backend test splits the
 child-killed, exits-nonzero, short-result, status -1 and vendor-error-code cases into before-marker (plain failure) and
 after-marker (unknown) cases for generate and delete, and `test/ele_client_test.sh` drives exit 3 end to end.
 
@@ -143,10 +144,10 @@ the legacy path:
   an error. A short reply that carries the device's success tag runs the response handler on zero-filled fields, and the
   legacy path sets the result to the success tag whatever the handler returned (`:346-350`; the handlers do not check
   the length), so the API returns `HSM_NO_ERROR`. That needs a success-tagged word from the device itself; the fields
-  read as zero: the sign handler leaves `exp_signature_size` 0, which the backend refuses (it needs 64), and a generate
+  read as zero: the sign handler leaves `exp_signature_size` 0, which the backend refuses (it needs the key parameter's length, 64 or 96), and a generate
   or delete with `HSM_NO_ERROR` is refused by `fill_ack` anyway (the counter is never acknowledged).
 - **No stale `exp_signature_size`.** The backend zeroes the argument structure before the call and accepts a signature
-  only if the call returns `HSM_NO_ERROR` and `exp_signature_size` is 64, and each child runs one operation, so a size
+  only if the call returns `HSM_NO_ERROR` and `exp_signature_size` equals the key parameter's length (64 or 96), and each child runs one operation, so a size
   left over from an earlier call cannot be read.
 
 Result: no path returns `HSM_NO_ERROR` without a success-tagged reply word from the device, and every return code
@@ -199,25 +200,34 @@ script checks that the `ele_client` link line in `scripts/ele-lib-build.sh` name
 test-only double that answers every update as committed) nor `ele_hsm_fake.c`, shows the check refuses a copy of the
 script with the double added, and checks with `nm` that a host CLI built the shipped way has none of the double's symbols.
 
-**Two options not taken:** (no recommendation; both are the owner's to choose):
+**Two options not taken:**
 
 - (a) A build-time patch of the pinned library, outside the tree, to surface the raw SAB rating.
 - (b) Accept strict plus `HSM_NO_ERROR` as a committed but not rollback-protected success.
+
+Owner question Q1 of the [plan](../plans/380.md#owner-questions) asked which stands while the shipped client can
+produce no usable key. Its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation
+of the board-row plans accepted as written): keep fail closed as the shipped default until B5 can run. Then choose
+between surfacing the reply's raw rating from the library and a vendor request; do not accept a bare success code as
+the acknowledgement. So (b) is not taken: a bare success code is never the acknowledgement. After B5 the choice is
+between surfacing the raw rating and a vendor request, and that choice is still open.
 
 ## Import is out of scope
 
 Wrapped-key import is out of scope for this row and belongs to oem-key-provisioning (`docs/SPEC.md:36`). The client has
 generate, sign and delete only.
 
-## Delete is never rollback-protected (an open gap, for the owner)
+## Delete is never rollback-protected (a gap accepted as reported)
 
 The library's key delete takes the strict-operation flag only: `op_delete_key_args_t` has a key identifier and
 flags, and its one flag is `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (`internal/hsm_delete_key.h`). There is no
 monotonic-counter flag on a delete, so the enclave can never acknowledge both flags for one. The rollback rule is not
 weakened: the client sends the strict flag alone on a delete and reports every delete as committed but **not
 rollback-protected**, and a test asserts it. The consequence is that a deleted key can come back if the key store is
-rolled back to an earlier copy. The gap is open, and is the owner's to decide (for example: accept it, delete by
-another route, or ask NXP). It is recorded here, not solved.
+rolled back to an earlier copy. Owner question Q2 of the [plan](../plans/380.md#owner-questions) put this gap to
+the owner; its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation of the
+board-row plans accepted as written): accept it as reported today (deleted, not rollback-protected, exit 1) and put
+the question to the vendor; add no second deletion route. The gap is recorded here, not solved.
 
 ## What is bound
 
@@ -312,8 +322,8 @@ and sign across every request-flag set, the operator assertion and every device 
 all-zero form reaches the call, once per generate or delete and never on a sign (`read_form_only`). Every test checks
 that no call carried a nonzero field. Nothing here is run on a board.
 
-**The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen | sign
-<key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
+**The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen <key-params> |
+sign <key-params> <key-id> <msg-fd> | del <key-id>`) is the front end of this backend. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
@@ -323,7 +333,40 @@ from the device read above. Without the flag, generate is refused before any HSM
 generate calls on the double). With the flag and a device split that is not configured or cannot be read, generate
 still fails (tests over the success double and over the shipped backend).
 
-**The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
+**The key parameter** (`gen <key-params>`) names the key to generate, and it is required. The names the command
+accepts are `ecdsa-p256` (a NIST P-256 key signing with ECDSA over SHA-256) and `ecdsa-p384` (NIST P-384, ECDSA over
+SHA-384); the backend passes the matching key size and permitted algorithm to the generate call. A `gen` without a
+name, with an unknown name (`ecdsa-p521`, `ECDSA-P256`, an empty string, a name with a trailing space) or with an
+extra argument is a usage error: it exits 2 before the nonce is read and before any HSM call. Tests:
+`ele_cli_args_test.c` (both names set the parameter, the others are refused), `ele_client_test.c` (a missing
+parameter makes no backend call), `ele_hsm_backend_test.c` (the fake receives 256 bits and the SHA-256 algorithm for
+P-256, 384 bits and SHA-384 for P-384) and `test/ele_client_test.sh` (the refused names over the CLI, and the size
+and algorithm each name reaches the library fake with).
+
+**Unlisted key parameters.** The client also knows `ml-dsa-44`, `ml-dsa-65` and `ml-dsa-87`, and no firmware it
+supports lists them (architecture.md, "Algorithms": a header constant does not show firmware support). Their entries
+carry no key type and no size. `gen` or `sign` with one of them parses, and is then refused before the split check,
+the nonce read and any HSM call: `ele_client: unsupported <name>` on stderr, exit 4, nothing sent (`ele_generate_key`
+and `ele_sign` return `ELE_OP_UNSUPPORTED` before any backend call). An unknown name stays a usage error (exit 2). The
+trace line carries exit 4 and no flag sent, and `scripts/skh-policy-check.py` fails a record with exit 4 whose
+`request_flags` are not empty. Tests: `ele_client_test.c` and `ele_hsm_backend_test.c` (no backend or library call,
+not committed, no key id), `ele_cli_args_test.c` (the names parse unlisted), `test/ele_client_test.sh` (exit 4 for
+`gen` and `sign` with no library call, the trace line kept by the policy check) and `test/skh_policy_check_test.sh`
+(exit 4 with a flag sent fails, with none passes).
+
+`sign <key-params>` takes the same names and is required too: it is the parameter the key was generated with. The
+backend sends the matching signature scheme (ECDSA over SHA-256 for `ecdsa-p256`, over SHA-384 for `ecdsa-p384`) and
+the signature length (64 bytes for P-256, 96 for P-384, `r||s`), and accepts a reply only when the size the library
+returns equals that length. A reply of any other size (a 64-byte reply to a P-384 request, say) is refused: the
+caller's buffer is zeroed, nothing is printed and the command exits 1. The library refuses a scheme other than the
+key's, so a name that does not match the key fails the same way. A `sign` without the name (the old `sign <key-id>
+<msg-fd>`) or with an unknown name is a usage error (exit 2, no HSM call). Tests: `ele_cli_args_test.c` (both names,
+the 96-byte length for P-384, the refused forms), `ele_hsm_backend_test.c` (the scheme the fake receives, 64 and 96
+bytes, the refused sizes 0, 64, 95, 97 and 128 for P-384 with the buffer zeroed, a buffer under 96 bytes refused
+before the call, both wrong-scheme cases) and `test/ele_client_test.sh` (`sign ecdsa-p384` prints 96 bytes, a
+64-byte reply to it exits 1 with no signature, both wrong-scheme cases exit 1, the old grammar exits 2).
+
+**The message to sign** comes from a file descriptor too (`sign <key-params> <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
 is refused. The message is read to EOF, before the nonce and before any HSM service is opened. It may be empty and is
 at most 65536 bytes; a longer message is refused, never truncated. A read failure exits 2 with `ele_client: cannot read
@@ -342,8 +385,26 @@ both, and `--raw` on `put`. Tests: `ele_cli_args_test.c` (the grammar and the re
 2049 and 0 bytes refused with no HSM call; exit 3 when the result is lost after the marker; the trace).
 
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` applies to `sign`, `get` and `attest` only). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>`; `--raw` applies to `sign`, `get`, `pub` and `attest` only). A test
 compares the output with the double's known signature bytes exactly.
+
+**The public-key command** (`ele_client [--trace-fd <fd>] [--raw] <store-id> <nonce-fd> pub <key-params> <key-id>`).
+`pub` reads the public key of enclave key `<key-id>` with `hsm_pub_key_recovery` and prints its coordinates, X then Y:
+64 bytes for `ecdsa-p256` and 96 for `ecdsa-p384`, as one line of lowercase hex, or exactly those bytes with `--raw`.
+`<key-params>` is the parameter the key was generated with; it names the coordinate size the client asks for and
+expects back. `pub` is a read, not an update: no request flags, no started marker, no commit state, and
+`--split-confirmed` is a usage error. Exit statuses: 0 on success; 1 when the call fails or the enclave reports a
+public key of any other size (`exp_out_key_size` not twice the coordinate size: a P-256 key read as `ecdsa-p384`, or a
+short reply), with `ele_client: failed` on stderr, nothing on stdout and the output buffer zeroed, never an unknown
+outcome; 2 on a usage error (an unknown parameter name, a key id that is not a strict number, a missing or extra
+argument); 4 for a known parameter no firmware lists (`pub ml-dsa-65`), refused before the nonce is read and with no
+HSM call, like `gen` and `sign`. The trace line is `{"api":"hsm","op":"pub_key_recovery","key_id":N,"exit":E}`, with
+no coordinates. Tests: `ele_cli_args_test.c` (the grammar, `--raw` accepted, an unknown name refused),
+`ele_client_test.c` (`case_pub`: 64 and 96 bytes, a reply of the wrong length refused with the output zeroed, an unlisted
+parameter with no call), `ele_hsm_backend_test.c` (`pub_key`: the arguments sent, the sizes 0, 64, 95, 97 and 128
+refused for P-384, a library error, no update call) and `test/ele_client_test.sh` (96 and 64 bytes over the fake, hex
+and `--raw`, a 64-byte reply to a P-384 request exits 1, `pub ml-dsa-65` exits 4 with no library call, the trace
+passes `make skh-policy-check`).
 
 **The `attest` command** (`ele_client [--raw] attest <challenge-hex>`, or
 `ele_client attest <challenge-hex> <info-out> <sig-out>`) asks the enclave for its device attestation
@@ -365,8 +426,10 @@ nonce descriptor, no credential, no counter-split read.
   `<sig-out>`, raw, and nothing goes to stdout. Each is written to a new temporary file in its target's directory
   (created exclusively, mode 0600); both are renamed onto their targets only after the call succeeded and both were
   written in full. On any failure the temporary files are removed and an existing target is left as it was; if the
-  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one file of a pair. Nothing is parsed or
-  verified: the verifier holds the enclave's public key.
+  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one
+  file of a pair, with one exception: when the second rename fails and the previous `<sig-out>` cannot be removed, the
+  command exits 1 and says so ("could not be removed"), and no information file is left beside that old signature, so
+  nothing pairs with it. Nothing is parsed or verified: the verifier holds the enclave's public key.
 - One writer per pair. The two-path form takes an exclusive `flock` on `<info-out>.lock` (created mode 0600, a
   symlink refused, left in place afterwards) before it writes either temporary file and holds it until both renames
   are done, so a second `ele_client attest` to the same `<info-out>` waits for the first to finish. A writer that
@@ -395,14 +458,15 @@ a failed attest and unwritable target directories leaving no file of a pair, and
 fake only; no board run yet**, so the information buffer's size and layout on the i.MX 95 are unconfirmed.
 
 **The trace (`--trace-fd <fd>`).** `--trace-fd` comes before the command, in every form (`ele_client --trace-fd 8
---split-confirmed 5 3 gen 8>>trace.jsonl`, `ele_client --trace-fd 8 attest <challenge-hex>`). The descriptor is parsed
+--split-confirmed 5 3 gen ecdsa-p256 8>>trace.jsonl`, `ele_client --trace-fd 8 attest <challenge-hex>`). The descriptor is parsed
 like the others (strict decimal or `0x` hex, at most 1023) and must differ from `<nonce-fd>` and `<msg-fd>`; given
 twice, without a value, after the command or as `--trace-fd=N`, it is a usage error. Every run whose command line parses appends
 one JSON line to that descriptor, after the operation's own report and before the exit, in the fields
 `scripts/skh-policy-check.py` reads ([architecture.md](architecture.md), "The policy check"):
 
-- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign`, `attest` or `data_storage` (with `direction`
-  `store` for `put`, `retrieve` for `get`, and the numeric `data_id`);
+- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign`, `attest`, `pub_key_recovery` (`pub`, with the
+  numeric `key_id`, no flags and no claim) or `data_storage` (with `direction` `store` for `put`, `retrieve` for
+  `get`, and the numeric `data_id`);
 - on a `put`, `claimed`, the commit state the command reported, never `rollback-protected` (the writer refuses
   it, and `scripts/skh-policy-check.py` fails a `data_storage` record that claims it); a `get` carries no claim;
 - on a generate, `generated_in` (`enclave`: the client has no import path);
@@ -411,7 +475,7 @@ one JSON line to that descriptor, after the operation's own report and before th
   read, never `--split-confirmed`), and `claimed`, the commit state the command reported (`rollback-protected`,
   `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`);
 - the numeric key identifier where there is one (a generate that released no key has none);
-- `exit`, the command's exit status.
+- `exit`, the command's exit status (0 to 4; a line with exit 4, an unsupported key parameter, has no flag sent).
 
 The flags and the acknowledgement come from a recorder around the backend (`ele_trace.c`), so the line holds what was
 sent and returned, not what the command concluded. A refused generate (no `--split-confirmed`) and a setup failure
@@ -454,8 +518,9 @@ records the store id and the caller's nonce slot (one operation per open).
   A child that cannot lock gets nothing and the operation fails closed. The backend test logs the events in order
   (child locked, parent sending, child received) and checks a child that fails to lock never sees the nonce;
 - the child erases its nonce and arguments copies, scrubs its stack after the key-store open, and writes the result
-  (status, and for sign the 64-byte signature) to the same pipe back;
-- the parent accepts only a normal exit 0, exactly one full-size result with status 0, and for sign a length of 64. A
+  (status, and for sign the signature, 64 or 96 bytes) to the same pipe back;
+- the parent accepts only a normal exit 0, exactly one full-size result with status 0, and for sign the key
+  parameter's length (64 for P-256, 96 for P-384). A
   signal, a nonzero exit, a short or long result, a wrong signature length, or a failed `pipe`, `fork`, `read` or
   `waitpid` fails the operation closed. Generate and delete still fail closed on the counter acknowledgement. The
   parent first locks its own memory (`ELE_HSM_OPEN_NOLOCK`, exit 2, nonce erased and never handed over, when that fails).
@@ -484,7 +549,7 @@ fails (a stub, and the real `mlockall` in a child with `RLIMIT_MEMLOCK` 0); `tes
 memory-lock limit to the hard one and fails, naming the limit, on a host where the lock still cannot be taken. Isolation
 tests (`ele_hsm_backend_test.c`, the double records into shared memory): the vendor call runs in a different pid; a child
 killed by a signal, a nonzero child exit, and a short result (0 and 7 of 8 bytes) each fail the open; the parent's nonce
-buffer is zero after every outcome; the 64-byte signature length check is unchanged.
+buffer is zero after every outcome; the signature length check (64 or 96 bytes, from the key parameter) is unchanged.
 
 **A result that cannot be written.** `gen` and `del` check `printf` and `fflush`. When stdout cannot be written (a full
 disk, a closed pipe) the command exits 1 and prints the key id and its commit state on stderr
@@ -587,12 +652,14 @@ and only the board can. "Read twice" means a second, separate reading re-read th
 | No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step; the backend calls it only in its all-zero read form, to read the split (see [What is bound](#what-is-bound)), never to configure it. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
 | Generate writes the key id into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95` (the handler does not check the rating); the response handler runs at `sab_msg/sab_process_msg.c:333` | read twice |
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
-| The signature is 64 bytes (P-256 `r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but 64 | **provisional** (size not fixed by the library; board) |
+| The signature is 64 bytes for P-256 and 96 bytes for P-384 (`r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but the key parameter's (64 or 96) | **provisional** (size not fixed by the library; board) |
 | The library keeps an unwiped stack copy of the key-store nonce | `sab_msg/sab_process_msg.c:170, 216, 268, 368`; `sab_msg/sab_key_store.c:32` | read twice; the call runs in a child process |
+| `pub` reads an enclave key's public key with `hsm_pub_key_recovery(key_store_hdl, args)` on the open key store, sending the key id, the output buffer and its size (RM00284 Rev. 4.5 §3.21) | `include/hsm/internal/hsm_key_recovery.h:29-47` (`op_pub_key_recovery_args_t`: `key_identifier` `:32`, `out_key` `:34`, `out_key_size` `:36`), `:58` (the function); `ele_hsm_consts_check.c` asserts the field sizes | read once |
+| A successful public key read reports the response size in `exp_out_key_size` (PSA build only), not in `out_key_size`; the backend refuses any size but twice the key parameter's coordinate size (64 or 96) and zeroes the output | `include/hsm/internal/hsm_key_recovery.h:40` (the field, under `PSA_COMPLIANT`); `sab_msg/sab_key_recovery.c:66` (set from the response) | read once; the coordinate order, X then Y, is **provisional** (board) |
 
-Consequences in the backend: `hsm_sign` refuses a buffer under 64 bytes before the call, reads `exp_signature_size`
-after the call and accepts only 64 (this binding supports P-256 only): any other length is refused, the caller's buffer
-is zeroed and nothing is printed; on a success it reports 64. The CLI's signature buffer starts zeroed. A generate that fails still returns the key id it was given. The test
+Consequences in the backend: `hsm_sign` refuses a buffer shorter than the key parameter's signature length (64 for
+P-256, 96 for P-384) before the call, reads `exp_signature_size` after the call and accepts only that length: any other
+length is refused, the caller's buffer is zeroed and nothing is printed; on a success it reports that length. The CLI's signature buffer starts zeroed. A generate that fails still returns the key id it was given. The test
 double (`ele_hsm_fake.c`) follows the same source: a sign leaves `signature_size` alone.
 
 ## The image recipe
@@ -602,9 +669,14 @@ directory's sources (a local file source, no fetch) against the image's own `imx
 `ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
 binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
 Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
-builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. It is not installed by default until
-the counter acknowledgement (Q1) and the key-store blob directory (Q7) are settled (Q8 of the
-[plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456). The sysroot's header paths and the daemon's package name are marked `MISSING` in
+builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. Installing it by default is owner
+question Q8 of the [plan](../plans/380.md#owner-questions), whose recommended answer is accepted (owner decision
+1873, queue item 456: every recommendation of the board-row plans accepted as written): not until Q1 and Q7 are
+answered; the recipe stays opt-in. Q7, where the key-store blobs live, is accepted by the same decision: (a), as OQ4
+recommends: a directory of its own on `xkms-state`, readable only by the account the library's storage daemon runs
+as (the answer names that account; OQ4 names `xkmsd`). Until the answer no image starts the daemon. Q1 stays open in
+its second half (the choice after B5), so the client stays opt-in. The sysroot's header paths and the daemon's
+package name are marked `MISSING` in
 the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
 `make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
 happened, so the recipe is not counted as tested.

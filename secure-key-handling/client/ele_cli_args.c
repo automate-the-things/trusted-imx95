@@ -145,15 +145,23 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 	if (ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
 		return -1;
 	cmd->nonce_fd = (int)fd;
-	if (!strcmp(argv[3], "gen") && argc == 4) {
+	if (!strcmp(argv[3], "gen") && argc == 5) {
 		cmd->op = ELE_CLI_GEN;
-	} else if (!strcmp(argv[3], "sign") && argc == 6) {
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
+	} else if (!strcmp(argv[3], "sign") && argc == 7) {
+		/* sign <key-params> <key-id> <msg-fd>: the parameter the key was
+		 * generated with names the scheme and the signature length. */
 		cmd->op = ELE_CLI_SIGN;
-		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
+		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
 			return -1;
 		/* The message comes from a descriptor, like the nonce, never from
 		 * argv: a message argument is not a number and is refused here. */
-		if (ele_parse_u32(argv[5], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
+		if (ele_parse_u32(argv[6], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
 			return -1;
 		cmd->msg_fd = (int)fd;
 	} else if (!strcmp(argv[3], "del") && argc == 5) {
@@ -173,12 +181,22 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->op = ELE_CLI_GET;
 		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
 			return -1;
+	} else if (!strcmp(argv[3], "pub") && argc == 6) {
+		/* pub <key-params> <key-id>: a read of the key's public
+		 * coordinates; the parameter names their length. */
+		cmd->op = ELE_CLI_PUB;
+		cmd->params = ele_key_params_find(argv[4]);
+		if (!cmd->params)
+			return -1;
+		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
+			return -1;
 	} else {
 		return -1;
 	}
-	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET)
+	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET && cmd->op != ELE_CLI_PUB)
 		return -1;
-	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET))
+	/* No update, no counter split: put, get and pub refuse the option. */
+	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET || cmd->op == ELE_CLI_PUB))
 		return -1;
 	/* The trace never shares a descriptor with the credential or the
 	 * message: it is written to, they are read whole. */

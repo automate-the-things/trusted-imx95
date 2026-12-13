@@ -169,6 +169,21 @@ out=$(CHK="$scratch/no-secrets.py" expect "scratch" "$work/key-token.json" 1 "\$
 if [[ $out == FAIL* ]]; then ok "scratch without the deny-list pass lets a secret through"
 else bad "no deny-list pass still fails the secret fixture"; fi
 
+# --fields prints the FIELDS names, one per line, and reads no file
+want=$(python3 -I - "$chk" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+block = text.split("FIELDS = (", 1)[1].split("\n)\n", 1)[0]
+print("\n".join(re.findall(r'^    \("([a-z_0-9]+)", ', block, re.M)))
+EOF
+)
+got=$(python3 -I "$chk" --fields)
+if [[ -n $want && $got == "$want" ]]; then ok "--fields prints the FIELDS names and nothing else"
+else bad "--fields output differs from the FIELDS names"; fi
+python3 -I "$chk" --fields extra >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 2 ]]; then ok "--fields with an extra argument is a usage error"
+else bad "--fields with an extra argument exits $rc, not 2"; fi
+
 # the doc says what it is
 d=$(<"$doc")
 if [[ $d == *"Status: proposed, pending owner approval"* ]]; then ok "record-format.md says Status: proposed, pending owner approval"
