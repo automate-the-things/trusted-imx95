@@ -1285,4 +1285,79 @@ else
 	fi
 fi
 
+# The provisioning step on its own, with a stub xkmsd whose init writes the
+# three files one by one and a node key (FAKE_INIT=die: the init is killed
+# with the helper after the first file, as a power loss would leave it). An
+# interrupted init (the pending mark, or storage without the CA bundle) is
+# provisioned again on the next start; a completed one is never touched.
+pv=$scratch/prov
+mkdir -p "$pv"
+cat >"$pv/xkmsd" <<'EOF'
+#!/bin/sh
+echo init >>"$PROV_LOG"
+while [ $# -gt 0 ]; do
+	case $1 in -data-dir) d=$2; shift ;; esac
+	shift
+done
+mkdir -p "$d"
+echo "admin cert" >"$d/admin-cert.pem"
+if [ "${FAKE_INIT:-}" = die ]; then kill -9 "$PPID"; exit 1; fi
+echo "admin key" >"$d/admin-key.pem"
+echo "node key $$" >"$d/node-key.pem"
+echo "ca bundle" >"$d/ca-bundle.pem"
+EOF
+chmod +x "$pv/xkmsd"
+# prov_run DIR [VAR=value...]: one start of the helper over DIR/state.
+prov_run() {
+	local d=$1
+	shift
+	mkdir -p "$d/state"
+	env PROV_LOG="$d/log" "$@" sh "$ROOT/$provision_rel" "$pv/xkmsd" /dev/null "$d/state" >"$d/out" 2>&1
+}
+prov_inits() { [ -f "$1/log" ] && wc -l <"$1/log" | tr -d ' ' || echo 0; }
+prov_done() { # DIR: the three files are there and no pending mark is left
+	local f
+	for f in admin-cert.pem admin-key.pem ca-bundle.pem; do [ -s "$1/state/storage/$f" ] || return 1; done
+	[ ! -e "$1/state/dev-provision.pending" ]
+}
+d=$pv/fresh
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && prov_done "$d"; then
+	pass "provision: an empty state is initialised, no pending mark left"
+else
+	fail "provision: an empty state is initialised, no pending mark left" "$(cat "$d/out")"
+fi
+k0=$(cat "$d/state/storage/node-key.pem" 2>/dev/null)
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && [ "$(cat "$d/state/storage/node-key.pem" 2>/dev/null)" = "$k0" ]; then
+	pass "provision: a completed init is left alone on restart (no init, node key unchanged)"
+else
+	fail "provision: a completed init is left alone on restart (no init, node key unchanged)" "$(cat "$d/out")"
+fi
+d=$pv/killed
+(prov_run "$d" FAKE_INIT=die) 2>/dev/null
+if [ -d "$d/state/storage" ] && [ ! -e "$d/state/storage/ca-bundle.pem" ] && [ -e "$d/state/dev-provision.pending" ]; then
+	if prov_run "$d" && [ "$(prov_inits "$d")" = 2 ] && prov_done "$d"; then
+		pass "provision: an init killed after the storage directory exists is provisioned again on the next start"
+	else
+		fail "provision: an init killed after the storage directory exists is provisioned again on the next start" "$(cat "$d/out")"
+	fi
+else
+	fail "provision: the killed init leaves a partial storage and the pending mark" "$(ls -A "$d/state" 2>&1)"
+fi
+d=$pv/partial
+mkdir -p "$d/state/storage"
+echo "admin cert" >"$d/state/storage/admin-cert.pem"
+if prov_run "$d" && [ "$(prov_inits "$d")" = 1 ] && prov_done "$d"; then
+	pass "provision: a storage directory without ca-bundle.pem (no pending mark) is provisioned again"
+else
+	fail "provision: a storage directory without ca-bundle.pem (no pending mark) is provisioned again" "$(cat "$d/out")"
+fi
+d=$pv/marked
+prov_run "$d" >/dev/null
+: >"$d/state/dev-provision.pending"
+if prov_run "$d" && [ "$(prov_inits "$d")" = 2 ] && prov_done "$d"; then
+	pass "provision: complete files under a pending mark (killed before the check) are provisioned again"
+else
+	fail "provision: complete files under a pending mark (killed before the check) are provisioned again" "$(cat "$d/out")"
+fi
+
 finish
