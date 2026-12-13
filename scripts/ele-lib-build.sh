@@ -6,11 +6,8 @@
 #
 #   ele-lib-build.sh --check-lock [--lock FILE]
 #       offline: parse the lock and the toolchain pin, check every value
-#   ele-lib-build.sh --work DIR --out DIR [--cache DIR] [--lock FILE] [--board-validation]
-#       fetch (outside the tree), verify, build; needs the network. Only with
-#       --board-validation does it also build and publish ele_client_bv, the
-#       board-validation client (docs/secure-key-handling/board-validation.md);
-#       the default build has no ele_client_bv
+#   ele-lib-build.sh --work DIR --out DIR [--cache DIR] [--lock FILE]
+#       fetch (outside the tree), verify, build; needs the network
 #   ele-lib-build.sh --work DIR --src-only [--lock FILE]
 #       fetch and verify only: DIR/src is the pinned source (the toolchain
 #       image's ELE_SRC); no toolchain, no build
@@ -26,7 +23,6 @@ out=
 cache=
 check_only=0
 src_only=0
-board_validation=0
 
 die() { echo "ele-lib-build: $*" >&2; exit 1; }
 
@@ -38,7 +34,6 @@ while [ $# -gt 0 ]; do
 	--out) [ $# -ge 2 ] || die "--out needs a directory"; out=$2; shift ;;
 	--cache) [ $# -ge 2 ] || die "--cache needs a directory"; cache=$2; shift ;;
 	--src-only) src_only=1 ;;
-	--board-validation) board_validation=1 ;;
 	*) die "unknown argument $1" ;;
 	esac
 	shift
@@ -98,9 +93,6 @@ toolchain_pin() {
 }
 toolchain_pin
 
-if [ "$board_validation" = 1 ] && { [ "$check_only" = 1 ] || [ "$src_only" = 1 ]; }; then
-	die "--board-validation is a build option: give it with --work and --out only"
-fi
 if [ "$check_only" = 1 ]; then
 	echo "ele-lib-build: lock OK (${pin[ELE_REPO]} ${pin[ELE_COMMIT]}, toolchain ${tc[TOOLCHAIN_VERSION]})"
 	exit 0
@@ -265,25 +257,9 @@ m=$("${cross}readelf" -h "$out/ele_client" | while IFS= read -r l; do case $l in
 case $m in *AArch64*) ;; *) die "ele_client is not aarch64: $m" ;; esac
 needed=$("${cross}readelf" -d "$out/ele_client" | while IFS= read -r l; do case $l in *NEEDED*"[libele_hsm.so."*) echo "$l" ;; esac; done)
 [ -n "$needed" ] || die "ele_client does not need libele_hsm (its soname)"
-bins=(ele_client)
-if [ "$board_validation" = 1 ]; then
-	# Opt-in only (--board-validation): the board-validation client,
-	# ele_client_bv, the same sources with -DELE_BOARD_VALIDATION, which adds
-	# the K1 probe and its key-store CREATE path
-	# (docs/secure-key-handling/board-validation.md). The default build
-	# neither builds nor publishes it, the image recipe never installs it, and
-	# ele_client above, the image's client, has neither.
-	"${cross}gcc" -std=gnu11 -O1 -Wall -Wextra -Werror -DELE_BOARD_VALIDATION -o "$out/ele_client_bv" "${inc[@]}" \
-		"$cdir/ele_client.c" "$cdir/ele_hsm_backend.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c" \
-		-L"$out" -l:"$hsmlib" -lpthread ||
-		die "the board-validation client does not build or link against $hsmlib"
-	m=$("${cross}readelf" -h "$out/ele_client_bv" | while IFS= read -r l; do case $l in *Machine:*) echo "$l" ;; esac; done)
-	case $m in *AArch64*) ;; *) die "ele_client_bv is not aarch64: $m" ;; esac
-	bins+=(ele_client_bv)
-fi
-(cd "$out" && sha256sum -- *.so.* "${bins[@]}" >SHA256SUMS)
+(cd "$out" && sha256sum -- *.so.* ele_client >SHA256SUMS)
 [ ! -e "$final_out" ] || { [ -d "$final_out" ] && [ -z "$(ls -A -- "$final_out")" ]; } ||
 	die "--out $final_out was filled while the build ran; nothing was published"
 mkdir -p "$final_out"
 cp -a "$out"/. "$final_out"/
-echo "ele-lib-build: OK ($n libraries and ${bins[*]} in $final_out)"
+echo "ele-lib-build: OK ($n libraries and ele_client in $final_out)"

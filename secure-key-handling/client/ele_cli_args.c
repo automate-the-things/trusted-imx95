@@ -123,8 +123,6 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->raw = raw;
 		cmd->nonce_fd = -1;
 		cmd->msg_fd = -1;
-		cmd->sig_fd = -1;
-		cmd->pub_fd = -1;
 		cmd->trace_fd = trace;
 		if (argc == 5) {
 			if (raw || !argv[3][0] || !argv[4][0] || !strcmp(argv[3], argv[4]))
@@ -141,8 +139,6 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 	cmd->split_confirmed = split;
 	cmd->raw = raw;
 	cmd->msg_fd = -1;
-	cmd->sig_fd = -1;
-	cmd->pub_fd = -1;
 	cmd->trace_fd = trace;
 	if (ele_parse_u32(argv[1], &cmd->store_id) != 0)
 		return -1;
@@ -194,38 +190,9 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 			return -1;
 		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
 			return -1;
-#ifdef ELE_BOARD_VALIDATION
-	} else if (!strcmp(argv[3], "probe") && argc == 8) {
-		/* Board-validation client only (-DELE_BOARD_VALIDATION): the
-		 * image's client does not know the word and refuses it as usage.
-		 * probe <key-params> <msg-fd> <sig-fd> <pub-fd>: one volatile key
-		 * generated, used to sign the message and read back, in one
-		 * key-store lifetime. The message is read like sign's; the
-		 * signature and the public key go to their own descriptors. */
-		uint32_t m, s, p;
-
-		cmd->op = ELE_CLI_PROBE;
-		cmd->params = ele_key_params_find(argv[4]);
-		if (!cmd->params)
-			return -1;
-		if (ele_parse_u32(argv[5], &m) != 0 || m > 1023 || ele_parse_u32(argv[6], &s) != 0 || s > 1023 ||
-		    ele_parse_u32(argv[7], &p) != 0 || p > 1023)
-			return -1;
-		if ((int)m == cmd->nonce_fd || (int)s == cmd->nonce_fd || (int)p == cmd->nonce_fd || m == s || m == p ||
-		    s == p)
-			return -1;
-		cmd->msg_fd = (int)m;
-		cmd->sig_fd = (int)s;
-		cmd->pub_fd = (int)p;
-#endif
 	} else {
 		return -1;
 	}
-	/* probe writes raw bytes to its descriptors and confirms no split. */
-	if ((raw || split) && cmd->op == ELE_CLI_PROBE)
-		return -1;
-	if (trace != -1 && (trace == cmd->sig_fd || trace == cmd->pub_fd))
-		return -1;
 	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET && cmd->op != ELE_CLI_PUB)
 		return -1;
 	/* No update, no counter split: put, get and pub refuse the option. */

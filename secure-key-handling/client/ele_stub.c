@@ -98,27 +98,4 @@ static int stub_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_
 	return 0;
 }
 
-static int stub_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
-		      struct ele_probe_out *out)
-{
-	struct ele_stub *s = ctx;
-	size_t i, pub = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
-
-	if (s->fail || pub == 0 || pub > ELE_PROBE_MAX || kp->sig_len > ELE_PROBE_MAX)
-		return -1;
-	/* A volatile key: a new id, never counted as live in the store. Not a
-	 * signature nor a public key: bytes derived from the message and the
-	 * key id, enough to see the calls. */
-	out->key_id = ++s->next_id;
-	for (i = 0; i < kp->sig_len; i++)
-		out->sig[i] = (uint8_t)((msg_len ? msg[0] : 0) + i);
-	out->sig_len = kp->sig_len;
-	for (i = 0; i < pub; i++)
-		out->pub[i] = (uint8_t)(out->key_id + i);
-	out->pub_len = pub;
-	out->done = ELE_PROBE_ALL;
-	return 0;
-}
-
-const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store,
-				      stub_data_retrieve, stub_pubkey, stub_probe };
+const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve, stub_pubkey };

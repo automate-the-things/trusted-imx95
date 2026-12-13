@@ -7,7 +7,6 @@
  * delete never succeeds through it; this double answers every update as
  * committed with both flags acknowledged, so the command line's success path,
  * and the checks of its stdout writes, can be run. No library, no nonce kept. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -113,75 +112,7 @@ static int dbl_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_i
 	return -1;
 }
 
-/* The bytes of a probe output: the file the environment variable names, read
- * whole when it holds exactly want bytes (a test's own signature or public
- * key, so a capture check can verify them); otherwise known bytes. */
-static void dbl_probe_bytes(const char *var, uint8_t *out, size_t want, uint8_t seed)
-{
-	const char *path = getenv(var);
-	FILE *f;
-	size_t i, n = 0;
-	int extra = EOF;
-
-	if (path && *path && (f = fopen(path, "rb")) != NULL) {
-		n = fread(out, 1, want, f);
-		extra = fgetc(f);
-		fclose(f);
-	}
-	if (n == want && extra == EOF)
-		return;
-	for (i = 0; i < want; i++)
-		out[i] = (uint8_t)(seed + 3u * i);
-}
-
-/* The probe answers every step, the key being 7. ELE_DBL_PROBE_FAIL names the
- * first step that fails (gen, sign or pub, or close: all three answered and
- * the close failed); ELE_DBL_PROBE_SIG and
- * ELE_DBL_PROBE_PUB name files whose bytes it returns. */
-static int dbl_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
-		     struct ele_probe_out *out)
-{
-	const char *fail = getenv("ELE_DBL_PROBE_FAIL");
-	size_t pub = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
-
-	(void)ctx;
-	(void)msg;
-	(void)msg_len;
-	if (!kp || pub == 0 || pub > ELE_PROBE_MAX || kp->sig_len > ELE_PROBE_MAX)
-		return -1;
-	if (fail && strcmp(fail, "gen") == 0)
-		return -1;
-	out->key_id = 7;
-	out->done = ELE_PROBE_GENERATED;
-	if (fail && strcmp(fail, "sign") == 0)
-		return -1;
-	dbl_probe_bytes("ELE_DBL_PROBE_SIG", out->sig, kp->sig_len, 1);
-	out->sig_len = kp->sig_len;
-	out->done |= ELE_PROBE_SIGNED;
-	if (fail && strcmp(fail, "pub") == 0)
-		return -1;
-	dbl_probe_bytes("ELE_DBL_PROBE_PUB", out->pub, pub, 7);
-	out->pub_len = pub;
-	out->done |= ELE_PROBE_PUB;
-	/* close: every step answered, then the store or session close failed. */
-	if (fail && strcmp(fail, "close") == 0)
-		return -1;
-	return 0;
-}
-
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve, dbl_pubkey,
-				     dbl_probe };
-
-#if defined(ELE_BOARD_VALIDATION) && defined(ELE_TEST)
-/* ELE_TEST_PROBE_B3=met stands in for a met B3 condition of the probe
- * (ele_probe_b3_met); unset, the probe is refused as in the built client. */
-__attribute__((constructor)) static void dbl_probe_b3(void)
-{
-	const char *v = getenv("ELE_TEST_PROBE_B3");
-
-	ele_probe_b3_override = v && strcmp(v, "met") == 0;
-}
-#endif
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve, dbl_pubkey };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {
