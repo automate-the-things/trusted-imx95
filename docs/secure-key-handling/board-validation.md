@@ -80,8 +80,9 @@ records that failure, and its signature alone is not B4. B4 and K1
 name different test store ids, so neither run opens a store the other created. The key store and key it creates exist only under the owner's answer to Q6 of the
 [plan](../plans/380.md#owner-questions), whose recommended answer is accepted (owner decision 1873, queue item 456:
 every recommendation of the board-row plans accepted as written): yes, only after B3 shows no split is configured,
-with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. No B3 result
-shows that, so B4 is blocked (B3, above). Without the files the check reports `SKIP`.
+with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not
+approved, B4 is not run. No B3 result shows that no split is configured, so B4 is blocked (B3, above). Without the
+files the check reports `SKIP`.
 
 **K1.** A P-384 key the enclave holds signs, and the signature verifies off the board (RM00284 Rev. 4.5 §3.2, §3.4,
 §3.21). `k1-sig.bin` is the 96-byte r||s the probe's sign step makes over `k1-msg.bin`, and `k1-pub.bin` the 96-byte
