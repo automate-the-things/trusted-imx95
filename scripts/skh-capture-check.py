@@ -71,16 +71,33 @@ UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
 # The most bytes ele_client signs (ELE_MSG_MAX of ele_cli_args.h): a larger
 # message is refused before any enclave call, so K1 never verifies one.
 ELE_MSG_MAX = 65536
-# The most bytes read of any other K1, K2 or B3 file: each is a few lines or
+# The most bytes read of any other B4, K1 or K2 file: each is a few lines or
 # under a hundred bytes.
 SNAPSHOT_MAX = 1 << 20
-# The operations of the one K1 probe run: generate the volatile key, sign,
-# recover its public key. Any other record is an operation K1 does not make.
-K1_OPS = ("key_generate", "sign", "pub_key_recovery")
+# The most bytes read of b3-split.txt: one counter_split=<a>:<b> line.
+B3_MAX = 256
+# The records of one successful probe run (ele_client_cli.c, trace_probe):
+# generate the volatile key, sign, recover its public key, once each and in
+# that order. A failed step ends the run, so a retry is a second run.
+PROBE_OPS = ("key_generate", "sign", "pub_key_recovery")
+# Why no capture can show that no counter split is configured: the pinned
+# library's hsm_dev_mono_counter.h says the all-zero query fails when no split
+# is configured, so no success reply reports one, and a zero enclave
+# allocation in a reply that succeeded does not show the partition
+# unconfigured. B4 and K1 wait for an owner decision on what may stand in.
+NO_UNCONFIGURED_REPLY = ("no B3 result shows that no counter split is configured: the all-zero query fails "
+                         "when none is (hsm_dev_mono_counter.h of the pinned library), and a zero enclave "
+                         "allocation does not show the partition unconfigured")
 UNIT_STATE = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}
 LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
 RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
-SPLIT_LINE = re.compile(r"counter_split=(unconfigured|[0-9]+:[0-9]+)")
+SPLIT_LINE = re.compile(r"counter_split=([0-9]+:[0-9]+)")
+
+# Per run of main: the (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns) of
+# each input as regular_inputs first saw it, and the one snapshot of each
+# input read_snapshot took, keyed by (capture, name).
+IDENTITY = {}
+SNAPSHOTS = {}
 
 
 class UsageError(Exception):
@@ -314,30 +331,68 @@ def policy_check(name, data, op, want=0):
 
 def check_trace(capture):
     details = [policy_check("b2-trace.jsonl", read_bytes(capture, "b2-trace.jsonl"), "attest")]
-    if present(capture, "b4-trace.jsonl"):
-        details.append(policy_check("b4-trace.jsonl", read_bytes(capture, "b4-trace.jsonl"), "sign"))
+    if captured(capture, OPTIONAL_STEPS["B4"]):
+        regular_inputs(capture, "B4 not judged", OPTIONAL_STEPS["B4"])
+        trace = read_snapshot(capture, "b4-trace.jsonl")
+        details.append(policy_check("b4-trace.jsonl", trace, "sign"))
+        key_id = probe_records("b4-trace.jsonl", trace_records("b4-trace.jsonl", trace))
+        details.append(f"b4-trace.jsonl holds one successful probe run of key {key_id}")
     return "; ".join(details)
 
 
-def check_split(capture):
-    if not present(capture, "b3-split.txt"):
-        raise Skipped("B3 not captured (owner question Q5)")
-    lines = text_lines(capture, "b3-split.txt")
+def split_reading(capture):
+    """The <a>:<b> of b3-split.txt, from its one bounded snapshot: B3, B4 and
+    K1 judge the same bytes, read once."""
+    regular_inputs(capture, "B3 not judged", OPTIONAL_STEPS["B3"])
+    data = read_snapshot(capture, "b3-split.txt", B3_MAX, ", one counter_split line")
+    lines = [line.strip() for line in decode_lines("b3-split.txt", data)]
     if len(lines) != 1:
         raise Failed(f"b3-split.txt: {len(lines)} lines, one expected")
-    m = SPLIT_LINE.fullmatch(lines[0].strip())
+    if lines[0] == "counter_split=unconfigured":
+        raise Failed("b3-split.txt reads counter_split=unconfigured, which no B3 reply shows: " + NO_UNCONFIGURED_REPLY)
+    m = SPLIT_LINE.fullmatch(lines[0])
     if m is None:
-        raise Failed("b3-split.txt: not counter_split=unconfigured or counter_split=<n>:<n>")
-    return f"read as {m.group(1)} (recorded; the split is provisioning's to judge)"
+        raise Failed("b3-split.txt: not counter_split=<n>:<n>")
+    return m.group(1)
+
+
+def check_split(capture):
+    if not captured(capture, OPTIONAL_STEPS["B3"]):
+        raise Skipped("B3 not captured (owner question Q5)")
+    return f"read as {split_reading(capture)} (recorded; the split is provisioning's to judge)"
+
+
+def probe_gate(capture, step):
+    """B4 and K1 stay blocked: they were to run only after B3 showed no split
+    configured, and no B3 result can show that (NO_UNCONFIGURED_REPLY). A
+    B3 reading of a configured split contradicts the probe's own record."""
+    if not captured(capture, OPTIONAL_STEPS["B3"]):
+        why = "b3-split.txt not captured"
+    else:
+        try:
+            split = split_reading(capture)
+        except Failed as err:
+            why = f"b3-split.txt not usable ({err})"
+        else:
+            raise Failed(f"{step}: B3 read the configured split {split}, and the probe's key_generate record "
+                         "reports counter_split false: the evidence disagrees, and a probe runs only where no "
+                         "split is configured")
+    raise Failed(f"{step} blocked: {why}; {NO_UNCONFIGURED_REPLY}; {step} waits for an owner decision")
 
 
 def check_signature(capture):
-    if not present(capture, "b4-sig.bin"):
+    names = OPTIONAL_STEPS["B4"]
+    if not captured(capture, names):
         raise Skipped("B4 not captured (owner question Q6)")
-    sig = read_bytes(capture, "b4-sig.bin")
+    regular_inputs(capture, "B4 not judged", names)
+    sig = read_snapshot(capture, "b4-sig.bin")
     if len(sig) != SIGN_LEN:
         raise Failed(f"b4-sig.bin is {len(sig)} bytes, not {SIGN_LEN}")
-    return f"{SIGN_LEN} bytes (verified off the board, not here)"
+    # The signature counts only from a probe run that succeeded to its end:
+    # a run whose write or close failed records that exit.
+    trace = read_snapshot(capture, "b4-trace.jsonl")
+    probe_records("b4-trace.jsonl", trace_records("b4-trace.jsonl", trace))
+    probe_gate(capture, "B4")
 
 
 def der_integer(value):
