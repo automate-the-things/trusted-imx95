@@ -679,13 +679,22 @@ def section_u(src, v, ev):
     # this repository on GitHub, the gate otherwise) as Code Review (codex), so
     # the head's newest suite is never without it; only `needs-owner` coming
     # off starts a review (the guard step on GitHub, scope and review elsewhere).
+    m = re.search(r"^# code-review-template: v5\.(\d+)\.(\d+)\b", src, re.M)
+    v5205 = m is not None and (int(m.group(1)), int(m.group(2))) >= (20, 5)
     for label in ("ci:full", "task:in-progress", "dept:software", "ci", "code-review", "needs-coordinator",
                   "agent:opencode", "needs-owner"):
         for fork in (False, True):
             for server in (v.GH, v.GITEA):
                 ran, folded, did, names = outcome(label, ready, fork=fork, server=server)
                 where = f"{label} removed ({'fork' if fork else 'same repository'}, {'GitHub' if server == v.GH else 'Gitea'})"
-                carrier = "review" if server == v.GH and not fork else "gate"
+                # v5.20.5 (Tenant order): on GitHub the codex job runs only on a round or
+                # carry event (`needs-owner` coming off is one); any other removal on a
+                # head in this repository runs the hosted gate alone as the required check.
+                gh_same = server == v.GH and not fork
+                carrier = "review" if gh_same and (label == "needs-owner" or not v5205) else "gate"
+                if gh_same and v5205 and label != "needs-owner":
+                    check(not ran["review"] and ran["gate"] and names["gate"] == REQUIRED,
+                          f"U4 {where}: the hosted gate alone runs as {REQUIRED}, no codex job (v5.20.5) ({ran}, {names})")
                 check(ran[carrier] and names[carrier] == REQUIRED,
                       f"U4 {where}: the {carrier} job runs as {REQUIRED} ({ran}, {names})")
                 check(not any(names[j] == REQUIRED for j in ran if not ran[j]),
