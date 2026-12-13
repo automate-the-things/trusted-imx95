@@ -190,6 +190,17 @@ run python3 "$CHK" "$TMP_ROOT/key-params-optional.jsonl"
 check "a generate is accepted with and without key_params" 0 "ok 1 key_generate: not rollback-protected (reported)" \
 	"ok 2 key_generate: not rollback-protected (reported)"
 
+# ele_client writes key_params on a generate only: a sign or a public key
+# recovery that names one is a trace it cannot write.
+vec key-params-sign '{"api":"hsm","op":"sign","key_id":7,"key_params":"ecdsa-p256","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/key-params-sign.jsonl"
+check "a sign record that names key_params fails" 1 \
+	"FAIL 1 sign: refused: key_params on sign: only a key_generate record names the key parameters it asked for"
+vec key-params-pub '{"api":"hsm","op":"pub_key_recovery","key_id":7,"key_params":"ecdsa-p384","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/key-params-pub.jsonl"
+check "a pub_key_recovery record that names key_params fails" 1 \
+	"FAIL 1 pub_key_recovery: refused: key_params on pub_key_recovery: only a key_generate record names the key parameters it asked for"
+
 # Data storage (ele_client put/get): a store claims at most
 # committed-not-rollback-protected; a rollback-protected claim is a fault.
 vec data-kept \

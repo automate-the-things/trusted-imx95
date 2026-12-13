@@ -396,7 +396,8 @@ def probe_records(name, records):
     integer key_id. A generate record, when present, asks for the key the
     signature is judged as (key_params ecdsa-p384) and keeps it in RAM:
     claimed not-committed, no flag requested or acknowledged, no warning, no
-    counter split."""
+    counter split. A sign or pub_key_recovery record that names key_params
+    has already failed the policy check, which allows it on a generate only."""
     import json
 
     ops = tuple(rec.get("op") for rec in records)
@@ -452,7 +453,9 @@ def policy_check(name, data, op, want=0):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode != 0:
-        raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
+        # The first record it refused names the reason; the summary only counts.
+        reason = next((line for line in out if line.startswith("FAIL ")), out[-1] if out else "no output")
+        raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: {reason}")
     found = False
     for rec in trace_records(name, data):
         if rec.get("op") != op:

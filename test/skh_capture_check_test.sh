@@ -485,6 +485,18 @@ expect_fail "a K1 generate of ecdsa-p256 next to a valid P-384 signature" k1-sig
 d=$(k_dir); printf '%s\n' "${k1_gen/\"key_params\":\"ecdsa-p384\",/}" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
 expect_fail "a K1 generate that names no key parameter" k1-signature "$d" \
 	'the key_generate record has no key_params, expected "ecdsa-p384"'
+# key_params belongs to the generate alone (ele_trace.c refuses it on any
+# other record): a sign or a public key recovery that names a curve, next to
+# a valid P-384 signature and key, fails (Codex round 5 at 664c6d5f).
+d=$(k_dir); printf '%s\n' "$k1_gen" "${k1_sign/\"key_id\":7,/\"key_id\":7,\"key_params\":\"ecdsa-p256\",}" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 sign record that names ecdsa-p256 next to a valid P-384 signature" k1-signature "$d" \
+	"FAIL 2 sign: refused: key_params on sign: only a key_generate record names the key parameters it asked for"
+d=$(k_dir); printf '%s\n' "${k1_sign/\"key_id\":7,/\"key_id\":7,\"key_params\":\"ecdsa-p256\",}" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 sign record that names ecdsa-p256, no generate" k1-signature "$d" \
+	"FAIL 1 sign: refused: key_params on sign"
+d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_sign" "${k1_pub/\"key_id\":7,/\"key_id\":7,\"key_params\":\"ecdsa-p384\",}" >"$d/k1-trace.jsonl"
+expect_fail "a K1 pub_key_recovery record that names key_params" k1-signature "$d" \
+	"FAIL 3 pub_key_recovery: refused: key_params on pub_key_recovery"
 
 # A message larger than ele_client signs (ELE_MSG_MAX, 65536 bytes) fails K1
 # before openssl, even with a good signature over it; 65536 bytes pass.
