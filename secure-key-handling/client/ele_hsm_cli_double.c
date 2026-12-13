@@ -172,6 +172,17 @@ static int dbl_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *
 const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve, dbl_pubkey,
 				     dbl_probe };
 
+#if defined(ELE_BOARD_VALIDATION) && defined(ELE_TEST)
+/* ELE_TEST_PROBE_B3=met stands in for a met B3 condition of the probe
+ * (ele_probe_b3_met); unset, the probe is refused as in the built client. */
+__attribute__((constructor)) static void dbl_probe_b3(void)
+{
+	const char *v = getenv("ELE_TEST_PROBE_B3");
+
+	ele_probe_b3_override = v && strcmp(v, "met") == 0;
+}
+#endif
+
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {
 	memset(c, 0, sizeof(*c));

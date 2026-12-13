@@ -13,6 +13,13 @@ tmp=$TMP_ROOT
 
 run bash "$script" --check-lock
 check "check-lock on the shipped lock" 0 "lock OK"
+# The board-validation client is an opt-in build target only: the flag builds,
+# so it is refused with the offline check and with the source-only fetch.
+run bash "$script" --check-lock --board-validation
+check "--board-validation with --check-lock is refused" 1 "--board-validation is a build option"
+run bash "$script" --work "$tmp/bv-src" --src-only --board-validation
+check "--board-validation with --src-only is refused" 1 "--board-validation is a build option"
+[ ! -e "$tmp/bv-src" ] || fail "the refused --board-validation --src-only made its --work"
 
 # mutate NAME REPL: copy the lock to $tmp/lock with the NAME= line replaced by
 # REPL (dropped when REPL is empty).
@@ -383,6 +390,23 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg" \
 			4>"$tmp/p.sig" 7>"$tmp/p.pub"
 	}
+	# The probe runs only once its B3 condition is met (board-validation.md),
+	# which no B3 result shows yet: every built client refuses it before any
+	# library call. ELE_TEST_PROBE_B3=met, read by the test doubles only,
+	# stands in for a met condition so the probe's own path is tested below.
+	unset ELE_TEST_PROBE_B3
+	rm -f "$tmp/tr_probe.jsonl"
+	probe --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 8>"$tmp/tr_probe.jsonl"
+	check "probe with its B3 condition unmet is refused" 1 "probe refused: its B3 condition"
+	no_hsm_call "probe with its B3 condition unmet"
+	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a refused probe wrote output bytes"
+	[ "$(cat "$tmp/tr_probe.jsonl")" = '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}' ] ||
+		fail "the trace of a refused probe differs" "$(cat "$tmp/tr_probe.jsonl")"
+	rm -f "$tmp/p.sig" "$tmp/p.pub"
+	run "$tmp/ele_cli_ok" 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" 6<"$tmp/msg" 4>"$tmp/p.sig" 7>"$tmp/p.pub"
+	check "probe over the success double with its B3 condition unmet is refused" 1 "probe refused: its B3 condition"
+	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a refused probe over the success double wrote output bytes"
+	export ELE_TEST_PROBE_B3=met
 	probe 5 3 probe ecdsa-p384 6 4 7
 	check "probe ecdsa-p384 over the fake exits 0" 0
 	[ "$(wc -c <"$tmp/p.sig" | tr -d ' ')" = 96 ] && [ "$(wc -c <"$tmp/p.pub" | tr -d ' ')" = 96 ] ||
@@ -459,7 +483,9 @@ close_session'
 		case $step in
 		gen) want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}' what=generate ;;
 		sign) want_tr="$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' what=sign ;;
-		*) want_tr="$tr_gen"$'\n'"$tr_sign"$'\n''{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' what="public key recovery" ;;
+		# The enclave signed but the probe failed: the signature was never
+		# delivered, so the sign record fails too.
+		*) want_tr="$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' what="public key recovery" ;;
 		esac
 		check "probe failing at $step exits 1" 1 "probe failed at $what"
 		[ "$(cat "$tmp/tr_probe.jsonl")" = "$want_tr" ] || fail "the trace of a probe failing at $step differs" \
@@ -481,21 +507,31 @@ close_session'
 	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "the image client wrote probe output"
 	case $OUT in *probe*) fail "the image client's usage offers probe" "$OUT" ;; *) pass "the image client's usage does not offer probe" ;; esac
 	if command -v nm >/dev/null 2>&1; then
-		if nm "$tmp/ele_cli_img" | grep -Eqw 'hsm_probe|op_probe|trace_probe'; then
+		if nm "$tmp/ele_cli_img" | grep -Eqw 'hsm_probe|op_probe|trace_probe|ele_probe|ele_probe_b3_met'; then
 			fail "the image client links probe code"
 		else
 			pass "the image client links no probe code (nm)"
 		fi
 	fi
-	# Every step answered but the store or session close failed: the probe
-	# fails, the last record carries the failure, no output is written.
+	# Every step answered but the store or session close failed after the
+	# sign: the probe fails and no output is written, so the signature was
+	# never delivered and the sign record carries the failure, never exit 0
+	# (Codex round 2 at 25f0b57e: it read exit 0 here).
 	rm -f "$tmp/tr_probe.jsonl" "$tmp/p.sig" "$tmp/p.pub"
 	ELE_DBL_PROBE_FAIL=close run "$tmp/ele_cli_ok" --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" \
 		6<"$tmp/msg" 4>"$tmp/p.sig" 7>"$tmp/p.pub" 8>"$tmp/tr_probe.jsonl"
 	check "probe whose close fails exits 1" 1 "the close of its key store or session"
-	[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n'"$tr_sign"$'\n''{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' ] ||
+	[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' ] ||
 		fail "the trace of a probe whose close fails differs" "$(cat "$tmp/tr_probe.jsonl")"
+	case $(cat "$tmp/tr_probe.jsonl") in *'"op":"sign","key_id":7,"exit":0'*) fail "a probe whose close failed traced sign as exit 0" ;; esac
 	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a probe whose close failed wrote output bytes"
+	# The same over the shipped backend and the fake: the store close fails.
+	rm -f "$tmp/tr_probe.jsonl"
+	ELE_FAKE_KS_CLOSE_FAIL=1 probe --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 8>"$tmp/tr_probe.jsonl"
+	check "probe whose key-store close fails over the fake exits 1" 1 "the close of its key store or session"
+	[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' ] ||
+		fail "the trace of a probe whose key-store close fails over the fake differs" "$(cat "$tmp/tr_probe.jsonl")"
+	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a probe whose key-store close failed over the fake wrote output bytes"
 	# The enclave answered every step but an output could not be written: the
 	# step whose output was lost carries exit 1 in the trace, never exit 0.
 	if [ -w /dev/full ]; then
@@ -517,6 +553,7 @@ close_session'
 	else
 		fail "/dev/full is not writable here: the probe output-failure cases cannot run"
 	fi
+	unset ELE_TEST_PROBE_B3
 	# Each key parameter reaches the library as its size and permitted algorithm.
 	for kp in ecdsa-p256 ecdsa-p384; do
 		case $kp in

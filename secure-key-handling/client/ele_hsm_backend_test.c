@@ -154,8 +154,9 @@ static void isolation(void)
 	CHECK(fake.gen_flags == (HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION | HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER),
 	      "generate sends STRICT_OPERATION and MONOTONIC_COUNTER only");
 	CHECK(fake.gen_key_type == HSM_KEY_TYPE_ECC_NIST, "generate asks for an ECC NIST key");
-	CHECK(fake.gen_usage == (uint32_t)HSM_KEY_USAGE_SIGN_MSG,
-	      "generate gives the message-signing usage that sign's INPUT_MESSAGE needs");
+	CHECK(fake.gen_usage == (uint32_t)HSM_KEY_USAGE_SIGN_HASH,
+	      "the persistent generate keeps the digest-signing usage (plan 764 slice 1: usage unchanged)");
+	CHECK(fake.gen_lifetime == (uint32_t)HSM_SE_KEY_STORAGE_PERSISTENT, "the generated key is persistent");
 	CHECK(fake.gen_calls == 1 && fake.gen_bit_key_sz == HSM_KEY_SIZE_ECC_NIST_256 &&
 		      fake.gen_permitted_algo == PERMITTED_ALGO_ECDSA_SHA256,
 	      "gen ecdsa-p256: the library gets 256 bits and ECDSA with SHA-256");
@@ -1098,6 +1099,24 @@ static void probe(void)
 	size_t i;
 	int pattern;
 
+	/* Its B3 condition unmet (the default, as in every built client): the
+	 * probe is refused before any fork, nonce or library call. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		ele_probe_b3_override = 0;
+		CHECK(!ele_probe_b3_met(), "the probe's B3 condition is unmet by default");
+		begin(&x, &c, &nonce, true);
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == ELE_PROBE_B3_UNMET, "the probe is refused");
+		CHECK(ele_hsm_ops.probe(&x, p384, msg, sizeof(msg), &o) == ELE_PROBE_B3_UNMET,
+		      "the backend's probe refuses on its own too");
+		CHECK(fake.calls == 0 && ks_seen->calls == 0 && fake.gen_calls == 0,
+		      "a refused probe opens no session or store and generates nothing");
+		CHECK(o.done == 0 && o.key_id == 0, "nothing done");
+		ele_hsm_close(&x);
+	}
+	ele_probe_b3_override = 1;
 	{
 		struct ele_hsm_ctx x;
 		struct ele_client c;
@@ -1232,6 +1251,7 @@ static void probe(void)
 		memset(&g, 0, sizeof(g));
 		g.key_identifier = &id;
 		g.key_usage = HSM_KEY_USAGE_SIGN_HASH;
+		g.key_lifetime = HSM_SE_KEY_STORAGE_VOLATILE;
 		g.permitted_algo = PERMITTED_ALGO_ECDSA_SHA384;
 		CHECK(hsm_generate_key(3, &g) == HSM_NO_ERROR, "the double generates a digest-signing key");
 		memset(&s, 0, sizeof(s));

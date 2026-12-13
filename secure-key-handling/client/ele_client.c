@@ -253,6 +253,26 @@ fail:
 	return rc;
 }
 
+#ifdef ELE_BOARD_VALIDATION
+#ifdef ELE_TEST
+int ele_probe_b3_override;
+#endif
+
+bool ele_probe_b3_met(void)
+{
+	/* board-validation.md runs the probe (K1, and B4 with it) only after B3
+	 * shows no counter split is configured. No B3 result shows that: the
+	 * pinned library reads a split only when one is configured
+	 * (hsm_dev_mono_counter.h), and the owner has not said what stands in
+	 * for it. Until that answer is in this file, the condition is unmet and
+	 * the probe sends nothing. */
+#ifdef ELE_TEST
+	return ele_probe_b3_override != 0;
+#else
+	return false;
+#endif
+}
+
 int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
 	      struct ele_probe_out *out)
 {
@@ -267,6 +287,9 @@ int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8
 	/* A parameter no firmware lists: refused, nothing sent. */
 	if (!kp->listed)
 		return ELE_OP_UNSUPPORTED;
+	/* Its B3 condition unmet: refused, nothing sent. */
+	if (!ele_probe_b3_met())
+		return ELE_PROBE_B3_UNMET;
 	pub = ele_pub_len(kp);
 	if (!c || !c->ops || !c->ops->probe || (!msg && msg_len) || kp->sig_len == 0 ||
 	    kp->sig_len > ELE_PROBE_MAX || pub == 0 || pub > ELE_PROBE_MAX)
@@ -292,3 +315,4 @@ int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8
 	}
 	return rc == 0 && out->done == ELE_PROBE_ALL ? 0 : -1;
 }
+#endif /* ELE_BOARD_VALIDATION */

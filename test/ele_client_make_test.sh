@@ -58,7 +58,7 @@ check "the test does not run after a failed fetch" test ! -e "$bad/test.env"
 # same source compiled with -DELE_TEST has them, so the check can see them.
 # The backend and the command line need the vendor headers: ELE_SRC, or the
 # source `make ele-client-test` fetched (REQUIRE_ELE_SRC=1 makes it required).
-hooks='ele_hsm_wipe_hook|ele_hsm_lockall_override|ele_hsm_scrub_hook|ele_hsm_result_len_override|ele_hsm_event_hook|ele_parse_u32_calls|ele_cli_lockall_override|ele_cli_read_hook'
+hooks='ele_probe_b3_override|ele_hsm_wipe_hook|ele_hsm_lockall_override|ele_hsm_scrub_hook|ele_hsm_result_len_override|ele_hsm_event_hook|ele_parse_u32_calls|ele_cli_lockall_override|ele_cli_read_hook'
 cdir=$here/secure-key-handling/client
 src=${ELE_SRC:-${ELE_BASE:-${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/ele-lib}/src-work/src}
 # shellcheck disable=SC2329 # both are called through check
@@ -106,7 +106,7 @@ test_refs() { # test_refs OBJ: OBJ names a test hook, getenv or ELE_FAKE_
 no_test_refs() { [ -s "$1" ] && ! test_refs "$1"; }
 # shellcheck disable=SC2329 # called through check
 probe_refs() { # probe_refs OBJ: OBJ carries the board-validation probe (symbols or its command word)
-	nm "$1" | grep -Eq '\b(hsm_probe|op_probe|trace_probe)\b' && return 0
+	nm "$1" | grep -Eq '\b(hsm_probe|op_probe|trace_probe|ele_probe|ele_probe_b3_met)\b' && return 0
 	strings -a "$1" | grep -Eq '^probe$|probe <key-params>'
 }
 # shellcheck disable=SC2329 # called through check
@@ -204,7 +204,9 @@ EOF
 	# Finding 1 of the r5 round: the image's client (no ELE_BOARD_VALIDATION,
 	# as the recipe and the ele_client link line build it) carries no probe
 	# and no key-store CREATE path; only the board-validation build has them.
-	for f in ele_cli_args.c ele_client_cli.c ele_hsm_backend.c; do
+	# ele_client.c too: the image's client has no ele_probe API and no B3
+	# gate (Codex round 2 at 25f0b57e).
+	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c; do
 		check "$f image object carries no probe (nm, strings)" no_probe_refs "$tmp/hf-${f%.c}.o"
 		o=$tmp/bv-${f%.c}.o
 		cc "${hcflags[@]}" -DELE_BOARD_VALIDATION -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1 || head -20 "$tmp/cc.log"

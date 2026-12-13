@@ -188,8 +188,22 @@ int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32
  * the public key ele_pub_len(kp) bytes long; -1 otherwise, out->done naming
  * the steps that did succeed (a key id is kept, failed outputs are zeroed).
  * kp NULL makes no call; an unlisted kp makes none and returns
- * ELE_OP_UNSUPPORTED. */
+ * ELE_OP_UNSUPPORTED; while ele_probe_b3_met() is false it makes none and
+ * returns ELE_PROBE_B3_UNMET. Board-validation client only. */
+#ifdef ELE_BOARD_VALIDATION
+/* ele_probe's return when its B3 condition is unmet: nothing was sent. */
+#define ELE_PROBE_B3_UNMET (-4)
+/* The probe's execution condition (board-validation.md, K1): B3 has shown no
+ * counter split is configured. False until that can be shown; ele_probe
+ * refuses while it is false. */
+bool ele_probe_b3_met(void);
+#ifdef ELE_TEST
+/* Test hook, absent from every other build: nonzero stands in for a met B3
+ * condition so the probe's own path can be tested. */
+extern int ele_probe_b3_override;
+#endif
 int ele_probe(struct ele_client *c, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
 	      struct ele_probe_out *out);
+#endif
 
 #endif

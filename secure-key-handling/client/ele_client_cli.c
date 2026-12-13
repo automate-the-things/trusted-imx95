@@ -395,6 +395,16 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		fprintf(stderr, "ele_client: unsupported %s\n", cmd.params->name);
 		return 4;
 	}
+#ifdef ELE_BOARD_VALIDATION
+	/* The probe runs only once its B3 condition is met (board-validation.md):
+	 * until then it is refused before the message, the nonce and any HSM
+	 * call. Its trace line is a key_generate with nothing generated. */
+	if (cmd.op == ELE_CLI_PROBE && !ele_probe_b3_met()) {
+		fprintf(stderr, "ele_client: probe refused: its B3 condition (no counter split configured) is not shown "
+				"(board-validation.md); nothing was sent to the enclave\n");
+		return 1;
+	}
+#endif
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
@@ -553,29 +563,38 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		 * key-store lifetime; nothing reaches NVM, so nothing is
 		 * committed and the key is gone when the store closes. */
 		struct ele_probe_out po;
-		unsigned int pdone;
+		unsigned int pdone, delivered;
 
 		rc = ele_probe(&cl, cmd.params, msg, msg_len, &po) == 0 ? 0 : 1;
 		id = po.key_id;
+		/* pdone: the steps the enclave answered; delivered: what the
+		 * trace may report done. A signature or public key counts only
+		 * once its bytes were written, and nothing is written unless the
+		 * whole probe succeeded (its store and session closed), so a
+		 * failed close leaves the sign record failed, never exit 0. */
 		pdone = po.done;
-		/* An output that was not delivered is a step not done: the
-		 * trace record of that step carries the failure, never exit 0. */
-		if (rc == 0 && write_fd(cmd.sig_fd, po.sig, po.sig_len) != 0) {
-			fprintf(stderr, "ele_client: cannot write the signature of probe key %u\n", id);
-			pdone &= ELE_PROBE_GENERATED;
-			rc = 1;
-		} else if (rc == 0 && write_fd(cmd.pub_fd, po.pub, po.pub_len) != 0) {
-			fprintf(stderr, "ele_client: cannot write the public key of probe key %u\n", id);
-			pdone &= ELE_PROBE_GENERATED | ELE_PROBE_SIGNED;
-			rc = 1;
-		} else if (rc != 0) {
+		delivered = pdone & ELE_PROBE_GENERATED;
+		if (rc == 0) {
+			if (write_fd(cmd.sig_fd, po.sig, po.sig_len) != 0) {
+				fprintf(stderr, "ele_client: cannot write the signature of probe key %u\n", id);
+				rc = 1;
+			} else {
+				delivered |= ELE_PROBE_SIGNED;
+				if (write_fd(cmd.pub_fd, po.pub, po.pub_len) != 0) {
+					fprintf(stderr, "ele_client: cannot write the public key of probe key %u\n", id);
+					rc = 1;
+				} else {
+					delivered |= ELE_PROBE_PUB;
+				}
+			}
+		} else {
 			fprintf(stderr, "ele_client: probe failed at %s\n",
 				!(pdone & ELE_PROBE_GENERATED) ? "generate" :
 				!(pdone & ELE_PROBE_SIGNED)    ? "sign" :
 				!(pdone & ELE_PROBE_PUB)       ? "public key recovery" :
 								 "the close of its key store or session (not confirmed discarded)");
 		}
-		*donep = pdone;
+		*donep = delivered;
 		ele_secure_zero(&po, sizeof(po));
 #else
 		/* Never parsed: the image's client has no probe. */
@@ -635,11 +654,12 @@ done:
 /* The probe's trace: one line per step it ran, in order. key_generate
  * always (no strict and no counter flag is sent, and the volatile key is
  * never committed), then sign once the key exists, then pub_key_recovery
- * once the signature exists, each on the probe's key. A step that ran and
- * failed carries the exit status; a step exits 0 only when it succeeded and
- * its output was written. pub_key_recovery, the last line, also carries
- * the probe's outcome: it exits 0 only when the run exits 0, so a store or
- * session that did not close fails it. */
+ * once the signature was delivered, each on the probe's key. done is what
+ * was delivered, not what the enclave answered: sign exits 0 only once the
+ * signature was written to <sig-fd>, pub_key_recovery only once X||Y was
+ * written to <pub-fd>, and neither is written unless the whole probe
+ * succeeded, so a later step, a store or a session close that failed leaves
+ * the sign record failed. The first record that is not 0 ends the trace. */
 static int trace_probe(int fd, uint32_t id, int rc, unsigned int done)
 {
 	static const enum ele_trace_op ops[] = { ELE_TRACE_GENERATE, ELE_TRACE_SIGN, ELE_TRACE_PUB_KEY };

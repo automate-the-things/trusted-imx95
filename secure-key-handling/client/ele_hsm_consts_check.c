@@ -23,8 +23,9 @@ _Static_assert(HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION == (1u << 7), "gener
 
 _Static_assert(HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION == (1u << 7), "delete STRICT_OPERATION");
 
-/* Sign sends the whole message, so a key is generated with the
- * message-signing usage, never the digest one (hsm_key.h, hsm_sign_gen.h). */
+/* The board-validation probe signs the whole message, so its volatile key is
+ * generated with the message-signing usage (hsm_key.h, hsm_sign_gen.h); the
+ * persistent key of gen keeps the digest-signing usage. */
 _Static_assert(HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE == (1u << 0), "sign INPUT_MESSAGE");
 _Static_assert(HSM_OP_GENERATE_SIGN_FLAGS_INPUT_DIGEST == 0, "sign INPUT_DIGEST");
 _Static_assert(HSM_KEY_USAGE_SIGN_MSG == (1u << 10), "key usage SIGN_MSG");

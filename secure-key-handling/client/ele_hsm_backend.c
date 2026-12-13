@@ -363,6 +363,9 @@ static int hsm_probe(void *p, const struct ele_key_params *kp, const uint8_t *ms
 	if (!out)
 		return -1;
 	memset(out, 0, sizeof(*out));
+	/* Its B3 condition unmet: no fork, no nonce, no session. */
+	if (!ele_probe_b3_met())
+		return ELE_PROBE_B3_UNMET;
 	pub = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
 	if (!c->open || !kp || kp->sig_len == 0 || kp->sig_len > ELE_SIG_MAX || kp->sig_len > ELE_PROBE_MAX ||
 	    pub == 0 || pub > ELE_PUB_MAX || pub > ELE_PROBE_MAX || msg_len > UINT32_MAX)
@@ -631,9 +634,10 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			a.key_type = HSM_KEY_TYPE_ECC_NIST;
 			a.key_group = 0;
 			a.key_lifetime = HSM_SE_KEY_STORAGE_PERSISTENT;
-			/* sign sends the whole message (INPUT_MESSAGE), so the key
-			 * carries the message-signing usage (hsm_key.h). */
-			a.key_usage = HSM_KEY_USAGE_SIGN_MSG;
+			/* The persistent key's type, lifetime and usage are
+			 * unchanged by the board-validation work (plan 764, slice
+			 * 1): only the probe's volatile key carries SIGN_MSG. */
+			a.key_usage = HSM_KEY_USAGE_SIGN_HASH;
 			mark_started(wfd);
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero

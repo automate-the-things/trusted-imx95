@@ -28,6 +28,19 @@
 struct ele_fake *ele_fake_p;
 struct ele_ks_seen *ks_seen;
 
+#if defined(ELE_BOARD_VALIDATION) && defined(ELE_TEST)
+/* ELE_TEST_PROBE_B3=met stands in for a met B3 condition of the probe
+ * (ele_probe_b3_met, ele_client.c); unset, the probe is refused as in the
+ * built client. A unit test may also set the hook itself. */
+extern int ele_probe_b3_override;
+static void __attribute__((constructor)) fake_probe_b3(void)
+{
+	const char *v = getenv("ELE_TEST_PROBE_B3");
+
+	ele_probe_b3_override = v && strcmp(v, "met") == 0;
+}
+#endif
+
 static void __attribute__((constructor)) seen_init(void)
 {
 	void *m = mmap(NULL, sizeof(*ks_seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -121,6 +134,10 @@ hsm_err_t hsm_close_key_store_service(hsm_hdl_t key_store_hdl)
 {
 	(void)key_store_hdl;
 	note("close_key_store");
+	/* ELE_FAKE_KS_CLOSE_FAIL=1: the close fails, as fake.ks_close_err does
+	 * for a unit test. */
+	if (getenv("ELE_FAKE_KS_CLOSE_FAIL"))
+		return HSM_GENERAL_ERROR;
 	return (hsm_err_t)fake.ks_close_err;
 }
 
@@ -373,10 +390,12 @@ hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_a
 		return HSM_INVALID_PARAM;
 	}
 	/* Like firmware that enforces the declared usage: a whole message
-	 * needs HSM_KEY_USAGE_SIGN_MSG, a digest HSM_KEY_USAGE_SIGN_HASH. A key
-	 * generated in this state is checked; an earlier process's is not. */
+	 * needs HSM_KEY_USAGE_SIGN_MSG, a digest HSM_KEY_USAGE_SIGN_HASH. Only
+	 * a volatile key generated in this state (the board-validation probe's)
+	 * is checked: the persistent key's usage is unchanged by plan 764
+	 * (slice 1) and not judged here, and an earlier process's is not seen. */
 	fake.sign_flags = (uint32_t)args->flags;
-	if (fake.gen_calls &&
+	if (fake.gen_calls && fake.gen_lifetime == (uint32_t)HSM_SE_KEY_STORAGE_VOLATILE &&
 	    !(fake.gen_usage & ((args->flags & HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE) ? HSM_KEY_USAGE_SIGN_MSG :
 										   HSM_KEY_USAGE_SIGN_HASH))) {
 		fake.sign_usage_refused++;
