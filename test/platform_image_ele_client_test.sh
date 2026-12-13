@@ -87,17 +87,37 @@ link_line() (
 	done <"$1"
 )
 
+# bv_outside_optin BUILD-SCRIPT: the lines naming ele_client_bv that are not
+# inside the script's `if [ "$board_validation" = 1 ]; then` ... `fi` block
+# (comments aside). Empty when the board-validation client is opt-in only.
+bv_outside_optin() (
+	in=0
+	while IFS= read -r l; do
+		case $l in
+		'if [ "$board_validation" = 1 ]; then') in=1; continue ;;
+		fi) in=0; continue ;;
+		esac
+		case $l in *'#'*ele_client_bv* | '#'*) continue ;; esac
+		case $l in *ele_client_bv*) [ "$in" -eq 1 ] || printf '%s\n' "$l" ;; esac
+	done <"$1"
+)
+
 # check_flavours BUILD-SCRIPT: the image's client (ele_client) is linked
-# without -DELE_BOARD_VALIDATION, the board-validation client (ele_client_bv)
-# with it. Prints the problems; empty is clean.
+# without -DELE_BOARD_VALIDATION; the board-validation client (ele_client_bv)
+# is linked with it, and only under the --board-validation opt-in, so the
+# default build neither builds nor publishes it. Prints the problems; empty
+# is clean.
 check_flavours() {
-	local img bv
+	local img bv out
 	img=$(link_line "$1" ele_client)
 	bv=$(link_line "$1" ele_client_bv)
 	[ -n "$img" ] || echo "no ele_client link line"
 	case $img in *ELE_BOARD_VALIDATION*) echo "the ele_client link line defines ELE_BOARD_VALIDATION" ;; esac
 	[ -n "$bv" ] || echo "no ele_client_bv link line"
 	case $bv in *-DELE_BOARD_VALIDATION*) ;; *) echo "the ele_client_bv link line lacks -DELE_BOARD_VALIDATION" ;; esac
+	grep -qx $'\t--board-validation) board_validation=1 ;;' "$1" || echo "no --board-validation option"
+	out=$(bv_outside_optin "$1")
+	[ -z "$out" ] || echo "ele_client_bv outside the --board-validation opt-in: $out"
 	return 0
 }
 
@@ -168,7 +188,7 @@ report() { # name problems
 
 report "case 1: the recipe's source list equals the link line of ele-lib-build.sh" "$(check_sources "$PI/$REL" "$BUILD")"
 report "case 2: no test double, no unit, account or storage path; file:// only; DEPENDS/RDEPENDS; install" "$(check_content "$PI/$REL")"
-report "case 2b: ele_client is linked without the board-validation probe, ele_client_bv with it" "$(check_flavours "$BUILD")"
+report "case 2b: ele_client is linked without the board-validation probe, ele_client_bv with it and only under --board-validation" "$(check_flavours "$BUILD")"
 report "case 3: no image recipe or conf file names $NAME" "$(check_images "$PI")"
 report "case 4: header comment: opt-in, CORE_IMAGE_EXTRA_INSTALL line, MISSING" "$(check_header "$PI/$REL")"
 expect "the link line has four or more sources" test "$(link_srcs "$BUILD" | wc -l)" -ge 4
@@ -213,6 +233,20 @@ neg "an ele_client link line with -DELE_BOARD_VALIDATION fails case 2b" "$(check
 cp "$BUILD" "$s/nobv.sh"
 sed -E -i 's|-Werror -DELE_BOARD_VALIDATION -o|-Werror -o|' "$s/nobv.sh"
 neg "an ele_client_bv link line without -DELE_BOARD_VALIDATION fails case 2b" "$(check_flavours "$s/nobv.sh")"
+# The default build must neither build nor publish ele_client_bv (Codex
+# round 2 at 25f0b57e): building it unconditionally, or naming it in the
+# default SHA256SUMS, fails case 2b.
+cp "$BUILD" "$s/always.sh"
+# shellcheck disable=SC2016  # literal $ text, matched not expanded
+sed -E -i 's|^if \[ "\$board_validation" = 1 \]; then$|if true; then|' "$s/always.sh"
+neg "an ele_client_bv build outside the --board-validation opt-in fails case 2b" "$(check_flavours "$s/always.sh")"
+cp "$BUILD" "$s/sums.sh"
+# shellcheck disable=SC2016  # literal $ text, matched not expanded
+sed -E -i 's|sha256sum -- \*\.so\.\* "\$\{bins\[@\]\}"|sha256sum -- *.so.* ele_client ele_client_bv|' "$s/sums.sh"
+neg "a default SHA256SUMS naming ele_client_bv fails case 2b" "$(check_flavours "$s/sums.sh")"
+cp "$BUILD" "$s/noopt.sh"
+sed -E -i '/--board-validation\) board_validation=1 ;;/d' "$s/noopt.sh"
+neg "a build script without the --board-validation option fails case 2b" "$(check_flavours "$s/noopt.sh")"
 cp -R "$PI/." "$s/pi/"
 printf 'CORE_IMAGE_EXTRA_INSTALL += "%s"\n' "$NAME" >>"$s/pi/recipes-core/images/trusted-imx95-image-debug.bb"
 neg "an image naming the package fails case 3" "$(check_images "$s/pi")"
