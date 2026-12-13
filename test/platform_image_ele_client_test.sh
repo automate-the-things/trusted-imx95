@@ -93,6 +93,7 @@ link_line() (
 bv_outside_optin() (
 	in=0
 	while IFS= read -r l; do
+		# shellcheck disable=SC2016 # the script's literal line, not an expansion
 		case $l in
 		'if [ "$board_validation" = 1 ]; then') in=1; continue ;;
 		fi) in=0; continue ;;
