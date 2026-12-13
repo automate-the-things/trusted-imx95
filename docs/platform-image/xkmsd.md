@@ -203,10 +203,13 @@ of their own (unshare, as root of a new user namespace the caller owns; no
 privilege on the host), so the listener inventory sees xkmsd's sockets and no
 other service of the host. xkmsd runs there with every capability dropped.
 Before anything is measured the node is initialised and unsealed with secrets
-made at run time in the temp dir: it must answer as sealed (503) before the
-unseal, accept the unseal with a 2xx, and within one deadline answer `/health`
-200 and `/v1/barrier/status` 200 with the admin client certificate, reporting
-`"sealed": false`. A step short of that fails the run; no phase is a `SKIP`.
+made at run time in the temp dir: it must answer as sealed (503, or 200 with
+`"sealed": true`) before the unseal, accept the unseal with a 2xx, and within
+one deadline answer `/health` 200 and `/v1/barrier/status` 200 with the admin
+client certificate, reporting `"sealed": false`. As in the smoke check
+([§Stopping on SIGTERM](#stopping-on-sigterm)), a status body counts only when
+it decodes as JSON to one object, with no key given twice, whose top-level
+`sealed` is that boolean. A step short of that fails the run; no phase is a `SKIP`.
 On that node `/ui/` must answer as a route that does not exist (404, same
 body), then every `netface.sh` phase runs, the connection flood included, with
 xkmsctl given the admin client certificate.
@@ -231,12 +234,16 @@ anything else fails it (it never skips):
 - **Unsealed**: a node of its own is initialised by the provisioning step
   (a PIN made at run time), given the client-CA file and unsealed over REST on the loopback address (the
   local socket answers no REST request). It must go from sealed to unsealed:
-  `/v1/barrier/status` answers 503 (or `"sealed": true`) before the unseal, the
-  unseal POST answers 2xx, and within one deadline `/health` answers 200 and
-  `/v1/barrier/status` 200 with `"sealed": false` for the admin client
-  certificate, a status that is not ready yet being asked again (`/health`
-  answers as soon as the barrier opens, while the server behind it is still
-  provisioning; a SIGTERM then ends with status 1). The deadline is hard: no
+  `/v1/barrier/status` answers 503 (or 200 with `"sealed": true`) before the
+  unseal, the unseal POST answers 2xx, and within one deadline `/health` answers
+  200 and `/v1/barrier/status` 200 with `"sealed": false` for the admin client
+  certificate. A status body counts only when it decodes as JSON (`python3 -I`)
+  to one object, with no key given twice, whose top-level `sealed` is that
+  boolean: a truncated or invalid body, an array, a `"sealed"` that is a string
+  or a number, or one nested under another key is not a sealed or an unsealed
+  answer, and the failure names why. A status that is not ready yet is asked
+  again (`/health` answers as soon as the barrier opens, while the server
+  behind it is still provisioning; a SIGTERM then ends with status 1). The deadline is hard: no
   request starts after it and none runs past it, and a node not ready by then
   fails with the last request's result, made over the server CA bundle;
   nothing is asked again after it. SIGTERM must then end with
@@ -249,7 +256,10 @@ each passing stop and for each failure: the signal killing the daemon, status
 sealed wait, `Server shutdown complete` from a sealed node, a node the unseal
 leaves sealed, a node that starts unsealed, an unseal answered with an error, a
 status that answers `"sealed": true` after the unseal, and a status that is
-never ready before the deadline (a status ready after a few tries passes), and
+never ready before the deadline (a status ready after a few tries passes),
+status bodies that are truncated, invalid JSON, an array, nested, carry
+`sealed` as a string or a number, or repeat a key (after the unseal each of
+them, before it all but the array and the number), and
 a node that hangs after the unseal, whose connection log must show no request
 after the deadline. Its
 TLS fixture verifies the admin client certificate: a request without it gets

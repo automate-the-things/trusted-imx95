@@ -228,7 +228,7 @@ unit_cmd() {
 		why="dev/50-xkmsd-dev.conf: '$2' has an Exec prefix this check does not run"
 		return 1
 		;;
-	*'"'* | *"'"* | *'\'* | *'%'* | *'$'* | *'*'* | *'?'* | *'['*)
+	*'"'* | *"'"* | *\\* | *'%'* | *'$'* | *'*'* | *'?'* | *'['*)
 		why="dev/50-xkmsd-dev.conf: '$2' quotes, escapes, expands or globs: not a command this check maps"
 		return 1
 		;;
