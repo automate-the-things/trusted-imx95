@@ -429,6 +429,34 @@ for mut in muts:
             f(f"{dropin_dir}/50-xkmsd-dev.conf", dropin)
         if arg != "enable":
             ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+    elif name == "dev-helper":
+        # The provisioning step of a dev-profile fixture (given after it),
+        # installed otherwise: "0700" root-only, "gw"/"ow" group- or
+        # world-writable, "uid" owned by xkmsd, "pdir" in a directory xkmsd
+        # can write, "link"/"linkok" a link to a copy xkmsd can write / that
+        # only root can.
+        helper = "usr/libexec/xkmsd-dev-provision"
+        body = b"#!/bin/sh\n"
+        if arg == "0700":
+            f(helper, body, 0o700)
+        elif arg == "gw":
+            f(helper, body, 0o775, 0, 999)
+        elif arg == "ow":
+            f(helper, body, 0o757)
+        elif arg == "uid":
+            f(helper, body, 0o755, 999, 999)
+        elif arg == "pdir":
+            d("usr/libexec", 0o775, 0, 999)
+        elif arg in ("link", "linkok"):
+            d("usr/share")
+            d("usr/share/xkms-dev")
+            if arg == "link":
+                f("usr/share/xkms-dev/provision", body, 0o775, 0, 999)
+            else:
+                f("usr/share/xkms-dev/provision", body, 0o755)
+            ln(helper, "/usr/share/xkms-dev/provision")
+        else:
+            sys.exit(f"mk.py: unknown dev-helper {arg}")
     elif name == "dev-config":
         # Something at /etc/xkms/xkmsd-dev.yaml that does not resolve to a
         # file: a dangling link, two links to each other, or /etc/xkms
@@ -926,6 +954,42 @@ for part in provision noexec; do
 	check "a debug rootfs without an executable provisioning step ($part) fails" 1 \
 		"FAIL units: no /usr/libexec/xkmsd-dev-provision executable regular file: the debug image runs it before xkmsd; $DEVP"
 done
+# The provisioning step is what the development recipe installs, root-owned
+# 0755 (the xkmsd user runs it), and its path is held like xkmsd's own: a
+# writable step, parent directory or link target fails.
+DEVH="FAIL units: /usr/libexec/xkmsd-dev-provision is uid"
+DEVR="not root-owned 0755 as platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb installs it"
+mk dev-h0700.tar dev-profile dev-helper=0700
+audit --tar "$TMP_ROOT/dev-h0700.tar" --profile debug
+check "a debug rootfs whose provisioning step is root-only 0700 fails" 1 \
+	"$DEVH 0 mode 0700, $DEVR"
+mk dev-hgw.tar dev-profile dev-helper=gw
+audit --tar "$TMP_ROOT/dev-hgw.tar" --profile debug
+check "a debug rootfs whose provisioning step is group-writable fails" 1 \
+	"$DEVH 0 mode 0775, $DEVR" \
+	"FAIL xkmsd-perms: /usr/libexec/xkmsd-dev-provision writable by others than root: group-writable (gid 999)"
+mk dev-how.tar dev-profile dev-helper=ow
+audit --tar "$TMP_ROOT/dev-how.tar" --profile debug
+check "a debug rootfs whose provisioning step is world-writable fails" 1 \
+	"$DEVH 0 mode 0757, $DEVR" \
+	"FAIL xkmsd-perms: /usr/libexec/xkmsd-dev-provision writable by others than root: world-writable"
+mk dev-huid.tar dev-profile dev-helper=uid
+audit --tar "$TMP_ROOT/dev-huid.tar" --profile debug
+check "a debug rootfs whose provisioning step xkmsd owns fails" 1 \
+	"$DEVH 999 mode 0755, $DEVR" \
+	"FAIL xkmsd-perms: /usr/libexec/xkmsd-dev-provision writable by others than root: owned by uid 999"
+mk dev-hpdir.tar dev-profile dev-helper=pdir
+audit --tar "$TMP_ROOT/dev-hpdir.tar" --profile debug
+check "a debug rootfs whose provisioning step is in a directory xkmsd can write fails" 1 \
+	"FAIL xkmsd-perms: /usr/libexec writable by others than root: group-writable (gid 999)"
+mk dev-hlink.tar dev-profile dev-helper=link
+audit --tar "$TMP_ROOT/dev-hlink.tar" --profile debug
+check "a debug rootfs whose provisioning step links to a file xkmsd can write fails" 1 \
+	"FAIL xkmsd-perms: /usr/share/xkms-dev/provision writable by others than root: group-writable (gid 999)"
+mk dev-hlinkok.tar dev-profile dev-helper=linkok
+audit --tar "$TMP_ROOT/dev-hlinkok.tar" --profile debug
+check "a debug rootfs whose provisioning step links to a root-only 0755 file passes" 0 \
+	"PASS units:" "PASS xkmsd-perms:" "SUMMARY rootfs-audit: PASS"
 mk dev-nodropin.tar dev-profile=dropin
 audit --tar "$TMP_ROOT/dev-nodropin.tar" --profile debug
 check "a debug rootfs without the development drop-in fails" 1 \

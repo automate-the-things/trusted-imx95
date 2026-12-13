@@ -1374,7 +1374,11 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
     # --profile production anything at DEV_CONFIG fails unless it is absent
     # (absent): a dangling or looping link too; the drop-in fails as any other.
     # DEV_PROVISION, the drop-in's provisioning step, is held the same way: an
-    # executable regular file in debug, absent in production.
+    # executable regular file in debug, absent in production. In debug it
+    # must also be what DEV_RECIPE installs, root-owned mode 0755: the
+    # ExecStartPre runs it as the xkmsd user, which a root-only mode (0700)
+    # leaves unable to run it, and a mode that lets others write it hands
+    # them the step. Its path and links are held by check_xkmsd_perms.
     c = "units"
     debug = profile == "debug"
     final, err, _ = walk(members, DEV_CONFIG)
@@ -1403,6 +1407,10 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
         if not dev_provision:
             rep.line("FAIL", c, f"no {show(DEV_PROVISION)} executable regular file: the debug image runs it "
                      f"before xkmsd; {recipe}")
+        elif members[pfinal].uid != 0 or members[pfinal].mode & 0o7777 != 0o755:
+            pm = members[pfinal]
+            rep.line("FAIL", c, f"{show(DEV_PROVISION)} is uid {pm.uid} mode {pm.mode & 0o7777:04o}, not root-owned "
+                     f"0755 as {DEV_RECIPE} installs it: the xkmsd user runs it before xkmsd")
     elif not absent(members, DEV_PROVISION):
         why = f" ({perr})" if perr is not None else ""
         rep.line("FAIL", c, f"{show(DEV_PROVISION)} is the development provisioning step: never on a production "
@@ -1488,7 +1496,9 @@ def check_xkmsd_perms(rep, members):
     # directory, each symbolic link (followed inside the archive, chains and
     # absolute targets included) and what it points to. Everything under
     # /etc/xkms, and under any directory a link there points to, is checked
-    # the same way. A link whose target is not in the archive fails.
+    # the same way. A link whose target is not in the archive fails. The
+    # development provisioning step (DEV_PROVISION), when the image has it,
+    # is held to the same rule: xkmsd runs it before every start.
     c = "xkmsd-perms"
     rep.start()
     judged = {}
@@ -1508,6 +1518,8 @@ def check_xkmsd_perms(rep, members):
     else:
         judge("")
     queue = ["usr/bin/xkmsd", "etc/xkms"]
+    if not absent(members, DEV_PROVISION):
+        queue.append(DEV_PROVISION)
     done = set()
     while queue:
         p = queue.pop(0)
