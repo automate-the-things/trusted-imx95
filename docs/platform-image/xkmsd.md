@@ -178,9 +178,14 @@ The daemon and both burn-in scripts run in a network, PID and mount namespace
 of their own (unshare, as root of a new user namespace the caller owns; no
 privilege on the host), so the listener inventory sees xkmsd's sockets and no
 other service of the host. xkmsd runs there with every capability dropped.
-Phases that need an initialised, unsealed node and an admin client certificate
-run only when the node could be brought there with secrets made at run time;
-otherwise the summary prints them as `SKIP`, never as a pass.
+Before anything is measured the node is initialised and unsealed with secrets
+made at run time in the temp dir: it must answer as sealed (503) before the
+unseal, accept the unseal with a 2xx, and within one deadline answer `/health`
+200 and `/v1/barrier/status` 200 with the admin client certificate, reporting
+`"sealed": false`. A step short of that fails the run; no phase is a `SKIP`.
+On that node `/ui/` must answer as a route that does not exist (404, same
+body), then every `netface.sh` phase runs, the connection flood included, with
+xkmsctl given the admin client certificate.
 
 `integration-test-platform-image` does not run it (deviation (a) of plan 24,
 tracked in #521): at the pinned go-xkms commit the sealed node answers
@@ -200,19 +205,26 @@ anything else fails it (it never skips):
   before the server was up (sealed wait ended); exiting`, and without `Server
   shutdown complete`.
 - **Unsealed**: a node of its own is initialised with a PIN made at run time,
-  given the client-CA file, unsealed over REST on the loopback address (the
-  local socket answers no REST request) and must answer `/health` with 200 and
-  `/v1/barrier/status` with 200 for the admin client certificate (`/health`
+  given the client-CA file and unsealed over REST on the loopback address (the
+  local socket answers no REST request). It must go from sealed to unsealed:
+  `/v1/barrier/status` answers 503 (or `"sealed": true`) before the unseal, the
+  unseal POST answers 2xx, and within one deadline `/health` answers 200 and
+  `/v1/barrier/status` 200 with `"sealed": false` for the admin client
+  certificate, a status that is not ready yet being asked again (`/health`
   answers as soon as the barrier opens, while the server behind it is still
-  provisioning; a SIGTERM then ends with status 1). SIGTERM must then end with status 0 and `Server shutdown complete`, and
-  without the sealed-wait line.
+  provisioning; a SIGTERM then ends with status 1). SIGTERM must then end with
+  status 0 and `Server shutdown complete`, and without the sealed-wait line.
 
 On `v0.64.2-alpha` the sealed node was killed by the signal (status 143, no
 line); the check now fails that as well. The stubbed test has a fixture for
 each passing stop and for each failure: the signal killing the daemon, status
 0 with no line, the right line with a non-zero status, other words for the
-sealed wait, `Server shutdown complete` from a sealed node, and a node the
-unseal leaves sealed.
+sealed wait, `Server shutdown complete` from a sealed node, a node the unseal
+leaves sealed, a node that starts unsealed, an unseal answered with an error, a
+status that answers `"sealed": true` after the unseal, and a status that is
+never ready before the deadline (a status ready after a few tries passes). Its
+TLS fixture verifies the admin client certificate: a request without it gets
+401, and the test fails when the request helpers stop sending it.
 
 A failed stop does not hide the two checks that follow it. The script records
 the failure, prints it as a `FAIL` line naming the sealed or unsealed stop, and
@@ -233,13 +245,14 @@ development host:
   the `noui` build answers `/ui/` with 404 and the same body as a route that
   does not exist, while `/health` answers 200 and `/v1/barrier/status` 200. A
   build without `noui` answers `/ui/` with 200 and the console page. The
-  listener measurement's ui-absent step checks this on every run and fails on
-  a served console, on a node left sealed (503 on every route) and on a 404
-  whose body is not the unknown route's.
+  listener measurement's ui-absent step checks this on every run, on the node
+  it initialised and unsealed before the burn-in, and fails on a served
+  console, on a node left sealed (503 on every route) and on a 404 whose body
+  is not the unknown route's.
 - The listener measurement (`make platform-image-xkmsd-netface`) did not run
   as a whole: its isolated stage needs `unshare`, which the container it was
-  run in refuses. Its ui-absent step, run on its own outside the namespace,
-  passed. No netface inventory or TLS-posture result is recorded for this pin.
+  run in refuses. The `/ui/` result above was taken by hand on such a node.
+  No netface inventory or TLS-posture result is recorded for this pin.
 - **Finding, HTTP/3:** xkmsd never passes its `protocols.quic` key to the
   embedded node, and the node opens an HTTP/3 (UDP) listener on the REST port
   whenever REST is on, with no key to turn it off. The packaged config turns

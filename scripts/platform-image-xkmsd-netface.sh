@@ -26,23 +26,24 @@
 # reads its target over ssh and through `systemctl show`: a directory first
 # on PATH holds an `ssh` that runs the command here and a `systemctl` that
 # answers the MainPID and ActiveState reads from the started daemon's process.
-# After the burn-in the daemon must answer a bounded GET of /health (served
-# without a client certificate, sealed or not) over TLS checked against its
-# own certificate, with a status of 200 or 503 and a body; an open TCP port
-# alone is not an answer.
 #
-# Then the ui-absent step: a second, scratch node on the same configuration
-# plus the client-CA file is initialised, unsealed with its admin client
-# certificate, and must answer /health 200, /v1/barrier/status 200 with that
-# certificate, and /ui/ with the same 404 status and body as a route that does
-# not exist: the noui build tag leaves no console route at all. A node still
-# sealed answers 503 everywhere and fails the step.
+# The node is initialised and unsealed before anything is measured, with
+# secrets made at run time in the temp dir (none is a literal in the tree,
+# none is printed, none is on a command line): the configuration above plus
+# the client-CA file, `xkmsd init`, started; it must answer as sealed (503)
+# before the unseal, accept the unseal with a 2xx, and within one deadline
+# answer /health 200 and /v1/barrier/status 200 with the admin client
+# certificate, reporting "sealed": false. A step short of that fails the run;
+# nothing is skipped.
 #
-# Phases that need an initialised, unsealed node and an admin client
-# certificate run only when the node could be brought there with secrets made
-# at run time in the temp dir; otherwise they are printed as SKIP in the
-# summary, never as a pass. No secret is a literal in the tree, none is printed
-# and none is passed on a command line.
+# Then, on that node: the ui-absent step, /ui/ with the admin client
+# certificate must answer the same 404 status and body as a route that does
+# not exist (the noui build tag leaves no console route at all); and the
+# burn-in with every phase (inventory, rest, grpc, flood), xkmsctl given the
+# admin client certificate. After the burn-in the daemon must answer a
+# bounded GET of /health (served without a client certificate) over TLS
+# checked against its own certificate, with a status of 200 or 503 and a
+# body; an open TCP port alone is not an answer.
 #
 # It fails, never skips as a whole: it needs network (the pinned commit and its
 # Go modules), git, a Go toolchain, a C compiler, libusb headers, openssl,
@@ -54,10 +55,9 @@
 # the build; XKMSD_NETFACE_BURNIN names the directory of the burn-in scripts;
 # XKMSD_NETFACE_ISOLATE names a command that runs its arguments in place of
 # the unshare namespace; XKMSD_NETFACE_ANSWER_TIMEOUT bounds the /health
-# request (seconds, default 10); XKMSD_NETFACE_UI_CHECK=skip leaves out the
-# ui-absent step (printed as SKIP) and =only runs that step alone
-# (test/platform_image_xkmsd_test.sh); XKMSD_NETFACE_UNSEAL_WAIT bounds the
-# wait for the unsealed /health (seconds, default 60). `--isolated` is the script's own second
+# request (seconds, default 10); XKMSD_NETFACE_UNSEAL_WAIT bounds the wait for
+# the node to answer as sealed and, after the unseal, the readiness deadline
+# (seconds, default 60). `--isolated` is the script's own second
 # stage inside the namespace, never a caller's option.
 set -eu
 set -o pipefail
@@ -182,9 +182,9 @@ wait_for() {
 	return 1
 }
 
-# start_daemon: dev/xkmsd-dev.yaml with every protocol of MEASURED_PROTOCOLS
-# on, the listeners on the loopback address and their ports set, state and
-# socket in the temp dir; the daemon started there and its listeners up.
+# write_config DIR: dev/xkmsd-dev.yaml with every protocol of
+# MEASURED_PROTOCOLS on, the listeners on the loopback address and their ports
+# set, state and socket under DIR, written to DIR/xkmsd.yaml.
 write_config() {
 	local dir=$1 c p nl=$'\n'
 	c=$(<"$devconf")
@@ -221,14 +221,6 @@ launch() {
 	done
 }
 
-start_daemon() {
-	write_config "$work"
-	launch "$work" || die "xkmsd did not start on the loopback configuration"
-	ca=$work/state/storage/unified-tls/cert.pem
-	[ -s "$ca" ] || die "xkmsd started but wrote no server certificate at $ca"
-	ok "xkmsd listens on 127.0.0.1 ($MEASURED_PROTOCOLS: REST $rest_port, gRPC $grpc_port)"
-}
-
 # The stand-ins netface.sh reads its target through: `ssh <opts> <target> CMD`
 # runs CMD here; `systemctl show -p MainPID|ActiveState --value xkmsd` and
 # `systemctl is-active` answer from the started daemon's process.
@@ -256,12 +248,117 @@ EOF
 	chmod 0755 "$work/shim/ssh" "$work/shim/systemctl"
 }
 
-# bring_up: an initialised, unsealed node and an admin client certificate,
-# with secrets made at run time. At the pin the passphrase barrier needs an
-# operator to initialise and unseal the node ("seal strategy requires operator
-# unseal"), so no credential is available and the phases that need one SKIP.
+# node_req PATH OUT [CURL ARGS...]: a request for PATH on the node with the
+# admin client certificate (a GET unless the arguments say otherwise), the
+# body in OUT; prints the status, 000 for no answer. The server certificate
+# is checked against the node's own TLS files (the bundle once unsealed, the
+# self-signed certificate before), never skipped.
+node_req() {
+	local path=$1 out=$2 f code st=$work/state/storage
+	shift 2
+	for f in "$st/unified-tls/ca-bundle.pem" "$st/unified-tls/cert.pem"; do
+		[ -s "$f" ] || continue
+		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" \
+			--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
+			-o "$out" -w '%{http_code}' "$@" "https://127.0.0.1:$rest_port$path" 2>>"$work/curl.err"); then
+			printf '%s' "$code"
+			return 0
+		fi
+	done
+	printf '000'
+}
+
+# up_fail WHY: bring_up stopped short of a ready node.
+up_fail() {
+	failed="$failed bring-up($1)"
+}
+
+# bring_up: the node the burn-in measures, initialised and unsealed with
+# secrets made here in the temp dir. Shown sealed first (503, or a status
+# reporting "sealed": true; no answer yet is retried within
+# XKMSD_NETFACE_UNSEAL_WAIT), the unseal must answer 2xx, then within one
+# deadline of XKMSD_NETFACE_UNSEAL_WAIT seconds /health must answer 200 and
+# /v1/barrier/status 200 with the admin client certificate, reporting
+# "sealed": false; a status failure meanwhile is retried. Sets ca, admin_cert
+# and admin_key; any step short of that is recorded in `failed`, returns 1.
 bring_up() {
-	return 1
+	local st=$work/state/storage c nl=$'\n' code h f deadline wait=${XKMSD_NETFACE_UNSEAL_WAIT:-60}
+	write_config "$work"
+	c=$(<"$work/xkmsd.yaml")
+	[[ $c == *'  client_auth: "verify"'* ]] || {
+		up_fail 'dev/xkmsd-dev.yaml has no client_auth "verify" line'
+		return 1
+	}
+	c=${c/  client_auth: \"verify\"/  client_auth: \"verify\"${nl}  ca_file: \"$st/ca-bundle.pem\"}
+	printf '%s\n' "$c" >"$work/xkmsd.yaml"
+	(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$work/pin")
+	if ! XKMS_SO_PIN=$(<"$work/pin") "$bindir/xkmsd" init -config "$work/xkmsd.yaml" \
+		-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$st" >"$work/init.log" 2>&1 </dev/null; then
+		tail -n 5 "$work/init.log" >&2
+		up_fail init
+		return 1
+	fi
+	for f in admin-cert.pem admin-key.pem ca-bundle.pem; do
+		[ -s "$st/$f" ] || {
+			up_fail "init wrote no $f"
+			return 1
+		}
+	done
+	launch "$work" || {
+		up_fail "xkmsd did not start on the loopback configuration"
+		return 1
+	}
+	ok "xkmsd listens on 127.0.0.1 ($MEASURED_PROTOCOLS: REST $rest_port, gRPC $grpc_port)"
+	deadline=$((SECONDS + wait))
+	while code=$(node_req /v1/barrier/status "$work/sealed.body") && [ "$code" = 000 ] && [ "$SECONDS" -lt "$deadline" ]; do
+		sleep 1
+	done
+	case $code in
+	503) ;;
+	200) grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' "$work/sealed.body" || {
+		up_fail "/v1/barrier/status answered 200 before the unseal without \"sealed\": true: the node did not start sealed"
+		return 1
+	} ;;
+	*)
+		up_fail "/v1/barrier/status answered $code before the unseal, not 503: the node did not start sealed"
+		return 1
+		;;
+	esac
+	(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$work/pin" | base64 | tr -d '\n')" >"$work/unseal.json")
+	code=$(node_req /v1/barrier/unseal "$work/unseal.body" -H 'Content-Type: application/json' --data "@$work/unseal.json")
+	rm -f "$work/unseal.json"
+	case $code in 2??) ;; *)
+		up_fail "the unseal answered $code, not 2xx"
+		return 1
+		;;
+	esac
+	deadline=$((SECONDS + wait))
+	while :; do
+		h=$(node_req /health "$work/health.body")
+		code=$(node_req /v1/barrier/status "$work/status.body")
+		[ "$h" = 200 ] && [ "$code" = 200 ] &&
+			grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$work/status.body" && break
+		[ "$SECONDS" -lt "$deadline" ] || {
+			up_fail "not ready ${wait}s after the unseal: /health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false"
+			return 1
+		}
+		sleep 1
+	done
+	ca=
+	for f in "$st/unified-tls/ca-bundle.pem" "$st/unified-tls/cert.pem"; do
+		if [ -s "$f" ] && curl -sS --noproxy '*' --max-time 10 --cacert "$f" -o /dev/null \
+			"https://127.0.0.1:$rest_port/health" 2>/dev/null; then
+			ca=$f
+			break
+		fi
+	done
+	[ -n "$ca" ] || {
+		up_fail "no TLS file of the node verifies its server certificate"
+		return 1
+	}
+	admin_cert=$st/admin-cert.pem
+	admin_key=$st/admin-key.pem
+	ok "xkmsd is initialised and unsealed: /health 200, /v1/barrier/status 200 with the admin client certificate, \"sealed\": false"
 }
 
 # answers: the daemon serves a request, not only a TCP connect. A GET of
@@ -305,26 +402,25 @@ isolate() {
 		sh -c 'ip link set lo up && exec "$@"' xkmsd-netns "$@"
 }
 
-# probe: the two burn-in scripts, unchanged, against the loopback listeners.
+# probe: the two burn-in scripts, unchanged, against the loopback listeners
+# of the unsealed node, every netface.sh phase, xkmsctl with the admin client
+# certificate.
 probe() {
-	local phases=inventory,rest,grpc,flood rc_nf=0 rc_tp=0
+	local rc_nf=0 rc_tp=0 ctl_args
 	shims
-	if ! bring_up; then
-		phases=inventory,rest,grpc
-		skipped="flood (needs an initialised, unsealed node and an admin client certificate)"
-	fi
 	mkdir -p "$work/nf" "$work/tp"
+	ctl_args="--transport rest --tls-ca $ca --tls-cert $admin_cert --tls-key $admin_key"
 	# The server URL names 127.0.0.1, the address the daemon binds and its
 	# certificate's SAN, so --addr is the --server host and netface dials it
 	# directly with the certificate checked. "localhost" would send the gRPC
 	# calls through netface's CONNECT relay, which Go skips for a local name
 	# (HTTPS_PROXY is ignored), so they never reached the daemon.
 	local server="https://127.0.0.1:$rest_port"
-	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="$ctl_args" \
 		bash "$burnin/netface.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/nf" \
-		--phases "$phases" localhost </dev/null || rc_nf=$?
-	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		--phases inventory,rest,grpc,flood localhost </dev/null || rc_nf=$?
+	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="$ctl_args" \
 		bash "$burnin/tlsposture.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/tp" </dev/null || rc_tp=$?
 	[ "$rc_nf" -eq 0 ] || failed="$failed netface.sh(exit $rc_nf)"
@@ -332,15 +428,17 @@ probe() {
 	# The daemon must be the process started here and still answer.
 	if ! kill -0 "$pid" 2>/dev/null; then
 		failed="$failed daemon-gone"
-	elif [ "${XKMSD_NETFACE_ANSWER_CHECK:-health}" != pid ] && ! answers; then
+	elif ! answers; then
 		failed="$failed daemon-not-answering"
 	fi
 }
 
-# stop_daemon: SIGTERM, then SIGKILL after 30 s; reaps it.
+# stop_daemon: SIGCONT (a stopped daemon gets the signal), SIGTERM, then
+# SIGKILL after 30 s; reaps it.
 stop_daemon() {
 	local i
 	[ -n "$pid" ] || return 0
+	kill -CONT "$pid" 2>/dev/null || true
 	kill -TERM "$pid" 2>/dev/null || true
 	for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 	kill -KILL "$pid" 2>/dev/null || true
@@ -348,114 +446,40 @@ stop_daemon() {
 	pid=
 }
 
-# ui_req DIR PATH OUT [CURL ARGS...]: a request for PATH on the scratch node
-# with the admin client certificate (a GET unless the arguments say
-# otherwise), the body in OUT; prints the status, 000 for no answer. The server certificate is
-# checked against the node's own TLS files (the bundle once unsealed, the
-# self-signed certificate before), never skipped.
-ui_req() {
-	local dir=$1 path=$2 out=$3 f code
-	shift 3
-	for f in "$dir/state/storage/unified-tls/ca-bundle.pem" "$dir/state/storage/unified-tls/cert.pem"; do
-		[ -s "$f" ] || continue
-		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" \
-			--cert "$dir/state/storage/admin-cert.pem" --key "$dir/state/storage/admin-key.pem" \
-			-o "$out" -w '%{http_code}' "$@" "https://127.0.0.1:$rest_port$path" 2>>"$dir/curl.err"); then
-			printf '%s' "$code"
-			return 0
-		fi
-	done
-	printf '000'
-}
-
 # ui_absent: the image's xkmsd is built with the noui tag, so the web console
-# must be absent as a route, not only behind authentication. A scratch node is
-# initialised (secrets made here, in the temp dir), given the client-CA file
-# and unsealed; then /health must answer 200, /v1/barrier/status 200 with the
-# admin client certificate, and /ui/ the same 404 status and body as a route
-# that does not exist. A sealed node answers 503 everywhere and fails it.
+# must be absent as a route, not only behind authentication: on the unsealed
+# node, /ui/ with the admin client certificate must answer the same 404 status
+# and body as a route that does not exist.
 ui_absent() {
-	local d=$work/ui c nl=$'\n' code i
-	case ${XKMSD_NETFACE_UI_CHECK:-run} in
-	skip)
-		skipped="${skipped:+$skipped; }ui-absent (XKMSD_NETFACE_UI_CHECK=skip)"
-		return 0
-		;;
-	esac
-	rm -rf "$d"
-	mkdir -p "$d"
-	write_config "$d"
-	c=$(<"$d/xkmsd.yaml")
-	[[ $c == *'  client_auth: "verify"'* ]] || {
-		failed="$failed ui-absent(dev/xkmsd-dev.yaml has no client_auth \"verify\" line)"
-		return 0
-	}
-	c=${c/  client_auth: \"verify\"/  client_auth: \"verify\"${nl}  ca_file: \"$d/state/storage/ca-bundle.pem\"}
-	printf '%s\n' "$c" >"$d/xkmsd.yaml"
-	(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$d/pin")
-	if ! XKMS_SO_PIN=$(<"$d/pin") "$bindir/xkmsd" init -config "$d/xkmsd.yaml" \
-		-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$d/state/storage" >"$d/init.log" 2>&1 </dev/null; then
-		tail -n 5 "$d/init.log" >&2
-		failed="$failed ui-absent(init)"
-		return 0
-	fi
-	for c in admin-cert.pem admin-key.pem ca-bundle.pem; do
-		[ -s "$d/state/storage/$c" ] || {
-			failed="$failed ui-absent(init wrote no $c)"
-			return 0
-		}
-	done
-	launch "$d" || {
-		failed="$failed ui-absent(start)"
-		stop_daemon
-		return 0
-	}
-	(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$d/pin" | base64 | tr -d '\n')" >"$d/unseal.json")
-	code=$(ui_req "$d" /v1/barrier/unseal "$d/unseal.body" -H 'Content-Type: application/json' --data "@$d/unseal.json")
-	rm -f "$d/unseal.json"
-	case $code in 200 | 204) ;; *) echo "xkmsd-netface: the unseal answered $code" >&2 ;; esac
-	for ((i = 0; i < ${XKMSD_NETFACE_UNSEAL_WAIT:-60}; i++)); do
-		code=$(ui_req "$d" /health "$d/health.body")
-		[ "$code" != 200 ] || break
-		sleep 1
-	done
-	if [ "$code" != 200 ]; then
-		failed="$failed ui-absent(/health $code, not 200: the node is not unsealed)"
-	elif code=$(ui_req "$d" /v1/barrier/status "$d/status.body") && [ "$code" != 200 ]; then
-		failed="$failed ui-absent(/v1/barrier/status $code with the admin certificate, not 200)"
+	local ui none
+	ui=$(node_req /ui/ "$work/ui.body")
+	none=$(node_req "/xkmsd-netface-no-such-route-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')" "$work/none.body")
+	if [ "$none" != 404 ]; then
+		failed="$failed ui-absent(an unknown route answered $none, not 404)"
+	elif [ "$ui" != 404 ]; then
+		failed="$failed ui-absent(/ui/ answered $ui, not 404: the console is served)"
+	elif ! cmp -s "$work/ui.body" "$work/none.body"; then
+		failed="$failed ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
 	else
-		local ui none
-		ui=$(ui_req "$d" /ui/ "$d/ui.body")
-		none=$(ui_req "$d" "/xkmsd-netface-no-such-route-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')" "$d/none.body")
-		if [ "$none" != 404 ]; then
-			failed="$failed ui-absent(an unknown route answered $none, not 404)"
-		elif [ "$ui" != 404 ]; then
-			failed="$failed ui-absent(/ui/ answered $ui, not 404: the console is served)"
-		elif ! cmp -s "$d/ui.body" "$d/none.body"; then
-			failed="$failed ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
-		else
-			ok "an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)"
-		fi
+		ok "an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)"
 	fi
-	stop_daemon
 }
 
 rest_port=${XKMSD_NETFACE_REST_PORT:-18443}
 grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
 ca=
+admin_cert=
+admin_key=
 failed=
-skipped=
 if [ -n "$inner" ]; then
 	bindir=${XKMSD_NETFACE_BIN_DIR:-}
 	[ -x "$bindir/xkmsd" ] || die "--isolated needs the outer run's xkmsd"
-	if [ "${XKMSD_NETFACE_UI_CHECK:-run}" != only ]; then
-		start_daemon
+	if bring_up; then
+		ui_absent
 		probe
-		stop_daemon
 	fi
-	ui_absent
+	stop_daemon
 	printf '%s\n' "$failed" >"$work/failed"
-	printf '%s\n' "$skipped" >"$work/skipped"
 	exit 0
 fi
 fetch_build
@@ -463,18 +487,12 @@ rc=0
 XKMSD_NETFACE_WORK=$work XKMSD_NETFACE_BIN_DIR=$bindir \
 	XKMSD_NETFACE_REST_PORT=$rest_port XKMSD_NETFACE_GRPC_PORT=$grpc_port \
 	isolate bash "${BASH_SOURCE[0]}" --isolated </dev/null || rc=$?
-[ "$rc" -eq 0 ] && [ -f "$work/failed" ] && [ -f "$work/skipped" ] ||
+[ "$rc" -eq 0 ] && [ -f "$work/failed" ] ||
 	die "the run in the isolated namespace did not finish (exit $rc)"
 failed=$(<"$work/failed")
-skipped=$(<"$work/skipped")
 echo "xkmsd-netface: SUMMARY"
-[ -z "$skipped" ] || echo "xkmsd-netface: SKIP $skipped"
 if [ -n "$failed" ]; then
 	echo "xkmsd-netface: FAIL:$failed" >&2
 	exit 1
 fi
-case ${XKMSD_NETFACE_UI_CHECK:-run} in
-only) echo "xkmsd-netface: PASS ui-absent: an unsealed node gets /ui/ as an unknown route" ;;
-skip) echo "xkmsd-netface: PASS netface.sh, tlsposture.sh; the daemon answers after them" ;;
-*) echo "xkmsd-netface: PASS netface.sh, tlsposture.sh; the daemon answers after them; an unsealed node gets /ui/ as an unknown route" ;;
-esac
+echo "xkmsd-netface: PASS an initialised, unsealed node: /ui/ is an unknown route; netface.sh (inventory, rest, grpc, flood), tlsposture.sh; the daemon answers after them"

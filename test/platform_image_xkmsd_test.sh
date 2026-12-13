@@ -703,7 +703,7 @@ t "a go-xkms fetch only in a comment is not a fetch" dev_recipe_ok "$scratch/dev
 smk=$scratch/smk
 sx=$smk/platform-image/recipes-security/xkmsd
 mkdir -p "$smk/scripts" "$smk/bin" "$sx/files" "$sx/dev"
-cp "$ROOT/scripts/platform-image-xkmsd-smoke.sh" "$smk/scripts/"
+cp "$ROOT/scripts/platform-image-xkmsd-smoke.sh" "$ROOT/$netface_rel" "$smk/scripts/"
 cp "$ROOT/$recipe_rel" "$sx/"
 cp "$ROOT/$conf_rel" "$ROOT/$unit_rel" "$ROOT/$mount_rel" "$sx/files/"
 cp "$ROOT/$dev_rel" "$sx/dev/"
@@ -728,145 +728,10 @@ if [ "${FAKE_BUILD:-}" = fail ]; then echo "stub: build failed" >&2; exit 1; fi
 cp "$FAKE_DAEMON_SRC" "$2"
 chmod +x "$2"
 EOF
-cat >"$smk/fake-xkmsd.py" <<'EOF'
-#!/usr/bin/env python3
-import base64, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-if len(sys.argv) > 1 and sys.argv[1] == "init":
-    # init: the SO PIN from the environment only; writes the admin client
-    # certificate, the client-CA bundle and the server certificate (one
-    # self-signed certificate made by openssl at run time, SAN 127.0.0.1).
-    pin = os.environ.get("XKMS_SO_PIN", "")
-    if not pin:
-        print("stub: XKMS_SO_PIN is not set")
-        sys.exit(1)
-    st = sys.argv[sys.argv.index("-data-dir") + 1]
-    os.makedirs(st + "/unified-tls", exist_ok=True)
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-keyout", st + "/unified-tls/key.pem", "-out", st + "/unified-tls/cert.pem"],
-                   check=True, capture_output=True)
-    for a, b in (("cert.pem", "admin-cert.pem"), ("key.pem", "admin-key.pem"), ("cert.pem", "ca-bundle.pem")):
-        shutil.copy(st + "/unified-tls/" + a, st + "/" + b)
-    with open(st + "/stub-pin", "w") as f:
-        f.write(pin)
-    print("initialization completed")
-    sys.exit(0)
-if "-version" in sys.argv:
-    # The daemon's version block (Version and Git Commit fields). FAKE_STAMP
-    # breaks one field: wrongcommit, shortcommit, nocommit, wrongversion,
-    # noversion; pvonly prints the PV and nothing else.
-    stamp = os.environ.get("FAKE_STAMP", "")
-    pv, rev = os.environ["FAKE_PV"], os.environ["FAKE_REV"]
-    if stamp == "pvonly":
-        print("xkmsd " + pv)
-        sys.exit(0)
-    print("xkmsd - xKMS Daemon")
-    if stamp == "wrongversion":
-        print("  Version:    0.0.1-alpha")
-    elif stamp == "versionextra":
-        print("  Version:    " + pv + " (modified)")
-    elif stamp != "noversion":
-        print("  Version:    " + pv + "  ")
-    if stamp == "wrongcommit":
-        print("  Git Commit: " + "0" * 40)
-    elif stamp == "shortcommit":
-        print("  Git Commit: " + rev[:12])
-    elif stamp == "commitextra":
-        print("  Git Commit: " + rev + " dirty")
-    elif stamp != "nocommit":
-        print("  Git Commit: " + rev)
-    print("  Built:      unknown")
-    sys.exit(0)
-cfg = open(sys.argv[sys.argv.index("--config") + 1]).read()
-state = os.path.dirname(re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1))
-sock = re.search(r'socket_path: "([^"]+)"', cfg).group(1)
-mode = os.environ.get("FAKE_DAEMON", "")
-if mode == "noready":
-    print("stub: never ready")
-    sys.exit(1)
-if mode != "serve-any" and not re.search(r"^default_backend:", cfg, re.M):
-    print("stub: default_backend must be specified")
-    sys.exit(1)
-if not os.access(state, os.W_OK):
-    if mode == "ignore-ro":
-        sys.exit(0)
-    print("stub: the state directory is read-only")
-    sys.exit(1)
-storage = re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1)
-# FAKE_UI: noui (default: /ui/ is an unknown route), console (/ui/ serves a
-# page), body (/ui/ is a 404 with a body of its own), sealed (the unseal is
-# refused: 503 everywhere).
-ui = os.environ.get("FAKE_UI", "noui")
-unsealed = [False]
-class H(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-    def answer(self, code, body=b"", ctype="text/plain; charset=utf-8"):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def do_POST(self):
-        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        if unsealed[0] or self.path != "/v1/barrier/unseal" or ui == "sealed":
-            return self.answer(503, b'{"error":"SEALED"}\n', "application/json")
-        try:
-            good = base64.b64decode(json.loads(data)["secret"]).decode() == open(storage + "/stub-pin").read()
-        except Exception:
-            good = False
-        if not good:
-            return self.answer(400, b'{"error":"bad secret"}\n', "application/json")
-        unsealed[0] = True
-        self.answer(204)
-    def do_GET(self):
-        if not unsealed[0]:
-            return self.answer(503, b'{"error":"SEALED"}\n', "application/json")
-        if self.path == "/health":
-            return self.answer(200, b'{"status":"ok"}\n', "application/json")
-        if self.path == "/v1/barrier/status":
-            return self.answer(200, b'{"sealed":false}\n', "application/json")
-        if self.path.startswith("/ui/") and ui == "console":
-            return self.answer(200, b"<html><body>console</body></html>\n", "text/html")
-        if self.path.startswith("/ui/") and ui == "body":
-            return self.answer(404, b"the console is disabled\n")
-        self.answer(404, b"404 page not found\n")
-if re.search(r"^  rest: true", cfg, re.M) and os.path.exists(storage + "/unified-tls/cert.pem"):
-    port = int(re.search(r"rest_port: (\d+)", cfg).group(1))
-    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(storage + "/unified-tls/cert.pem", storage + "/unified-tls/key.pem")
-    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print("REST server started addr=127.0.0.1:%d" % port, flush=True)
-gport = re.search(r"grpc_port: (\d+)", cfg)
-if re.search(r"^  grpc: true", cfg, re.M) and gport:
-    print("gRPC server started addr=127.0.0.1:%s" % gport.group(1), flush=True)
-s = socket.socket(socket.AF_UNIX)
-s.bind(sock)
-s.listen(1)
-SEALED = "Shutdown signal received before the server was up (sealed wait ended); exiting"
-def term(*_):
-    # v0.67.0-alpha: a sealed node logs the sealed-wait line, an unsealed one
-    # 'Server shutdown complete'; both exit 0. sigterm-silent logs nothing;
-    # sigterm-nonzero logs the right line and exits 1; sealed-shutdown logs
-    # the unsealed line while sealed (the v0.64.2-alpha behaviour);
-    # sealed-text logs other words for the sealed wait.
-    line = "Server shutdown complete" if unsealed[0] else SEALED
-    if not unsealed[0] and mode == "sealed-shutdown":
-        line = "Server shutdown complete"
-    if not unsealed[0] and mode == "sealed-text":
-        line = "Shutdown signal received while sealed; exiting"
-    if mode != "sigterm-silent":
-        print(line, flush=True)
-    os._exit(1 if mode == "sigterm-nonzero" else 0)
-if mode != "sigterm-die":  # sigterm-die: no handler, the signal kills it (status 143)
-    signal.signal(signal.SIGTERM, term)
-print("Unix socket server started", flush=True)
-while True:
-    time.sleep(1)
-EOF
+# The stand-in daemon (test/fixtures/fake_xkmsd.py): init, -version, and a
+# TLS REST listener with the barrier that verifies the admin client
+# certificate against the client CA init writes.
+cp "$ROOT/test/fixtures/fake_xkmsd.py" "$smk/fake-xkmsd.py"
 chmod +x "$smk/bin/"* "$sx/files/xkmsd-build.sh" "$smk/fake-xkmsd.py"
 spv=$(val "$ROOT/$recipe_rel" PV)
 srev=$(val "$ROOT/$recipe_rel" SRCREV)
@@ -926,9 +791,30 @@ else
 	check "smoke: a sealed stop that logs 'Server shutdown complete' (the pre-v0.67 behaviour) fails" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'"
 	smoke_run nounseal FAKE_UI=sealed
-	check "smoke: a node the unseal leaves sealed fails the unsealed stop; the sealed stop passes" nonzero \
-		"FAIL: unsealed: the node did not unseal" \
+	check "smoke: a node that refuses the unseal (503) fails the unsealed stop; the sealed stop passes" nonzero \
+		"FAIL: unsealed: the unseal answered 503, not 2xx" \
 		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
+	# The unseal must take the node from sealed to unsealed: a node that
+	# starts unsealed, or whose unseal is answered with an error, fails even
+	# when it ends unsealed.
+	smoke_run openstart FAKE_UNSEAL=open-at-start
+	check "smoke: a node that starts unsealed fails" nonzero \
+		"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
+	smoke_run rejectopen FAKE_UNSEAL=reject-open
+	check "smoke: an unseal answered 500 fails, though the node opened" nonzero \
+		"FAIL: unsealed: the unseal answered 500, not 2xx"
+	# Readiness: /health and /v1/barrier/status polled within one deadline;
+	# a status that fails for a while is retried, one that never reports
+	# "sealed": false fails at the deadline.
+	smoke_run statusdelay FAKE_STATUS_DELAY=3
+	check "smoke: a status endpoint that answers 503 for its first 3 requests passes" 0 "xkmsd-smoke: all passed" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run neverready FAKE_STATUS_DELAY=100000
+	check "smoke: a status endpoint that never answers 200 fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 503"
+	smoke_run statussealed FAKE_UNSEAL=status-sealed
+	check "smoke: a status that still reports sealed after the unseal fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200"
 	smoke_run prodserve FAKE_DAEMON=serve-any
 	check "smoke: a daemon that serves the production config (no key custody) fails" nonzero \
 		"FAIL: xkmsd keeps running on the production config"
@@ -1013,31 +899,132 @@ else
 		SMOKE_TREE=$t smoke_run "nofile-$mode" "${o[@]}"
 		check "smoke ($mode): a missing state mount unit fails" nonzero "the state mount unit"
 	done
-	# The ui-absent step of the listener measurement, alone, against the stub
-	# daemon (a real TLS listener; init, unseal and the routes stubbed): only
-	# an unsealed node whose /ui/ is the unknown route's 404 passes.
-	mkdir -p "$scratch/nfbin"
+	# The fixture verifies the admin client certificate: without one a
+	# protected route answers 401 (/health stays open, as on the real node),
+	# a certificate the client CA did not issue fails the handshake, and the
+	# admin certificate gets the route.
+	fx=$scratch/fx
+	mkdir -p "$fx/st"
+	fport=$(free_port)
+	XKMS_SO_PIN=fixture python3 "$smk/fake-xkmsd.py" init -data-dir "$fx/st" >/dev/null
+	printf '%s\n' 'default_backend: "software"' 'datastore:' "  path: \"$fx/st\"" "socket_path: \"$fx/s.sock\"" \
+		'  rest: true' "rest_port: $fport" "ca_file: \"$fx/st/ca-bundle.pem\"" >"$fx/c.yaml"
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=other \
+		-keyout "$fx/other-key.pem" -out "$fx/other-cert.pem" >/dev/null 2>&1
+	: >"$fx/log"
+	FAKE_UNSEAL=open-at-start python3 "$smk/fake-xkmsd.py" --config "$fx/c.yaml" >"$fx/log" 2>&1 &
+	fpid=$!
+	for ((i = 0; i < 100; i++)); do
+		[[ $(<"$fx/log") == *"REST server started"* ]] && break
+		sleep 0.1
+	done
+	# fx_get PATH [CURL ARGS...]: the status of a GET on the fixture, 000 for
+	# no answer.
+	fx_get() {
+		local p=$1
+		shift
+		curl -sS --noproxy '*' --max-time 10 --cacert "$fx/st/unified-tls/cert.pem" -o /dev/null \
+			-w '%{http_code}' "$@" "https://127.0.0.1:$fport$p" 2>/dev/null || true
+	}
+	got="$(fx_get /v1/barrier/status) $(fx_get /health)"
+	got+=" $(fx_get /v1/barrier/status --cert "$fx/other-cert.pem" --key "$fx/other-key.pem")"
+	got+=" $(fx_get /v1/barrier/status --cert "$fx/st/admin-cert.pem" --key "$fx/st/admin-key.pem")"
+	kill -KILL "$fpid" 2>/dev/null || true
+	wait "$fpid" 2>/dev/null || true
+	if [ "$got" = "401 200 000 200" ]; then
+		pass "fixture: no client certificate gets 401, another CA's certificate fails the handshake, the admin certificate gets 200"
+	else
+		fail "fixture: client certificate verification" "no cert, /health, other cert, admin cert: $got, want 401 200 000 200"
+	fi
+	# The listener measurement, against the stub daemon (a real TLS listener
+	# verifying the admin client certificate; init, unseal and the routes
+	# stubbed) and burn-in scripts that print their arguments: the node is
+	# initialised and unsealed first, then /ui/, then every burn-in phase.
+	mkdir -p "$scratch/nfbin" "$scratch/nfburnin"
 	cp "$smk/fake-xkmsd.py" "$scratch/nfbin/xkmsd"
 	chmod +x "$scratch/nfbin/xkmsd"
-	ui_run() {
-		run env XKMSD_NETFACE_UI_CHECK=only XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" \
+	for s in netface.sh tlsposture.sh; do
+		printf '%s\n' '#!/usr/bin/env bash' 'echo "stub-burnin: ${0##*/} $* | $XKMS_CTL_ARGS"' >"$scratch/nfburnin/$s"
+	done
+	nf_run() {
+		run env XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" XKMSD_NETFACE_BURNIN="$scratch/nfburnin" \
 			XKMSD_NETFACE_ISOLATE=env XKMSD_NETFACE_UNSEAL_WAIT=5 \
 			XKMSD_NETFACE_REST_PORT="$(free_port)" XKMSD_NETFACE_GRPC_PORT="$(free_port)" "$@" \
-			bash "$ROOT/$netface_rel"
+			bash "${NF_TREE:-$smk}/scripts/platform-image-xkmsd-netface.sh"
 	}
-	ui_run
-	check "netface ui-absent: /ui/ answering the unknown route's 404 passes" 0 \
-		"ok   an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)" \
-		"xkmsd-netface: PASS ui-absent"
-	ui_run FAKE_UI=console
+	# no_burnin NAME: the last run never reached the burn-in.
+	no_burnin() {
+		if [[ $OUT == *stub-burnin* ]]; then fail "$1" "the burn-in ran: $OUT"; else pass "$1"; fi
+	}
+	nf_pass=("ok   xkmsd is initialised and unsealed: /health 200, /v1/barrier/status 200 with the admin client certificate, \"sealed\": false"
+		"ok   an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)"
+		"--phases inventory,rest,grpc,flood localhost |"
+		"--tls-cert "
+		"stub-burnin: tlsposture.sh"
+		"ok   xkmsd answers GET /health (200) after the burn-in"
+		"xkmsd-netface: PASS an initialised, unsealed node")
+	nf_run
+	check "netface: an initialised, unsealed node passes /ui/ and every burn-in phase with the admin certificate" 0 "${nf_pass[@]}"
+	# No partial run: the retired XKMSD_NETFACE_UI_CHECK shortens nothing.
+	for v in only skip; do
+		nf_run XKMSD_NETFACE_UI_CHECK=$v
+		check "netface: XKMSD_NETFACE_UI_CHECK=$v still runs bring-up, /ui/ and every burn-in phase" 0 "${nf_pass[@]}"
+	done
+	nf_run FAKE_UI=console
 	check "netface ui-absent: a 200 console page fails" nonzero \
 		"ui-absent(/ui/ answered 200, not 404: the console is served)"
-	ui_run FAKE_UI=sealed
-	check "netface ui-absent: a node left sealed (503 everywhere) fails" nonzero \
-		"ui-absent(/health 503, not 200: the node is not unsealed)"
-	ui_run FAKE_UI=body
+	nf_run FAKE_UI=body
 	check "netface ui-absent: a 404 whose body differs from the unknown route's fails" nonzero \
 		"ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
+	nf_run FAKE_UI=sealed
+	check "netface: a node that refuses the unseal (503) fails before the burn-in" nonzero \
+		"bring-up(the unseal answered 503, not 2xx)"
+	no_burnin "netface: a node left sealed gets no burn-in"
+	nf_run FAKE_INIT=fail
+	check "netface: a failed init fails, it does not skip" nonzero "bring-up(init)" "xkmsd-netface: FAIL:"
+	no_burnin "netface: a failed init gets no burn-in"
+	nf_run FAKE_UNSEAL=open-at-start
+	check "netface: a node that starts unsealed fails" nonzero \
+		"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true: the node did not start sealed)"
+	nf_run FAKE_UNSEAL=reject-open
+	check "netface: an unseal answered 500 fails, though the node opened" nonzero \
+		"bring-up(the unseal answered 500, not 2xx)"
+	nf_run FAKE_STATUS_DELAY=3
+	check "netface: a status endpoint that answers 503 for its first 3 requests passes" 0 "${nf_pass[@]}"
+	nf_run FAKE_STATUS_DELAY=100000
+	check "netface: a status endpoint that never answers 200 fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 503"
+	nf_run FAKE_UNSEAL=status-sealed
+	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
+	# The request helpers must send the admin client certificate: with the
+	# --cert/--key pair taken out of either, the positive run fails.
+	certs='--cert "$st/admin-cert.pem" --key "$st/admin-key.pem"'
+	# mut_tree NAME FILE: a copy of the smoke tree whose FILE has the request
+	# helper's client-certificate pair removed; prints the tree.
+	mut_tree() {
+		local t=$scratch/mut-$1 f c
+		cp -R "$smk" "$t"
+		f=$t/$2
+		c=$(<"$f")
+		[[ $c == *"$certs"* ]] || return 1
+		printf '%s\n' "${c//"$certs"/}" >"$f"
+		printf '%s' "$t"
+	}
+	if t=$(mut_tree smoke scripts/platform-image-xkmsd-smoke.sh); then
+		SMOKE_TREE=$t smoke_run mut-smoke
+		check "smoke: the request helper without the admin certificate fails" nonzero \
+			"FAIL: unsealed: /v1/barrier/status answered 401 before the unseal"
+	else
+		fail "smoke: the request helper sends the admin certificate" "no '$certs' line in the smoke script"
+	fi
+	if t=$(mut_tree netface scripts/platform-image-xkmsd-netface.sh); then
+		NF_TREE=$t nf_run
+		check "netface: the request helper without the admin certificate fails" nonzero \
+			"bring-up(/v1/barrier/status answered 401 before the unseal"
+	else
+		fail "netface: the request helper sends the admin certificate" "no '$certs' line in the netface script"
+	fi
 fi
 
 finish

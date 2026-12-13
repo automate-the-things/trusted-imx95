@@ -306,8 +306,9 @@ req() {
 	shift 2
 	for f in "$st/unified-tls/ca-bundle.pem" "$st/unified-tls/cert.pem"; do
 		[ -s "$f" ] || continue
-		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" --cert "$st/admin-cert.pem" \
-			--key "$st/admin-key.pem" -o "$out" -w '%{http_code}' "$@" \
+		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" \
+			--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
+			-o "$out" -w '%{http_code}' "$@" \
 			"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err"); then
 			printf '%s' "$code"
 			return 0
@@ -322,20 +323,44 @@ if [ -z "$un_fail" ]; then
 		tail -n 20 "$un/run.log" >&2
 		un_fail="xkmsd did not start REST on 127.0.0.1:$rest_port"
 	else
-		(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/pin" | base64 | tr -d '\n')" >"$un/unseal.json")
-		code=$(req /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
-		rm -f "$un/unseal.json"
-		for ((i = 0; i < ${XKMSD_SMOKE_UNSEAL_WAIT:-60}; i++)); do
+		# Sealed before the unseal: 503, or a status reporting "sealed":
+		# true. No answer yet (000) is retried within the same bound.
+		unseal_wait=${XKMSD_SMOKE_UNSEAL_WAIT:-60}
+		deadline=$((SECONDS + unseal_wait))
+		while code=$(req /v1/barrier/status "$un/sealed.body") && [ "$code" = 000 ] && [ "$SECONDS" -lt "$deadline" ]; do
+			sleep 1
+		done
+		if [ "$code" = 200 ] && grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' "$un/sealed.body"; then
+			code=503
+		fi
+		if [ "$code" != 503 ]; then
+			un_fail="/v1/barrier/status answered $code before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
+		else
+			(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/pin" | base64 | tr -d '\n')" >"$un/unseal.json")
+			code=$(req /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
+			rm -f "$un/unseal.json"
+			case $code in 2??) ;; *) un_fail="the unseal answered $code, not 2xx" ;; esac
+		fi
+		if [ -z "$un_fail" ]; then
 			# /health answers 200 as soon as the barrier opens, while the
 			# server behind it is still provisioning (a SIGTERM then ends
 			# that with status 1): the admin certificate's request to
-			# /v1/barrier/status is the server up.
-			[ "$(req /health "$un/health.body")" = 200 ] &&
-				[ "$(req /v1/barrier/status "$un/status.body")" = 200 ] && break
-			sleep 1
-		done
-		[ "$i" -lt "${XKMSD_SMOKE_UNSEAL_WAIT:-60}" ] ||
-			un_fail="the node did not unseal (the unseal answered $code; /health and /v1/barrier/status never both answered 200)"
+			# /v1/barrier/status reporting "sealed": false is the server
+			# up. A status failure meanwhile is retried until the one
+			# deadline.
+			deadline=$((SECONDS + unseal_wait))
+			while :; do
+				h=$(req /health "$un/health.body")
+				code=$(req /v1/barrier/status "$un/status.body")
+				[ "$h" = 200 ] && [ "$code" = 200 ] &&
+					grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$un/status.body" && break
+				if [ "$SECONDS" -ge "$deadline" ]; then
+					un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false)"
+					break
+				fi
+				sleep 1
+			done
+		fi
 	fi
 fi
 if [ -n "$un_fail" ]; then
