@@ -743,12 +743,16 @@ if "-version" in sys.argv:
     print("xkmsd - xKMS Daemon")
     if stamp == "wrongversion":
         print("  Version:    0.0.1-alpha")
+    elif stamp == "versionextra":
+        print("  Version:    " + pv + " (modified)")
     elif stamp != "noversion":
-        print("  Version:    " + pv)
+        print("  Version:    " + pv + "  ")
     if stamp == "wrongcommit":
         print("  Git Commit: " + "0" * 40)
     elif stamp == "shortcommit":
         print("  Git Commit: " + rev[:12])
+    elif stamp == "commitextra":
+        print("  Git Commit: " + rev + " dirty")
     elif stamp != "nocommit":
         print("  Git Commit: " + rev)
     print("  Built:      unknown")
@@ -842,6 +846,10 @@ else
 	check "smoke: another version fails" nonzero "FAIL: xkmsd -version reports Version 0.0.1-alpha"
 	smoke_run stamp-noversion FAKE_STAMP=noversion
 	check "smoke: no version fails" nonzero "FAIL: xkmsd -version reports no Version field"
+	smoke_run stamp-versionextra FAKE_STAMP=versionextra
+	check "smoke: the version with an extra token fails" nonzero "FAIL: xkmsd -version reports Version $spv (modified), not $spv"
+	smoke_run stamp-commitextra FAKE_STAMP=commitextra
+	check "smoke: the commit with an extra token fails" nonzero "FAIL: xkmsd -version reports Git Commit $srev dirty, not $srev"
 	smoke_run stamp-pvonly FAKE_STAMP=pvonly
 	check "smoke: a version output with only the PV fails" nonzero "FAIL: xkmsd -version reports no Version field"
 	smoke_run noready FAKE_DAEMON=noready

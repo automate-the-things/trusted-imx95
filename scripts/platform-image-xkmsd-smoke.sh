@@ -115,8 +115,10 @@ ok "the recipe's build script builds ./cmd/xkmsd"
 vout=$("$bin" -version 2>&1) || die "xkmsd -version failed"
 # The build script stamps main.Version and main.GitCommit with -X, and Go
 # ignores an -X symbol the binary does not have, so the fields are read back
-# and compared exactly: the version to PV, the commit to the full SRCREV. A
-# missing or other value fails (a version line alone is not enough).
+# and compared exactly: the version to PV, the commit to the full SRCREV.
+# Only the whitespace around a value is trimmed; the whole value is compared,
+# so extra text in a field ("0.67.0-alpha (modified)") fails. A missing or
+# other value fails (a version line alone is not enough).
 got_ver='' got_rev=''
 while IFS= read -r vline; do
 	vline=${vline#"${vline%%[![:space:]]*}"}
@@ -124,12 +126,12 @@ while IFS= read -r vline; do
 	Version:*)
 		vval=${vline#Version:}
 		vval=${vval#"${vval%%[![:space:]]*}"}
-		got_ver=${vval%%[[:space:]]*}
+		got_ver=${vval%"${vval##*[![:space:]]}"}
 		;;
 	"Git Commit:"*)
 		vval=${vline#"Git Commit:"}
 		vval=${vval#"${vval%%[![:space:]]*}"}
-		got_rev=${vval%%[[:space:]]*}
+		got_rev=${vval%"${vval##*[![:space:]]}"}
 		;;
 	esac
 done <<EOF
