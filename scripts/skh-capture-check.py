@@ -19,6 +19,14 @@ P-384 signature with SHA-384 over k1-msg.bin, checked with `openssl dgst
 -sha384 -verify` against the public key the enclave returned (RM00284 Rev. 4.5,
 sections 3.4 and 3.21); a host without openssl fails K1, it does not skip it.
 Each client trace is passed through scripts/skh-policy-check.py.
+
+B4 and K1 stay blocked even when their files pass every content check: they
+were to run only after B3 showed no counter split configured, and no B3 result
+can show that (NO_UNCONFIGURED_REPLY). Their checks still run in full, then
+fail as blocked, until the owner decides what evidence stands in for B3.
+Each capture file is checked by lstat and read once, bounded; the bytes of
+that one read serve every check, and a file whose identity changes between
+the first lstat and the read, or between checks, is refused.
 """
 
 import base64
@@ -295,6 +303,52 @@ def trace_records(name, data):
     return records
 
 
+def probe_records(name, records):
+    """The key_id of one probe run of ele_client_bv that succeeded to its end.
+    The probe writes exactly a key_generate, a sign and a pub_key_recovery
+    record, once each and in that order, and stops at its first failure, so a
+    failed record, a repeat, a missing step or another order is a trace it
+    cannot write. Each record exits the JSON integer 0 and names the same
+    integer key_id; a step whose output write failed records that exit. The
+    generate keeps the key in RAM: claimed not-committed, no flag requested or
+    acknowledged, no warning, no counter split."""
+    import json
+
+    ops = tuple(rec.get("op") for rec in records)
+    if ops != PROBE_OPS:
+        raise Failed(f"{name}: records " + (", ".join(json.dumps(op) for op in ops) or "none")
+                     + "; one probe run writes exactly " + ", ".join(PROBE_OPS)
+                     + ", once each and in that order")
+    ids = set()
+    for rec in records:
+        op = rec["op"]
+        code = rec.get("exit")
+        if type(code) is not int or code != 0:
+            raise Failed(f"{name}: the {op} record exit {json.dumps(code)}, expected the integer 0 "
+                         "(a probe run that failed proves nothing)")
+        if type(rec.get("key_id")) is not int:
+            raise Failed(f"{name}: the {op} record key_id {json.dumps(rec.get('key_id'))}, "
+                         "expected an integer")
+        ids.add(rec["key_id"])
+    if len(ids) != 1:
+        raise Failed(f"{name}: the records name keys " + ", ".join(str(i) for i in sorted(ids))
+                     + "; one probe run uses one key")
+    gen, faults = records[0], []
+    if gen.get("claimed") != "not-committed":
+        faults.append(f"claimed {json.dumps(gen.get('claimed'))}, expected \"not-committed\" "
+                      "(the probe's key stays in RAM)")
+    for field in ("request_flags", "ack_flags", "warnings"):
+        if field not in gen:
+            faults.append(f"no {field}, expected the explicit empty list")
+        elif type(gen[field]) is not list or gen[field] != []:
+            faults.append(f"{field} {json.dumps(gen[field])}, expected []")
+    if gen.get("counter_split", None) is not False:
+        faults.append(f"counter_split {json.dumps(gen.get('counter_split'))}, expected false")
+    if faults:
+        raise Failed(f"{name}: the key_generate record has " + "; ".join(faults))
+    return ids.pop()
+
+
 def policy_check(name, data, op, want=0):
     """Pass the trace snapshot `data` through skh-policy-check.py on its
     standard input, never the path, so the policy and the checks after it
@@ -452,33 +506,59 @@ def captured(capture, names):
     return any(os.path.lexists(capture / name) for name in names)
 
 
+def file_identity(st):
+    """What names one version of a file: a replacement by another regular
+    file, or a write to this one, changes at least one of these."""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
 def regular_inputs(capture, what, names):
     """Refuse a step before any of its inputs is opened unless each is a
     regular file and not a symbolic link: lstat opens nothing, so a FIFO or a
-    device in the capture cannot block the checker."""
+    device in the capture cannot block the checker. The first lstat of each
+    file records its identity (IDENTITY); a later lstat, or the fstat of the
+    one read, that finds another file or another version fails."""
     faults = []
     for name in names:
         try:
-            mode = os.lstat(capture / name).st_mode
+            st = os.lstat(capture / name)
         except FileNotFoundError:
             faults.append(f"{name} missing")
             continue
         except OSError as err:
             faults.append(f"{name}: {err.strerror or err}")
             continue
-        if not stat.S_ISREG(mode):
+        if not stat.S_ISREG(st.st_mode):
             faults.append(f"{name} is not a regular file")
+            continue
+        seen = IDENTITY.setdefault((capture, name), file_identity(st))
+        if seen != file_identity(st):
+            faults.append(f"{name} was replaced or changed after the first check")
     if faults:
         raise Failed(f"{what}, nothing opened: " + "; ".join(faults))
 
 
 def read_snapshot(capture, name, limit=SNAPSHOT_MAX, why=""):
-    """The one read of a K1, K2 or B3 file, after regular_inputs: opened with
-    O_NOFOLLOW and O_NONBLOCK and judged by fstat on that descriptor, so an
-    entry replaced by a symbolic link or a FIFO after the lstat is refused,
-    never followed and never waited on. At most `limit` bytes are read; a
-    longer file fails. Every check of the step judges these bytes, and no
-    check opens the path again."""
+    """The one read of a B3, B4, K1 or K2 file, after regular_inputs: opened
+    with O_NOFOLLOW and O_NONBLOCK and judged by fstat on that descriptor, so
+    an entry replaced by a symbolic link, a FIFO or another regular file after
+    the lstat is refused, never followed and never waited on. At most `limit`
+    bytes are read; a longer file fails. The result, bytes or the failure, is
+    kept (SNAPSHOTS): every check that needs the file judges these bytes, and
+    no check opens the path again."""
+    key = (capture, name)
+    if key not in SNAPSHOTS:
+        try:
+            SNAPSHOTS[key] = read_once(capture, name, limit, why)
+        except Failed as err:
+            SNAPSHOTS[key] = err
+    got = SNAPSHOTS[key]
+    if isinstance(got, Failed):
+        raise Failed(str(got))
+    return got
+
+
+def read_once(capture, name, limit, why):
     flags = (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
              | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOCTTY", 0))
     try:
@@ -488,12 +568,19 @@ def read_snapshot(capture, name, limit=SNAPSHOT_MAX, why=""):
             raise Failed(f"{name} is not a regular file when opened (a symbolic link); not read") from err
         raise Failed(f"{name}: {err.strerror or err}") from err
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             raise Failed(f"{name} is not a regular file when opened; not read")
+        seen = IDENTITY.get((capture, name))
+        if seen is None or seen != file_identity(st):
+            raise Failed(f"{name} when opened is not the file the first check found (replaced or "
+                         "changed); not read")
         chunks, total = [], 0
         while True:
             chunk = os.read(fd, min(1 << 16, limit + 1 - total))
             if not chunk:
+                if file_identity(os.fstat(fd)) != seen:
+                    raise Failed(f"{name} changed while it was read; not judged")
                 return b"".join(chunks)
             chunks.append(chunk)
             total += len(chunk)
@@ -505,57 +592,11 @@ def read_snapshot(capture, name, limit=SNAPSHOT_MAX, why=""):
         os.close(fd)
 
 
-def k1_split_unconfigured(capture):
-    """K1 runs only after B3 read that no counter split is configured."""
-    regular_inputs(capture, "K1 needs B3 first", ("b3-split.txt",))
-    data = read_snapshot(capture, "b3-split.txt")
-    lines = [line.strip() for line in decode_lines("b3-split.txt", data)]
-    if lines != ["counter_split=unconfigured"]:
-        raise Failed("K1 needs B3 to read counter_split=unconfigured; b3-split.txt reads "
-                     + (" | ".join(lines) if lines else "nothing"))
-
-
-def k1_key_id(records):
-    """The one integer key_id of the sign and pub_key_recovery records that
-    exited 0, and of the probe's key_generate record when it is there. The
-    trace holds the operations of the one probe run only (K1_OPS), at most
-    one key_generate: any other record, a key_delete or a key_update among
-    them, is an operation K1 does not make and fails the step."""
-    import json
-
-    others = sorted({str(rec.get("op")) for rec in records if rec.get("op") not in K1_OPS})
-    if others:
-        raise Failed("k1-trace.jsonl: records " + ", ".join(others) + ", an operation K1 does not make; "
-                     "the trace holds only " + ", ".join(K1_OPS))
-    gens = [rec for rec in records if rec.get("op") == "key_generate"]
-    if len(gens) > 1:
-        raise Failed(f"k1-trace.jsonl: {len(gens)} key_generate records, at most one expected")
-    ids = set()
-    for rec in records:
-        if rec.get("op") == "key_generate" and (type(rec.get("exit")) is not int or rec["exit"] != 0):
-            raise Failed(f"k1-trace.jsonl: the key_generate record exit {json.dumps(rec.get('exit'))}, "
-                         "expected the integer 0")
-        if type(rec.get("exit")) is not int or rec["exit"] != 0:
-            continue
-        op = rec["op"]
-        if "key_id" not in rec:
-            raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has no key_id")
-        if type(rec["key_id"]) is not int:
-            raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has key_id "
-                         f"{json.dumps(rec['key_id'])}, expected an integer")
-        ids.add(rec["key_id"])
-    if len(ids) != 1:
-        raise Failed("k1-trace.jsonl: the records that exited 0 name keys "
-                     + ", ".join(str(i) for i in sorted(ids)) + "; one key expected")
-    return ids.pop()
-
-
 def check_k1(capture):
     names = OPTIONAL_STEPS["K1"]
     if not captured(capture, names):
         raise Skipped("K1 not captured (physical board; owner question Q6)")
     regular_inputs(capture, "K1 not judged", names)
-    k1_split_unconfigured(capture)
     sig = read_snapshot(capture, "k1-sig.bin")
     if len(sig) != K1_SIG_LEN:
         raise Failed(f"k1-sig.bin is {len(sig)} bytes, not {K1_SIG_LEN}")
@@ -565,12 +606,13 @@ def check_k1(capture):
     msg = read_snapshot(capture, "k1-msg.bin", ELE_MSG_MAX,
                         ", the most ele_client signs (ELE_MSG_MAX); not verified")
     trace = read_snapshot(capture, "k1-trace.jsonl")
-    details = [policy_check("k1-trace.jsonl", trace, "sign"),
-               policy_check("k1-trace.jsonl", trace, "pub_key_recovery")]
-    key_id = k1_key_id(trace_records("k1-trace.jsonl", trace))
+    policy_check("k1-trace.jsonl", trace, "sign")
+    policy_check("k1-trace.jsonl", trace, "pub_key_recovery")
+    probe_records("k1-trace.jsonl", trace_records("k1-trace.jsonl", trace))
     openssl_verify(sig, xy, msg)
-    return (f"{K1_SIG_LEN}-byte signature of key {key_id} verifies over k1-msg.bin as ECDSA P-384 "
-            "with SHA-384, after B3 read counter_split=unconfigured; " + "; ".join(details))
+    # Every content check passed; K1 still waits for B3 evidence that no
+    # result can give.
+    probe_gate(capture, "K1")
 
 
 def check_k2(capture):
@@ -638,6 +680,8 @@ def main(argv):
     if not capture.is_dir():
         print(f"{PROG}: {os.fsdecode(capture)} is not a directory", file=sys.stderr)
         return 2
+    IDENTITY.clear()
+    SNAPSHOTS.clear()
     checks = (
         ("files", check_files),
         ("enclave-node", lambda c: check_node(c, rule)),
