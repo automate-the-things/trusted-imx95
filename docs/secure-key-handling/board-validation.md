@@ -10,6 +10,9 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 
 - The capture directory holds only the files the steps below name. Any other file, a missing file of B1 or B2, or a
   step captured in part fails the check.
+- Each attempt makes a new capture directory with `mkdir "$capture"`, which fails when the directory exists. An
+  attempt that fails or is interrupted at any step is discarded whole and never resumed: the next attempt starts at B1
+  in another new directory, so no file of one attempt sits beside a file of another.
 - `ele_client` is the host-built client of [client.md](client.md), copied to a tmpfs on the board and run from there.
   Nothing is installed, and no step writes outside the tmpfs.
 - K1, as B4, takes its key from a probe built outside the image and never installed ([plan 764](../plans/764.md),
@@ -48,7 +51,9 @@ not verified on the host. The trace must keep the row under `scripts/skh-policy-
 that exited 0. The two-path attest leaves its lock file, `b2-info.bin.lock`, beside the information file
 ([client.md](client.md), "One writer per pair"), and the capture holds only the files the steps name, so the attest
 runs in its own working directory and only `b2-info.bin`, `b2-sig.bin` and `b2-trace.jsonl` are copied into the
-capture directory, and only after it exits 0. A capture with the lock file in it fails `files`.
+capture directory, and only after it exits 0. A capture with the lock file in it fails `files`. The capture directory
+is new for each attempt (above), so a copy cut short leaves a B2 file missing or short beside no other attestation, and
+never the files of two attestations together.
 
 **B3.** The counter split as the device reports it. The file is checked for its form only; the split itself is the
 `oem-key-provisioning` row's to judge. Without the file the check reports `SKIP`. Owner question Q5 of the
@@ -96,7 +101,9 @@ identifier; 0 names no key). The probe stops at its first failure, so a failed r
 repeated record, another order or any other record, a `key_delete` or `key_update` among them, fails the step. A
 `key_generate` record, when the trace holds one, must name `key_params` `ecdsa-p384`, the P-384 key the signature
 is verified with, and claim `not-committed`, with `request_flags`, `ack_flags` and
-`warnings` present and empty and `counter_split` the JSON `false`. K1 runs on the conditions of B4 and writes nothing
+`warnings` present and empty and `counter_split` the JSON `false`. A `sign` or `pub_key_recovery` record that names
+`key_params` fails: the client writes it on a `key_generate` record only, and `scripts/skh-policy-check.py` refuses
+it on any other. K1 runs on the conditions of B4 and writes nothing
 to the eMMC; running it on the board is blocked as B4 is (B3, above), and a capture that passes every check above
 passes K1. Every K1 file must be a regular file and not a symbolic link; otherwise the step fails before any of them
 is opened. The same holds for every capture file, B1 and B2 included: each is read once, by the path described here,

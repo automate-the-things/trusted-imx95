@@ -145,6 +145,31 @@ expect_pass "B2 staged from its own working directory passes" "$capture"
 [ ! -e "$capture/b2-info.bin.lock" ] || { echo "FAIL the staged B2 copied the lock file"; fail=1; }
 d=$(case_dir); : >"$d/b2-info.bin.lock"
 expect_fail "the attest's lock file beside B2 in the capture" files "$d" "b2-info.bin.lock"
+# Each attempt makes a new capture directory (Codex round 5 at 664c6d5f): a
+# retry into an earlier attempt's directory could leave one attestation's
+# signed region beside another's signature. In a new directory, a copy cut
+# short after b2-info.bin, or after b2-sig.bin, leaves a B2 file missing.
+# shellcheck disable=SC2016 # the documented command, expanded where it runs
+b2_new='mkdir "$capture"'
+if grep -qF -- "$b2_new" "$root/docs/secure-key-handling/board-validation.md"; then
+	echo "ok   each attempt makes a new capture directory"
+else
+	echo "FAIL board-validation.md does not make each capture with: $b2_new"; fail=1
+fi
+capture="$work/attempt"
+rm -rf "$capture"; eval "$b2_new"
+if (eval "$b2_new") 2>/dev/null; then
+	echo "FAIL $b2_new succeeded on an existing directory"; fail=1
+else
+	echo "ok   a second attempt cannot reuse the first attempt's directory"
+fi
+rm -rf "$capture"
+for copied in "b2-info.bin" "b2-info.bin b2-sig.bin"; do
+	d=$(case_dir)
+	for f in b2-info.bin b2-sig.bin b2-trace.jsonl; do rm "$d/$f"; done
+	for f in $copied; do cp "$attest/$f" "$d/$f"; done
+	expect_fail "a B2 copy cut short after $copied, in a new capture" files "$d"
+done
 rm -rf "$attest"
 
 # enclave-node
