@@ -148,6 +148,7 @@ struct op_res {
 	uint32_t pub_len;	/* pub: the size the library reported (exp_out_key_size) */
 	uint8_t pub[ELE_PUB_MAX];
 	uint32_t probe_done;	/* probe: the ELE_PROBE_* steps that succeeded */
+	uint8_t probe_closed;	/* probe: 1 when the store and the session both closed */
 };
 
 /* The result frame goes through one pipe: keep it within PIPE_BUF. */
@@ -347,6 +348,9 @@ static int hsm_pubkey(void *p, const struct ele_key_params *kp, uint32_t key_id,
 	return 0;
 }
 
+#ifdef ELE_BOARD_VALIDATION
+/* The probe exists only in the board-validation client (-DELE_BOARD_VALIDATION):
+ * the image's client has no probe and no store-creation path. */
 static int hsm_probe(void *p, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
 		     struct ele_probe_out *out)
 {
@@ -354,6 +358,7 @@ static int hsm_probe(void *p, const struct ele_key_params *kp, const uint8_t *ms
 	struct op_req rq;
 	struct op_res r;
 	size_t pub;
+	bool closed;
 
 	if (!out)
 		return -1;
@@ -388,12 +393,21 @@ static int hsm_probe(void *p, const struct ele_key_params *kp, const uint8_t *ms
 		out->pub_len = pub;
 		out->done |= ELE_PROBE_PUB;
 	}
+	/* Every step done is not enough: a store or session that did not close
+	 * is not confirmed discarded, so the probe fails with its steps kept. */
+	closed = r.probe_closed == 1;
 	ele_secure_zero(&r, sizeof(r));
-	return out->done == ELE_PROBE_ALL ? 0 : -1;
+	return out->done == ELE_PROBE_ALL && closed ? 0 : -1;
 }
+#endif /* ELE_BOARD_VALIDATION */
 
+#ifdef ELE_BOARD_VALIDATION
 const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey,
 				     hsm_probe };
+#else
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey,
+				     NULL };
+#endif
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
@@ -617,7 +631,9 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 			a.key_type = HSM_KEY_TYPE_ECC_NIST;
 			a.key_group = 0;
 			a.key_lifetime = HSM_SE_KEY_STORAGE_PERSISTENT;
-			a.key_usage = HSM_KEY_USAGE_SIGN_HASH;
+			/* sign sends the whole message (INPUT_MESSAGE), so the key
+			 * carries the message-signing usage (hsm_key.h). */
+			a.key_usage = HSM_KEY_USAGE_SIGN_MSG;
 			mark_started(wfd);
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero
@@ -651,7 +667,11 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
  * key, each step only after the one before it succeeded. status 0 means the
  * probe ran; probe_done names the steps that succeeded. Nothing is persistent
  * and no flag is sent, so no started marker is written: a lost reply is a
- * plain failure. op_child closes the store once, whatever happened here. */
+ * plain failure. op_child closes the store once, whatever happened here.
+ * The message goes to the enclave whole (HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE),
+ * so the key is generated with the message-signing usage, HSM_KEY_USAGE_SIGN_MSG
+ * (hsm_key.h), not the digest one. */
+#ifdef ELE_BOARD_VALIDATION
 static void op_probe(const struct op_req *rq, hsm_hdl_t store, struct op_res *res)
 {
 	open_svc_key_management_args_t km;
@@ -678,7 +698,7 @@ static void op_probe(const struct op_req *rq, hsm_hdl_t store, struct op_res *re
 	g.key_type = HSM_KEY_TYPE_ECC_NIST;
 	g.key_group = 0;
 	g.key_lifetime = HSM_SE_KEY_STORAGE_VOLATILE;
-	g.key_usage = HSM_KEY_USAGE_SIGN_HASH;
+	g.key_usage = HSM_KEY_USAGE_SIGN_MSG;
 	err = hsm_generate_key(svc, &g);
 	(void)hsm_close_key_management_service(svc);
 	if (err != HSM_NO_ERROR || id == 0)
@@ -715,6 +735,7 @@ static void op_probe(const struct op_req *rq, hsm_hdl_t store, struct op_res *re
 	res->pub_len = pub_len;
 	res->probe_done |= ELE_PROBE_PUB;
 }
+#endif /* ELE_BOARD_VALIDATION */
 
 /* The attestation call, in the operation's child, on an open session. The
  * library allocates every output buffer of a successful call; they are copied
@@ -837,15 +858,17 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	ks.authentication_nonce = nonce;
 	/* Every operation but the probe loads the store, never creates it; both
 	 * update flags are set so the store's updates are strict and counted.
-	 * The probe creates a test store with neither flag: without the strict
-	 * flag the store is not written to the NVM, and without it the monotonic
-	 * flag moves no counter (hsm_key_store.h); it lives until the one close
-	 * below. */
+	 * The probe, built only into the board-validation client
+	 * (-DELE_BOARD_VALIDATION, never the image's), creates a test store with
+	 * neither flag: without the strict flag the store is not written to the
+	 * NVM, and without it the monotonic flag moves no counter
+	 * (hsm_key_store.h); it lives until the one close below. */
+	ks.flags = HSM_SVC_KEY_STORE_FLAGS_LOAD | HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION |
+		   HSM_SVC_KEY_STORE_FLAGS_MONOTONIC;
+#ifdef ELE_BOARD_VALIDATION
 	if (rq->kind == OP_PROBE)
 		ks.flags = HSM_SVC_KEY_STORE_FLAGS_CREATE;
-	else
-		ks.flags = HSM_SVC_KEY_STORE_FLAGS_LOAD | HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION |
-			   HSM_SVC_KEY_STORE_FLAGS_MONOTONIC;
+#endif
 	err = hsm_open_key_store_service(sess, &ks, &store);
 	ele_secure_zero(&nonce, sizeof(nonce));
 	ele_secure_zero(&ks, sizeof(ks));
@@ -854,11 +877,21 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 		ele_hsm_wipe_hook(&ks, sizeof(ks));
 #endif
 	scrub_stack();
-	if (err == HSM_NO_ERROR) {
-		if (rq->kind == OP_PROBE)
+#ifdef ELE_BOARD_VALIDATION
+	/* The probe's store is discarded by its close (hsm_key_store.h): the
+	 * probe counts as done only when the store and the session both close. */
+	if (rq->kind == OP_PROBE) {
+		if (err == HSM_NO_ERROR) {
 			op_probe(rq, store, &res);
-		else
-			op_service(rq, store, split, &res, wfd);
+			res.probe_closed = hsm_close_key_store_service(store) == HSM_NO_ERROR;
+		}
+		if (hsm_close_session(sess) != HSM_NO_ERROR)
+			res.probe_closed = 0;
+		goto out;
+	}
+#endif
+	if (err == HSM_NO_ERROR) {
+		op_service(rq, store, split, &res, wfd);
 		(void)hsm_close_key_store_service(store);
 	}
 	(void)hsm_close_session(sess);

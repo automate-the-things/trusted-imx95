@@ -135,12 +135,12 @@ case $OUT in *"not empty and was not made"*) fail "an empty --work was refused" 
 # The client policy tests, built with the host compiler.
 d=$ROOT/secure-key-handling/client
 if command -v cc >/dev/null 2>&1; then
-	run cc -std=c99 -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_client_test" \
+	run cc -std=c99 -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror -o "$tmp/ele_client_test" \
 		"$d/ele_client.c" "$d/ele_stub.c" "$d/ele_client_test.c"
 	check "client tests compile" 0
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
-	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
+	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
 		"$d/ele_cli_args.c" "$d/ele_client.c" "$d/ele_cli_args_test.c"
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
@@ -207,14 +207,14 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# The shipped backend against a test double of libele_hsm (built on the
 	# library's headers): the flags it sends and its return-code translation.
 	bsrc=("$d/ele_hsm_backend.c" "$d/ele_hsm_fake.c" "$d/ele_client.c")
-	run cc -std=gnu11 -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_hsm_backend_test" \
+	run cc -std=gnu11 -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_hsm_backend_test" \
 		"${bsrc[@]}" "$d/ele_hsm_backend_test.c"
 	check "backend test compiles against the double" 0
 	run "$tmp/ele_hsm_backend_test"
 	check "backend: flags sent (strict+counter; delete strict only; no CREATE/PLAINTEXT) and HSM_NO_ERROR/HSM_KEY_STORE_COUNTER/other" 0 "all passed"
 
 	# The command line over the same double.
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
 		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the double" 0
 	# This is the shipped link (backend plus the library's double, no success
@@ -233,7 +233,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# so no generate or delete succeeds through it. The success path and the
 	# checks of its stdout writes run against a test-only backend double,
 	# linked with the same command line source; it is not part of the shipped build.
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
 		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the success double" 0
 	# Control for the nm check above: the success double's symbols do show in its own build.
@@ -466,6 +466,57 @@ close_session'
 			"$(cat "$tmp/tr_probe.jsonl")"
 		[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a probe failing at $step wrote output bytes"
 	done
+	# The image's client: the same shipped-backend link without
+	# -DELE_BOARD_VALIDATION, as the recipe and the ele_client link line of
+	# scripts/ele-lib-build.sh build it. It has no probe: the word is a usage
+	# error with no library call, and its usage does not offer it.
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_img" \
+		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
+	check "the image-flavour command line compiles against the double" 0
+	rm -f "$tmp/hsm.log" "$tmp/p.sig" "$tmp/p.pub"
+	ELE_FAKE_KEY_PARAMS=ecdsa-p384 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli_img" 5 3 probe ecdsa-p384 6 4 7 \
+		3<"$tmp/nonce" 6<"$tmp/msg" 4>"$tmp/p.sig" 7>"$tmp/p.pub"
+	check "the image client refuses probe as a usage error" 2 "usage"
+	no_hsm_call "image client probe"
+	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "the image client wrote probe output"
+	case $OUT in *probe*) fail "the image client's usage offers probe" "$OUT" ;; *) pass "the image client's usage does not offer probe" ;; esac
+	if command -v nm >/dev/null 2>&1; then
+		if nm "$tmp/ele_cli_img" | grep -Eqw 'hsm_probe|op_probe|trace_probe'; then
+			fail "the image client links probe code"
+		else
+			pass "the image client links no probe code (nm)"
+		fi
+	fi
+	# Every step answered but the store or session close failed: the probe
+	# fails, the last record carries the failure, no output is written.
+	rm -f "$tmp/tr_probe.jsonl" "$tmp/p.sig" "$tmp/p.pub"
+	ELE_DBL_PROBE_FAIL=close run "$tmp/ele_cli_ok" --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" \
+		6<"$tmp/msg" 4>"$tmp/p.sig" 7>"$tmp/p.pub" 8>"$tmp/tr_probe.jsonl"
+	check "probe whose close fails exits 1" 1 "the close of its key store or session"
+	[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n'"$tr_sign"$'\n''{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' ] ||
+		fail "the trace of a probe whose close fails differs" "$(cat "$tmp/tr_probe.jsonl")"
+	[ ! -s "$tmp/p.sig" ] && [ ! -s "$tmp/p.pub" ] || fail "a probe whose close failed wrote output bytes"
+	# The enclave answered every step but an output could not be written: the
+	# step whose output was lost carries exit 1 in the trace, never exit 0.
+	if [ -w /dev/full ]; then
+		rm -f "$tmp/tr_probe.jsonl" "$tmp/p.pub"
+		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" \
+			6<"$tmp/msg" 4>/dev/full 7>"$tmp/p.pub" 8>"$tmp/tr_probe.jsonl"
+		check "probe whose signature write fails exits 1" 1 "cannot write the signature of probe key 7"
+		[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n''{"api":"hsm","op":"sign","key_id":7,"exit":1}' ] ||
+			fail "the trace of a probe whose signature write fails differs" "$(cat "$tmp/tr_probe.jsonl")"
+		[ ! -s "$tmp/p.pub" ] || fail "a probe whose signature write failed wrote the public key"
+		rm -f "$tmp/tr_probe.jsonl" "$tmp/p.sig"
+		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 probe ecdsa-p384 6 4 7 3<"$tmp/nonce" \
+			6<"$tmp/msg" 4>"$tmp/p.sig" 7>/dev/full 8>"$tmp/tr_probe.jsonl"
+		check "probe whose public-key write fails exits 1" 1 "cannot write the public key of probe key 7"
+		[ "$(cat "$tmp/tr_probe.jsonl")" = "$tr_gen"$'\n'"$tr_sign"$'\n''{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":1}' ] ||
+			fail "the trace of a probe whose public-key write fails differs" "$(cat "$tmp/tr_probe.jsonl")"
+		run python3 "$ROOT/scripts/skh-policy-check.py" "$tmp/tr_probe.jsonl"
+		check "make skh-policy-check accepts the failed-write probe trace" 0
+	else
+		fail "/dev/full is not writable here: the probe output-failure cases cannot run"
+	fi
 	# Each key parameter reaches the library as its size and permitted algorithm.
 	for kp in ecdsa-p256 ecdsa-p384; do
 		case $kp in
@@ -945,7 +996,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	# Publication of the pair, through a build with the test-only seam
 	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
 	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
 		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles with the publication seam" 0
 	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
@@ -1200,7 +1251,7 @@ hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
 	return __real_hsm_dev_attest(sess_hdl, args);
 }
 EOF
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -Wl,--wrap=hsm_dev_attest \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror "${inc[@]}" -Wl,--wrap=hsm_dev_attest \
 		-o "$tmp/ele_cli_attest_fail" "${bsrc[@]}" "$ROOT/secure-key-handling/client/ele_cli_args.c" \
 		"$ROOT/secure-key-handling/client/ele_client_cli.c" "$ROOT/secure-key-handling/client/ele_trace.c" \
 		"$tmp/col/attest_fail.c"
@@ -1359,7 +1410,7 @@ EOF
 	mut=${src/'&& ack && ack->counter_acked;'/'&& ack;'}
 	[ "$mut" != "$src" ] || fail "the classifier mutation did not apply"
 	printf '%s\n' "$mut" >"$tmp/mut/ele_client.c"
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_mut" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_mut" \
 		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c"
 	check "the claiming double compiles" 0
 	rm -f "$tmp/tr_mut.jsonl"

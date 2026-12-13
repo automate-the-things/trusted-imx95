@@ -74,10 +74,40 @@ check_sources() {
 	return 0
 }
 
+# link_line BUILD-SCRIPT OUT: the compiler call with -o "$out/OUT" and its
+# continuation lines, joined on one line.
+link_line() (
+	on=0
+	while IFS= read -r l; do
+		if [ "$on" -eq 0 ]; then
+			case $l in *'gcc"'*"-o \"\$out/$2\""*) on=1 ;; *) continue ;; esac
+		fi
+		printf '%s ' "$l"
+		case $l in *\\) ;; *) break ;; esac
+	done <"$1"
+)
+
+# check_flavours BUILD-SCRIPT: the image's client (ele_client) is linked
+# without -DELE_BOARD_VALIDATION, the board-validation client (ele_client_bv)
+# with it. Prints the problems; empty is clean.
+check_flavours() {
+	local img bv
+	img=$(link_line "$1" ele_client)
+	bv=$(link_line "$1" ele_client_bv)
+	[ -n "$img" ] || echo "no ele_client link line"
+	case $img in *ELE_BOARD_VALIDATION*) echo "the ele_client link line defines ELE_BOARD_VALIDATION" ;; esac
+	[ -n "$bv" ] || echo "no ele_client_bv link line"
+	case $bv in *-DELE_BOARD_VALIDATION*) ;; *) echo "the ele_client_bv link line lacks -DELE_BOARD_VALIDATION" ;; esac
+	return 0
+}
+
 # check_content RECIPE: case 2 and the recipe's own shape.
 check_content() {
 	local rec=$1 w
-	for w in ele_hsm_cli_double.c ele_hsm_fake.c ele_stub.c systemctl SYSTEMD_SERVICE USERADD blob IMAGE_INSTALL:; do
+	# ELE_BOARD_VALIDATION and ele_client_bv: the image's client is built
+	# without the board-validation probe and its key-store CREATE path.
+	for w in ele_hsm_cli_double.c ele_hsm_fake.c ele_stub.c systemctl SYSTEMD_SERVICE USERADD blob IMAGE_INSTALL: \
+		ELE_BOARD_VALIDATION ele_client_bv; do
 		if grep -qF "$w" "$rec"; then echo "recipe names $w"; fi
 	done
 	if grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://' | grep -vqx 'file://'; then
@@ -138,6 +168,7 @@ report() { # name problems
 
 report "case 1: the recipe's source list equals the link line of ele-lib-build.sh" "$(check_sources "$PI/$REL" "$BUILD")"
 report "case 2: no test double, no unit, account or storage path; file:// only; DEPENDS/RDEPENDS; install" "$(check_content "$PI/$REL")"
+report "case 2b: ele_client is linked without the board-validation probe, ele_client_bv with it" "$(check_flavours "$BUILD")"
 report "case 3: no image recipe or conf file names $NAME" "$(check_images "$PI")"
 report "case 4: header comment: opt-in, CORE_IMAGE_EXTRA_INSTALL line, MISSING" "$(check_header "$PI/$REL")"
 expect "the link line has four or more sources" test "$(link_srcs "$BUILD" | wc -l)" -ge 4
@@ -171,6 +202,16 @@ cp "$PI/$REL" "$s/unit.bb"
 # shellcheck disable=SC2016  # the text is a literal ${PN}
 printf 'SYSTEMD_SERVICE:${PN} = "x.service"\n' >>"$s/unit.bb"
 neg "a recipe with a unit fails case 2" "$(check_content "$s/unit.bb")"
+cp "$PI/$REL" "$s/bv.bb"
+sed -E -i 's|-o \$\{B\}/ele_client |-DELE_BOARD_VALIDATION -o ${B}/ele_client |' "$s/bv.bb"
+neg "a recipe compiling the probe in (-DELE_BOARD_VALIDATION) fails case 2" "$(check_content "$s/bv.bb")"
+cp "$BUILD" "$s/bvbuild.sh"
+# shellcheck disable=SC2016  # literal $ text, matched not expanded
+sed -E -i 's|-Werror -o "\$out/ele_client" |-Werror -DELE_BOARD_VALIDATION -o "$out/ele_client" |' "$s/bvbuild.sh"
+neg "an ele_client link line with -DELE_BOARD_VALIDATION fails case 2b" "$(check_flavours "$s/bvbuild.sh")"
+cp "$BUILD" "$s/nobv.sh"
+sed -E -i 's|-Werror -DELE_BOARD_VALIDATION -o|-Werror -o|' "$s/nobv.sh"
+neg "an ele_client_bv link line without -DELE_BOARD_VALIDATION fails case 2b" "$(check_flavours "$s/nobv.sh")"
 cp -R "$PI/." "$s/pi/"
 printf 'CORE_IMAGE_EXTRA_INSTALL += "%s"\n' "$NAME" >>"$s/pi/recipes-core/images/trusted-imx95-image-debug.bb"
 neg "an image naming the package fails case 3" "$(check_images "$s/pi")"

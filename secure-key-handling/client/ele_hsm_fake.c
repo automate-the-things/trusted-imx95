@@ -93,7 +93,7 @@ hsm_err_t hsm_close_session(hsm_hdl_t session_hdl)
 {
 	(void)session_hdl;
 	note("close_session");
-	return HSM_NO_ERROR;
+	return (hsm_err_t)fake.session_close_err;
 }
 
 hsm_err_t hsm_open_key_store_service(hsm_hdl_t session_hdl, open_svc_key_store_args_t *args,
@@ -121,7 +121,7 @@ hsm_err_t hsm_close_key_store_service(hsm_hdl_t key_store_hdl)
 {
 	(void)key_store_hdl;
 	note("close_key_store");
-	return HSM_NO_ERROR;
+	return (hsm_err_t)fake.ks_close_err;
 }
 
 hsm_err_t hsm_open_key_management_service(hsm_hdl_t key_store_hdl, open_svc_key_management_args_t *args,
@@ -177,6 +177,7 @@ hsm_err_t hsm_generate_key(hsm_hdl_t key_management_hdl, op_generate_key_args_t 
 	fake.gen_bit_key_sz = args->bit_key_sz;
 	fake.gen_permitted_algo = args->permitted_algo;
 	fake.gen_lifetime = (uint32_t)args->key_lifetime;
+	fake.gen_usage = (uint32_t)args->key_usage;
 	fake.gen_calls++;
 	/* ELE_FAKE_ID_ZERO=1: a success reply that leaves the identifier at 0. */
 	*args->key_identifier = getenv("ELE_FAKE_ID_ZERO") ? 0 : 7;
@@ -369,6 +370,18 @@ hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_a
 	 * for: any other scheme is refused and nothing is written. */
 	if (want == 0 || fake.sign_scheme != key_scheme()) {
 		note("sign refused key=%u scheme=0x%x", (unsigned)args->key_identifier, (unsigned)args->scheme_id);
+		return HSM_INVALID_PARAM;
+	}
+	/* Like firmware that enforces the declared usage: a whole message
+	 * needs HSM_KEY_USAGE_SIGN_MSG, a digest HSM_KEY_USAGE_SIGN_HASH. A key
+	 * generated in this state is checked; an earlier process's is not. */
+	fake.sign_flags = (uint32_t)args->flags;
+	if (fake.gen_calls &&
+	    !(fake.gen_usage & ((args->flags & HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE) ? HSM_KEY_USAGE_SIGN_MSG :
+										   HSM_KEY_USAGE_SIGN_HASH))) {
+		fake.sign_usage_refused++;
+		note("sign refused key=%u usage=0x%x flags=0x%x", (unsigned)args->key_identifier,
+		     (unsigned)fake.gen_usage, (unsigned)args->flags);
 		return HSM_INVALID_PARAM;
 	}
 	/* Known bytes: byte i is (3*i + 1) & 0xff. */

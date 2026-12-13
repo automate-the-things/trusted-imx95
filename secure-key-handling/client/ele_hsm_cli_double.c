@@ -135,7 +135,8 @@ static void dbl_probe_bytes(const char *var, uint8_t *out, size_t want, uint8_t 
 }
 
 /* The probe answers every step, the key being 7. ELE_DBL_PROBE_FAIL names the
- * first step that fails (gen, sign or pub); ELE_DBL_PROBE_SIG and
+ * first step that fails (gen, sign or pub, or close: all three answered and
+ * the close failed); ELE_DBL_PROBE_SIG and
  * ELE_DBL_PROBE_PUB name files whose bytes it returns. */
 static int dbl_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *msg, size_t msg_len,
 		     struct ele_probe_out *out)
@@ -162,6 +163,9 @@ static int dbl_probe(void *ctx, const struct ele_key_params *kp, const uint8_t *
 	dbl_probe_bytes("ELE_DBL_PROBE_PUB", out->pub, pub, 7);
 	out->pub_len = pub;
 	out->done |= ELE_PROBE_PUB;
+	/* close: every step answered, then the store or session close failed. */
+	if (fail && strcmp(fail, "close") == 0)
+		return -1;
 	return 0;
 }
 

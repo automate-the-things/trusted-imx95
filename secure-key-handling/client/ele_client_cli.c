@@ -36,6 +36,19 @@
  * question open): see docs/secure-key-handling/client.md. */
 #define CTR_REASON "the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)"
 
+/* probe is in the board-validation client only (-DELE_BOARD_VALIDATION); the
+ * image's client neither lists nor accepts it. */
+#ifdef ELE_BOARD_VALIDATION
+#define ELE_USAGE_PROBE                                                                                              \
+	"       ele_client <store-id> <nonce-fd> probe <key-params> <msg-fd> <sig-fd> <pub-fd>\n"                    \
+	"       probe creates a test key store without strict or counter flags, generates one volatile key, signs\n" \
+	"       the message from <msg-fd> (at most 65536 bytes) and reads the key's public coordinates, then closes\n" \
+	"       the store once: the key is never committed. The raw signature goes to <sig-fd>, X then Y to\n"        \
+	"       <pub-fd>; it exits 0 only when both were written and the store and session closed\n"
+#else
+#define ELE_USAGE_PROBE ""
+#endif
+
 static int usage(void)
 {
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>\n"
@@ -43,11 +56,7 @@ static int usage(void)
 			"       sign takes the key's parameter: the signature is 64 bytes for ecdsa-p256, 96 for ecdsa-p384\n"
 			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id> | pub <key-params> <key-id>\n"
 			"       pub prints the key's public coordinates, X then Y (64 bytes for ecdsa-p256, 96 for ecdsa-p384),\n"
-			"       as hex, or exactly with --raw\n"
-			"       ele_client <store-id> <nonce-fd> probe <key-params> <msg-fd> <sig-fd> <pub-fd>\n"
-			"       probe opens the key store without strict or counter flags, generates one volatile key, signs\n"
-			"       the message from <msg-fd> (at most 65536 bytes) and reads the key's public coordinates, then closes\n"
-			"       the store once: the key is never committed. The raw signature goes to <sig-fd>, X then Y to <pub-fd>\n"
+			"       as hex, or exactly with --raw\n" ELE_USAGE_PROBE
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
@@ -323,7 +332,9 @@ static int attest(const struct ele_cli_cmd *cmd)
  * forwards every call to ele_hsm_ops; *id and *st are what was reported. */
 static int trace_fd_writable(int fd);
 
-/* Every byte of buf to fd, retried on EINTR and short writes. 0 or -1. */
+#ifdef ELE_BOARD_VALIDATION
+/* Every byte of buf to fd, retried on EINTR and short writes. 0 or -1.
+ * Only the probe writes raw output bytes. */
 static int write_fd(int fd, const uint8_t *buf, size_t len)
 {
 	size_t off = 0;
@@ -339,6 +350,7 @@ static int write_fd(int fd, const uint8_t *buf, size_t len)
 	}
 	return 0;
 }
+#endif /* ELE_BOARD_VALIDATION */
 
 static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, uint32_t *idp, enum ele_commit *stp,
 		       unsigned int *donep)
@@ -536,25 +548,40 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 			fprintf(stderr, "ele_client: cannot write the public key to stdout\n");
 		break;
 	case ELE_CLI_PROBE: {
+#ifdef ELE_BOARD_VALIDATION
 		/* One volatile key, generated, used and read back in this one
 		 * key-store lifetime; nothing reaches NVM, so nothing is
 		 * committed and the key is gone when the store closes. */
 		struct ele_probe_out po;
+		unsigned int pdone;
 
 		rc = ele_probe(&cl, cmd.params, msg, msg_len, &po) == 0 ? 0 : 1;
 		id = po.key_id;
-		*donep = po.done;
-		if (rc == 0 && (write_fd(cmd.sig_fd, po.sig, po.sig_len) != 0 ||
-				write_fd(cmd.pub_fd, po.pub, po.pub_len) != 0)) {
-			fprintf(stderr, "ele_client: cannot write the signature or the public key of probe key %u\n", id);
+		pdone = po.done;
+		/* An output that was not delivered is a step not done: the
+		 * trace record of that step carries the failure, never exit 0. */
+		if (rc == 0 && write_fd(cmd.sig_fd, po.sig, po.sig_len) != 0) {
+			fprintf(stderr, "ele_client: cannot write the signature of probe key %u\n", id);
+			pdone &= ELE_PROBE_GENERATED;
+			rc = 1;
+		} else if (rc == 0 && write_fd(cmd.pub_fd, po.pub, po.pub_len) != 0) {
+			fprintf(stderr, "ele_client: cannot write the public key of probe key %u\n", id);
+			pdone &= ELE_PROBE_GENERATED | ELE_PROBE_SIGNED;
 			rc = 1;
 		} else if (rc != 0) {
 			fprintf(stderr, "ele_client: probe failed at %s\n",
-				!(po.done & ELE_PROBE_GENERATED) ? "generate" :
-				!(po.done & ELE_PROBE_SIGNED)	 ? "sign" :
-								   "public key recovery");
+				!(pdone & ELE_PROBE_GENERATED) ? "generate" :
+				!(pdone & ELE_PROBE_SIGNED)    ? "sign" :
+				!(pdone & ELE_PROBE_PUB)       ? "public key recovery" :
+								 "the close of its key store or session (not confirmed discarded)");
 		}
+		*donep = pdone;
 		ele_secure_zero(&po, sizeof(po));
+#else
+		/* Never parsed: the image's client has no probe. */
+		*donep = 0;
+		rc = 2;
+#endif
 		goto done;
 	}
 	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
@@ -604,17 +631,22 @@ done:
 /* --trace-fd: one line for the run, after the operation's own report and
  * before the exit. A trace that cannot be written turns a success into
  * exit 1 and keeps any other status. */
+#ifdef ELE_BOARD_VALIDATION
 /* The probe's trace: one line per step it ran, in order. key_generate
  * always (no strict and no counter flag is sent, and the volatile key is
  * never committed), then sign once the key exists, then pub_key_recovery
  * once the signature exists, each on the probe's key. A step that ran and
- * failed carries the exit status; a step that succeeded exits 0. */
+ * failed carries the exit status; a step exits 0 only when it succeeded and
+ * its output was written. pub_key_recovery, the last line, also carries
+ * the probe's outcome: it exits 0 only when the run exits 0, so a store or
+ * session that did not close fails it. */
 static int trace_probe(int fd, uint32_t id, int rc, unsigned int done)
 {
 	static const enum ele_trace_op ops[] = { ELE_TRACE_GENERATE, ELE_TRACE_SIGN, ELE_TRACE_PUB_KEY };
 	static const unsigned int bits[] = { ELE_PROBE_GENERATED, ELE_PROBE_SIGNED, ELE_PROBE_PUB };
 	struct ele_trace_line l;
 	size_t i;
+	bool ok;
 
 	for (i = 0; i < 3; i++) {
 		memset(&l, 0, sizeof(l));
@@ -622,16 +654,18 @@ static int trace_probe(int fd, uint32_t id, int rc, unsigned int done)
 		l.has_key_id = (done & ELE_PROBE_GENERATED) != 0;
 		l.key_id = id;
 		l.claimed = i == 0 ? ele_commit_name(ELE_NOT_COMMITTED) : NULL;
-		l.exit_code = (done & bits[i]) ? 0 : rc != 0 ? rc : 1;
+		ok = (done & bits[i]) != 0 && (i + 1 < 3 || rc == 0);
+		l.exit_code = ok ? 0 : rc != 0 ? rc : 1;
 		if (ele_trace_write(fd, &l) != 0) {
 			fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", fd);
 			return rc == 0 ? 1 : rc;
 		}
-		if (!(done & bits[i]))
+		if (!ok)
 			break;
 	}
 	return rc;
 }
+#endif
 
 static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec *tr, uint32_t id, enum ele_commit st,
 		      int rc, unsigned int done)
@@ -642,8 +676,12 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		return rc;
 	memset(&l, 0, sizeof(l));
 	l.exit_code = rc;
+#ifdef ELE_BOARD_VALIDATION
 	if (cmd->op == ELE_CLI_PROBE)
 		return trace_probe(cmd->trace_fd, id, rc, done);
+#else
+	(void)done;
+#endif
 	switch (cmd->op) {
 	case ELE_CLI_GEN:
 		l.op = ELE_TRACE_GENERATE;

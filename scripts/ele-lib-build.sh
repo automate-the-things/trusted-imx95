@@ -257,9 +257,19 @@ m=$("${cross}readelf" -h "$out/ele_client" | while IFS= read -r l; do case $l in
 case $m in *AArch64*) ;; *) die "ele_client is not aarch64: $m" ;; esac
 needed=$("${cross}readelf" -d "$out/ele_client" | while IFS= read -r l; do case $l in *NEEDED*"[libele_hsm.so."*) echo "$l" ;; esac; done)
 [ -n "$needed" ] || die "ele_client does not need libele_hsm (its soname)"
-(cd "$out" && sha256sum -- *.so.* ele_client >SHA256SUMS)
+# The board-validation client, ele_client_bv: the same sources with
+# -DELE_BOARD_VALIDATION, which adds the K1 probe and its key-store CREATE
+# path (docs/secure-key-handling/board-validation.md). Never installed by the
+# image recipe; ele_client above, the image's client, has neither.
+"${cross}gcc" -std=gnu11 -O1 -Wall -Wextra -Werror -DELE_BOARD_VALIDATION -o "$out/ele_client_bv" "${inc[@]}" \
+	"$cdir/ele_client.c" "$cdir/ele_hsm_backend.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c" \
+	-L"$out" -l:"$hsmlib" -lpthread ||
+	die "the board-validation client does not build or link against $hsmlib"
+m=$("${cross}readelf" -h "$out/ele_client_bv" | while IFS= read -r l; do case $l in *Machine:*) echo "$l" ;; esac; done)
+case $m in *AArch64*) ;; *) die "ele_client_bv is not aarch64: $m" ;; esac
+(cd "$out" && sha256sum -- *.so.* ele_client ele_client_bv >SHA256SUMS)
 [ ! -e "$final_out" ] || { [ -d "$final_out" ] && [ -z "$(ls -A -- "$final_out")" ]; } ||
 	die "--out $final_out was filled while the build ran; nothing was published"
 mkdir -p "$final_out"
 cp -a "$out"/. "$final_out"/
-echo "ele-lib-build: OK ($n libraries and ele_client in $final_out)"
+echo "ele-lib-build: OK ($n libraries, ele_client and ele_client_bv in $final_out)"

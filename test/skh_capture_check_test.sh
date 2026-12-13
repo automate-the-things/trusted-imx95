@@ -218,7 +218,7 @@ grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not 
 # success double (no enclave), which returns the openssl-made signature and
 # public key; the signature, the public key and the trace are the CLI's own.
 cli_src="$root/secure-key-handling/client"
-if cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -I"$cli_src" -o "$work/ele_cli_ok" \
+if cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_BOARD_VALIDATION -Wall -Wextra -Werror -I"$cli_src" -o "$work/ele_cli_ok" \
 	"$cli_src/ele_hsm_cli_double.c" "$cli_src/ele_client.c" "$cli_src/ele_cli_args.c" \
 	"$cli_src/ele_client_cli.c" "$cli_src/ele_trace.c" 2>"$work/cc.err"; then
 	d=$(k_dir)

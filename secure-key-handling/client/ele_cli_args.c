@@ -194,8 +194,11 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 			return -1;
 		if (ele_parse_u32(argv[5], &cmd->key_id) != 0)
 			return -1;
+#ifdef ELE_BOARD_VALIDATION
 	} else if (!strcmp(argv[3], "probe") && argc == 8) {
-		/* probe <key-params> <msg-fd> <sig-fd> <pub-fd>: one volatile key
+		/* Board-validation client only (-DELE_BOARD_VALIDATION): the
+		 * image's client does not know the word and refuses it as usage.
+		 * probe <key-params> <msg-fd> <sig-fd> <pub-fd>: one volatile key
 		 * generated, used to sign the message and read back, in one
 		 * key-store lifetime. The message is read like sign's; the
 		 * signature and the public key go to their own descriptors. */
@@ -214,6 +217,7 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->msg_fd = (int)m;
 		cmd->sig_fd = (int)s;
 		cmd->pub_fd = (int)p;
+#endif
 	} else {
 		return -1;
 	}

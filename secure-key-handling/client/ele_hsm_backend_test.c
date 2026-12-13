@@ -154,6 +154,8 @@ static void isolation(void)
 	CHECK(fake.gen_flags == (HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION | HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER),
 	      "generate sends STRICT_OPERATION and MONOTONIC_COUNTER only");
 	CHECK(fake.gen_key_type == HSM_KEY_TYPE_ECC_NIST, "generate asks for an ECC NIST key");
+	CHECK(fake.gen_usage == (uint32_t)HSM_KEY_USAGE_SIGN_MSG,
+	      "generate gives the message-signing usage that sign's INPUT_MESSAGE needs");
 	CHECK(fake.gen_calls == 1 && fake.gen_bit_key_sz == HSM_KEY_SIZE_ECC_NIST_256 &&
 		      fake.gen_permitted_algo == PERMITTED_ALGO_ECDSA_SHA256,
 	      "gen ecdsa-p256: the library gets 256 bits and ECDSA with SHA-256");
@@ -1114,6 +1116,12 @@ static void probe(void)
 		CHECK(fake.mc_calls == 0, "the probe reads no counter split");
 		CHECK(fake.del_calls == 0 && fake.ds_calls == 0, "no delete and no data storage");
 		CHECK(fake.sign_calls == 1 && fake.sign_scheme == (uint32_t)ALGO_ECDSA_SHA384, "one P-384 sign");
+		CHECK(fake.sign_flags == (uint32_t)HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE,
+		      "the probe signs the whole message");
+		CHECK(fake.gen_usage == (uint32_t)HSM_KEY_USAGE_SIGN_MSG,
+		      "the probe key's usage is message signing, the input mode the sign uses");
+		CHECK(!(fake.gen_usage & HSM_KEY_USAGE_SIGN_HASH) && fake.sign_usage_refused == 0,
+		      "no digest-signing usage; no sign refused for its usage");
 		CHECK(fake.pub_calls == 1 && fake.pub_key == 7 && fake.pub_out_size == 96, "one pub of the generated key");
 		CHECK(o.done == ELE_PROBE_ALL && o.key_id == 7, "every step done, on key 7");
 		CHECK(o.sig_len == 96 && o.pub_len == 96, "96-byte signature and public key");
@@ -1182,6 +1190,58 @@ static void probe(void)
 		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a store that does not open fails the probe");
 		CHECK(one_child(seq_ks_err, sizeof(seq_ks_err) / sizeof(seq_ks_err[0])), "only the session is closed");
 		CHECK(fake.gen_calls == 0 && o.done == 0, "no generate without the store");
+		ele_hsm_close(&x);
+	}
+	/* Every step succeeds but the store does not close: the store is not
+	 * confirmed discarded, so the probe fails; the steps it ran stay. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.ks_close_err = 0x1d;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a failed store close fails the probe");
+		CHECK(one_child(seq_ok, sizeof(seq_ok) / sizeof(seq_ok[0])), "the session is still closed after it");
+		CHECK(o.done == ELE_PROBE_ALL && o.sig_len == 96 && o.pub_len == 96,
+		      "the steps are reported done; only the close failed");
+		ele_hsm_close(&x);
+	}
+	/* The same when the session does not close. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+
+		begin(&x, &c, &nonce, true);
+		fake.session_close_err = 0x1d;
+		CHECK(ele_probe(&c, p384, msg, sizeof(msg), &o) == -1, "a failed session close fails the probe");
+		CHECK(o.done == ELE_PROBE_ALL, "the steps are reported done; only the close failed");
+		ele_hsm_close(&x);
+	}
+	/* A generate and a sign that do not pair: the double refuses a message
+	 * sign on a key whose usage is digest signing, as firmware enforcing
+	 * the declared usage would. The probe's own pairing is checked above. */
+	{
+		struct ele_hsm_ctx x;
+		struct ele_client c;
+		op_generate_key_args_t g;
+		op_generate_sign_args_t s;
+		uint32_t id = 0;
+		uint8_t sig[96];
+
+		begin(&x, &c, &nonce, true);
+		memset(&g, 0, sizeof(g));
+		g.key_identifier = &id;
+		g.key_usage = HSM_KEY_USAGE_SIGN_HASH;
+		g.permitted_algo = PERMITTED_ALGO_ECDSA_SHA384;
+		CHECK(hsm_generate_key(3, &g) == HSM_NO_ERROR, "the double generates a digest-signing key");
+		memset(&s, 0, sizeof(s));
+		s.key_identifier = id;
+		s.signature = sig;
+		s.signature_size = sizeof(sig);
+		s.scheme_id = (hsm_signature_scheme_id_t)ALGO_ECDSA_SHA384;
+		s.flags = HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE;
+		CHECK(hsm_generate_signature(4, &s) != HSM_NO_ERROR && fake.sign_usage_refused == 1,
+		      "a message sign with a digest-signing key is refused");
 		ele_hsm_close(&x);
 	}
 	/* An unlisted parameter makes no call; one probe per open. */

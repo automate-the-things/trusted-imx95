@@ -103,7 +103,12 @@ test_refs() { # test_refs OBJ: OBJ names a test hook, getenv or ELE_FAKE_
 	strings -a "$1" | grep -q 'ELE_FAKE_'
 }
 # shellcheck disable=SC2329
-no_test_refs() { ! test_refs "$1"; }
+no_test_refs() { [ -s "$1" ] && ! test_refs "$1"; }
+probe_refs() { # probe_refs OBJ: OBJ carries the board-validation probe (symbols or its command word)
+	nm "$1" | grep -Eq '\b(hsm_probe|op_probe|trace_probe)\b' && return 0
+	strings -a "$1" | grep -Eq '^probe$|probe <key-params>'
+}
+no_probe_refs() { [ -s "$1" ] && ! probe_refs "$1"; }
 if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1 && command -v strings >/dev/null 2>&1; then
 	decl=$tmp/decl
 	mkdir "$decl"
@@ -127,6 +132,7 @@ typedef uint32_t hsm_signature_scheme_id_t;
 #define HSM_SE_KEY_STORAGE_PERSISTENT 0x1
 #define HSM_SE_KEY_STORAGE_VOLATILE 0x0
 #define HSM_KEY_USAGE_SIGN_HASH 0x1000
+#define HSM_KEY_USAGE_SIGN_MSG 0x400
 #define HSM_KEY_SIZE_ECC_NIST_256 256
 #define ALGO_ECDSA_SHA256 0x06000609
 #define PERMITTED_ALGO_ECDSA_SHA256 0x06000609
@@ -189,9 +195,20 @@ EOF
 	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
 	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c ele_trace.c; do
 		o=$tmp/hf-${f%.c}.o
-		cc "${hcflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1
-		check "$f compiles header-free without ELE_TEST" test $? -eq 0
+		cc "${hcflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1 || head -20 "$tmp/cc.log"
+		check "$f compiles header-free without ELE_TEST" test -s "$o"
 		check "$f production object names no test hook, getenv or ELE_FAKE_ (nm, strings)" no_test_refs "$o"
+	done
+	# Finding 1 of the r5 round: the image's client (no ELE_BOARD_VALIDATION,
+	# as the recipe and the ele_client link line build it) carries no probe
+	# and no key-store CREATE path; only the board-validation build has them.
+	for f in ele_cli_args.c ele_client_cli.c ele_hsm_backend.c; do
+		check "$f image object carries no probe (nm, strings)" no_probe_refs "$tmp/hf-${f%.c}.o"
+		o=$tmp/bv-${f%.c}.o
+		cc "${hcflags[@]}" -DELE_BOARD_VALIDATION -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1 || head -20 "$tmp/cc.log"
+		check "$f compiles header-free with -DELE_BOARD_VALIDATION" test -s "$o"
+		check "$f board-validation object carries the probe, so the check sees it" probe_refs "$o"
+		check "$f board-validation object names no test hook, getenv or ELE_FAKE_" no_test_refs "$o"
 	done
 	printf '#include <stdlib.h>\nconst char *ctl_env(void) { return getenv("HOME"); }\n' >"$tmp/ctl-getenv.c"
 	printf 'const char ctl_name[] = "ELE_FAKE_LOG";\n' >"$tmp/ctl-name.c"
