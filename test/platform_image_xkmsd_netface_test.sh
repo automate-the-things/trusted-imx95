@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Tests of scripts/platform-image-xkmsd-netface.sh (docs/plans/24.md, S4),
-# offline: the fetch and build are skipped through XKMSD_NETFACE_BIN_DIR (a
-# stub xkmsd), and the burn-in scripts are stubs in XKMSD_NETFACE_BURNIN that
-# record how they were called and exit as the case asks (STUB_NF, STUB_TP).
+# offline: the fetch and build are skipped through XKMSD_NETFACE_BIN_DIR (the
+# stand-in daemon test/fixtures/fake_xkmsd.py: init, a TLS REST listener that
+# verifies the admin client certificate, the barrier), and the burn-in scripts
+# are stubs in XKMSD_NETFACE_BURNIN that record how they were called, make an
+# authenticated request as the flood phase would, and exit as the case asks
+# (STUB_NF, STUB_TP).
 # Last, docs/platform-image/xkmsd.md must hold the listener-posture section
 # with each fact it owes (plan 24 S4, deviation (d)); a scratch copy without
 # the section must be reported.
@@ -11,73 +14,10 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sut=$ROOT/scripts/platform-image-xkmsd-netface.sh
 
-mkdir -p "$TMP_ROOT/bin" "$TMP_ROOT/burnin" "$TMP_ROOT/sys" "$TMP_ROOT/tls"
-# A certificate for 127.0.0.1 and a TLS server on the REST port for the cases
-# that set STUB_SERVE: "answer" serves GET /health, "silent" accepts the TCP
-# connection and never answers (a daemon whose handlers are stuck).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-	-subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
-	-keyout "$TMP_ROOT/tls/key.pem" -out "$TMP_ROOT/tls/cert.pem" >/dev/null 2>&1 ||
-	echo "openssl could not make the test certificate" >&2
-cat >"$TMP_ROOT/tls/serve.py" <<'EOF'
-import socket, ssl, sys
-port, mode, cert, key, ready = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", port))
-s.listen(16)
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-ctx.load_cert_chain(cert, key)
-open(ready, "w").close()
-held = []
-while True:
-    c, _ = s.accept()
-    if mode == "silent":
-        held.append(c)
-        continue
-    try:
-        t = ctx.wrap_socket(c, server_side=True)
-        req = t.recv(4096)
-        body = b'{"status":"sealed"}' if req.startswith(b"GET /health ") else b""
-        code = b"503 Service Unavailable" if body else b"404 Not Found"
-        t.sendall(b"HTTP/1.1 " + code + b"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
-        t.close()
-    except (OSError, ssl.SSLError):
-        c.close()
-EOF
-# A stub daemon: reads its ports from the config it is given, writes a server
-# certificate where the real one does, logs the ready lines and runs until
-# SIGTERM. It records its PID so the test can see it is gone afterwards.
-cat >"$TMP_ROOT/bin/xkmsd" <<'EOF'
-#!/usr/bin/env bash
-conf=$2
-d=$(dirname "$conf")
-echo $$ >"$STUB_CASE/daemon.pid"
-while IFS= read -r l; do
-	case $l in
-	"  rest_port: "*) rp=${l#*: } ;;
-	"  grpc_port: "*) gp=${l#*: } ;;
-	"  rest: true") rest=1 ;;
-	"  grpc: true") grpc=1 ;;
-	esac
-done <"$conf"
-cp "$conf" "$STUB_CASE/config.yaml"
-mkdir -p "$d/state/storage/unified-tls"
-trap 'exit 0' TERM
-if [ -n "${STUB_SERVE:-}" ]; then
-	cp "$STUB_TLS/cert.pem" "$d/state/storage/unified-tls/cert.pem"
-	python3 "$STUB_TLS/serve.py" "$rp" "$STUB_SERVE" "$STUB_TLS/cert.pem" "$STUB_TLS/key.pem" "$STUB_CASE/serving" &
-	py=$!
-	trap 'kill "$py" 2>/dev/null; exit 0' TERM
-	for ((i = 0; i < 100; i++)); do [ -f "$STUB_CASE/serving" ] && break; sleep 0.1; done
-else
-	openssl rand -hex 8 >"$d/state/storage/unified-tls/cert.pem"
-fi
-[ -n "${rest:-}" ] && echo "INFO REST server started addr=127.0.0.1:$rp"
-[ -n "${grpc:-}" ] && echo "INFO gRPC server started addr=127.0.0.1:$gp"
-echo "INFO Unix socket server started"
-while :; do sleep 0.1; done
-EOF
+mkdir -p "$TMP_ROOT/bin" "$TMP_ROOT/burnin" "$TMP_ROOT/sys"
+# The stand-in daemon records its PID and config in the case directory
+# (FAKE_RECORD).
+cp "$ROOT/test/fixtures/fake_xkmsd.py" "$TMP_ROOT/bin/xkmsd"
 # The host's listener table as a non-root `ss -p` reads it: outside the
 # namespace an unrelated root-owned listener (sshd) shows no owner; inside
 # (STUB_NETNS=1, set by the namespace stand-in) only the daemon's listener.
@@ -95,19 +35,43 @@ STUB_NETNS=1 exec "$@"
 EOF
 # Stub burn-in scripts: record arguments and the stand-ins they would read
 # through, then act as the case asks. netface.sh's inventory judges every
-# listener ss shows: one with no owner fails it, as the real phase does.
+# listener ss shows: one with no owner fails it, as the real phase does. When
+# the flood phase is asked for it makes the flood's authenticated request with
+# the TLS files of XKMS_CTL_ARGS (the --server URL, /v1/barrier/status) and the
+# same request without the client certificate, and records both statuses.
 cat >"$TMP_ROOT/burnin/netface.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"$STUB_CASE/netface.args"
+printf '%s\n' "${XKMS_CTL_ARGS:-}" >"$STUB_CASE/netface.ctlargs"
 while IFS= read -r l; do
 	[[ $l == *'users:(('* ]] || { echo "inventory: listener with no owner: $l" >&2; exit 3; }
 done < <(ss -Htlnp)
 { ssh -o BatchMode=yes -o ConnectTimeout=10 board 'echo via-ssh'
   systemctl show -p MainPID --value xkmsd
   systemctl show -p ActiveState --value xkmsd; } >"$STUB_CASE/netface.reads" 2>&1
+server=
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" != --server ] || server=${args[i + 1]}; done
+if [[ $* == *"--phases "*flood* ]]; then
+	read -r -a ctl <<<"${XKMS_CTL_ARGS:-}"
+	for ((i = 0; i < ${#ctl[@]}; i++)); do
+		case ${ctl[i]} in
+		--tls-ca) ca=${ctl[i + 1]} ;;
+		--tls-cert) cert=${ctl[i + 1]} ;;
+		--tls-key) key=${ctl[i + 1]} ;;
+		esac
+	done
+	a=$(curl -sS --noproxy '*' --max-time 10 --cacert "${ca:-}" --cert "${cert:-}" --key "${key:-}" \
+		-o /dev/null -w '%{http_code}' "$server/v1/barrier/status" 2>/dev/null) || a=000
+	n=$(curl -sS --noproxy '*' --max-time 10 --cacert "${ca:-}" \
+		-o /dev/null -w '%{http_code}' "$server/v1/barrier/status" 2>/dev/null) || n=000
+	echo "auth=$a noauth=$n" >"$STUB_CASE/flood.status"
+	[ "$a" = 200 ] || { echo "flood: the authenticated request answered $a" >&2; exit 4; }
+fi
 case ${STUB_NF:-pass} in
 fail) exit 1 ;;
 kill) kill -KILL "$(systemctl show -p MainPID --value xkmsd)"; sleep 0.3; exit 0 ;;
+stall) kill -STOP "$(systemctl show -p MainPID --value xkmsd)"; exit 0 ;;
 esac
 exit 0
 EOF
@@ -119,22 +83,24 @@ EOF
 chmod +x "$TMP_ROOT/bin/xkmsd" "$TMP_ROOT/burnin/netface.sh" "$TMP_ROOT/burnin/tlsposture.sh" \
 	"$TMP_ROOT/sys/ss" "$TMP_ROOT/netns"
 
-# case_run <name> [VAR=value...]: a fresh case directory; runs the script with
-# the stubs, the namespace stand-in and a pair of ports the stub daemon never
-# binds (so the answer check reads the PID); a case's VAR=value wins.
+# free_port: a loopback port nothing listens on now.
+free_port() {
+	python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+
+# case_run <name> [VAR=value...]: a fresh case directory and a pair of free
+# ports (RP, GP); runs the script with the stand-in daemon, the stub burn-in
+# and the namespace stand-in; a case's VAR=value wins.
 case_run() {
 	C=$TMP_ROOT/$1
 	shift
 	mkdir -p "$C/tmp"
-	run env STUB_CASE="$C" STUB_TLS="$TMP_ROOT/tls" TMPDIR="$C/tmp" XKMSD_NETFACE_BIN_DIR="$TMP_ROOT/bin" \
-		XKMSD_NETFACE_BURNIN="$TMP_ROOT/burnin" XKMSD_NETFACE_REST_PORT=0 XKMSD_NETFACE_GRPC_PORT=1 \
-		XKMSD_NETFACE_ANSWER_CHECK=pid XKMSD_NETFACE_ISOLATE="$TMP_ROOT/netns" PATH="$TMP_ROOT/sys:$PATH" \
+	RP=$(free_port)
+	GP=$(free_port)
+	run env STUB_CASE="$C" FAKE_RECORD="$C" TMPDIR="$C/tmp" XKMSD_NETFACE_BIN_DIR="$TMP_ROOT/bin" \
+		XKMSD_NETFACE_BURNIN="$TMP_ROOT/burnin" XKMSD_NETFACE_REST_PORT="$RP" XKMSD_NETFACE_GRPC_PORT="$GP" \
+		XKMSD_NETFACE_ISOLATE="$TMP_ROOT/netns" XKMSD_NETFACE_UNSEAL_WAIT=5 PATH="$TMP_ROOT/sys:$PATH" \
 		"$@" bash "$sut"
-}
-
-# free_port: a loopback port nothing listens on now.
-free_port() {
-	python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
 
 # clean <name>: the temp dir is removed and the daemon is gone.
@@ -144,6 +110,7 @@ clean() {
 	[ -z "$left" ] || { fail "$1: temp dir left behind" "$left"; return; }
 	p=$(cat "$C/daemon.pid" 2>/dev/null) || { fail "$1: the daemon never started"; return; }
 	if kill -0 "$p" 2>/dev/null; then
+		kill -CONT "$p" 2>/dev/null
 		kill -KILL "$p" 2>/dev/null
 		fail "$1: the daemon (pid $p) is still running"
 		return
@@ -152,23 +119,30 @@ clean() {
 }
 
 # Predicates on what the stubs recorded for the case in $C.
-nf_args_ok() { [[ $(cat "$C/netface.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "*"--phases inventory,rest,grpc localhost" ]]; }
-tp_args_ok() { [[ $(cat "$C/tlsposture.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "* ]]; }
-config_ok() { [[ $(cat "$C/config.yaml") == *'host: "127.0.0.1"'*"rest: true"*"grpc: true"* ]]; }
+nf_args_ok() { [[ $(cat "$C/netface.args") == *"--addr 127.0.0.1 --rest-port $RP --grpc-port $GP "*"--phases inventory,rest,grpc,flood localhost" ]]; }
+tp_args_ok() { [[ $(cat "$C/tlsposture.args") == *"--addr 127.0.0.1 --rest-port $RP --grpc-port $GP "* ]]; }
+ctl_args_ok() { [[ $(cat "$C/netface.ctlargs") == "--transport rest --tls-ca "*" --tls-cert "*"/admin-cert.pem --tls-key "*"/admin-key.pem" ]]; }
+config_ok() { [[ $(cat "$C/config.yaml") == *'host: "127.0.0.1"'*"rest: true"*"grpc: true"* && $(cat "$C/config.yaml") == *"ca_file: "* ]]; }
 server_is_addr() {
 	local f
 	for f in "$C/netface.args" "$C/tlsposture.args"; do
-		[[ $(cat "$f") == *"--server https://127.0.0.1:0 --addr 127.0.0.1 "* ]] || return 1
+		[[ $(cat "$f") == *"--server https://127.0.0.1:$RP --addr 127.0.0.1 "* ]] || return 1
 		[[ $(cat "$f") != *"//localhost"* ]] || return 1
 	done
 }
-skip_line_ok() { [[ $OUT == *"xkmsd-netface: SKIP flood"* && $OUT != *"PASS"*flood* ]]; }
+no_burnin() { [ ! -e "$C/netface.args" ] && [ ! -e "$C/tlsposture.args" ]; }
 
 case_run pass
-check "pass: exits 0" 0 "PASS netface.sh, tlsposture.sh" "SKIP flood"
+check "pass: exits 0" 0 "ok   xkmsd is initialised and unsealed" \
+	"ok   an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)" \
+	"answers GET /health (200)" "PASS an initialised, unsealed node"
 clean pass
-expect "pass: netface.sh runs the credential-free phases on the loopback ports" \
+expect "pass: netface.sh runs every phase, the flood included, on the loopback ports" \
 	nf_args_ok
+expect "pass: xkmsctl gets the admin client certificate and key" \
+	ctl_args_ok
+expect "pass: the flood's authenticated request reaches the unsealed handlers (200); without the certificate it is refused (401)" \
+	test "$(cat "$C/flood.status")" = "auth=200 noauth=401"
 # Regression: with a --server host other than --addr (e.g. localhost) netface
 # sends gRPC through its CONNECT relay, which Go bypasses for a local name, so
 # the probes never reach the daemon. The server must be the address itself.
@@ -180,15 +154,37 @@ $(cat "$C/daemon.pid")
 active"
 expect "pass: tlsposture.sh probes the loopback ports" \
 	tp_args_ok
-expect "pass: the config turns on every protocol of MEASURED_PROTOCOLS on 127.0.0.1" \
+expect "pass: the config turns on every protocol of MEASURED_PROTOCOLS on 127.0.0.1, with the client CA" \
 	config_ok
+expect "pass: no SKIP line" test "${OUT//SKIP/}" = "$OUT"
 
 # MEASURED_PROTOCOLS is one variable a test (and S6) can read.
 mp=$(bash -c 'eval "$(while IFS= read -r l; do case $l in MEASURED_PROTOCOLS=*) echo "$l";; esac; done <"$1")"; echo "$MEASURED_PROTOCOLS"' _ "$sut")
 expect "MEASURED_PROTOCOLS names rest and grpc" test "$mp" = "rest grpc"
 
+# A failed bring-up fails the run before the burn-in; nothing skips to a pass.
+case_run init-fail FAKE_INIT=fail
+check "init failing: exits non-zero" nonzero "bring-up(the provisioning step (ExecStartPre=" "xkmsd-netface: FAIL:"
+expect "init failing: the burn-in never ran" no_burnin
+left=$(ls -A "$C/tmp")
+expect "init failing: temp dir removed" test -z "$left"
+case_run sealed FAKE_UI=sealed
+check "a node that refuses the unseal: exits non-zero" nonzero "bring-up(the unseal answered 503, not 2xx)"
+expect "a node that refuses the unseal: the burn-in never ran" no_burnin
+clean sealed
+
+# The retired phase switch shortens nothing.
+for v in only skip; do
+	case_run "ui-check-$v" XKMSD_NETFACE_UI_CHECK=$v
+	check "XKMSD_NETFACE_UI_CHECK=$v: exits 0 with every check" 0 "ok   xkmsd is initialised and unsealed" \
+		"gets /ui/ as an unknown route (404)" "answers GET /health (200)" "PASS an initialised, unsealed node"
+	expect "XKMSD_NETFACE_UI_CHECK=$v: netface.sh still runs every phase" nf_args_ok
+	expect "XKMSD_NETFACE_UI_CHECK=$v: tlsposture.sh still runs" tp_args_ok
+	clean "ui-check-$v"
+done
+
 case_run netface-fail STUB_NF=fail
-check "netface.sh failing: exits non-zero" nonzero "netface.sh(exit 1)" "SKIP flood"
+check "netface.sh failing: exits non-zero" nonzero "netface.sh(exit 1)"
 clean netface-fail
 
 case_run tlsposture-fail STUB_TP=fail
@@ -207,21 +203,11 @@ case_run no-isolation XKMSD_NETFACE_ISOLATE=env
 check "control: without the namespace the host's ownerless listener fails the inventory" nonzero "netface.sh(exit 3)"
 clean no-isolation
 
-# The final check is a TLS-verified GET /health, not a TCP connect.
-p=$(free_port)
-case_run answers XKMSD_NETFACE_ANSWER_CHECK=health XKMSD_NETFACE_REST_PORT="$p" STUB_SERVE=answer
-check "a daemon that answers GET /health over verified TLS: exits 0" 0 "answers GET /health (503)"
-clean answers
-p=$(free_port)
-case_run silent XKMSD_NETFACE_ANSWER_CHECK=health XKMSD_NETFACE_REST_PORT="$p" STUB_SERVE=silent \
-	XKMSD_NETFACE_ANSWER_TIMEOUT=2
-check "a daemon that accepts TCP but never answers: exits non-zero" nonzero "daemon-not-answering"
-clean silent
-
-case_run skip
-expect "a skipped phase is a SKIP line, never in the PASS line" \
-	skip_line_ok
-clean skip
+# The final check is a TLS-verified GET /health, not a live PID: a daemon
+# stopped after the burn-in keeps its process and its port and fails.
+case_run stall STUB_NF=stall XKMSD_NETFACE_ANSWER_TIMEOUT=2
+check "a daemon that keeps its PID but never answers: exits non-zero" nonzero "daemon-not-answering"
+clean stall
 
 # The listener-posture section of docs/platform-image/xkmsd.md (plan 24 S4,
 # deviation (d)). netface_doc_ok <file> prints what the section lacks and fails.

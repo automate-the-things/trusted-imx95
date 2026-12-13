@@ -11,8 +11,8 @@
 # Device side of hsm-device-protocol: the go-xkms release the xkmsd recipe
 # pins (platform-image/recipes-security/xkmsd/xkmsd_git.bb: the tag in
 # SRC_URI, SRCREV).
-hdp_device_side_release=v0.64.2-alpha
-hdp_device_side_commit=9f040cea0e06a2afd3233d0e669885249f49c4c2
+hdp_device_side_release=v0.67.0-alpha
+hdp_device_side_commit=4a5fda982150c44a082cc7a88427efd3935f72cf
 
 # Endorsement evidence bundle (PROPOSED): FORMAT and VERSION of
 # scripts/device-lifecycle-capture-check.py, which the check reads as text.

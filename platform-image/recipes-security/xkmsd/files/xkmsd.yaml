@@ -13,9 +13,10 @@
 # keystore would keep keys in files on the state partition, readable by root:
 # they are in dev/xkmsd-dev.yaml, which the image does not install, and
 # test/platform_image_xkmsd_test.sh fails if software custody comes back here.
-# With no enabled backend the daemon refuses this file ("default_backend must be
-# specified") and exits non-zero, so key operations stay unavailable (fail
-# closed) until an enclave backend exists and is provisioned. The CA section
+# The daemon refuses this file and exits non-zero. It refuses the listener
+# ports first ("invalid REST port: 0", see below); given ports, it refuses the
+# missing backend ("default_backend must be specified"). Key operations stay
+# unavailable (fail closed) until an enclave backend exists and is provisioned. The CA section
 # returns with it. docs/platform-image/xkmsd.md records the case.
 #
 # The barrier is sealed at start: the passphrase strategy needs an operator to
@@ -24,7 +25,8 @@
 #
 # Listeners (docs/hsm-device-protocol/xkmsd-node.md R7 and R10, owner
 # decision (ruling 1873, queue item 479)): REST and gRPC on every interface
-# (the unspecified address; the ports take go-xkms's defaults), with TLS,
+# (the unspecified address; no port is named, and go-xkms at the pinned tag
+# has no default port, so it reads port 0 and refuses the file), with TLS,
 # client certificates required and verified, authentication and the rate
 # limit on. These are the
 # protocols scripts/platform-image-xkmsd-netface.sh measures

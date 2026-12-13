@@ -13,6 +13,8 @@ image_rel=platform-image/recipes-core/images/trusted-imx95-image.bb
 unit_rel=platform-image/recipes-security/xkmsd/files/xkmsd.service
 conf_rel=platform-image/recipes-security/xkmsd/files/xkmsd.yaml
 dev_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml
+dropin_rel=platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf
+provision_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev-provision.sh
 netface_rel=scripts/platform-image-xkmsd-netface.sh
 build_rel=platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
 mount_rel=platform-image/recipes-security/xkmsd/files/var-lib-xkms.mount
@@ -87,7 +89,7 @@ build_ok() {
 	has "$f" 'go mod download' || { echo "modules are not downloaded"; return 1; }
 	has "$f" 'go build -tags "$XKMS_TAGS"' || { echo "there is no go build command"; return 1; }
 	has "$f" '-o "$out" ./cmd/xkmsd' || { echo "go build does not build ./cmd/xkmsd"; return 1; }
-	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"' || { echo "the build tags are not go-xkms's server tags"; return 1; }
+	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11,noui"' || { echo "the build tags are not go-xkms's server tags plus noui (the web console stays out of the image)"; return 1; }
 	return 0
 }
 
@@ -437,6 +439,8 @@ dev_recipe_ok() {
 	done
 	has "$f" 'file://xkmsd-dev.yaml' || { echo "the development config is not in SRC_URI"; return 1; }
 	has "$f" 'file://50-xkmsd-dev.conf' || { echo "the drop-in is not in SRC_URI"; return 1; }
+	has "$f" 'file://xkmsd-dev-provision.sh' || { echo "the provisioning step is not in SRC_URI"; return 1; }
+	has "$f" '${libexecdir}/xkmsd-dev-provision' || { echo "the provisioning step is not installed"; return 1; }
 	[ "$(val "$f" 'RDEPENDS:${PN}')" = xkmsd ] || { echo "RDEPENDS is not the xkmsd package"; return 1; }
 	return 0
 }
@@ -485,8 +489,10 @@ smoke_ok() {
 	for want in 'rev=$(val SRCREV)' 'build=$root/platform-image/recipes-security/xkmsd/files/xkmsd-build.sh' \
 		'sh "$build" "$src" "$bin" "$pv" "$rev"' 'conf=$root/platform-image/recipes-security/xkmsd/files/xkmsd.yaml' \
 		'devconf=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml' \
-		'"$bin" --config "$work/xkmsd.yaml"' '"$bin" --config "$work/prod/xkmsd.yaml"' 'refuses the production config' 'Server shutdown complete' \
-		'chmod 0555 "$work/ro/state"' "refuses to start on a read-only state directory" \
+		'dropin=$root/platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf' 'unit_pre "$work"' '"${main_cmd[@]}"' \
+		'the provisioning step changed the existing state on the second start' 'the second start changed the node' \
+		'"$bin" --config "$work/prod/xkmsd.yaml"' 'refuses the production config' 'Server shutdown complete' \
+		'chmod -R a-w "$work/ro/state"' 'the read-only check proves nothing' "refuses to start on a read-only state directory" \
 		'status --porcelain --ignored' "stat -c '%u %a'" 'systemd-analyze verify' 'systemd-analyze condition'; do
 		has "$s" "$want" || { echo "the smoke test lacks '$want'"; return 1; }
 	done
@@ -507,13 +513,13 @@ rcopy() { # FROM TO NAME: a copy of the recipe with FROM replaced by TO
 	printf '%s\n' "${r0//"$1"/"$2"}" >"$scratch/$3.bb"
 	printf '%s' "$scratch/$3.bb"
 }
-neg "negative: PV is not the tag" recipe_ok "$(rcopy 'PV = "0.64.2-alpha"' 'PV = "0.64.1"' pv)"
-neg "negative: short SRCREV" recipe_ok "$(rcopy 'SRCREV = "9f040cea0e06a2afd3233d0e669885249f49c4c2"' 'SRCREV = "9f040cea"' rev)"
-neg "negative: branch tag" recipe_ok "$(rcopy 'XKMS_TAG = "v0.64.2-alpha"' 'XKMS_TAG = "main"' tag)"
+neg "negative: PV is not the tag" recipe_ok "$(rcopy 'PV = "0.67.0-alpha"' 'PV = "0.64.1"' pv)"
+neg "negative: short SRCREV" recipe_ok "$(rcopy 'SRCREV = "4a5fda982150c44a082cc7a88427efd3935f72cf"' 'SRCREV = "4a5fda98"' rev)"
+neg "negative: branch tag" recipe_ok "$(rcopy 'XKMS_TAG = "v0.67.0-alpha"' 'XKMS_TAG = "main"' tag)"
 neg "negative: other license" recipe_ok "$(rcopy 'LICENSE = "AGPL-3.0-only"' 'LICENSE = "MIT"' lic)"
-neg "negative: no tag in SRC_URI" recipe_ok "$(rcopy 'nobranch=1;tag=v0.64.2-alpha' 'branch=main' src)"
-neg "negative: SRC_URI tag is not XKMS_TAG" recipe_ok "$(rcopy 'nobranch=1;tag=v0.64.2-alpha' 'nobranch=1;tag=v0.64.1' srctag)"
-neg "negative: malformed Go sha256" recipe_ok "$(rcopy '65efbc80' 'zz' sha)"
+neg "negative: no tag in SRC_URI" recipe_ok "$(rcopy 'nobranch=1;tag=v0.67.0-alpha' 'branch=main' src)"
+neg "negative: SRC_URI tag is not XKMS_TAG" recipe_ok "$(rcopy 'nobranch=1;tag=v0.67.0-alpha' 'nobranch=1;tag=v0.64.1' srctag)"
+neg "negative: malformed Go sha256" recipe_ok "$(rcopy '7226736c' 'zz' sha)"
 neg "negative: any host" recipe_ok "$(rcopy 'COMPATIBLE_HOST = "aarch64.*-linux"' 'COMPATIBLE_HOST = ".*-linux"' host)"
 neg "negative: the recipe's go build command removed" recipe_ok "$(rcopy '    sh "${UNPACKDIR}/xkmsd-build.sh" "${S}" "${B}/xkmsd" "${PV}" "${SRCREV}"' '    true' nobuild)"
 neg "negative: the build call only in a comment" recipe_ok "$(rcopy '    sh "${UNPACKDIR}/xkmsd-build.sh"' '    # sh "${UNPACKDIR}/xkmsd-build.sh"' cbuild)"
@@ -531,6 +537,7 @@ neg "negative: verify only in a comment" build_ok "$(bcopy 'go mod verify' '# go
 neg "negative: the script's go build command removed" build_ok "$(bcopy 'go build -tags' 'true -tags' nogobuild)"
 neg "negative: go build of another package" build_ok "$(bcopy './cmd/xkmsd' './cmd/xkms' otherpkg)"
 neg "negative: other build tags" build_ok "$(bcopy 'XKMS_TAGS="pkcs8,tpm2,' 'XKMS_TAGS="' tags)"
+neg "negative: no noui tag (the web console is embedded)" build_ok "$(bcopy ',pkcs11,noui"' ',pkcs11"' noui)"
 
 neg "negative: no USERADD_PARAM" user_ok "$(rcopy 'USERADD_PARAM:${PN}' 'X_PARAM:${PN}' nouser)"
 neg "negative: user with a login shell" user_ok "$(rcopy '/sbin/nologin' '/bin/sh' shell)"
@@ -646,6 +653,12 @@ printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "/etc/ssl/certs/ca-certific
 neg "negative: tls.ca_file is the system bundle" clientca_ok "$scratch/sysca.yaml"
 printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"$'"\n  client_cas: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/clientcas.yaml"
 neg "negative: tls.client_cas widens the pool beyond the board CA" clientca_ok "$scratch/clientcas.yaml"
+# The shipped debug profile asks for client certificates (client_auth:
+# verify), so it must name the board CA itself, not leave it to the runtime
+# checks to add.
+t "the development config verifies client certificates against the board CA" clientca_ok "$ROOT/$dev_rel"
+printf '%s\n' "${d0/$'\n  ca_file: "'"$board_ca"'"'/}" >"$scratch/devnoca.yaml"
+neg "negative: the development config without its tls.ca_file line" clientca_ok "$scratch/devnoca.yaml"
 printf '%s\n' "${c0/$'ratelimit:\n  enabled: true'/$'ratelimit:\n  enabled: false'}" >"$scratch/norl.yaml"
 neg "negative: the rate limit is off" ratelimit_ok "$scratch/norl.yaml"
 printf '%s\n' "${c0/  requests_per_min: 60/  requests_per_min: 0}" >"$scratch/rl0.yaml"
@@ -684,7 +697,7 @@ dcopy() { # NAME LINE...: a copy of the development recipe with LINEs appended
 	printf '%s\n' "$e0" "$@" >"$scratch/dev-$n.bb"
 	printf '%s' "$scratch/dev-$n.bb"
 }
-neg "negative: the development recipe fetches go-xkms" dev_recipe_ok "$(dcopy git 'SRC_URI += "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.64.2-alpha"')"
+neg "negative: the development recipe fetches go-xkms" dev_recipe_ok "$(dcopy git 'SRC_URI += "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.67.0-alpha"')"
 neg "negative: the development recipe fetches over https" dev_recipe_ok "$(dcopy https 'SRC_URI += "https://example.org/xkmsd.tar.gz"')"
 neg "negative: the development recipe compiles" dev_recipe_ok "$(dcopy compile 'do_compile() {' '    go build -o ${B}/xkmsd ./cmd/xkmsd' '}')"
 neg "negative: the development recipe inherits go" dev_recipe_ok "$(dcopy go 'inherit go')"
@@ -702,10 +715,10 @@ t "a go-xkms fetch only in a comment is not a fetch" dev_recipe_ok "$scratch/dev
 smk=$scratch/smk
 sx=$smk/platform-image/recipes-security/xkmsd
 mkdir -p "$smk/scripts" "$smk/bin" "$sx/files" "$sx/dev"
-cp "$ROOT/scripts/platform-image-xkmsd-smoke.sh" "$smk/scripts/"
+cp "$ROOT/scripts/platform-image-xkmsd-smoke.sh" "$ROOT/$netface_rel" "$smk/scripts/"
 cp "$ROOT/$recipe_rel" "$sx/"
 cp "$ROOT/$conf_rel" "$ROOT/$unit_rel" "$ROOT/$mount_rel" "$sx/files/"
-cp "$ROOT/$dev_rel" "$sx/dev/"
+cp "$ROOT/$dev_rel" "$ROOT/$dropin_rel" "$ROOT/$provision_rel" "$sx/dev/"
 cat >"$smk/bin/git" <<'EOF'
 #!/bin/sh
 d=.
@@ -727,50 +740,49 @@ if [ "${FAKE_BUILD:-}" = fail ]; then echo "stub: build failed" >&2; exit 1; fi
 cp "$FAKE_DAEMON_SRC" "$2"
 chmod +x "$2"
 EOF
-cat >"$smk/fake-xkmsd.py" <<'EOF'
-#!/usr/bin/env python3
-import os, re, signal, socket, sys, time
-if "-version" in sys.argv:
-    print("xkmsd " + os.environ["FAKE_PV"])
-    sys.exit(0)
-cfg = open(sys.argv[sys.argv.index("--config") + 1]).read()
-state = os.path.dirname(re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1))
-sock = re.search(r'socket_path: "([^"]+)"', cfg).group(1)
-mode = os.environ.get("FAKE_DAEMON", "")
-if mode == "noready":
-    print("stub: never ready")
-    sys.exit(1)
-if mode != "serve-any" and not re.search(r"^default_backend:", cfg, re.M):
-    print("stub: default_backend must be specified")
-    sys.exit(1)
-if not os.access(state, os.W_OK):
-    if mode == "ignore-ro":
-        sys.exit(0)
-    print("stub: the state directory is read-only")
-    sys.exit(1)
-s = socket.socket(socket.AF_UNIX)
-s.bind(sock)
-s.listen(1)
-def term(*_):
-    # sigterm-silent: stops with status 0 but never logs the shutdown;
-    # sigterm-nonzero: logs the shutdown but stops with status 1.
-    if mode != "sigterm-silent":
-        print("Server shutdown complete", flush=True)
-    sys.exit(1 if mode == "sigterm-nonzero" else 0)
-if mode != "sigterm-die":  # sigterm-die: no handler, the signal kills it (status 143)
-    signal.signal(signal.SIGTERM, term)
-print("Unix socket server started", flush=True)
-while True:
-    time.sleep(1)
-EOF
+# The stand-in daemon (test/fixtures/fake_xkmsd.py): init, -version, and a
+# TLS REST listener with the barrier that verifies the admin client
+# certificate against the client CA init writes.
+cp "$ROOT/test/fixtures/fake_xkmsd.py" "$smk/fake-xkmsd.py"
 chmod +x "$smk/bin/"* "$sx/files/xkmsd-build.sh" "$smk/fake-xkmsd.py"
 spv=$(val "$ROOT/$recipe_rel" PV)
 srev=$(val "$ROOT/$recipe_rel" SRCREV)
 # smoke_run NAME [VAR=value...]: the copied script with a cache of its own.
+# free_port: a loopback TCP port nothing listens on now.
+free_port() {
+	python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+# boot_after_unseal NAME DIR: the fixture's DIR/conn.log shows the unseal
+# and no request answered after it: with FAKE_TLS=keep-bootstrap only a
+# client that trusts the bootstrap certificate completes one.
+boot_after_unseal() {
+	if [ ! -s "$2/conn.log" ] || ! grep -q '^accept .* 1$' "$2/conn.log"; then
+		fail "$1" "the fixture recorded no connection after the unseal (the check is vacuous)"
+	elif grep -q '^get .* 1$' "$2/conn.log"; then
+		fail "$1" "$(grep '^get .* 1$' "$2/conn.log")"
+	else
+		pass "$1"
+	fi
+}
+# none_after_deadline NAME DIR: with FAKE_TLS=hang-after-unseal the first
+# connection after the unseal is held until the client gives up at the
+# deadline; DIR/conn.log must show it closed and no connection accepted
+# after that.
+none_after_deadline() {
+	local n
+	n=$(awk '$1 == "close" && c == "" { c = $2 } $1 == "accept" && $3 == 1 { a[k++] = $2 }
+		END { if (c == "") { print "noclose"; exit } m = 0; for (i = 0; i < k; i++) if (a[i] + 0 > c + 0) m++; print m }' "$2/conn.log" 2>/dev/null)
+	case $n in
+	0) pass "$1" ;;
+	noclose | '') fail "$1" "the fixture recorded no held connection closed by the client (the check is vacuous)" ;;
+	*) fail "$1" "$n connection(s) accepted after the deadline: $(<"$2/conn.log")" ;;
+	esac
+}
 smoke_run() {
 	local name=$1
 	shift
 	run env PATH="$smk/bin:$PATH" XKMSD_SMOKE_REPO=file:///stub \
+		XKMSD_SMOKE_REST_PORT="$(free_port)" XKMSD_SMOKE_UNSEAL_WAIT=5 \
 		XKMSD_SMOKE_CACHE="$scratch/cache-$name" FAKE_REV="$srev" FAKE_PV="$spv" \
 		FAKE_DAEMON_SRC="$smk/fake-xkmsd.py" "$@" \
 		bash "${SMOKE_TREE:-$smk}/scripts/platform-image-xkmsd-smoke.sh"
@@ -780,36 +792,176 @@ if [ "$(id -u)" = 0 ]; then
 else
 	smoke_run clean
 	check "smoke: a stubbed clean build-and-start passes" 0 "xkmsd-smoke: all passed" \
-		"ok   xkmsd reaches its ready state" "ok   xkmsd stops cleanly on SIGTERM" \
+		"ok   xkmsd reaches its ready state" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
+		"ok   a second start over the existing state: the provisioning step leaves it byte-identical, the node keeps its CA and keys" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
-	# SIGTERM: only exit status 0 plus the shutdown-complete line passes. The real
-	# daemon at the pin, sealed, is killed by the signal (status 143, no line). The
-	# failed stop must not hide the two refusal checks: each run still prints their
-	# ok lines (steps 3b and 4 ran) and fails afterwards.
+	# SIGTERM (go-xkms v0.67.0-alpha): a sealed node exits 0 with the exact
+	# sealed-wait line, an unsealed one exits 0 with 'Server shutdown
+	# complete'; anything else fails. A failed stop must not hide the two
+	# refusal checks: each run still prints their ok lines (steps 3b and 4
+	# ran) and fails afterwards.
 	smoke_run sigdie FAKE_DAEMON=sigterm-die
-	check "smoke: a daemon the SIGTERM kills (status 143, no shutdown line) fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM with status 143, not 0" \
+	check "smoke: an unexpected exit (the SIGTERM kills it, status 143) fails both stops, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM with status 143, not 0" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 143, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory" \
 		"FAIL: the SIGTERM stop failed"
 	smoke_run sigsilent FAKE_DAEMON=sigterm-silent
-	check "smoke: a daemon that stops with status 0 but logs no shutdown fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
+	check "smoke: a daemon that stops with status 0 but logs nothing fails both stops, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
 	smoke_run signonzero FAKE_DAEMON=sigterm-nonzero
-	check "smoke: a daemon that logs the shutdown but exits non-zero fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM with status 1, not 0" \
+	check "smoke: a daemon that logs the right line but exits non-zero fails, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM with status 1, not 0" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 1, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
+	smoke_run sealedtext FAKE_DAEMON=sealed-text
+	check "smoke: a sealed stop with other words for the sealed wait fails (exact text); the unsealed stop passes" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run sealedshutdown FAKE_DAEMON=sealed-shutdown
+	check "smoke: a sealed stop that logs 'Server shutdown complete' (the pre-v0.67 behaviour) fails" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'"
+	smoke_run nounseal FAKE_UI=sealed
+	check "smoke: a node that refuses the unseal (503) fails the unsealed stop; the sealed stop passes" nonzero \
+		"FAIL: unsealed: the unseal answered 503, not 2xx" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
+	# The unseal must take the node from sealed to unsealed: a node that
+	# starts unsealed, or whose unseal is answered with an error, fails even
+	# when it ends unsealed.
+	smoke_run openstart FAKE_UNSEAL=open-at-start
+	check "smoke: a node that starts unsealed fails" nonzero \
+		"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true (top-level \"sealed\" is false, not true): the node did not start sealed"
+	smoke_run rejectopen FAKE_UNSEAL=reject-open
+	check "smoke: an unseal answered 500 fails, though the node opened" nonzero \
+		"FAIL: unsealed: the unseal answered 500, not 2xx"
+	# Readiness: /health and /v1/barrier/status polled within one deadline;
+	# a status that fails for a while is retried, one that never reports
+	# "sealed": false fails at the deadline.
+	smoke_run statusdelay FAKE_STATUS_DELAY=3
+	check "smoke: a status endpoint that answers 503 for its first 3 requests passes" 0 "xkmsd-smoke: all passed" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run neverready FAKE_STATUS_DELAY=100000
+	check "smoke: a status endpoint that never answers 200 fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 503"
+	smoke_run statussealed FAKE_UNSEAL=status-sealed
+	check "smoke: a status that still reports sealed after the unseal fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200"
+	# The status is decoded as JSON: only a top-level boolean "sealed":
+	# false is ready. Each body below holds the text a match would take for
+	# it, and fails at the deadline.
+	for b in truncated string number nested array invalid dup; do
+		smoke_run "statusbody-$b" FAKE_STATUS_BODY=$b
+		check "smoke: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
+			"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200" \
+			"; the status body: "
+	done
+	# Before the unseal a 200 is sealed only with a top-level "sealed": true.
+	smoke_run sealedbody-ok FAKE_SEALED_BODY=ok
+	check "smoke: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 \
+		"xkmsd-smoke: all passed"
+	for b in truncated string nested invalid dup; do
+		smoke_run "sealedbody-$b" FAKE_SEALED_BODY=$b
+		check "smoke: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
+			"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true ("
+	done
+	# The readiness deadline is hard: a status that answers 200 "sealed":
+	# false but only after the deadline fails; one inside it passes.
+	smoke_run statusslow FAKE_STATUS_SLOW=2
+	check "smoke: a ready status answered 2s late, inside the 5s deadline, passes" 0 "xkmsd-smoke: all passed" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run statuslate FAKE_STATUS_SLOW=8
+	check "smoke: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 000"
+	# Certificate per window: sealed requests trust the bootstrap
+	# unified-tls/cert.pem, requests after the unseal trust only the server CA
+	# bundle the unseal writes (unified-tls/ca-bundle.pem), with no fallback.
+	smoke_run nobundle FAKE_TLS=no-bundle
+	check "smoke: a node that writes no server CA bundle at the unseal fails" nonzero \
+		"FAIL: unsealed: the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal"
+	mkdir -p "$scratch/rec-keepboot"
+	smoke_run keepboot FAKE_TLS=keep-bootstrap FAKE_RECORD="$scratch/rec-keepboot"
+	check "smoke: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
+		"FAIL: unsealed: the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, 5s after the unseal"
+	boot_after_unseal "smoke: no request trusts the bootstrap certificate after the unseal" "$scratch/rec-keepboot"
+	# No request after the readiness deadline: a node that holds every
+	# connection after the unseal (bundle written) lets the first request
+	# run to the deadline; nothing reaches it after that.
+	mkdir -p "$scratch/rec-hang"
+	smoke_run hang FAKE_TLS=hang-after-unseal FAKE_RECORD="$scratch/rec-hang"
+	check "smoke: a node that hangs after the unseal fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 000, /v1/barrier/status 000" \
+		"the last request: no answer before the deadline (curl exit 28))"
+	none_after_deadline "smoke: no request reaches a hung node after the readiness deadline" "$scratch/rec-hang"
+	# A curl configuration file that turns verification off changes nothing:
+	# with an untrusted server certificate the unseal is never sent.
+	mkdir -p "$scratch/curlhome"
+	printf 'insecure\n' >"$scratch/curlhome/.curlrc"
+	printf 'insecure\n' >"$scratch/curlhome/curlrc"
+	curlrc=(HOME="$scratch/curlhome" CURL_HOME="$scratch/curlhome" XDG_CONFIG_HOME="$scratch/curlhome" FAKE_TLS=untrusted)
+	mkdir -p "$scratch/rec-curlrc"
+	smoke_run curlrc "${curlrc[@]}" FAKE_RECORD="$scratch/rec-curlrc"
+	check "smoke: a .curlrc with 'insecure' does not get an untrusted node unsealed" nonzero \
+		"FAIL: unsealed: /v1/barrier/status answered 000 before the unseal"
+	if [ -e "$scratch/rec-curlrc/unseal.posted" ]; then
+		fail "smoke: the untrusted node got no unseal request" "the unseal was posted to a node whose certificate is untrusted"
+	else
+		pass "smoke: the untrusted node got no unseal request"
+	fi
+	# SIGTERM proves the signal: a daemon gone before the signal, with the
+	# shutdown line already in its log, fails the unsealed stop.
+	smoke_run exitearly FAKE_DAEMON=exit-early
+	check "smoke: a daemon that exits 0 before the SIGTERM, shutdown line already logged, fails the unsealed stop" nonzero \
+		"FAIL: unsealed: xkmsd" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
+		"ok   xkmsd refuses the production config" \
+		"ok   xkmsd refuses to start on a read-only state directory" \
+		"FAIL: the SIGTERM stop failed"
+	if [[ $OUT == *"ok   an unsealed xkmsd stops on SIGTERM"* ]]; then
+		fail "smoke: an early exit is not counted as a SIGTERM stop" "$OUT"
+	else
+		pass "smoke: an early exit is not counted as a SIGTERM stop"
+	fi
 	smoke_run prodserve FAKE_DAEMON=serve-any
 	check "smoke: a daemon that serves the production config (no key custody) fails" nonzero \
 		"FAIL: xkmsd keeps running on the production config"
+	# The production refusal proves missing key custody and nothing else:
+	# a refusal for a missing CA, in other words, or not as go-xkms's JSON
+	# log line fails.
+	for r in ca near plain; do
+		smoke_run "refuse-$r" FAKE_REFUSE=$r
+		check "smoke: a production-config refusal other than the missing key backend fails ($r)" nonzero \
+			"FAIL: xkmsd refused the production config (status 1) without go-xkms's refusal of a file with no key backend"
+	done
 	smoke_run fetch FAKE_FETCH=fail
 	check "smoke: a failed fetch fails, it does not skip" nonzero "FAIL: cannot fetch go-xkms $srev"
 	smoke_run build FAKE_BUILD=fail
 	check "smoke: a failed build fails, it does not skip" nonzero "FAIL: the recipe's build script failed"
+	# The stamp: Go ignores an unknown -X symbol, so the built daemon's own
+	# Version and Git Commit are compared to PV and the full SRCREV.
+	smoke_run stamp-wrongcommit FAKE_STAMP=wrongcommit
+	check "smoke: the right version with another commit fails" nonzero "FAIL: xkmsd -version reports Git Commit"
+	smoke_run stamp-shortcommit FAKE_STAMP=shortcommit
+	check "smoke: an abbreviated commit fails" nonzero "FAIL: xkmsd -version reports Git Commit"
+	smoke_run stamp-nocommit FAKE_STAMP=nocommit
+	check "smoke: the right version with no commit fails" nonzero "FAIL: xkmsd -version reports no Git Commit field"
+	smoke_run stamp-wrongversion FAKE_STAMP=wrongversion
+	check "smoke: another version fails" nonzero "FAIL: xkmsd -version reports Version 0.0.1-alpha"
+	smoke_run stamp-noversion FAKE_STAMP=noversion
+	check "smoke: no version fails" nonzero "FAIL: xkmsd -version reports no Version field"
+	smoke_run stamp-versionextra FAKE_STAMP=versionextra
+	check "smoke: the version with an extra token fails" nonzero "FAIL: xkmsd -version reports Version $spv (modified), not $spv"
+	smoke_run stamp-commitextra FAKE_STAMP=commitextra
+	check "smoke: the commit with an extra token fails" nonzero "FAIL: xkmsd -version reports Git Commit $srev dirty, not $srev"
+	smoke_run stamp-pvonly FAKE_STAMP=pvonly
+	check "smoke: a version output with only the PV fails" nonzero "FAIL: xkmsd -version reports no Version field"
 	smoke_run noready FAKE_DAEMON=noready
 	check "smoke: a daemon that never gets ready fails" nonzero "FAIL: xkmsd did not reach its ready state"
 	smoke_run ro FAKE_DAEMON=ignore-ro
@@ -869,6 +1021,268 @@ else
 		SMOKE_TREE=$t smoke_run "nofile-$mode" "${o[@]}"
 		check "smoke ($mode): a missing state mount unit fails" nonzero "the state mount unit"
 	done
+	# The fixture verifies the admin client certificate: without one a
+	# protected route answers 401 (/health stays open, as on the real node),
+	# a certificate the client CA did not issue fails the handshake, and the
+	# admin certificate gets the route.
+	fx=$scratch/fx
+	mkdir -p "$fx/st"
+	fport=$(free_port)
+	XKMS_SO_PIN=fixture python3 "$smk/fake-xkmsd.py" init -data-dir "$fx/st" >/dev/null
+	printf '%s\n' 'default_backend: "software"' 'datastore:' "  path: \"$fx/st\"" "socket_path: \"$fx/s.sock\"" \
+		'  rest: true' "rest_port: $fport" "ca_file: \"$fx/st/ca-bundle.pem\"" >"$fx/c.yaml"
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=other \
+		-keyout "$fx/other-key.pem" -out "$fx/other-cert.pem" >/dev/null 2>&1
+	: >"$fx/log"
+	FAKE_UNSEAL=open-at-start python3 "$smk/fake-xkmsd.py" --config "$fx/c.yaml" >"$fx/log" 2>&1 &
+	fpid=$!
+	for ((i = 0; i < 100; i++)); do
+		[[ $(<"$fx/log") == *"REST server started"* ]] && break
+		sleep 0.1
+	done
+	# fx_get PATH [CURL ARGS...]: the status of a GET on the fixture, 000 for
+	# no answer.
+	fx_get() {
+		local p=$1
+		shift
+		curl -sS --noproxy '*' --max-time 10 --cacert "$fx/st/unified-tls/cert.pem" -o /dev/null \
+			-w '%{http_code}' "$@" "https://127.0.0.1:$fport$p" 2>/dev/null || true
+	}
+	got="$(fx_get /v1/barrier/status) $(fx_get /health)"
+	got+=" $(fx_get /v1/barrier/status --cert "$fx/other-cert.pem" --key "$fx/other-key.pem")"
+	got+=" $(fx_get /v1/barrier/status --cert "$fx/st/admin-cert.pem" --key "$fx/st/admin-key.pem")"
+	kill -KILL "$fpid" 2>/dev/null || true
+	wait "$fpid" 2>/dev/null || true
+	if [ "$got" = "401 200 000 200" ]; then
+		pass "fixture: no client certificate gets 401, another CA's certificate fails the handshake, the admin certificate gets 200"
+	else
+		fail "fixture: client certificate verification" "no cert, /health, other cert, admin cert: $got, want 401 200 000 200"
+	fi
+	# The listener measurement, against the stub daemon (a real TLS listener
+	# verifying the admin client certificate; init, unseal and the routes
+	# stubbed) and burn-in scripts that print their arguments: the node is
+	# initialised and unsealed first, then /ui/, then every burn-in phase.
+	mkdir -p "$scratch/nfbin" "$scratch/nfburnin"
+	cp "$smk/fake-xkmsd.py" "$scratch/nfbin/xkmsd"
+	chmod +x "$scratch/nfbin/xkmsd"
+	for s in netface.sh tlsposture.sh; do
+		printf '%s\n' '#!/usr/bin/env bash' 'echo "stub-burnin: ${0##*/} $* | $XKMS_CTL_ARGS"' >"$scratch/nfburnin/$s"
+	done
+	nf_run() {
+		run env XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" XKMSD_NETFACE_BURNIN="$scratch/nfburnin" \
+			XKMSD_NETFACE_ISOLATE=env XKMSD_NETFACE_UNSEAL_WAIT=5 \
+			XKMSD_NETFACE_REST_PORT="$(free_port)" XKMSD_NETFACE_GRPC_PORT="$(free_port)" "$@" \
+			bash "${NF_TREE:-$smk}/scripts/platform-image-xkmsd-netface.sh"
+	}
+	# no_burnin NAME: the last run never reached the burn-in.
+	no_burnin() {
+		if [[ $OUT == *stub-burnin* ]]; then fail "$1" "the burn-in ran: $OUT"; else pass "$1"; fi
+	}
+	nf_pass=("ok   xkmsd is initialised and unsealed: /health 200, /v1/barrier/status 200 with the admin client certificate, \"sealed\": false"
+		"ok   an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)"
+		"--phases inventory,rest,grpc,flood localhost |"
+		"--tls-cert "
+		"stub-burnin: tlsposture.sh"
+		"ok   xkmsd answers GET /health (200) after the burn-in"
+		"xkmsd-netface: PASS an initialised, unsealed node")
+	nf_run
+	check "netface: an initialised, unsealed node passes /ui/ and every burn-in phase with the admin certificate" 0 "${nf_pass[@]}"
+	# No partial run: the retired XKMSD_NETFACE_UI_CHECK shortens nothing.
+	for v in only skip; do
+		nf_run XKMSD_NETFACE_UI_CHECK=$v
+		check "netface: XKMSD_NETFACE_UI_CHECK=$v still runs bring-up, /ui/ and every burn-in phase" 0 "${nf_pass[@]}"
+	done
+	nf_run FAKE_UI=console
+	check "netface ui-absent: a 200 console page fails" nonzero \
+		"ui-absent(/ui/ answered 200, not 404: the console is served)"
+	nf_run FAKE_UI=body
+	check "netface ui-absent: a 404 whose body differs from the unknown route's fails" nonzero \
+		"ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
+	nf_run FAKE_UI=sealed
+	check "netface: a node that refuses the unseal (503) fails before the burn-in" nonzero \
+		"bring-up(the unseal answered 503, not 2xx)"
+	no_burnin "netface: a node left sealed gets no burn-in"
+	nf_run FAKE_INIT=fail
+	check "netface: a failed init fails, it does not skip" nonzero "bring-up(the provisioning step (ExecStartPre=" "xkmsd-netface: FAIL:"
+	no_burnin "netface: a failed init gets no burn-in"
+	nf_run FAKE_UNSEAL=open-at-start
+	check "netface: a node that starts unsealed fails" nonzero \
+		"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true (top-level \"sealed\" is false, not true): the node did not start sealed)"
+	nf_run FAKE_UNSEAL=reject-open
+	check "netface: an unseal answered 500 fails, though the node opened" nonzero \
+		"bring-up(the unseal answered 500, not 2xx)"
+	nf_run FAKE_STATUS_DELAY=3
+	check "netface: a status endpoint that answers 503 for its first 3 requests passes" 0 "${nf_pass[@]}"
+	nf_run FAKE_STATUS_DELAY=100000
+	check "netface: a status endpoint that never answers 200 fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 503"
+	nf_run FAKE_UNSEAL=status-sealed
+	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
+	for b in truncated string number nested array invalid dup; do
+		nf_run FAKE_STATUS_BODY=$b
+		check "netface: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
+			"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200" \
+			"; the status body: "
+		no_burnin "netface: a 200 status with the $b body gets no burn-in"
+	done
+	nf_run FAKE_SEALED_BODY=ok
+	check "netface: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 "${nf_pass[@]}"
+	for b in truncated string nested invalid dup; do
+		nf_run FAKE_SEALED_BODY=$b
+		check "netface: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
+			"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true ("
+		no_burnin "netface: a node that answers the $b body before the unseal gets no burn-in"
+	done
+	nf_run FAKE_STATUS_SLOW=2
+	check "netface: a ready status answered 2s late, inside the 5s deadline, passes" 0 "${nf_pass[@]}"
+	nf_run FAKE_STATUS_SLOW=8
+	check "netface: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 000"
+	no_burnin "netface: a late ready status gets no burn-in"
+	nf_run FAKE_TLS=no-bundle
+	check "netface: a node that writes no server CA bundle at the unseal fails" nonzero \
+		"bring-up(the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal)"
+	no_burnin "netface: a node with no server CA bundle gets no burn-in"
+	mkdir -p "$scratch/rec-nfkeepboot"
+	nf_run FAKE_TLS=keep-bootstrap FAKE_RECORD="$scratch/rec-nfkeepboot"
+	check "netface: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
+		"bring-up(the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, 5s after the unseal)"
+	no_burnin "netface: a node on its bootstrap certificate gets no burn-in"
+	boot_after_unseal "netface: no request trusts the bootstrap certificate after the unseal" "$scratch/rec-nfkeepboot"
+	mkdir -p "$scratch/rec-nfhang"
+	nf_run FAKE_TLS=hang-after-unseal FAKE_RECORD="$scratch/rec-nfhang"
+	check "netface: a node that hangs after the unseal fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 000, /v1/barrier/status 000" \
+		"the last request: no answer before the deadline (curl exit 28))"
+	no_burnin "netface: a node that hangs after the unseal gets no burn-in"
+	none_after_deadline "netface: no request reaches a hung node after the readiness deadline" "$scratch/rec-nfhang"
+	mkdir -p "$scratch/rec-nfcurlrc"
+	nf_run "${curlrc[@]}" FAKE_RECORD="$scratch/rec-nfcurlrc"
+	check "netface: a .curlrc with 'insecure' does not get an untrusted node unsealed" nonzero \
+		"bring-up(/v1/barrier/status answered 000 before the unseal"
+	if [ -e "$scratch/rec-nfcurlrc/unseal.posted" ]; then
+		fail "netface: the untrusted node got no unseal request" "the unseal was posted to a node whose certificate is untrusted"
+	else
+		pass "netface: the untrusted node got no unseal request"
+	fi
+	# The request helpers must send the admin client certificate: with the
+	# --cert/--key pair taken out of either, the positive run fails.
+	certs='--cert "$st/admin-cert.pem" --key "$st/admin-key.pem"'
+	# mut_tree NAME FILE [FROM TO]: a copy of the smoke tree whose FILE has
+	# every FROM replaced by TO (default: the request helper's
+	# client-certificate pair removed); prints the tree.
+	mut_tree() {
+		local t=$scratch/mut-$1 f c from=${3-$certs} to=${4-}
+		cp -R "$smk" "$t"
+		f=$t/$2
+		c=$(<"$f")
+		[[ $c == *"$from"* ]] || return 1
+		printf '%s\n' "${c//"$from"/"$to"}" >"$f"
+		printf '%s' "$t"
+	}
+	if t=$(mut_tree smoke scripts/platform-image-xkmsd-smoke.sh); then
+		SMOKE_TREE=$t smoke_run mut-smoke
+		check "smoke: the request helper without the admin certificate fails" nonzero \
+			"FAIL: unsealed: /v1/barrier/status answered 401 before the unseal"
+	else
+		fail "smoke: the request helper sends the admin certificate" "no '$certs' line in the smoke script"
+	fi
+	if t=$(mut_tree netface scripts/platform-image-xkmsd-netface.sh); then
+		NF_TREE=$t nf_run
+		check "netface: the request helper without the admin certificate fails" nonzero \
+			"bring-up(/v1/barrier/status answered 401 before the unseal"
+	else
+		fail "netface: the request helper sends the admin certificate" "no '$certs' line in the netface script"
+	fi
+	# The .curlrc cases above fail because of curl -q: without it the same
+	# curlrc turns verification off and the untrusted node gets unsealed.
+	if t=$(mut_tree smoke-noq scripts/platform-image-xkmsd-smoke.sh 'curl -q -sS ' 'curl -sS '); then
+		mkdir -p "$scratch/rec-noq"
+		SMOKE_TREE=$t smoke_run noq "${curlrc[@]}" FAKE_RECORD="$scratch/rec-noq"
+		if [ -e "$scratch/rec-noq/unseal.posted" ]; then
+			pass "smoke: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)"
+		else
+			fail "smoke: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)" "$OUT"
+		fi
+	else
+		fail "smoke: the request helper ignores curl configuration files" "no 'curl -q -sS ' in the smoke script"
+	fi
+	if t=$(mut_tree netface-noq scripts/platform-image-xkmsd-netface.sh 'curl -q -sS ' 'curl -sS '); then
+		mkdir -p "$scratch/rec-nfnoq"
+		NF_TREE=$t nf_run "${curlrc[@]}" FAKE_RECORD="$scratch/rec-nfnoq"
+		if [ -e "$scratch/rec-nfnoq/unseal.posted" ]; then
+			pass "netface: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)"
+		else
+			fail "netface: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)" "$OUT"
+		fi
+	else
+		fail "netface: the request helper ignores curl configuration files" "no 'curl -q -sS ' in the netface script"
+	fi
+	# The runtime checks use the shipped debug profile's client-CA file: a
+	# profile without it fails both, nothing adds it back.
+	noca=$'\n  ca_file: "'"$board_ca"'"'
+	if t=$(mut_tree devnoca "$dev_rel" "$noca" ''); then
+		SMOKE_TREE=$t smoke_run devnoca
+		check "smoke: a debug profile without tls.ca_file fails" nonzero \
+			"FAIL: unsealed: dev/xkmsd-dev.yaml lacks the line '  ca_file: \"$board_ca\"'"
+		NF_TREE=$t nf_run
+		check "netface: a debug profile without tls.ca_file fails" nonzero \
+			"bring-up(dev/xkmsd-dev.yaml lacks the line '  ca_file: \"$board_ca\"')"
+		no_burnin "netface: a debug profile without tls.ca_file gets no burn-in"
+	else
+		fail "the debug profile in the smoke tree names the board CA" "no '$noca' in $dev_rel"
+	fi
+	# Both scripts start xkmsd the debug image's way: the drop-in's
+	# provisioning step, then its ExecStart, from an empty state directory.
+	# A drop-in without the provisioning step fails both: nothing else
+	# initialises the node.
+	nopre=$'\nExecStartPre=/usr/libexec/xkmsd-dev-provision /usr/bin/xkmsd /etc/xkms/xkmsd-dev.yaml /var/lib/xkms'
+	if t=$(mut_tree nopre "$dropin_rel" "$nopre" ''); then
+		SMOKE_TREE=$t smoke_run nopre
+		check "smoke: a drop-in without the provisioning step fails" nonzero \
+			"xkmsd-smoke: FAIL: xkmsd did not reach its ready state"
+		NF_TREE=$t nf_run
+		check "netface: a drop-in without the provisioning step fails" nonzero \
+			"xkmsd-netface: FAIL:" "bring-up("
+		no_burnin "netface: a drop-in without the provisioning step gets no burn-in"
+	else
+		fail "the drop-in runs the provisioning step" "no '$nopre' in $dropin_rel"
+	fi
+	# The second start over the existing state: a provisioning step that
+	# writes to it, or that runs init again, fails; so does a daemon that
+	# changes the node's keys.
+	keep=$'\techo "xkmsd-dev-provision: $storage exists: nothing changed"\n\texit 0'
+	if t=$(mut_tree provtouch "$provision_rel" "$keep" $'\tdate >"$state/last-start"\n\texit 0'); then
+		SMOKE_TREE=$t smoke_run provtouch
+		check "smoke: a provisioning step that writes to the existing state fails" nonzero \
+			"xkmsd-smoke: FAIL: the provisioning step changed the existing state on the second start"
+	else
+		fail "the provisioning step leaves existing state alone" "no exists branch in $provision_rel"
+	fi
+	again='if [ -e "$storage" ] || [ -L "$storage" ]; then'
+	if t=$(mut_tree provagain "$provision_rel" "$again" 'if false; then'); then
+		SMOKE_TREE=$t smoke_run provagain
+		check "smoke: a provisioning step that runs init over the existing state fails" nonzero \
+			"xkmsd-smoke: FAIL: the provisioning step (ExecStartPre=" "failed on the second start over the existing state"
+	else
+		fail "the provisioning step tests for existing state" "no '$again' in $provision_rel"
+	fi
+	smoke_run rekey FAKE_DAEMON=rekey
+	check "smoke: a second start that changes the node's keys fails" nonzero \
+		"xkmsd-smoke: FAIL: the second start changed the node's CA or keys"
+	# The production file names no ports and go-xkms refuses port 0 before
+	# it reads the key backend: without the loopback ports from the
+	# environment the refusal is the port's, and the check fails.
+	# shellcheck disable=SC1003 # the closing \ is the script's line continuation
+	noports='XKMS_SERVER_HOST=127.0.0.1 XKMS_SERVER_REST_PORT=$rest_port XKMS_SERVER_GRPC_PORT=$((rest_port + 1)) \'$'\n\t'
+	if t=$(mut_tree noports scripts/platform-image-xkmsd-smoke.sh "$noports" ''); then
+		SMOKE_TREE=$t smoke_run noports
+		check "smoke: the production config without listener ports is refused for the port, which fails" nonzero \
+			"FAIL: xkmsd refused the production config (status 1) without go-xkms's refusal"
+	else
+		fail "smoke: the production check gives the listeners loopback ports" "no '$noports' in the smoke script"
+	fi
 fi
 
 finish
