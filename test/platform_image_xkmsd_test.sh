@@ -730,7 +730,28 @@ chmod +x "$2"
 EOF
 cat >"$smk/fake-xkmsd.py" <<'EOF'
 #!/usr/bin/env python3
-import os, re, signal, socket, sys, time
+import base64, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+if len(sys.argv) > 1 and sys.argv[1] == "init":
+    # init: the SO PIN from the environment only; writes the admin client
+    # certificate, the client-CA bundle and the server certificate (one
+    # self-signed certificate made by openssl at run time, SAN 127.0.0.1).
+    pin = os.environ.get("XKMS_SO_PIN", "")
+    if not pin:
+        print("stub: XKMS_SO_PIN is not set")
+        sys.exit(1)
+    st = sys.argv[sys.argv.index("-data-dir") + 1]
+    os.makedirs(st + "/unified-tls", exist_ok=True)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                    "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", st + "/unified-tls/key.pem", "-out", st + "/unified-tls/cert.pem"],
+                   check=True, capture_output=True)
+    for a, b in (("cert.pem", "admin-cert.pem"), ("key.pem", "admin-key.pem"), ("cert.pem", "ca-bundle.pem")):
+        shutil.copy(st + "/unified-tls/" + a, st + "/" + b)
+    with open(st + "/stub-pin", "w") as f:
+        f.write(pin)
+    print("initialization completed")
+    sys.exit(0)
 if "-version" in sys.argv:
     # The daemon's version block (Version and Git Commit fields). FAKE_STAMP
     # breaks one field: wrongcommit, shortcommit, nocommit, wrongversion,
@@ -772,15 +793,74 @@ if not os.access(state, os.W_OK):
         sys.exit(0)
     print("stub: the state directory is read-only")
     sys.exit(1)
+storage = re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1)
+# FAKE_UI: noui (default: /ui/ is an unknown route), console (/ui/ serves a
+# page), body (/ui/ is a 404 with a body of its own), sealed (the unseal is
+# refused: 503 everywhere).
+ui = os.environ.get("FAKE_UI", "noui")
+unsealed = [False]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+    def answer(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if unsealed[0] or self.path != "/v1/barrier/unseal" or ui == "sealed":
+            return self.answer(503, b'{"error":"SEALED"}\n', "application/json")
+        try:
+            good = base64.b64decode(json.loads(data)["secret"]).decode() == open(storage + "/stub-pin").read()
+        except Exception:
+            good = False
+        if not good:
+            return self.answer(400, b'{"error":"bad secret"}\n', "application/json")
+        unsealed[0] = True
+        self.answer(204)
+    def do_GET(self):
+        if not unsealed[0]:
+            return self.answer(503, b'{"error":"SEALED"}\n', "application/json")
+        if self.path == "/health":
+            return self.answer(200, b'{"status":"ok"}\n', "application/json")
+        if self.path == "/v1/barrier/status":
+            return self.answer(200, b'{"sealed":false}\n', "application/json")
+        if self.path.startswith("/ui/") and ui == "console":
+            return self.answer(200, b"<html><body>console</body></html>\n", "text/html")
+        if self.path.startswith("/ui/") and ui == "body":
+            return self.answer(404, b"the console is disabled\n")
+        self.answer(404, b"404 page not found\n")
+if re.search(r"^  rest: true", cfg, re.M) and os.path.exists(storage + "/unified-tls/cert.pem"):
+    port = int(re.search(r"rest_port: (\d+)", cfg).group(1))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(storage + "/unified-tls/cert.pem", storage + "/unified-tls/key.pem")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print("REST server started addr=127.0.0.1:%d" % port, flush=True)
+gport = re.search(r"grpc_port: (\d+)", cfg)
+if re.search(r"^  grpc: true", cfg, re.M) and gport:
+    print("gRPC server started addr=127.0.0.1:%s" % gport.group(1), flush=True)
 s = socket.socket(socket.AF_UNIX)
 s.bind(sock)
 s.listen(1)
+SEALED = "Shutdown signal received before the server was up (sealed wait ended); exiting"
 def term(*_):
-    # sigterm-silent: stops with status 0 but never logs the shutdown;
-    # sigterm-nonzero: logs the shutdown but stops with status 1.
+    # v0.67.0-alpha: a sealed node logs the sealed-wait line, an unsealed one
+    # 'Server shutdown complete'; both exit 0. sigterm-silent logs nothing;
+    # sigterm-nonzero logs the right line and exits 1; sealed-shutdown logs
+    # the unsealed line while sealed (the v0.64.2-alpha behaviour);
+    # sealed-text logs other words for the sealed wait.
+    line = "Server shutdown complete" if unsealed[0] else SEALED
+    if not unsealed[0] and mode == "sealed-shutdown":
+        line = "Server shutdown complete"
+    if not unsealed[0] and mode == "sealed-text":
+        line = "Shutdown signal received while sealed; exiting"
     if mode != "sigterm-silent":
-        print("Server shutdown complete", flush=True)
-    sys.exit(1 if mode == "sigterm-nonzero" else 0)
+        print(line, flush=True)
+    os._exit(1 if mode == "sigterm-nonzero" else 0)
 if mode != "sigterm-die":  # sigterm-die: no handler, the signal kills it (status 143)
     signal.signal(signal.SIGTERM, term)
 print("Unix socket server started", flush=True)
@@ -791,10 +871,15 @@ chmod +x "$smk/bin/"* "$sx/files/xkmsd-build.sh" "$smk/fake-xkmsd.py"
 spv=$(val "$ROOT/$recipe_rel" PV)
 srev=$(val "$ROOT/$recipe_rel" SRCREV)
 # smoke_run NAME [VAR=value...]: the copied script with a cache of its own.
+# free_port: a loopback TCP port nothing listens on now.
+free_port() {
+	python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
 smoke_run() {
 	local name=$1
 	shift
 	run env PATH="$smk/bin:$PATH" XKMSD_SMOKE_REPO=file:///stub \
+		XKMSD_SMOKE_REST_PORT="$(free_port)" XKMSD_SMOKE_UNSEAL_WAIT=5 \
 		XKMSD_SMOKE_CACHE="$scratch/cache-$name" FAKE_REV="$srev" FAKE_PV="$spv" \
 		FAKE_DAEMON_SRC="$smk/fake-xkmsd.py" "$@" \
 		bash "${SMOKE_TREE:-$smk}/scripts/platform-image-xkmsd-smoke.sh"
@@ -804,29 +889,46 @@ if [ "$(id -u)" = 0 ]; then
 else
 	smoke_run clean
 	check "smoke: a stubbed clean build-and-start passes" 0 "xkmsd-smoke: all passed" \
-		"ok   xkmsd reaches its ready state" "ok   xkmsd stops cleanly on SIGTERM" \
+		"ok   xkmsd reaches its ready state" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
-	# SIGTERM: only exit status 0 plus the shutdown-complete line passes. The real
-	# daemon at the pin, sealed, is killed by the signal (status 143, no line). The
-	# failed stop must not hide the two refusal checks: each run still prints their
-	# ok lines (steps 3b and 4 ran) and fails afterwards.
+	# SIGTERM (go-xkms v0.67.0-alpha): a sealed node exits 0 with the exact
+	# sealed-wait line, an unsealed one exits 0 with 'Server shutdown
+	# complete'; anything else fails. A failed stop must not hide the two
+	# refusal checks: each run still prints their ok lines (steps 3b and 4
+	# ran) and fails afterwards.
 	smoke_run sigdie FAKE_DAEMON=sigterm-die
-	check "smoke: a daemon the SIGTERM kills (status 143, no shutdown line) fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM with status 143, not 0" \
+	check "smoke: an unexpected exit (the SIGTERM kills it, status 143) fails both stops, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM with status 143, not 0" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 143, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory" \
 		"FAIL: the SIGTERM stop failed"
 	smoke_run sigsilent FAKE_DAEMON=sigterm-silent
-	check "smoke: a daemon that stops with status 0 but logs no shutdown fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
+	check "smoke: a daemon that stops with status 0 but logs nothing fails both stops, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
 	smoke_run signonzero FAKE_DAEMON=sigterm-nonzero
-	check "smoke: a daemon that logs the shutdown but exits non-zero fails, after the refusal checks ran" nonzero \
-		"FAIL: xkmsd stopped on SIGTERM with status 1, not 0" \
+	check "smoke: a daemon that logs the right line but exits non-zero fails, after the refusal checks ran" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM with status 1, not 0" \
+		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 1, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
+	smoke_run sealedtext FAKE_DAEMON=sealed-text
+	check "smoke: a sealed stop with other words for the sealed wait fails (exact text); the unsealed stop passes" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run sealedshutdown FAKE_DAEMON=sealed-shutdown
+	check "smoke: a sealed stop that logs 'Server shutdown complete' (the pre-v0.67 behaviour) fails" nonzero \
+		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'"
+	smoke_run nounseal FAKE_UI=sealed
+	check "smoke: a node the unseal leaves sealed fails the unsealed stop; the sealed stop passes" nonzero \
+		"FAIL: unsealed: the node did not unseal" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
 	smoke_run prodserve FAKE_DAEMON=serve-any
 	check "smoke: a daemon that serves the production config (no key custody) fails" nonzero \
 		"FAIL: xkmsd keeps running on the production config"
@@ -911,6 +1013,31 @@ else
 		SMOKE_TREE=$t smoke_run "nofile-$mode" "${o[@]}"
 		check "smoke ($mode): a missing state mount unit fails" nonzero "the state mount unit"
 	done
+	# The ui-absent step of the listener measurement, alone, against the stub
+	# daemon (a real TLS listener; init, unseal and the routes stubbed): only
+	# an unsealed node whose /ui/ is the unknown route's 404 passes.
+	mkdir -p "$scratch/nfbin"
+	cp "$smk/fake-xkmsd.py" "$scratch/nfbin/xkmsd"
+	chmod +x "$scratch/nfbin/xkmsd"
+	ui_run() {
+		run env XKMSD_NETFACE_UI_CHECK=only XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" \
+			XKMSD_NETFACE_ISOLATE=env XKMSD_NETFACE_UNSEAL_WAIT=5 \
+			XKMSD_NETFACE_REST_PORT="$(free_port)" XKMSD_NETFACE_GRPC_PORT="$(free_port)" "$@" \
+			bash "$ROOT/$netface_rel"
+	}
+	ui_run
+	check "netface ui-absent: /ui/ answering the unknown route's 404 passes" 0 \
+		"ok   an unsealed node with an admin client certificate gets /ui/ as an unknown route (404)" \
+		"xkmsd-netface: PASS ui-absent"
+	ui_run FAKE_UI=console
+	check "netface ui-absent: a 200 console page fails" nonzero \
+		"ui-absent(/ui/ answered 200, not 404: the console is served)"
+	ui_run FAKE_UI=sealed
+	check "netface ui-absent: a node left sealed (503 everywhere) fails" nonzero \
+		"ui-absent(/health 503, not 200: the node is not unsealed)"
+	ui_run FAKE_UI=body
+	check "netface ui-absent: a 404 whose body differs from the unknown route's fails" nonzero \
+		"ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
 fi
 
 finish

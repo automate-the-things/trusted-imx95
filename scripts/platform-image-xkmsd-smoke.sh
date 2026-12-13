@@ -326,11 +326,16 @@ if [ -z "$un_fail" ]; then
 		code=$(req /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
 		rm -f "$un/unseal.json"
 		for ((i = 0; i < ${XKMSD_SMOKE_UNSEAL_WAIT:-60}; i++)); do
-			[ "$(req /health "$un/health.body")" = 200 ] && break
+			# /health answers 200 as soon as the barrier opens, while the
+			# server behind it is still provisioning (a SIGTERM then ends
+			# that with status 1): the admin certificate's request to
+			# /v1/barrier/status is the server up.
+			[ "$(req /health "$un/health.body")" = 200 ] &&
+				[ "$(req /v1/barrier/status "$un/status.body")" = 200 ] && break
 			sleep 1
 		done
 		[ "$i" -lt "${XKMSD_SMOKE_UNSEAL_WAIT:-60}" ] ||
-			un_fail="the node did not unseal (the unseal answered $code; /health never answered 200)"
+			un_fail="the node did not unseal (the unseal answered $code; /health and /v1/barrier/status never both answered 200)"
 	fi
 fi
 if [ -n "$un_fail" ]; then

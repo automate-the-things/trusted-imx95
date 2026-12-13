@@ -56,7 +56,8 @@
 # the unshare namespace; XKMSD_NETFACE_ANSWER_TIMEOUT bounds the /health
 # request (seconds, default 10); XKMSD_NETFACE_UI_CHECK=skip leaves out the
 # ui-absent step (printed as SKIP) and =only runs that step alone
-# (test/platform_image_xkmsd_test.sh). `--isolated` is the script's own second
+# (test/platform_image_xkmsd_test.sh); XKMSD_NETFACE_UNSEAL_WAIT bounds the
+# wait for the unsealed /health (seconds, default 60). `--isolated` is the script's own second
 # stage inside the namespace, never a caller's option.
 set -eu
 set -o pipefail
@@ -413,7 +414,7 @@ ui_absent() {
 	code=$(ui_req "$d" /v1/barrier/unseal "$d/unseal.body" -H 'Content-Type: application/json' --data "@$d/unseal.json")
 	rm -f "$d/unseal.json"
 	case $code in 200 | 204) ;; *) echo "xkmsd-netface: the unseal answered $code" >&2 ;; esac
-	for ((i = 0; i < 60; i++)); do
+	for ((i = 0; i < ${XKMSD_NETFACE_UNSEAL_WAIT:-60}; i++)); do
 		code=$(ui_req "$d" /health "$d/health.body")
 		[ "$code" != 200 ] || break
 		sleep 1
