@@ -42,6 +42,11 @@ Environment:
                          /v1/barrier/status still reports sealed: true)
   FAKE_STATUS_DELAY=N    the first N GETs of /v1/barrier/status after the
                          unseal answer 503 (a server still provisioning)
+  FAKE_STATUS_BODY=NAME  the ready /v1/barrier/status after the unseal answers
+                         200 with the body NAME of STATUS_BODIES, "sealed"
+                         false in it where it has one
+  FAKE_SEALED_BODY=NAME  /v1/barrier/status before the unseal answers 200 with
+                         the body NAME, "sealed" true in it, instead of 503
   FAKE_RECORD=DIR        the daemon writes its PID to DIR/daemon.pid, a copy
                          of its config to DIR/config.yaml, DIR/unseal.posted
                          when an unseal request reaches it, and DIR/conn.log
@@ -192,6 +197,28 @@ unsealed = [unseal_mode == "open-at-start"]
 lock = threading.Lock()
 tls_mode = os.environ.get("FAKE_TLS", "")
 status_slow = float(os.environ.get("FAKE_STATUS_SLOW", "0"))
+# Barrier status bodies: V is the state the body reports, W the other one,
+# N the state as a number. Only "ok" is a status; each other one only looks
+# like one to a text match.
+STATUS_BODIES = {
+    "ok": '{"sealed": V, "initialized": true}',
+    "truncated": '{"sealed": V',
+    "string": '{"sealed": "V"}',
+    "number": '{"sealed": N}',
+    "nested": '{"barrier": {"sealed": V}}',
+    "array": '[{"sealed": V}]',
+    "invalid": '{"sealed": V,}',
+    "dup": '{"sealed": W, "sealed": V}',
+}
+status_body_mode = os.environ.get("FAKE_STATUS_BODY", "")
+sealed_body_mode = os.environ.get("FAKE_SEALED_BODY", "")
+
+
+def status_body(name, sealed):
+    v, w, n = ("true", "false", "1") if sealed else ("false", "true", "0")
+    return (STATUS_BODIES[name].replace("V", v).replace("W", w).replace("N", n) + "\n").encode()
+
+
 tls_dir = storage + "/unified-tls"
 serving = {}
 rec_lock = threading.Lock()
@@ -292,6 +319,8 @@ class H(BaseHTTPRequestHandler):
         if not self.verified():
             return
         if not unsealed[0]:
+            if sealed_body_mode and self.path == "/v1/barrier/status":
+                return self.answer(200, status_body(sealed_body_mode, True), "application/json")
             return self.answer(503, b'{"error":"SEALED"}\n', "application/json")
         if self.path == "/health":
             return self.answer(200, b'{"status":"ok"}\n', "application/json")
@@ -303,7 +332,7 @@ class H(BaseHTTPRequestHandler):
             if unseal_mode == "status-sealed":
                 return self.answer(200, b'{"sealed": true}\n', "application/json")
             time.sleep(status_slow)
-            self.answer(200, b'{"sealed": false, "initialized": true}\n', "application/json")
+            self.answer(200, status_body(status_body_mode or "ok", False), "application/json")
             if mode == "exit-early":
                 # Gone before any stop: the shutdown line is already in the
                 # log from the unseal, and the exit status is 0.

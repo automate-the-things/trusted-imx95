@@ -530,6 +530,48 @@ last_tls() {
 	*) printf 'no answer (curl exit %s)' "$(<"$un/req.rc")" ;;
 	esac
 }
+# sealed_is FILE true|false: FILE is one JSON object, no key in it twice,
+# whose top-level "sealed" is that JSON boolean. Otherwise prints why and
+# fails: a truncated body, a nested or string "sealed" or text that is not
+# JSON is no barrier status.
+sealed_is() {
+	python3 -I - "$1" "$2" <<'PY'
+import json
+import sys
+
+
+def pairs(kv):
+    d = {}
+    for k, v in kv:
+        if k in d:
+            raise ValueError("the key %s twice" % json.dumps(k))
+        d[k] = v
+    return d
+
+
+path, want = sys.argv[1], sys.argv[2] == "true"
+try:
+    with open(path, "rb") as f:
+        raw = f.read()
+except OSError:
+    print("no body")
+    sys.exit(1)
+try:
+    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+except ValueError as e:
+    print("not JSON: %s" % e)
+    sys.exit(1)
+if not isinstance(o, dict):
+    print("not a JSON object")
+    sys.exit(1)
+if "sealed" not in o:
+    print('no top-level "sealed"')
+    sys.exit(1)
+if o["sealed"] is not want:
+    print('top-level "sealed" is %s, not %s' % (json.dumps(o["sealed"])[:40], json.dumps(want)))
+    sys.exit(1)
+PY
+}
 # left: the whole seconds before $deadline; fails once it has passed. Each
 # request gets them as its --max-time, so none runs past the deadline.
 left() {
@@ -554,11 +596,12 @@ if [ -z "$un_fail" ]; then
 			[ "$code" = 000 ] || break
 			sleep 1
 		done
-		if [ "$code" = 200 ] && grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' "$un/sealed.body"; then
+		sb=
+		if [ "$code" = 200 ] && sb=$(sealed_is "$un/sealed.body" true); then
 			code=503
 		fi
 		if [ "$code" != 503 ]; then
-			un_fail="/v1/barrier/status answered $code before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
+			un_fail="/v1/barrier/status answered $code before the unseal, not 503 or \"sealed\": true${sb:+ ($sb)}: the node did not start sealed"
 		else
 			(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/state/dev-so-pin" | base64 | tr -d '\n')" >"$un/unseal.json")
 			code=$(req bootstrap 10 /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
@@ -582,8 +625,11 @@ if [ -z "$un_fail" ]; then
 			while :; do
 				if t=$(left); then h=$(req bundle "$t" /health "$un/health.body"); fi
 				if t=$(left); then code=$(req bundle "$t" /v1/barrier/status "$un/status.body"); fi
-				if [ "$SECONDS" -lt "$deadline" ] && [ "$h" = 200 ] && [ "$code" = 200 ] &&
-					grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$un/status.body"; then
+				ready=0 sb=
+				if [ "$code" = 200 ] && sb=$(sealed_is "$un/status.body" false); then
+					ready=1
+				fi
+				if [ "$SECONDS" -lt "$deadline" ] && [ "$h" = 200 ] && [ "$ready" = 1 ]; then
 					break
 				fi
 				if [ "$SECONDS" -ge "$deadline" ]; then
@@ -592,7 +638,7 @@ if [ -z "$un_fail" ]; then
 					elif [ "$(<"$un/req.rc")" = 60 ]; then
 						un_fail="the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, ${unseal_wait}s after the unseal"
 					else
-						un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls))"
+						un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls)${sb:+; the status body: $sb})"
 					fi
 					break
 				fi

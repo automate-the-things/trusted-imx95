@@ -838,7 +838,7 @@ else
 	# when it ends unsealed.
 	smoke_run openstart FAKE_UNSEAL=open-at-start
 	check "smoke: a node that starts unsealed fails" nonzero \
-		"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
+		"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true (top-level \"sealed\" is false, not true): the node did not start sealed"
 	smoke_run rejectopen FAKE_UNSEAL=reject-open
 	check "smoke: an unseal answered 500 fails, though the node opened" nonzero \
 		"FAIL: unsealed: the unseal answered 500, not 2xx"
@@ -854,6 +854,24 @@ else
 	smoke_run statussealed FAKE_UNSEAL=status-sealed
 	check "smoke: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200"
+	# The status is decoded as JSON: only a top-level boolean "sealed":
+	# false is ready. Each body below holds the text a match would take for
+	# it, and fails at the deadline.
+	for b in truncated string number nested array invalid dup; do
+		smoke_run "statusbody-$b" FAKE_STATUS_BODY=$b
+		check "smoke: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
+			"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200" \
+			"; the status body: "
+	done
+	# Before the unseal a 200 is sealed only with a top-level "sealed": true.
+	smoke_run sealedbody-ok FAKE_SEALED_BODY=ok
+	check "smoke: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 \
+		"xkmsd-smoke: all passed"
+	for b in truncated string nested invalid dup; do
+		smoke_run "sealedbody-$b" FAKE_SEALED_BODY=$b
+		check "smoke: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
+			"FAIL: unsealed: /v1/barrier/status answered 200 before the unseal, not 503 or \"sealed\": true ("
+	done
 	# The readiness deadline is hard: a status that answers 200 "sealed":
 	# false but only after the deadline fails; one inside it passes.
 	smoke_run statusslow FAKE_STATUS_SLOW=2
@@ -1089,7 +1107,7 @@ else
 	no_burnin "netface: a failed init gets no burn-in"
 	nf_run FAKE_UNSEAL=open-at-start
 	check "netface: a node that starts unsealed fails" nonzero \
-		"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true: the node did not start sealed)"
+		"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true (top-level \"sealed\" is false, not true): the node did not start sealed)"
 	nf_run FAKE_UNSEAL=reject-open
 	check "netface: an unseal answered 500 fails, though the node opened" nonzero \
 		"bring-up(the unseal answered 500, not 2xx)"
@@ -1101,6 +1119,21 @@ else
 	nf_run FAKE_UNSEAL=status-sealed
 	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
+	for b in truncated string number nested array invalid dup; do
+		nf_run FAKE_STATUS_BODY=$b
+		check "netface: a 200 status with the $b body, not a top-level \"sealed\": false, fails at the deadline" nonzero \
+			"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200" \
+			"; the status body: "
+		no_burnin "netface: a 200 status with the $b body gets no burn-in"
+	done
+	nf_run FAKE_SEALED_BODY=ok
+	check "netface: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 "${nf_pass[@]}"
+	for b in truncated string nested invalid dup; do
+		nf_run FAKE_SEALED_BODY=$b
+		check "netface: a 200 status before the unseal with the $b body fails: the node did not start sealed" nonzero \
+			"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true ("
+		no_burnin "netface: a node that answers the $b body before the unseal gets no burn-in"
+	done
 	nf_run FAKE_STATUS_SLOW=2
 	check "netface: a ready status answered 2s late, inside the 5s deadline, passes" 0 "${nf_pass[@]}"
 	nf_run FAKE_STATUS_SLOW=8
@@ -1241,6 +1274,7 @@ else
 	# The production file names no ports and go-xkms refuses port 0 before
 	# it reads the key backend: without the loopback ports from the
 	# environment the refusal is the port's, and the check fails.
+	# shellcheck disable=SC1003 # the closing \ is the script's line continuation
 	noports='XKMS_SERVER_HOST=127.0.0.1 XKMS_SERVER_REST_PORT=$rest_port XKMS_SERVER_GRPC_PORT=$((rest_port + 1)) \'$'\n\t'
 	if t=$(mut_tree noports scripts/platform-image-xkmsd-smoke.sh "$noports" ''); then
 		SMOKE_TREE=$t smoke_run noports

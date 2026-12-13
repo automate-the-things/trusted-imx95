@@ -415,6 +415,49 @@ last_tls() {
 	esac
 }
 
+# sealed_is FILE true|false: FILE is one JSON object, no key in it twice,
+# whose top-level "sealed" is that JSON boolean. Otherwise prints why and
+# fails: a truncated body, a nested or string "sealed" or text that is not
+# JSON is no barrier status.
+sealed_is() {
+	python3 -I - "$1" "$2" <<'PY'
+import json
+import sys
+
+
+def pairs(kv):
+    d = {}
+    for k, v in kv:
+        if k in d:
+            raise ValueError("the key %s twice" % json.dumps(k))
+        d[k] = v
+    return d
+
+
+path, want = sys.argv[1], sys.argv[2] == "true"
+try:
+    with open(path, "rb") as f:
+        raw = f.read()
+except OSError:
+    print("no body")
+    sys.exit(1)
+try:
+    o = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+except ValueError as e:
+    print("not JSON: %s" % e)
+    sys.exit(1)
+if not isinstance(o, dict):
+    print("not a JSON object")
+    sys.exit(1)
+if "sealed" not in o:
+    print('no top-level "sealed"')
+    sys.exit(1)
+if o["sealed"] is not want:
+    print('top-level "sealed" is %s, not %s' % (json.dumps(o["sealed"])[:40], json.dumps(want)))
+    sys.exit(1)
+PY
+}
+
 # left: the whole seconds before $deadline; fails once it has passed. Each
 # request gets them as its --max-time, so none runs past the deadline.
 left() {
@@ -437,7 +480,7 @@ up_fail() {
 # "sealed": false; a status failure meanwhile is retried. Sets ca, admin_cert
 # and admin_key; any step short of that is recorded in `failed`, returns 1.
 bring_up() {
-	local st=$work/state/storage c l code h f t deadline wait=${XKMSD_NETFACE_UNSEAL_WAIT:-60}
+	local st=$work/state/storage c l code h f t sb ready deadline wait=${XKMSD_NETFACE_UNSEAL_WAIT:-60}
 	# The shipped client-CA setting, unchanged: the path rewrite of
 	# write_config maps it to the board CA init writes into this node.
 	c=$(<"$devconf")
@@ -466,8 +509,8 @@ bring_up() {
 	done
 	case $code in
 	503) ;;
-	200) grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' "$work/sealed.body" || {
-		up_fail "/v1/barrier/status answered 200 before the unseal without \"sealed\": true: the node did not start sealed"
+	200) sb=$(sealed_is "$work/sealed.body" true) || {
+		up_fail "/v1/barrier/status answered 200 before the unseal without \"sealed\": true ($sb): the node did not start sealed"
 		return 1
 	} ;;
 	*)
@@ -494,8 +537,11 @@ bring_up() {
 	while :; do
 		if t=$(left); then h=$(node_req bundle "$t" /health "$work/health.body"); fi
 		if t=$(left); then code=$(node_req bundle "$t" /v1/barrier/status "$work/status.body"); fi
-		if [ "$SECONDS" -lt "$deadline" ] && [ "$h" = 200 ] && [ "$code" = 200 ] &&
-			grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$work/status.body"; then
+		ready=0 sb=
+		if [ "$code" = 200 ] && sb=$(sealed_is "$work/status.body" false); then
+			ready=1
+		fi
+		if [ "$SECONDS" -lt "$deadline" ] && [ "$h" = 200 ] && [ "$ready" = 1 ]; then
 			break
 		fi
 		if [ "$SECONDS" -ge "$deadline" ]; then
@@ -504,7 +550,7 @@ bring_up() {
 			elif [ "$(<"$work/req.rc")" = 60 ]; then
 				up_fail "the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, ${wait}s after the unseal"
 			else
-				up_fail "not ready ${wait}s after the unseal: /health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls)"
+				up_fail "not ready ${wait}s after the unseal: /health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls)${sb:+; the status body: $sb}"
 			fi
 			return 1
 		fi
@@ -551,7 +597,7 @@ isolate() {
 		return
 	fi
 	local tool
-	for tool in unshare setpriv ip ss curl; do
+	for tool in unshare setpriv ip ss curl python3; do
 		command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 	done
 	unshare --user --map-root-user --net --pid --fork --kill-child --mount-proc \
