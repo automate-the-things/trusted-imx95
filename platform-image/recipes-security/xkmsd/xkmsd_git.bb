@@ -20,32 +20,32 @@ LICENSE = "AGPL-3.0-only"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=3db23ab95801691a1b98ff9ddb8dc98b"
 
 # The release: the tag and the commit it peels to, read with git ls-remote on
-# 2026-11-24. PV is the tag without its v. A new release changes the tag,
+# 2026-12-12. PV is the tag without its v. A new release changes the tag,
 # SRCREV, PV and public-surface/surfaces.lock in one commit (B6 of make
 # hdp-boundary-check).
-XKMS_TAG = "v0.64.2-alpha"
-SRCREV = "9f040cea0e06a2afd3233d0e669885249f49c4c2"
-PV = "0.64.2-alpha"
+XKMS_TAG = "v0.67.0-alpha"
+SRCREV = "4a5fda982150c44a082cc7a88427efd3935f72cf"
+PV = "0.67.0-alpha"
 
-# The Go toolchain. go-xkms's go.mod at the tag says `go 1.27.3`; the pinned
+# The Go toolchain. go-xkms's go.mod at the tag says `go 1.27.4`; the pinned
 # OE-core (platform-image/manifest.lock) ships Go 1.26.4, too old to build it.
 # The recipe takes go.dev's release archive for the build host instead, checked
-# by the sha256 go.dev publishes (read 2026-11-24), and cross-compiles with it.
+# by the sha256 go.dev publishes (read 2026-12-12), and cross-compiles with it.
 # The archive is for an x86_64 build host only.
-XKMS_GO_VERSION = "1.27.3"
+XKMS_GO_VERSION = "1.27.4"
 
 # The go-xkms entry names the tag literally, not as ${XKMS_TAG}: the
 # hsm-device-protocol boundary check (scripts/hdp-boundary-check.py, B5)
 # cannot resolve a variable. It is the same value as XKMS_TAG: raise XKMS_TAG,
 # this tag, SRCREV and PV together (test/platform_image_xkmsd_test.sh checks
 # the two tags agree).
-SRC_URI = "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.64.2-alpha;destsuffix=go-xkms \
+SRC_URI = "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.67.0-alpha;destsuffix=go-xkms \
            https://go.dev/dl/go${XKMS_GO_VERSION}.linux-amd64.tar.gz;name=go;subdir=go-toolchain \
            file://xkmsd-build.sh \
            file://xkmsd.service \
            file://var-lib-xkms.mount \
            file://xkmsd.yaml"
-SRC_URI[go.sha256sum] = "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+SRC_URI[go.sha256sum] = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 
 S = "${UNPACKDIR}/go-xkms"
 

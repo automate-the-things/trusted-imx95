@@ -137,11 +137,13 @@ if "setuid" in muts:
     f("usr/bin/newtool", ELF, 0o4755)
 if "debug" in muts:
     # The development xkmsd profile the debug image installs: its
-    # configuration, the repository's drop-in that starts xkmsd on it, and
-    # the link that enables the unit.
+    # configuration, its provisioning step, the repository's drop-in that
+    # starts xkmsd on it, and the link that enables the unit.
     with open(os.path.join(os.path.dirname(unit_path), "..", "dev", "50-xkmsd-dev.conf"), "rb") as fh:
         dropin = fh.read()
     f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
+    d("usr/libexec")
+    f("usr/libexec/xkmsd-dev-provision", b"#!/bin/sh\n", 0o755)
     d("usr/lib/systemd/system/xkmsd.service.d")
     f("usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf", dropin)
     ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")

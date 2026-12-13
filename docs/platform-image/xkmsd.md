@@ -19,7 +19,7 @@ Approved by the owner, 2026-11-25: the production configuration drops software k
 operations fail closed until the enclave is provisioned.
 
 **Case that applied: go-xkms has no enclave key-custody backend at the pin
-(`v0.64.2-alpha`, commit `9f040cea`), so production fails closed.** Read in the
+(`v0.67.0-alpha`, commit `4a5fda98`), so production fails closed.** Read in the
 checkout at the pin: `pkg/backend` holds `avr`, `awskms`, `azurekv`, `gcpkms`,
 `importtoken`, `mocks`, `phone`, `pkcs11`, `software`, `tpm2` and `vault`;
 `pkg/enclaveprovider` is go-enclave memory sealing, not a key backend. None of
@@ -36,8 +36,11 @@ What the production file does:
   never carries it (only the debug image does, §The development profile). `rng` stays `software` in both: that is the entropy source
   (the kernel's `getrandom`), not key custody.
 - The real daemon refuses that file. Run on the binary built from the pin it
-  logs `Failed to load configuration ... default_backend must be specified` and
-  exits 1; with a backend named but none enabled it says `at least one backend
+  logs `invalid configuration: invalid REST port: 0` and exits 1: the file
+  names no listener ports and go-xkms takes none by default. Given ports (the
+  smoke script sets them for loopback through `XKMS_SERVER_REST_PORT` and
+  `XKMS_SERVER_GRPC_PORT`) it logs `Failed to load configuration ...
+  default_backend must be specified` and exits 1; with a backend named but none enabled it says `at least one backend
   must be enabled`; with `pkcs11` or `tpm2` enabled and no library or device it
   says so and exits 1. It serves nothing, so no key operation is available.
 - `xkmsd.service` keeps `Restart=on-failure` with `RestartSec=5s`, bounded by
@@ -62,7 +65,12 @@ production file, outside its `rng:` section, names `software` or `pkcs8`
 (a `default_backend`, a `backends:` entry or a `keystore-type`), and when the
 recipe names the development file. The smoke script starts the daemon on the
 development file to reach the ready state, and checks the real daemon refuses
-the production file: it must exit non-zero and serve no socket.
+the production file for its missing key custody. It gives that run the board
+CA from its scratch node and loopback ports, so no other setting is missing,
+and the daemon must exit non-zero, serve no socket and log go-xkms's refusal
+`invalid configuration: default_backend must be specified` as its JSON
+`error`. Any other refusal (a missing CA, a port, a different message) fails
+the check; the stubbed test has a fixture for each.
 
 When go-xkms ships an enclave backend, the production file selects it, the
 `ca:` section comes back with an enclave keystore, and the smoke script's
@@ -84,12 +92,21 @@ holds it:
   root:xkmsd, as `xkmsd_git.bb` installs the production file;
 - the drop-in `dev/50-xkmsd-dev.conf`, installed as
   `/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf`, which clears
-  `ExecStart=` and starts xkmsd on that file;
+  `ExecStart=` and starts xkmsd on that file, after its provisioning step;
+- the provisioning step `dev/xkmsd-dev-provision.sh`, installed as
+  `/usr/libexec/xkmsd-dev-provision` (0755) and run by the drop-in's
+  `ExecStartPre=` before every start. When `/var/lib/xkms/storage` does not
+  exist it makes a PIN at `/var/lib/xkms/dev-so-pin` (0600, never printed or
+  passed on a command line) and runs `xkmsd init` with it; when it exists, in
+  any state, it changes nothing, so a node keeps its CA and keys across
+  restarts and xkmsd never sees a second init (which it refuses). A failed init
+  removes the storage it created, and the next start provisions again. To start
+  a debug node over, stop the unit and remove `/var/lib/xkms/storage`;
 - the `multi-user.target.wants/xkmsd.service` link that enables the unit.
 
 `xkmsd_git.bb` and `xkmsd.service` are unchanged: the production package still
 ships the unit disabled and never names the development file. The recipe
-depends on the `xkmsd` package for the daemon, fetches only those two local
+depends on the `xkmsd` package for the daemon, fetches only those three local
 files and builds nothing. Its name does not start with `xkmsd`, so
 `make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
 `xkmsd*` and `go-xkms*` recipe, does not read it; B5 is unchanged for every
@@ -106,15 +123,38 @@ Checks:
   does not install `trusted-imx95-xkmsd-dev`, and when any other recipe,
   class, include or configuration file under `platform-image/` names it.
 - The rootfs audit (docs/platform-image/rootfs-audit.md, check h) requires
-  the configuration, the enabled unit and the drop-in with
-  `--profile debug`, and fails a production rootfs that carries the
-  development configuration.
+  the configuration, the enabled unit, the drop-in and an executable
+  provisioning step with `--profile debug`, and fails a production rootfs that
+  carries the development configuration or the provisioning step.
 
 ## What the smoke script checks
 
 `make platform-image-xkmsd-smoke` builds the pinned go-xkms with the recipe's
-build script and starts the daemon on a scratch state directory. Its offline
+build script and starts the daemon the debug image's way on an empty scratch
+state directory: it reads `dev/50-xkmsd-dev.conf`, runs its `ExecStartPre=`
+provisioning step and then its `ExecStart=`, the image paths mapped to the
+scratch directory (a drop-in line it cannot map fails the run). The node must
+reach its ready state. A second start over that state must leave it
+byte-identical after the provisioning step and must keep the node's CA, keys
+and PIN after the daemon runs again; a drop-in without the provisioning step
+fails. The listener measurement starts its node the same way. Its offline
 stubbed test is `test/platform_image_xkmsd_test.sh`, which runs in `make test`.
+
+The image's daemon is built with go-xkms's server tags plus `noui`: no web
+console is embedded, so the REST listener serves no `/ui/` (no SPEC row asks
+for that endpoint). The build script (`xkmsd-build.sh`) holds the tag list, and
+the test fails when `noui` is missing. Go accepts a tag no file uses, so the tag
+alone proves nothing: the listener measurement's ui-absent step asks an
+unsealed node, with the admin client certificate, for `/ui/` and requires the
+404 status and body of a route that does not exist (§Runtime results on
+v0.67.0-alpha).
+
+The build stamps the daemon with `-X main.Version` and `-X main.GitCommit`, and
+Go ignores a `-X` symbol the binary does not have. So the script reads the
+built daemon's own `Version` and `Git Commit` fields and requires them to equal
+`PV` and the full `SRCREV`; a missing, abbreviated or different value fails. The
+stubbed test has a fixture for each (`FAKE_STAMP=wrongcommit`, `shortcommit`,
+`nocommit`, `wrongversion`, `noversion`, `pvonly`).
 
 Unit and mount (`xkmsd.service`, `var-lib-xkms.mount`): the script runs
 `systemd-analyze verify` on both files, and `systemd-analyze condition` on the
@@ -162,9 +202,17 @@ The daemon and both burn-in scripts run in a network, PID and mount namespace
 of their own (unshare, as root of a new user namespace the caller owns; no
 privilege on the host), so the listener inventory sees xkmsd's sockets and no
 other service of the host. xkmsd runs there with every capability dropped.
-Phases that need an initialised, unsealed node and an admin client certificate
-run only when the node could be brought there with secrets made at run time;
-otherwise the summary prints them as `SKIP`, never as a pass.
+Before anything is measured the node is initialised and unsealed with secrets
+made at run time in the temp dir: it must answer as sealed (503, or 200 with
+`"sealed": true`) before the unseal, accept the unseal with a 2xx, and within
+one deadline answer `/health` 200 and `/v1/barrier/status` 200 with the admin
+client certificate, reporting `"sealed": false`. As in the smoke check
+([§Stopping on SIGTERM](#stopping-on-sigterm)), a status body counts only when
+it decodes as JSON to one object, with no key given twice, whose top-level
+`sealed` is that boolean. A step short of that fails the run; no phase is a `SKIP`.
+On that node `/ui/` must answer as a route that does not exist (404, same
+body), then every `netface.sh` phase runs, the connection flood included, with
+xkmsctl given the admin client certificate.
 
 `integration-test-platform-image` does not run it (deviation (a) of plan 24,
 tracked in #521): at the pinned go-xkms commit the sealed node answers
@@ -173,35 +221,87 @@ node initialised and unsealed for the run, or a `netface.sh` change for a sealed
 node, makes it green. This page records no passing run against the pinned
 daemon.
 
-## Stopping on SIGTERM: an upstream question for go-xkms
+## Stopping on SIGTERM
 
-The smoke script accepts a stop only when the daemon exits with status 0 **and**
-logs `Server shutdown complete`. A status of 143 (the signal killed the process),
-any other non-zero status, or status 0 with no such line fails the script; it
-never skips. The string is in the binary built from the pin. The stubbed test
-has a fixture for each of the three failures (`FAKE_DAEMON=sigterm-die`,
-`sigterm-nonzero`, `sigterm-silent`).
+go-xkms `v0.67.0-alpha` changed how a sealed node stops. The smoke script
+checks both behaviours of the current pin, each on its exact log text, and
+anything else fails it (it never skips):
 
-What the real daemon does at the pin, run on the development config with the
-barrier sealed (how it starts, §Key custody), SIGTERM sent after the ready line,
-three seconds or immediately after it: it exits with status 143 and logs
-nothing after `barrier sealed; sealed-window listener up, waiting for unseal`.
-So **the real smoke run fails at this step** until go-xkms changes, or answers
-that a sealed node should exit this way. This repository keeps the check
-fail-closed rather than accept 143.
+- **Sealed** (the development config as it starts, §Key custody): SIGTERM after
+  the ready line must end with status 0 and the line `Shutdown signal received
+  before the server was up (sealed wait ended); exiting`, and without `Server
+  shutdown complete`.
+- **Unsealed**: a node of its own is initialised by the provisioning step
+  (a PIN made at run time), given the client-CA file and unsealed over REST on the loopback address (the
+  local socket answers no REST request). It must go from sealed to unsealed:
+  `/v1/barrier/status` answers 503 (or 200 with `"sealed": true`) before the
+  unseal, the unseal POST answers 2xx, and within one deadline `/health` answers
+  200 and `/v1/barrier/status` 200 with `"sealed": false` for the admin client
+  certificate. A status body counts only when it decodes as JSON (`python3 -I`)
+  to one object, with no key given twice, whose top-level `sealed` is that
+  boolean: a truncated or invalid body, an array, a `"sealed"` that is a string
+  or a number, or one nested under another key is not a sealed or an unsealed
+  answer, and the failure names why. A status that is not ready yet is asked
+  again (`/health` answers as soon as the barrier opens, while the server
+  behind it is still provisioning; a SIGTERM then ends with status 1). The deadline is hard: no
+  request starts after it and none runs past it, and a node not ready by then
+  fails with the last request's result, made over the server CA bundle;
+  nothing is asked again after it. SIGTERM must then end with
+  status 0 and `Server shutdown complete`, and without the sealed-wait line.
+
+On `v0.64.2-alpha` the sealed node was killed by the signal (status 143, no
+line); the check now fails that as well. The stubbed test has a fixture for
+each passing stop and for each failure: the signal killing the daemon, status
+0 with no line, the right line with a non-zero status, other words for the
+sealed wait, `Server shutdown complete` from a sealed node, a node the unseal
+leaves sealed, a node that starts unsealed, an unseal answered with an error, a
+status that answers `"sealed": true` after the unseal, and a status that is
+never ready before the deadline (a status ready after a few tries passes),
+status bodies that are truncated, invalid JSON, an array, nested, carry
+`sealed` as a string or a number, or repeat a key (after the unseal each of
+them, before it all but the array and the number), and
+a node that hangs after the unseal, whose connection log must show no request
+after the deadline. Its
+TLS fixture verifies the admin client certificate: a request without it gets
+401, and the test fails when the request helpers stop sending it.
 
 A failed stop does not hide the two checks that follow it. The script records
-the failure, prints it as a `FAIL` line, and still runs the production-config
-refusal and the read-only-state refusal, each of which prints its own `ok` or
-fails the script at once. It exits non-zero after them with the stop failure
-named. So against the pinned daemon a run reports the SIGTERM `FAIL`, the two
-`ok` refusal lines, and then fails. The stubbed test has the three stop fixtures
-assert both `ok` lines and a non-zero exit.
+the failure, prints it as a `FAIL` line naming the sealed or unsealed stop, and
+still runs the production-config refusal and the read-only-state refusal, each
+of which prints its own `ok` or fails the script at once. It exits non-zero
+after them with the stop failure named.
 
-Upstream question for go-xkms: does xkmsd handle SIGTERM with a clean shutdown
-(exit 0 and `Server shutdown complete`) when the barrier is still sealed, or
-only after an unseal? `xkmsd.service` stops the daemon with SIGTERM, so a
-sealed node that dies by the signal reports a failed stop to systemd.
+## Runtime results on v0.67.0-alpha
+
+The pinned commit (`4a5fda98`), built with the recipe's build script, on a
+development host:
+
+- The smoke script's steps passed: the fetch and build, the version and commit
+  stamp, the unit and mount check, the ready state on the development config,
+  the sealed and the unsealed SIGTERM stop above, the production-config refusal
+  and the read-only-state refusal.
+- `/ui/`: on an initialised, unsealed node with the admin client certificate,
+  the `noui` build answers `/ui/` with 404 and the same body as a route that
+  does not exist, while `/health` answers 200 and `/v1/barrier/status` 200. A
+  build without `noui` answers `/ui/` with 200 and the console page. The
+  listener measurement's ui-absent step checks this on every run, on the node
+  it initialised and unsealed before the burn-in, and fails on a served
+  console, on a node left sealed (503 on every route) and on a 404 whose body
+  is not the unknown route's.
+- The S4 run (`make platform-image-xkmsd-netface`) is not done for this pin.
+  Its isolated stage needs `unshare`, which the container it was tried in
+  refuses, so it needs a host that allows user namespaces. On such a host its
+  inventory is still expected to fail on the HTTP/3 listener below until go-xkms
+  decides what that listener is. The `/ui/` result above was taken by hand on
+  such a node. No netface inventory or TLS-posture result is recorded for this
+  pin.
+- **Finding, HTTP/3:** xkmsd never passes its `protocols.quic` key to the
+  embedded node, and the node opens an HTTP/3 (UDP) listener on the REST port
+  whenever REST is on, with no key to turn it off. The packaged config turns
+  REST on, so the daemon on the board would own a UDP socket on the REST port.
+  The netface inventory allows only the REST and gRPC TCP ports and fails on
+  that socket; the UDP listener is not added to any allow list. This is an
+  upstream question for go-xkms.
 
 ## The on-target check
 
