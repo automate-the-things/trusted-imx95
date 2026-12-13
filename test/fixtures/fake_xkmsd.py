@@ -27,7 +27,10 @@ Environment:
                          then serves a certificate that CA issued. no-bundle:
                          no bundle is written; keep-bootstrap: the node keeps
                          its bootstrap certificate; untrusted: the sealed node
-                         serves a certificate init did not write
+                         serves a certificate init did not write;
+                         hang-after-unseal: once unsealed (bundle written),
+                         every connection is held open, unanswered, until
+                         the client closes it
   FAKE_STATUS_SLOW=S     each ready /v1/barrier/status answer after the unseal
                          waits S seconds
   FAKE_UI                noui (default: /ui/ is an unknown route), console
@@ -40,8 +43,9 @@ Environment:
   FAKE_STATUS_DELAY=N    the first N GETs of /v1/barrier/status after the
                          unseal answer 503 (a server still provisioning)
   FAKE_RECORD=DIR        the daemon writes its PID to DIR/daemon.pid, a copy
-                         of its config to DIR/config.yaml, and DIR/unseal.posted
-                         when an unseal request reaches it
+                         of its config to DIR/config.yaml, DIR/unseal.posted
+                         when an unseal request reaches it, and DIR/conn.log
+                         (see rec below)
 """
 import base64
 import json
@@ -128,9 +132,38 @@ mode = os.environ.get("FAKE_DAEMON", "")
 if mode == "noready":
     print("stub: never ready")
     sys.exit(1)
-if mode != "serve-any" and not re.search(r"^default_backend:", cfg, re.M):
-    print("stub: default_backend must be specified")
+def refuse_config(why):
+    # v0.67.0-alpha's refusal of a configuration it cannot load (status 1).
+    print(json.dumps({"level": "ERROR", "msg": "Failed to load configuration",
+                      "error": "invalid configuration: " + why}), flush=True)
     sys.exit(1)
+
+
+if mode != "serve-any":
+    # As xkmsd: an enabled listener needs a port (the file's, or
+    # XKMS_SERVER_REST_PORT / XKMS_SERVER_GRPC_PORT); then a key backend.
+    for proto, name in (("rest", "REST"), ("grpc", "gRPC")):
+        if re.search(r"^  %s: true" % proto, cfg, re.M) and not re.search(r"%s_port: \d+" % proto, cfg) \
+                and not os.environ.get("XKMS_SERVER_%s_PORT" % proto.upper()):
+            refuse_config("invalid %s port: 0" % name)
+if mode != "serve-any" and not re.search(r"^default_backend:", cfg, re.M):
+    # FAKE_REFUSE: the configuration with no key backend is refused for
+    # another reason: ca (the server CA bundle is missing), near (other
+    # words), plain (the right words, not as the JSON log line).
+    refuse = os.environ.get("FAKE_REFUSE", "")
+    if refuse == "ca":
+        p = re.search(r'ca_file: "([^"]+)"', cfg).group(1)
+        print(json.dumps({"level": "ERROR", "msg": "Failed to create server",
+                          "error": "failed to initialize qrdb storage: failed to create embedded qrdb node: qrdb node: "
+                                   "build unified server TLS config: failed to read %s: open %s: no such file or directory"
+                                   % (p, p)}), flush=True)
+        sys.exit(1)
+    if refuse == "near":
+        refuse_config("default_backend must be specified: no backends enabled")
+    if refuse == "plain":
+        print("invalid configuration: default_backend must be specified", flush=True)
+        sys.exit(1)
+    refuse_config("default_backend must be specified")
 if not os.access(state, os.W_OK):
     if mode == "ignore-ro":
         sys.exit(0)
@@ -161,6 +194,16 @@ tls_mode = os.environ.get("FAKE_TLS", "")
 status_slow = float(os.environ.get("FAKE_STATUS_SLOW", "0"))
 tls_dir = storage + "/unified-tls"
 serving = {}
+rec_lock = threading.Lock()
+
+
+def rec(line):
+    # FAKE_RECORD/conn.log: one line per connection the REST listener
+    # accepts ("accept TIME UNSEALED"), per held connection the client
+    # closed ("close TIME") and per request it answers ("get PATH UNSEALED").
+    if record:
+        with rec_lock, open(record + "/conn.log", "a") as f:
+            f.write(line + "\n")
 
 
 def openssl(*args):
@@ -245,6 +288,7 @@ class H(BaseHTTPRequestHandler):
         self.answer(204)
 
     def do_GET(self):
+        rec("get %s %d" % (self.path, unsealed[0]))
         if not self.verified():
             return
         if not unsealed[0]:
@@ -276,10 +320,25 @@ class H(BaseHTTPRequestHandler):
 if re.search(r"^  rest: true", cfg, re.M) and os.path.exists(storage + "/unified-tls/cert.pem"):
     port = int(re.search(r"rest_port: (\d+)", cfg).group(1))
 
+    def hold(conn):
+        # A node that hangs: the connection stays open, unanswered, until
+        # the client gives up on it.
+        try:
+            while conn.recv(4096):
+                pass
+        except OSError:
+            pass
+        rec("close %.3f" % time.time())
+        conn.close()
+
     class TLSServer(ThreadingHTTPServer):
         # Each connection gets the certificate the node serves at that moment.
         def get_request(self):
             conn, addr = self.socket.accept()
+            rec("accept %.3f %d" % (time.time(), unsealed[0]))
+            if tls_mode == "hang-after-unseal" and unsealed[0]:
+                threading.Thread(target=hold, args=(conn,), daemon=True).start()
+                raise OSError("held")
             return serving["ctx"].wrap_socket(conn, server_side=True, do_handshake_on_connect=False), addr
 
         def handle_error(self, *_):

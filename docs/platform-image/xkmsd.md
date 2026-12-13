@@ -36,8 +36,11 @@ What the production file does:
   never carries it (only the debug image does, §The development profile). `rng` stays `software` in both: that is the entropy source
   (the kernel's `getrandom`), not key custody.
 - The real daemon refuses that file. Run on the binary built from the pin it
-  logs `Failed to load configuration ... default_backend must be specified` and
-  exits 1; with a backend named but none enabled it says `at least one backend
+  logs `invalid configuration: invalid REST port: 0` and exits 1: the file
+  names no listener ports and go-xkms takes none by default. Given ports (the
+  smoke script sets them for loopback through `XKMS_SERVER_REST_PORT` and
+  `XKMS_SERVER_GRPC_PORT`) it logs `Failed to load configuration ...
+  default_backend must be specified` and exits 1; with a backend named but none enabled it says `at least one backend
   must be enabled`; with `pkcs11` or `tpm2` enabled and no library or device it
   says so and exits 1. It serves nothing, so no key operation is available.
 - `xkmsd.service` keeps `Restart=on-failure` with `RestartSec=5s`, bounded by
@@ -62,7 +65,12 @@ production file, outside its `rng:` section, names `software` or `pkcs8`
 (a `default_backend`, a `backends:` entry or a `keystore-type`), and when the
 recipe names the development file. The smoke script starts the daemon on the
 development file to reach the ready state, and checks the real daemon refuses
-the production file: it must exit non-zero and serve no socket.
+the production file for its missing key custody. It gives that run the board
+CA from its scratch node and loopback ports, so no other setting is missing,
+and the daemon must exit non-zero, serve no socket and log go-xkms's refusal
+`invalid configuration: default_backend must be specified` as its JSON
+`error`. Any other refusal (a missing CA, a port, a different message) fails
+the check; the stubbed test has a fixture for each.
 
 When go-xkms ships an enclave backend, the production file selects it, the
 `ca:` section comes back with an enclave keystore, and the smoke script's
@@ -228,7 +236,10 @@ anything else fails it (it never skips):
   `/v1/barrier/status` 200 with `"sealed": false` for the admin client
   certificate, a status that is not ready yet being asked again (`/health`
   answers as soon as the barrier opens, while the server behind it is still
-  provisioning; a SIGTERM then ends with status 1). SIGTERM must then end with
+  provisioning; a SIGTERM then ends with status 1). The deadline is hard: no
+  request starts after it and none runs past it, and a node not ready by then
+  fails with the last request's result, made over the server CA bundle;
+  nothing is asked again after it. SIGTERM must then end with
   status 0 and `Server shutdown complete`, and without the sealed-wait line.
 
 On `v0.64.2-alpha` the sealed node was killed by the signal (status 143, no
@@ -238,7 +249,9 @@ each passing stop and for each failure: the signal killing the daemon, status
 sealed wait, `Server shutdown complete` from a sealed node, a node the unseal
 leaves sealed, a node that starts unsealed, an unseal answered with an error, a
 status that answers `"sealed": true` after the unseal, and a status that is
-never ready before the deadline (a status ready after a few tries passes). Its
+never ready before the deadline (a status ready after a few tries passes), and
+a node that hangs after the unseal, whose connection log must show no request
+after the deadline. Its
 TLS fixture verifies the admin client certificate: a request without it gets
 401, and the test fails when the request helpers stop sending it.
 

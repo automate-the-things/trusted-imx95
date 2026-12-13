@@ -752,6 +752,32 @@ srev=$(val "$ROOT/$recipe_rel" SRCREV)
 free_port() {
 	python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
+# boot_after_unseal NAME DIR: the fixture's DIR/conn.log shows the unseal
+# and no request answered after it: with FAKE_TLS=keep-bootstrap only a
+# client that trusts the bootstrap certificate completes one.
+boot_after_unseal() {
+	if [ ! -s "$2/conn.log" ] || ! grep -q '^accept .* 1$' "$2/conn.log"; then
+		fail "$1" "the fixture recorded no connection after the unseal (the check is vacuous)"
+	elif grep -q '^get .* 1$' "$2/conn.log"; then
+		fail "$1" "$(grep '^get .* 1$' "$2/conn.log")"
+	else
+		pass "$1"
+	fi
+}
+# none_after_deadline NAME DIR: with FAKE_TLS=hang-after-unseal the first
+# connection after the unseal is held until the client gives up at the
+# deadline; DIR/conn.log must show it closed and no connection accepted
+# after that.
+none_after_deadline() {
+	local n
+	n=$(awk '$1 == "close" && c == "" { c = $2 } $1 == "accept" && $3 == 1 { a[k++] = $2 }
+		END { if (c == "") { print "noclose"; exit } m = 0; for (i = 0; i < k; i++) if (a[i] + 0 > c + 0) m++; print m }' "$2/conn.log" 2>/dev/null)
+	case $n in
+	0) pass "$1" ;;
+	noclose | '') fail "$1" "the fixture recorded no held connection closed by the client (the check is vacuous)" ;;
+	*) fail "$1" "$n connection(s) accepted after the deadline: $(<"$2/conn.log")" ;;
+	esac
+}
 smoke_run() {
 	local name=$1
 	shift
@@ -842,9 +868,20 @@ else
 	smoke_run nobundle FAKE_TLS=no-bundle
 	check "smoke: a node that writes no server CA bundle at the unseal fails" nonzero \
 		"FAIL: unsealed: the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal"
-	smoke_run keepboot FAKE_TLS=keep-bootstrap
+	mkdir -p "$scratch/rec-keepboot"
+	smoke_run keepboot FAKE_TLS=keep-bootstrap FAKE_RECORD="$scratch/rec-keepboot"
 	check "smoke: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
-		"FAIL: unsealed: the node still presents its bootstrap certificate 5s after the unseal, not one its server CA bundle issued"
+		"FAIL: unsealed: the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, 5s after the unseal"
+	boot_after_unseal "smoke: no request trusts the bootstrap certificate after the unseal" "$scratch/rec-keepboot"
+	# No request after the readiness deadline: a node that holds every
+	# connection after the unseal (bundle written) lets the first request
+	# run to the deadline; nothing reaches it after that.
+	mkdir -p "$scratch/rec-hang"
+	smoke_run hang FAKE_TLS=hang-after-unseal FAKE_RECORD="$scratch/rec-hang"
+	check "smoke: a node that hangs after the unseal fails at the deadline" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 000, /v1/barrier/status 000" \
+		"the last request: no answer before the deadline (curl exit 28))"
+	none_after_deadline "smoke: no request reaches a hung node after the readiness deadline" "$scratch/rec-hang"
 	# A curl configuration file that turns verification off changes nothing:
 	# with an untrusted server certificate the unseal is never sent.
 	mkdir -p "$scratch/curlhome"
@@ -877,6 +914,14 @@ else
 	smoke_run prodserve FAKE_DAEMON=serve-any
 	check "smoke: a daemon that serves the production config (no key custody) fails" nonzero \
 		"FAIL: xkmsd keeps running on the production config"
+	# The production refusal proves missing key custody and nothing else:
+	# a refusal for a missing CA, in other words, or not as go-xkms's JSON
+	# log line fails.
+	for r in ca near plain; do
+		smoke_run "refuse-$r" FAKE_REFUSE=$r
+		check "smoke: a production-config refusal other than the missing key backend fails ($r)" nonzero \
+			"FAIL: xkmsd refused the production config (status 1) without go-xkms's refusal of a file with no key backend"
+	done
 	smoke_run fetch FAKE_FETCH=fail
 	check "smoke: a failed fetch fails, it does not skip" nonzero "FAIL: cannot fetch go-xkms $srev"
 	smoke_run build FAKE_BUILD=fail
@@ -1066,10 +1111,19 @@ else
 	check "netface: a node that writes no server CA bundle at the unseal fails" nonzero \
 		"bring-up(the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal)"
 	no_burnin "netface: a node with no server CA bundle gets no burn-in"
-	nf_run FAKE_TLS=keep-bootstrap
+	mkdir -p "$scratch/rec-nfkeepboot"
+	nf_run FAKE_TLS=keep-bootstrap FAKE_RECORD="$scratch/rec-nfkeepboot"
 	check "netface: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
-		"bring-up(the node still presents its bootstrap certificate 5s after the unseal, not one its server CA bundle issued)"
+		"bring-up(the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, 5s after the unseal)"
 	no_burnin "netface: a node on its bootstrap certificate gets no burn-in"
+	boot_after_unseal "netface: no request trusts the bootstrap certificate after the unseal" "$scratch/rec-nfkeepboot"
+	mkdir -p "$scratch/rec-nfhang"
+	nf_run FAKE_TLS=hang-after-unseal FAKE_RECORD="$scratch/rec-nfhang"
+	check "netface: a node that hangs after the unseal fails at the deadline" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 000, /v1/barrier/status 000" \
+		"the last request: no answer before the deadline (curl exit 28))"
+	no_burnin "netface: a node that hangs after the unseal gets no burn-in"
+	none_after_deadline "netface: no request reaches a hung node after the readiness deadline" "$scratch/rec-nfhang"
 	mkdir -p "$scratch/rec-nfcurlrc"
 	nf_run "${curlrc[@]}" FAKE_RECORD="$scratch/rec-nfcurlrc"
 	check "netface: a .curlrc with 'insecure' does not get an untrusted node unsealed" nonzero \
@@ -1184,6 +1238,17 @@ else
 	smoke_run rekey FAKE_DAEMON=rekey
 	check "smoke: a second start that changes the node's keys fails" nonzero \
 		"xkmsd-smoke: FAIL: the second start changed the node's CA or keys"
+	# The production file names no ports and go-xkms refuses port 0 before
+	# it reads the key backend: without the loopback ports from the
+	# environment the refusal is the port's, and the check fails.
+	noports='XKMS_SERVER_HOST=127.0.0.1 XKMS_SERVER_REST_PORT=$rest_port XKMS_SERVER_GRPC_PORT=$((rest_port + 1)) \'$'\n\t'
+	if t=$(mut_tree noports scripts/platform-image-xkmsd-smoke.sh "$noports" ''); then
+		SMOKE_TREE=$t smoke_run noports
+		check "smoke: the production config without listener ports is refused for the port, which fails" nonzero \
+			"FAIL: xkmsd refused the production config (status 1) without go-xkms's refusal"
+	else
+		fail "smoke: the production check gives the listeners loopback ports" "no '$noports' in the smoke script"
+	fi
 fi
 
 finish

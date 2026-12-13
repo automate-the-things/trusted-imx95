@@ -500,19 +500,35 @@ tls_curl() {
 # server is checked against one file only: CERT bootstrap is the certificate
 # init wrote, which the sealed node serves; CERT bundle is the server CA
 # bundle the node writes at its first unseal, and the only one checked after
-# it (no fall-back to the bootstrap certificate).
+# it (no fall-back to the bootstrap certificate). curl's exit status goes to
+# $un/req.rc (none: the file was missing, no request was made).
 req() {
-	local ca=$st/unified-tls/cert.pem code t=$2 path=$3 out=$4
+	local ca=$st/unified-tls/cert.pem code rc=0 t=$2 path=$3 out=$4
 	[ "$1" = bootstrap ] || ca=$st/unified-tls/ca-bundle.pem
 	shift 4
-	if [ -s "$ca" ] && code=$(tls_curl "$ca" --max-time "$t" \
-		--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
-		-o "$out" -w '%{http_code}' "$@" \
-		"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err"); then
+	if [ ! -s "$ca" ]; then
+		rc=none
+	else
+		code=$(tls_curl "$ca" --max-time "$t" \
+			--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
+			-o "$out" -w '%{http_code}' "$@" \
+			"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err") || rc=$?
+	fi
+	printf '%s\n' "$rc" >"$un/req.rc"
+	if [ "$rc" = 0 ]; then
 		printf '%s' "$code"
 	else
 		printf '000'
 	fi
+}
+# last_tls: why the last request failed, from its curl exit status.
+last_tls() {
+	case $(<"$un/req.rc") in
+	0) printf 'answered' ;;
+	none) printf 'not made: no server CA bundle' ;;
+	28) printf 'no answer before the deadline (curl exit 28)' ;;
+	*) printf 'no answer (curl exit %s)' "$(<"$un/req.rc")" ;;
+	esac
 }
 # left: the whole seconds before $deadline; fails once it has passed. Each
 # request gets them as its --max-time, so none runs past the deadline.
@@ -555,10 +571,14 @@ if [ -z "$un_fail" ]; then
 			# that with status 1): the admin certificate's request to
 			# /v1/barrier/status reporting "sealed": false is the server
 			# up. A status failure meanwhile is retried until the one
-			# deadline. The deadline is hard: no request starts after it
-			# and an answer that comes after it does not count.
+			# deadline. The deadline is hard: no request starts after it,
+			# none runs past it (each gets the seconds left as its
+			# --max-time) and an answer that comes after it does not count.
+			# At the deadline the result is the last request's, verified
+			# against the server CA bundle; nothing is asked again.
 			deadline=$((SECONDS + unseal_wait))
 			h=000 code=000
+			printf 'none\n' >"$un/req.rc"
 			while :; do
 				if t=$(left); then h=$(req bundle "$t" /health "$un/health.body"); fi
 				if t=$(left); then code=$(req bundle "$t" /v1/barrier/status "$un/status.body"); fi
@@ -569,10 +589,10 @@ if [ -z "$un_fail" ]; then
 				if [ "$SECONDS" -ge "$deadline" ]; then
 					if [ ! -s "$st/unified-tls/ca-bundle.pem" ]; then
 						un_fail="the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the ${unseal_wait}s after the unseal"
-					elif [ "$(req bootstrap 10 /health "$un/boot.body")" = 200 ]; then
-						un_fail="the node still presents its bootstrap certificate ${unseal_wait}s after the unseal, not one its server CA bundle issued"
+					elif [ "$(<"$un/req.rc")" = 60 ]; then
+						un_fail="the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, ${unseal_wait}s after the unseal"
 					else
-						un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false)"
+						un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls))"
 					fi
 					break
 				fi
@@ -596,12 +616,21 @@ fi
 # 3b. The packaged (production) config configures no key custody, and go-xkms at
 # the pin has no enclave backend to configure: the daemon must refuse it, exit
 # non-zero and serve nothing, so key operations stay unavailable (fail closed).
-mkdir -p "$work/prod/state" "$work/prod/run"
+# The refusal must be for that reason and no other: the scratch state holds
+# the board CA the file names (the one the development node's init wrote),
+# the listeners get loopback ports from the environment (the file names none,
+# and go-xkms refuses port 0 before it reads the key backend), and the log
+# must carry go-xkms's own refusal of a file without a key backend, exactly.
+# Any other non-zero exit fails.
+mkdir -p "$work/prod/state/storage" "$work/prod/run"
+cp "$work/state/storage/ca-bundle.pem" "$work/prod/state/storage/ca-bundle.pem" ||
+	die "cannot copy the board CA into the production scratch state"
 c=$(<"$conf")
 c=${c//\/var\/lib\/xkms/$work/prod/state}
 c=${c//\/run\/xkms/$work/prod/run}
 printf '%s\n' "$c" >"$work/prod/xkmsd.yaml"
-"$bin" --config "$work/prod/xkmsd.yaml" >"$work/prod/run.log" 2>&1 &
+XKMS_SERVER_HOST=127.0.0.1 XKMS_SERVER_REST_PORT=$rest_port XKMS_SERVER_GRPC_PORT=$((rest_port + 1)) \
+	"$bin" --config "$work/prod/xkmsd.yaml" >"$work/prod/run.log" 2>&1 </dev/null &
 pid=$!
 for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$pid" 2>/dev/null; then die "xkmsd keeps running on the production config, which configures no key custody"; fi
@@ -610,7 +639,29 @@ wait "$pid" || rc=$?
 pid=
 [ "$rc" -ne 0 ] || die "xkmsd exited 0 on the production config, which configures no key custody"
 if grep -q 'Unix socket server started' "$work/prod/run.log" || [ -S "$work/prod/run/xkms.sock" ]; then die "xkmsd served its socket on the production config, which configures no key custody"; fi
-ok "xkmsd refuses the production config, which configures no key custody (status $rc)"
+# The refusal: a JSON log line at level ERROR, msg "Failed to load
+# configuration", error "invalid configuration: default_backend must be
+# specified", every value exact.
+if ! python3 -I - "$work/prod/run.log" <<'PY'; then
+import json
+import sys
+
+want = {"level": "ERROR", "msg": "Failed to load configuration",
+        "error": "invalid configuration: default_backend must be specified"}
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and all(type(o.get(k)) is str and o.get(k) == v for k, v in want.items()):
+            sys.exit(0)
+sys.exit(1)
+PY
+	tail -n 5 "$work/prod/run.log" >&2
+	die "xkmsd refused the production config (status $rc) without go-xkms's refusal of a file with no key backend ('invalid configuration: default_backend must be specified')"
+fi
+ok "xkmsd refuses the production config, which configures no key custody (status $rc: 'default_backend must be specified')"
 
 # 4. Fails closed on a read-only state directory (development config): an
 # initialised node (see unit_pre) whose whole state is then made read-only.

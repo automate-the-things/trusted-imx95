@@ -383,19 +383,36 @@ tls_curl() {
 # never skipped: CERT bootstrap is the certificate init wrote, which the
 # sealed node serves; CERT bundle is the server CA bundle the node writes at
 # its first unseal, and the only one checked after it (no fall-back to the
-# bootstrap certificate).
+# bootstrap certificate). curl's exit status goes to $work/req.rc (none: the
+# file was missing, no request was made).
 node_req() {
-	local st=$work/state/storage code f t=$2 path=$3 out=$4
+	local st=$work/state/storage code f rc=0 t=$2 path=$3 out=$4
 	f=$st/unified-tls/cert.pem
 	[ "$1" = bootstrap ] || f=$st/unified-tls/ca-bundle.pem
 	shift 4
-	if [ -s "$f" ] && code=$(tls_curl "$f" --max-time "$t" \
-		--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
-		-o "$out" -w '%{http_code}' "$@" "https://127.0.0.1:$rest_port$path" 2>>"$work/curl.err"); then
+	if [ ! -s "$f" ]; then
+		rc=none
+	else
+		code=$(tls_curl "$f" --max-time "$t" \
+			--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
+			-o "$out" -w '%{http_code}' "$@" "https://127.0.0.1:$rest_port$path" 2>>"$work/curl.err") || rc=$?
+	fi
+	printf '%s\n' "$rc" >"$work/req.rc"
+	if [ "$rc" = 0 ]; then
 		printf '%s' "$code"
 	else
 		printf '000'
 	fi
+}
+
+# last_tls: why the last request failed, from its curl exit status.
+last_tls() {
+	case $(<"$work/req.rc") in
+	0) printf 'answered' ;;
+	none) printf 'not made: no server CA bundle' ;;
+	28) printf 'no answer before the deadline (curl exit 28)' ;;
+	*) printf 'no answer (curl exit %s)' "$(<"$work/req.rc")" ;;
+	esac
 }
 
 # left: the whole seconds before $deadline; fails once it has passed. Each
@@ -466,10 +483,14 @@ bring_up() {
 		return 1
 		;;
 	esac
-	# The deadline is hard: no request starts after it and an answer that
-	# comes after it does not count.
+	# The deadline is hard: no request starts after it, none runs past it
+	# (each gets the seconds left as its --max-time) and an answer that
+	# comes after it does not count. At the deadline the result is the last
+	# request's, verified against the server CA bundle; nothing is asked
+	# again.
 	deadline=$((SECONDS + wait))
 	h=000 code=000
+	printf 'none\n' >"$work/req.rc"
 	while :; do
 		if t=$(left); then h=$(node_req bundle "$t" /health "$work/health.body"); fi
 		if t=$(left); then code=$(node_req bundle "$t" /v1/barrier/status "$work/status.body"); fi
@@ -480,10 +501,10 @@ bring_up() {
 		if [ "$SECONDS" -ge "$deadline" ]; then
 			if [ ! -s "$st/unified-tls/ca-bundle.pem" ]; then
 				up_fail "the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the ${wait}s after the unseal"
-			elif [ "$(node_req bootstrap 10 /health "$work/boot.body")" = 200 ]; then
-				up_fail "the node still presents its bootstrap certificate ${wait}s after the unseal, not one its server CA bundle issued"
+			elif [ "$(<"$work/req.rc")" = 60 ]; then
+				up_fail "the node's server certificate did not verify against its server CA bundle (unified-tls/ca-bundle.pem) on the last request before the deadline, ${wait}s after the unseal"
 			else
-				up_fail "not ready ${wait}s after the unseal: /health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false"
+				up_fail "not ready ${wait}s after the unseal: /health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false; the last request: $(last_tls)"
 			fi
 			return 1
 		fi
