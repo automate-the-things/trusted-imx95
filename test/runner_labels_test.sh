@@ -725,7 +725,7 @@ run bash -c "[ ! -e '$rl/marker-yaml' ]"
 check "a root-level yaml package in the checkout is not imported" 0
 # A PyYAML install target inside the checkout is refused before anything is imported.
 mkdir -p "$rl/tree/evil"
-cp -r "$rl/tree/yaml" "$rl/tree/evil/yaml"
+cp -R "$rl/tree/yaml" "$rl/tree/evil/yaml"
 run env YAML_DIR="$rl/tree/evil" RL_ROOT="$rl/tree" bash -c "cd '$rl' && python3 -I '$work/step.py'"
 check "a PyYAML that would load from inside the checkout is refused" 1 "imports nothing from the checkout"
 run bash -c "[ ! -e '$rl/marker-yaml' ]"

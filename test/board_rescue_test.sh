@@ -871,7 +871,7 @@ done
 big_manifest() { # big_manifest <dir> <raw bytes of mmcblk0>
 	local d f b s
 	rm -rf "$1"
-	cp -r "$tmp/bk" "$1"
+	cp -R "$tmp/bk" "$1"
 	while read -r d f b s; do
 		[ "$d" != mmcblk0 ] || b=$2
 		echo "$d $f $b $s"
@@ -1450,7 +1450,7 @@ cannot_cat() { ! cat -- "$1" >/dev/null 2>&1; }
 # the fixture eMMC in <dir>, never this host's /dev; sets upid and uport.
 ustart() {
 	rm -rf "$2" "$tmp/uport" "$tmp/uport.rc"
-	mkdir -p "$2" && cp -r "$dev" "$sys" "$2/"
+	mkdir -p "$2" && cp -R "$dev" "$sys" "$2/"
 	RESCUE_MODE=$1 RESCUE_DEV_DIR=$2/dev RESCUE_SYS_DIR=$2/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
 		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
 	upid=$!

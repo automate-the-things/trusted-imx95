@@ -80,7 +80,7 @@ bad_pins "URL on the old version" "download/v0.77.0/" "download/v0.76.1/" "TRIVY
 bad_pins "URL repo mismatch" "TRIVY_REPO=aquasecurity/trivy" "TRIVY_REPO=other/trivy" "TRIVY_URL" "rule b"
 bad_pins "63-hex SHA256" "TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a" \
 	"TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9" "TRIVY_SHA256" "rule c"
-bad_pins "uppercase hex SHA256" "SHELLCHECK_SHA256=b7af" "SHELLCHECK_SHA256=B7AF" "SHELLCHECK_SHA256" "rule c"
+bad_pins "uppercase hex SHA256" "SHELLCHECK_SHA256=11b3" "SHELLCHECK_SHA256=11B3" "SHELLCHECK_SHA256" "rule c"
 bad_pins "uv SHA256 short" "SW_UV_SHA256=d7f4" "SW_UV_SHA256=d7" "SW_UV_SHA256" "rule c"
 bad_pins "digest without sha256:" "ALPINE_DIGEST=sha256:" "ALPINE_DIGEST=" "ALPINE_DIGEST" "rule d"
 bad_pins "python digest short" "SW_PYTHON_DIGEST=sha256:a5a7" "SW_PYTHON_DIGEST=sha256:" "SW_PYTHON_DIGEST" "rule d"

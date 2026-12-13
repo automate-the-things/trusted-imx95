@@ -226,7 +226,7 @@ ok "mutant: without the timeout, the stalled ssh outruns the deadline (took ${t1
 # --- mutant: a lib.sh without the unseal call must fail the re-sealing case ---
 mut=$tmp/burnin-mutant
 rm -rf "$mut"
-cp -r "$here/scripts/xkms/burnin" "$mut"
+cp -R "$here/scripts/xkms/burnin" "$mut"
 grep -v 'bi_unseal || {' "$here/scripts/xkms/burnin/lib.sh" >"$mut/lib.sh"
 ok "mutant: the unseal call was removed" [ "$(grep -c 'bi_unseal || {' "$mut/lib.sh")" = 0 ]
 BU_DIR=$mut BU "$tmp/u-mut.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid

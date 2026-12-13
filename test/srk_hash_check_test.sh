@@ -114,7 +114,7 @@ if out=$(fuse_script_rule "$st/base"); then ok "fuse-script rule holds on the sc
 # holding <to>) must fail the rule with a breach matching <breach glob>.
 fuse_script_mutant() {
 	local name=$1 want=$2 file=$3 from=$4 to=$5 t=$st/$1 s
-	cp -r "$st/base" "$t"
+	cp -R "$st/base" "$t"
 	if [ -z "$from" ]; then
 		printf '%s\n' "$to" >"$t/$file"
 	else
@@ -150,18 +150,18 @@ fuse_script_mutant reference-option-dropped "test/srk_hash_check_test.sh:*: nxpi
 fuse_script_mutant matcher-finds-none "scripts/ahab/boot-image-sign.sh: the matcher found no nxpimage ahab export" \
 	scripts/ahab/boot-image-sign.sh "$ex -c sign.yaml" "ahab exports -c sign.yaml"
 # A grep fault: a tree without test/ makes grep exit 2.
-cp -r "$st/base" "$st/grep-fault"
+cp -R "$st/base" "$st/grep-fault"
 rm -rf "$st/grep-fault/test"
 fuse_script_expect grep-fault "grep over scripts/ and test/ exited 2" "$st/grep-fault"
 # Unreadable inputs: root reads a mode-000 file, so each mutant uses a
 # self-referencing symlink, which no uid can open (ELOOP). grep -r skips
 # symlinks it meets while recursing, so the test/ mutant makes test/ itself
 # the loop: grep follows a command-line operand and exits 2.
-cp -r "$st/base" "$st/unreadable-test"
+cp -R "$st/base" "$st/unreadable-test"
 rm -rf "$st/unreadable-test/test"
 ln -s test "$st/unreadable-test/test"
 fuse_script_expect unreadable-test-dir "grep over scripts/ and test/ exited 2" "$st/unreadable-test"
-cp -r "$st/base" "$st/unreadable-known"
+cp -R "$st/base" "$st/unreadable-known"
 rm -f "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
 ln -s hsm-sign-test.sh "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
 fuse_script_expect unreadable-known-script "scripts/ahab/hsm-sign-test.sh: cannot read it" "$st/unreadable-known"

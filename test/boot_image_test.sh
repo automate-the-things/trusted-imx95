@@ -163,7 +163,7 @@ fi
 # BL31 and tee.bin from make secure-world are checked against that build
 sw_case() { # sw_case <name> <mutation command run in the copy>
 	rm -rf "$TMP_ROOT/swx" "$TMP_ROOT/inx"
-	cp -r "$TMP_ROOT/sw" "$TMP_ROOT/swx"
+	cp -R "$TMP_ROOT/sw" "$TMP_ROOT/swx"
 	(cd "$TMP_ROOT/swx" && eval "$2")
 	run env SM_OUT="$TMP_ROOT/sm" SW_OUT="$TMP_ROOT/swx" "$SCRIPT" --collect "$TMP_ROOT/inx"
 }
@@ -187,7 +187,7 @@ sw_refused() { # sw_refused <label> <mutation> <message>
 # The System Manager from make system-manager is checked against that build; a --system-manager file is not
 sm_case() { # sm_case <name> <mutation command run in the copy>
 	rm -rf "$TMP_ROOT/smx" "$TMP_ROOT/inx"
-	cp -r "$TMP_ROOT/sm" "$TMP_ROOT/smx"
+	cp -R "$TMP_ROOT/sm" "$TMP_ROOT/smx"
 	(cd "$TMP_ROOT/smx" && eval "$2")
 	run env SM_OUT="$TMP_ROOT/smx" SW_OUT="$TMP_ROOT/sw" "$SCRIPT" --collect "$TMP_ROOT/inx"
 }
@@ -216,7 +216,7 @@ sm_refused "a System Manager manifest without an sm.lock key" "sm_line sm_commit
 sm_refused "a System Manager that is not reproducible" "sm_line reproducible reproducible=no" "does not say reproducible=yes"
 sm_refused "a System Manager manifest without a reproducible line" "sm_line reproducible" "does not say reproducible=yes"
 rm -rf "$TMP_ROOT/smx" "$TMP_ROOT/inx"
-cp -r "$TMP_ROOT/sm" "$TMP_ROOT/smx"
+cp -R "$TMP_ROOT/sm" "$TMP_ROOT/smx"
 printf 'X' | dd of="$TMP_ROOT/smx/m33_image.bin" bs=1 seek=1 conv=notrunc 2>/dev/null
 run env SM_OUT="$TMP_ROOT/no-sm" SW_OUT="$TMP_ROOT/sw" "$SCRIPT" --collect "$TMP_ROOT/inx" --system-manager "$TMP_ROOT/smx/m33_image.bin"
 check "collect: a --system-manager file is not checked against SM_OUT" 0
@@ -307,7 +307,7 @@ check "check: BI_PLATFORM_IMAGE marks U-Boot real and the rest STAND-IN" 0 "u-bo
 # pi_refused <label> <command run in a copy of $pi> <message>
 pi_refused() {
 	rm -rf "$TMP_ROOT/pi2" "$TMP_ROOT/pi2-in"
-	cp -r "$pi" "$TMP_ROOT/pi2"
+	cp -R "$pi" "$TMP_ROOT/pi2"
 	(cd "$TMP_ROOT/pi2" && eval "$2")
 	run "$SCRIPT" --collect "$TMP_ROOT/pi2-in" --platform-image "$TMP_ROOT/pi2"
 	check "platform-image: $1 is refused" nonzero "$3"
@@ -594,13 +594,13 @@ done
 expect "image: --no-tamper published no image" nothing_published "$TMP_ROOT/img-nt"
 
 # a payload changed after collection, inputs.txt left alone: refused, nothing written
-cp -r "$TMP_ROOT/in3" "$TMP_ROOT/in4"
+cp -R "$TMP_ROOT/in3" "$TMP_ROOT/in4"
 printf 'X' >>"$TMP_ROOT/in4/bl31.bin"
 run "$BI" --inputs "$TMP_ROOT/in4" --out "$TMP_ROOT/img-ch"
 check "image: a payload changed after collection is refused" nonzero "bl31.bin" "changed since collection"
 expect "image: the refused run published no image" nothing_published "$TMP_ROOT/img-ch"
 # a missing inputs.txt entry is refused too
-cp -r "$TMP_ROOT/in3" "$TMP_ROOT/in5"
+cp -R "$TMP_ROOT/in3" "$TMP_ROOT/in5"
 : >"$TMP_ROOT/in5/inputs.txt.new"
 while IFS= read -r l; do case "$l" in tee.bin*) ;; *) echo "$l" >>"$TMP_ROOT/in5/inputs.txt.new" ;; esac; done <"$TMP_ROOT/in3/inputs.txt"
 mv "$TMP_ROOT/in5/inputs.txt.new" "$TMP_ROOT/in5/inputs.txt"

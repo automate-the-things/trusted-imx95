@@ -40,7 +40,7 @@ check_readme() {
 	done
 	grep -qiE '^> \*\*Status:.*provisional' "$f" || echo "status line lacks provisional"
 	grep -qF '#25' "$f" || echo "no #25"
-	grep -E '^> \*\*Status:' "$f" | grep -qF '#177' || echo "status line lacks #177"
+	grep -qF '#177' < <(grep -E '^> \*\*Status:' "$f") || echo "status line lacks #177"
 	# the issue-closing keyword with an issue number; "closes" alone is prose (life cycle)
 	if grep -qiE '(closes|fixes|resolves):? +#[0-9]' "$f"; then echo "contains closes"; fi
 	while IFS= read -r link; do
@@ -175,8 +175,8 @@ check_runbook() {
 	local f=$1 h n
 	[ -f "$f" ] || { echo "missing runbook"; return; }
 	check_page "$f"
-	grep -E '^> \*\*Status:' "$f" | grep -qF 'PROPOSED' || echo "status line lacks PROPOSED"
-	grep -E '^> \*\*Status:' "$f" | grep -qF 'documentation only' || echo "status line lacks documentation only"
+	grep -qF 'PROPOSED' < <(grep -E '^> \*\*Status:' "$f") || echo "status line lacks PROPOSED"
+	grep -qF 'documentation only' < <(grep -E '^> \*\*Status:' "$f") || echo "status line lacks documentation only"
 	for h in "${RUNBOOK_HEADINGS[@]}"; do
 		grep -qxF "$h" "$f" || echo "missing heading: $h"
 	done
@@ -240,7 +240,7 @@ if [ -z "$problems" ]; then pass "life-cycle boundary checks"; else fail "life-c
 
 # negatives on copies under mktemp
 tmpd=$(mktemp -d "$TMP_ROOT/closing.XXXXXX")
-cp -r "$SDIR" "$tmpd/scripts"
+cp -R "$SDIR" "$tmpd/scripts"
 printf 'nxpele --burn\n' >>"$tmpd/scripts/collect-evidence.sh"
 out=$(check_closing "$DIR/architecture.md" "$README" "$tmpd/scripts")
 if [ -n "$out" ]; then pass "negative: a non-comment nxpele line in a script"; else fail "negative: a non-comment nxpele line was not caught"; fi

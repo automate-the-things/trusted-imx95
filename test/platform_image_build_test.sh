@@ -823,7 +823,7 @@ cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/platform
 # The device-tree gate and its checkers, which read the window from the lock.
 cp "$ROOT/scripts/platform-image-dt-check.sh" "$ROOT/scripts/dtb-secure-window-check.py" "$ROOT/scripts/dma-posture-check.py" "$sc/scripts/"
 cp "$ROOT/secure-world/bsp.lock" "$sc/secure-world/"
-cp -r "$ROOT/platform-image" "$sc/platform-image"
+cp -R "$ROOT/platform-image" "$sc/platform-image"
 git -C "$sc" init -q
 git -C "$sc" add -A
 git -C "$sc" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m scratch

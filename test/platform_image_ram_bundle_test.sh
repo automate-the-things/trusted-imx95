@@ -292,7 +292,7 @@ expect "the failure names the member and its type" test "${OUT_TXT##*"member lab
 expect "nothing is left in the bundle directory" test -z "$(ls -A "$tmp/b4")"
 
 # --- 4. an Image that does not match SHA256SUMS -----------------------------
-cp -r "$out" "$tmp/outimg"
+cp -R "$out" "$tmp/outimg"
 printf 'another kernel\n' >"$tmp/outimg/Image"
 run "$tmp/outimg" "$tmp/b5"
 expect "an Image that does not match SHA256SUMS fails (exit 1)" test "$RC" -eq 1
@@ -300,7 +300,7 @@ expect "the failure names Image" test "${OUT_TXT##*FAIL  Image: does not match S
 expect "no bundle is written" test ! -e "$tmp/b5/initramfs.cpio"
 
 # --- 5. a published file missing from SHA256SUMS -----------------------------
-cp -r "$out" "$tmp/outnodtb"
+cp -R "$out" "$tmp/outnodtb"
 rm "$tmp/outnodtb/imx95-19x19-frdm-pro-trusted.dtb"
 (cd "$tmp/outnodtb" && rm SHA256SUMS && sha256sum -- * >SHA256SUMS)
 run "$tmp/outnodtb" "$tmp/b6"
@@ -308,7 +308,7 @@ expect "an output directory without the device tree fails, naming it" \
 	test "$RC" -eq 1 -a "${OUT_TXT##*imx95-19x19-frdm-pro-trusted.dtb: missing from SHA256SUMS}" != "$OUT_TXT"
 
 # --- 6. two images: --image picks one ---------------------------------------
-cp -r "$out" "$tmp/outtwo"
+cp -R "$out" "$tmp/outtwo"
 cp "$arch" "$tmp/outtwo/trusted-imx95-image-debug-imx95-frdm-pro.rootfs.tar"
 (cd "$tmp/outtwo" && rm SHA256SUMS && sha256sum -- * >SHA256SUMS)
 run "$tmp/outtwo" "$tmp/b7"
@@ -392,7 +392,7 @@ refused zst "rootfs archive: trusted-imx95-image-imx95-frdm-pro.rootfs.tar.zst i
 # bytes; the copy must see the change. Output in $OUT_TXT, exit code in $RC.
 swapped() {
 	rm -rf "$tmp/outswap"
-	cp -r "$out" "$tmp/outswap"
+	cp -R "$out" "$tmp/outswap"
 	OUT_TXT=$(python3 -I - "$SCRIPT" "$tmp/outswap" "$2" "$1" <<'EOF' 2>&1
 import importlib.util, os, sys
 script, out, bundle, name = sys.argv[1:5]

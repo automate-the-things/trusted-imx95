@@ -120,7 +120,7 @@ check_recipe() {
 	for f in $uris; do
 		case $f in "$NAME.service") ;; "$SRC"/detector* | "$SRC"/reader*) ;; *) echo "SRC_URI names $f" ;; esac
 	done
-	if grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://' | grep -vqx 'file://'; then
+	if grep -vqx 'file://' < <(grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://'); then
 		echo "SRC_URI has a scheme other than file"
 	fi
 	grep -qx 'LICENSE = "CLOSED"' "$rec" || echo "LICENSE is not CLOSED"
