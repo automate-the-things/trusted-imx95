@@ -148,8 +148,8 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 	data = l->op == ELE_TRACE_DATA_PUT || l->op == ELE_TRACE_DATA_GET;
 	if (update || l->op == ELE_TRACE_DATA_PUT ? !plain_name(l->claimed) : l->claimed != NULL)
 		return -1;
-	/* Only a generate names the key parameter it asked for. */
-	if (l->op == ELE_TRACE_GENERATE ? !param_name(l->key_params) : l->key_params != NULL)
+	/* Only a generate may name the key parameter it asked for. */
+	if (l->key_params && (l->op != ELE_TRACE_GENERATE || !param_name(l->key_params)))
 		return -1;
 	/* Stored data is never rollback-protected: no such claim is written. */
 	if (l->op == ELE_TRACE_DATA_PUT && strcmp(l->claimed, "rollback-protected") == 0)
@@ -159,7 +159,9 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 		PUT(",\"direction\":\"%s\"", l->op == ELE_TRACE_DATA_PUT ? "store" : "retrieve");
 	/* ele_client generates only in the enclave: no import path exists. */
 	if (l->op == ELE_TRACE_GENERATE)
-		PUT(",\"generated_in\":\"enclave\",\"key_params\":\"%s\"", l->key_params);
+		PUT(",\"generated_in\":\"enclave\"");
+	if (l->key_params)
+		PUT(",\"key_params\":\"%s\"", l->key_params);
 	if (update) {
 		uint32_t f = l->rec ? l->rec->flags_sent : 0;
 		const struct ele_ack *a = l->rec ? &l->rec->ack : NULL;

@@ -145,6 +145,59 @@ if command -v cc >/dev/null 2>&1; then
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
 	check "cli args: strict numbers (4294967297, 1junk, -1, '' refused), nonce never from argv" 0 "all passed"
+
+	# The trace formatter's key_params: optional, generate only. A record
+	# without it is the line it was before the field existed; a generate that
+	# names one writes it after generated_in; any other record, or a name
+	# outside lowercase letters, digits and hyphens, is refused.
+	cat >"$tmp/trace_fmt.c" <<'EOF'
+#include <stdio.h>
+#include "ele_trace.h"
+int main(void)
+{
+	static const struct ele_trace_line t[] = {
+		{ .op = ELE_TRACE_GENERATE, .claimed = "not-committed", .exit_code = 4 },
+		{ .op = ELE_TRACE_GENERATE, .key_params = "ml-dsa-65", .claimed = "not-committed", .exit_code = 4 },
+		{ .op = ELE_TRACE_GENERATE, .key_params = "ecdsa-p384", .has_key_id = 1, .key_id = 7,
+		  .claimed = "not-committed", .exit_code = 1 },
+		{ .op = ELE_TRACE_DELETE, .has_key_id = 1, .key_id = 7, .claimed = "not-committed", .exit_code = 1 },
+		{ .op = ELE_TRACE_SIGN, .has_key_id = 1, .key_id = 7, .exit_code = 1 },
+		{ .op = ELE_TRACE_DELETE, .key_params = "ecdsa-p256", .has_key_id = 1, .key_id = 7,
+		  .claimed = "not-committed", .exit_code = 1 },
+		{ .op = ELE_TRACE_SIGN, .key_params = "ecdsa-p256", .has_key_id = 1, .key_id = 7, .exit_code = 1 },
+		{ .op = ELE_TRACE_PUB_KEY, .key_params = "ecdsa-p256", .has_key_id = 1, .key_id = 7, .exit_code = 0 },
+		{ .op = ELE_TRACE_GENERATE, .key_params = "ML-DSA-65", .claimed = "not-committed", .exit_code = 4 },
+		{ .op = ELE_TRACE_GENERATE, .key_params = "", .claimed = "not-committed", .exit_code = 4 },
+		{ .op = ELE_TRACE_GENERATE, .key_params = "a\"b", .claimed = "not-committed", .exit_code = 4 },
+	};
+	char buf[1024];
+	for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+		if (ele_trace_format(buf, sizeof(buf), &t[i]) < 0)
+			printf("%zu refused\n", i + 1);
+		else
+			printf("%zu %s", i + 1, buf);
+	return 0;
+}
+EOF
+	run cc -std=c99 -Wall -Wextra -Werror -I"$d" -o "$tmp/trace_fmt" "$tmp/trace_fmt.c" "$d/ele_trace.c"
+	check "the trace formatter harness compiles" 0
+	want_fmt='1 {"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}
+2 {"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}
+3 {"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ecdsa-p384","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":1}
+4 {"api":"hsm","op":"key_delete","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":1}
+5 {"api":"hsm","op":"sign","key_id":7,"exit":1}
+6 refused
+7 refused
+8 refused
+9 refused
+10 refused
+11 refused'
+	got_fmt=$("$tmp/trace_fmt" 2>&1 || true)
+	if [ "$got_fmt" = "$want_fmt" ]; then
+		pass "trace key_params: absent writes the earlier line, generate only, request names only"
+	else
+		fail "trace key_params: absent writes the earlier line, generate only, request names only" "got: $got_fmt"
+	fi
 else
 	fail "client policy tests: no C compiler (cc) on PATH"
 fi
@@ -1221,19 +1274,55 @@ EOF
 	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
 
-	# An unlisted key parameter (ML-DSA): exit 4 with a trace line that
-	# carries exit 4 and no flag sent, which the policy check keeps.
+	# An unlisted key parameter (ML-DSA): exit 4 and no library call. The
+	# generate's own record, the K2 evidence, is judged alone: it names the
+	# parameter asked for, sent and acknowledged no flag, holds no key and
+	# carries exit 4.
+	k2_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
+	k2_gen_ok() { # k2_gen_ok TRACE: TRACE is exactly the K2 generate record
+		[ "$(cat "$1")" = "$k2_gen" ]
+	}
 	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log"
 	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
+	mv "$tmp/tr_fake.jsonl" "$tmp/tr_k2gen.jsonl"
+	if k2_gen_ok "$tmp/tr_k2gen.jsonl"; then
+		pass "gen ml-dsa-65 traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4"
+	else
+		fail "gen ml-dsa-65 traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4" \
+			"got: $(cat "$tmp/tr_k2gen.jsonl")"
+	fi
 	trun 4 --trace-fd 8 5 3 sign ml-dsa-65 7 6
+	[ "$(cat "$tmp/tr_fake.jsonl")" = '{"api":"hsm","op":"sign","key_id":7,"exit":4}' ] ||
+		fail "sign ml-dsa-65 did not trace one sign record with exit 4" "got: $(cat "$tmp/tr_fake.jsonl")"
 	[ ! -e "$tmp/hsm.log" ] || fail "an unsupported request over the fake made a library call"
-	for want in '"op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],' \
-		'{"api":"hsm","op":"sign","key_id":7,"exit":4}'; do
-		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the unsupported trace lacks $want"
-	done
-	grep -qF '"exit":4}' "$tmp/tr_fake.jsonl" || fail "the unsupported generate's trace line lacks exit 4"
-	tr_policy "make skh-policy-check keeps an unsupported request with no flag sent" 0 "$tmp/tr_fake.jsonl" \
+	cat "$tmp/tr_k2gen.jsonl" "$tmp/tr_fake.jsonl" >"$tmp/tr_k2.jsonl"
+	tr_policy "make skh-policy-check keeps an unsupported request with no flag sent" 0 "$tmp/tr_k2.jsonl" \
 		"OK (2 records"
+
+	# The client directory by its own name: the attest loop above reuses d.
+	cdir=$ROOT/secure-key-handling/client
+	mkdir -p "$tmp/mut"
+	# The K2 test bites: a client that writes the wrong exit on the generate
+	# record alone (test-only copy) fails it, though the process still exits 4.
+	src=$(cat "$cdir/ele_client_cli.c")
+	mut=${src/'l.key_params = cmd->params->name;'/'l.key_params = cmd->params->name; l.exit_code = rc == 4 ? 0 : rc;'}
+	[ "$mut" != "$src" ] || fail "the generate exit mutation did not apply"
+	printf '%s\n' "$mut" >"$tmp/mut/ele_client_cli.c"
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_gexit" \
+		"${bsrc[@]}" "$cdir/ele_cli_args.c" "$tmp/mut/ele_client_cli.c" "$cdir/ele_trace.c"
+	check "the wrong-exit client compiles" 0
+	rm -f "$tmp/tr_gexit.jsonl"
+	rc=0
+	"$tmp/ele_cli_gexit" --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65 3<"$tmp/tnonce" 8>>"$tmp/tr_gexit.jsonl" \
+		>/dev/null 2>&1 || rc=$?
+	[ "$rc" = 4 ] || fail "the wrong-exit client's gen ml-dsa-65 exited $rc, want 4"
+	if k2_gen_ok "$tmp/tr_gexit.jsonl"; then
+		fail "the K2 generate test passed a generate record with the wrong exit" "got: $(cat "$tmp/tr_gexit.jsonl")"
+	elif grep -qF '"key_params":"ml-dsa-65",' "$tmp/tr_gexit.jsonl" && grep -qF '"exit":0}' "$tmp/tr_gexit.jsonl"; then
+		pass "the K2 generate test refuses a generate record with the wrong exit"
+	else
+		fail "the wrong-exit client did not write its generate record" "got: $(cat "$tmp/tr_gexit.jsonl")"
+	fi
 
 	# pub: a read, so a record with the key id and the exit, no flags and
 	# no claim; the coordinates never enter the trace.
@@ -1256,9 +1345,6 @@ EOF
 	# (test-only copies: the double withholds the counter acknowledgement and
 	# the client's classifier no longer asks for it) writes a trace the check
 	# refuses.
-	mkdir -p "$tmp/mut"
-	# The client directory by its own name: the attest loop above reuses d.
-	cdir=$ROOT/secure-key-handling/client
 	src=$(cat "$cdir/ele_hsm_cli_double.c")
 	mut=${src/'ack->counter_acked = (flags & ELE_REQ_MONOTONIC_COUNTER) != 0;'/'ack->counter_acked = false;'}
 	[ "$mut" != "$src" ] || fail "the double mutation did not apply"

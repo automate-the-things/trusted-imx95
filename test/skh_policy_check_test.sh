@@ -181,6 +181,14 @@ vec unsupported-none \
 	'{"op":"sign","api":"hsm","key_id":7,"exit":4}'
 run python3 "$CHK" "$TMP_ROOT/unsupported-none.jsonl"
 check "exit 4 with no flag sent passes" 0 "ok 1 key_generate: not rollback-protected (reported)" "ok 2 sign: ok"
+# key_params is optional on a generate: a client from before the field and
+# one that names the parameter asked for are judged alike.
+vec key-params-optional \
+	"{$gen,\"request_flags\":[],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}" \
+	"{$gen,\"key_params\":\"ml-dsa-65\",\"request_flags\":[],\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}"
+run python3 "$CHK" "$TMP_ROOT/key-params-optional.jsonl"
+check "a generate is accepted with and without key_params" 0 "ok 1 key_generate: not rollback-protected (reported)" \
+	"ok 2 key_generate: not rollback-protected (reported)"
 
 # Data storage (ele_client put/get): a store claims at most
 # committed-not-rollback-protected; a rollback-protected claim is a fault.
