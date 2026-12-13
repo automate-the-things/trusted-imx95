@@ -129,7 +129,7 @@ case_run() {
 	run env STUB_CASE="$C" STUB_TLS="$TMP_ROOT/tls" TMPDIR="$C/tmp" XKMSD_NETFACE_BIN_DIR="$TMP_ROOT/bin" \
 		XKMSD_NETFACE_BURNIN="$TMP_ROOT/burnin" XKMSD_NETFACE_REST_PORT=0 XKMSD_NETFACE_GRPC_PORT=1 \
 		XKMSD_NETFACE_ANSWER_CHECK=pid XKMSD_NETFACE_ISOLATE="$TMP_ROOT/netns" PATH="$TMP_ROOT/sys:$PATH" \
-		"$@" bash "$sut"
+		XKMSD_NETFACE_UI_CHECK=skip "$@" bash "$sut"
 }
 
 # free_port: a loopback port nothing listens on now.
@@ -221,6 +221,12 @@ clean silent
 case_run skip
 expect "a skipped phase is a SKIP line, never in the PASS line" \
 	skip_line_ok
+# The ui-absent step runs against a stub daemon with init and a TLS
+# listener in test/platform_image_xkmsd_test.sh; here it is left out, and
+# that shows as a SKIP, never as a pass.
+ui_skip_ok() { [[ $OUT == *"; ui-absent (XKMSD_NETFACE_UI_CHECK=skip)"* && $OUT != *"PASS"*"/ui/"* ]]; }
+expect "a skipped ui-absent step is a SKIP line, never in the PASS line" \
+	ui_skip_ok
 clean skip
 
 # The listener-posture section of docs/platform-image/xkmsd.md (plan 24 S4,

@@ -119,7 +119,11 @@ stubbed test is `test/platform_image_xkmsd_test.sh`, which runs in `make test`.
 The image's daemon is built with go-xkms's server tags plus `noui`: no web
 console is embedded, so the REST listener serves no `/ui/` (no SPEC row asks
 for that endpoint). The build script (`xkmsd-build.sh`) holds the tag list, and
-the test fails when `noui` is missing.
+the test fails when `noui` is missing. Go accepts a tag no file uses, so the tag
+alone proves nothing: the listener measurement's ui-absent step asks an
+unsealed node, with the admin client certificate, for `/ui/` and requires the
+404 status and body of a route that does not exist (§Runtime results on
+v0.67.0-alpha).
 
 The build stamps the daemon with `-X main.Version` and `-X main.GitCommit`, and
 Go ignores a `-X` symbol the binary does not have. So the script reads the
@@ -185,38 +189,64 @@ node initialised and unsealed for the run, or a `netface.sh` change for a sealed
 node, makes it green. This page records no passing run against the pinned
 daemon.
 
-## Stopping on SIGTERM: an upstream question for go-xkms
+## Stopping on SIGTERM
 
-The smoke script accepts a stop only when the daemon exits with status 0 **and**
-logs `Server shutdown complete`. A status of 143 (the signal killed the process),
-any other non-zero status, or status 0 with no such line fails the script; it
-never skips. The string is in the binary built from the pin. The stubbed test
-has a fixture for each of the three failures (`FAKE_DAEMON=sigterm-die`,
-`sigterm-nonzero`, `sigterm-silent`).
+go-xkms `v0.67.0-alpha` changed how a sealed node stops. The smoke script
+checks both behaviours of the current pin, each on its exact log text, and
+anything else fails it (it never skips):
 
-What the real daemon did on go-xkms `v0.64.2-alpha` (commit `9f040cea`), the
-release the recipe pinned when this was observed, run on the development config
-with the barrier sealed (how it starts, §Key custody), SIGTERM sent after the
-ready line, three seconds or immediately after it: it exited with status 143 and
-logged nothing after `barrier sealed; sealed-window listener up, waiting for
-unseal`. This page records no run of the SIGTERM check on `v0.67.0-alpha`, the
-current pin. Until a run on the current pin says otherwise, **the real smoke run
-is expected to fail at this step** until go-xkms changes, or answers that a
-sealed node should exit this way. This repository keeps the check fail-closed
-rather than accept 143.
+- **Sealed** (the development config as it starts, §Key custody): SIGTERM after
+  the ready line must end with status 0 and the line `Shutdown signal received
+  before the server was up (sealed wait ended); exiting`, and without `Server
+  shutdown complete`.
+- **Unsealed**: a node of its own is initialised with a PIN made at run time,
+  given the client-CA file, unsealed over REST on the loopback address (the
+  local socket answers no REST request) and must answer `/health` with 200 and
+  `/v1/barrier/status` with 200 for the admin client certificate (`/health`
+  answers as soon as the barrier opens, while the server behind it is still
+  provisioning; a SIGTERM then ends with status 1). SIGTERM must then end with status 0 and `Server shutdown complete`, and
+  without the sealed-wait line.
+
+On `v0.64.2-alpha` the sealed node was killed by the signal (status 143, no
+line); the check now fails that as well. The stubbed test has a fixture for
+each passing stop and for each failure: the signal killing the daemon, status
+0 with no line, the right line with a non-zero status, other words for the
+sealed wait, `Server shutdown complete` from a sealed node, and a node the
+unseal leaves sealed.
 
 A failed stop does not hide the two checks that follow it. The script records
-the failure, prints it as a `FAIL` line, and still runs the production-config
-refusal and the read-only-state refusal, each of which prints its own `ok` or
-fails the script at once. It exits non-zero after them with the stop failure
-named. So against the pinned daemon a run reports the SIGTERM `FAIL`, the two
-`ok` refusal lines, and then fails. The stubbed test has the three stop fixtures
-assert both `ok` lines and a non-zero exit.
+the failure, prints it as a `FAIL` line naming the sealed or unsealed stop, and
+still runs the production-config refusal and the read-only-state refusal, each
+of which prints its own `ok` or fails the script at once. It exits non-zero
+after them with the stop failure named.
 
-Upstream question for go-xkms: does xkmsd handle SIGTERM with a clean shutdown
-(exit 0 and `Server shutdown complete`) when the barrier is still sealed, or
-only after an unseal? `xkmsd.service` stops the daemon with SIGTERM, so a
-sealed node that dies by the signal reports a failed stop to systemd.
+## Runtime results on v0.67.0-alpha
+
+The pinned commit (`4a5fda98`), built with the recipe's build script, on a
+development host:
+
+- The smoke script's steps passed: the fetch and build, the version and commit
+  stamp, the unit and mount check, the ready state on the development config,
+  the sealed and the unsealed SIGTERM stop above, the production-config refusal
+  and the read-only-state refusal.
+- `/ui/`: on an initialised, unsealed node with the admin client certificate,
+  the `noui` build answers `/ui/` with 404 and the same body as a route that
+  does not exist, while `/health` answers 200 and `/v1/barrier/status` 200. A
+  build without `noui` answers `/ui/` with 200 and the console page. The
+  listener measurement's ui-absent step checks this on every run and fails on
+  a served console, on a node left sealed (503 on every route) and on a 404
+  whose body is not the unknown route's.
+- The listener measurement (`make platform-image-xkmsd-netface`) did not run
+  as a whole: its isolated stage needs `unshare`, which the container it was
+  run in refuses. Its ui-absent step, run on its own outside the namespace,
+  passed. No netface inventory or TLS-posture result is recorded for this pin.
+- **Finding, HTTP/3:** xkmsd never passes its `protocols.quic` key to the
+  embedded node, and the node opens an HTTP/3 (UDP) listener on the REST port
+  whenever REST is on, with no key to turn it off. The packaged config turns
+  REST on, so the daemon on the board would own a UDP socket on the REST port.
+  The netface inventory allows only the REST and gRPC TCP ports and fails on
+  that socket; the UDP listener is not added to any allow list. This is an
+  upstream question for go-xkms.
 
 ## The on-target check
 
