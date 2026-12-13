@@ -36,7 +36,8 @@ names the key parameter it asked for (key_params, ele_trace.c), so a refusal
 of another command or parameter does not pass.
 The files check takes the inventory: which steps were captured and the
 identity of each of their files. Every later check works from it, so a step
-whose file disappears or changes after the inventory fails, never SKIPs.
+whose file disappears or changes after the inventory fails, never SKIPs, and
+a name the inventory found missing or not a regular file stays refused.
 Each capture file, B1 and B2 included, is checked by lstat and read once,
 bounded; the bytes of that one read serve every check, and a file whose
 identity changes between the inventory and the read, or between checks, is
@@ -136,13 +137,15 @@ SPLIT_LINE = re.compile(r"counter_split=(unconfigured|[0-9]+:[0-9]+)")
 KEY_ID_MAX = 0xFFFFFFFF
 
 # Per run of main: the (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns) of
-# each input as the inventory (check_files) or regular_inputs first saw it,
-# the one snapshot of each input read_snapshot took, keyed by (capture, name),
-# and whether each optional step was present at the inventory, keyed by
-# (capture, step).
+# each input as the inventory (check_files) or, without one, regular_inputs
+# first saw it, or why the inventory found no regular file there (a string);
+# the one snapshot of each input read_snapshot took, keyed by (capture, name);
+# whether each optional step was present at the inventory, keyed by (capture,
+# step); and the captures whose inventory was taken.
 IDENTITY = {}
 SNAPSHOTS = {}
 INVENTORY = {}
+INVENTORIED = set()
 
 
 class UsageError(Exception):
@@ -181,33 +184,40 @@ def decode_lines(name, data):
     return [line for line in text.splitlines() if line.strip()]
 
 
-def present(capture, name):
-    return (capture / name).is_file() and not (capture / name).is_symlink()
-
-
 def take_inventory(capture, entries):
-    """Record which optional steps the capture holds and the identity of each
-    named regular file, once, before any check reads a file: a later check
-    judges a step by this record, so a file removed or replaced after it
-    fails that step rather than skipping it."""
+    """Record which optional steps the capture holds and, for every name the
+    procedure names, either the identity of the regular file found there or
+    why none was (IDENTITY), once, before any check reads a file. A later
+    check judges a step by this record: a file removed or replaced after it
+    fails that step rather than skipping it, and a name that was missing or
+    not a regular file stays refused even if a regular file appears there
+    later."""
+    INVENTORIED.add(capture)
     for step, names in OPTIONAL_STEPS.items():
         INVENTORY[(capture, step)] = any(n in entries for n in names)
-    for name in entries:
-        if name not in NAMED:
+    for name in NAMED:
+        if name not in entries:
+            IDENTITY[(capture, name)] = "missing from the inventory"
             continue
         try:
             st = os.lstat(capture / name)
-        except OSError:
-            continue  # gone already: the checks of its step report it missing
+        except FileNotFoundError:
+            IDENTITY[(capture, name)] = "missing from the inventory"
+            continue
+        except OSError as err:
+            IDENTITY[(capture, name)] = f"not checked at the inventory ({err.strerror or err})"
+            continue
         if stat.S_ISREG(st.st_mode):
-            IDENTITY.setdefault((capture, name), file_identity(st))
+            IDENTITY[(capture, name)] = file_identity(st)
+        else:
+            IDENTITY[(capture, name)] = "is not a regular file in the inventory"
 
 
 def check_files(capture):
     entries = sorted(os.listdir(capture))
     take_inventory(capture, entries)
     unnamed = [e for e in entries if e not in NAMED]
-    not_files = [e for e in entries if e in NAMED and not present(capture, e)]
+    not_files = [e for e in entries if e in NAMED and not isinstance(IDENTITY[(capture, e)], tuple)]
     missing = [n for n in REQUIRED if n not in entries]
     partial = []
     for step, names in OPTIONAL_STEPS.items():
@@ -582,11 +592,18 @@ def file_identity(st):
 def regular_inputs(capture, what, names):
     """Refuse a step before any of its inputs is opened unless each is a
     regular file and not a symbolic link: lstat opens nothing, so a FIFO or a
-    device in the capture cannot block the checker. The first lstat of each
-    file records its identity (IDENTITY); a later lstat, or the fstat of the
-    one read, that finds another file or another version fails."""
+    device in the capture cannot block the checker. Each file is held to the
+    identity the inventory recorded (IDENTITY); a name the inventory found
+    missing or not a regular file fails whatever is there now. Without an
+    inventory (a check called on its own) the first lstat records the
+    identity. A later lstat, or the fstat of the one read, that finds another
+    file or another version fails."""
     faults = []
     for name in names:
+        seen = IDENTITY.get((capture, name))
+        if isinstance(seen, str):
+            faults.append(f"{name} {seen}")
+            continue
         try:
             st = os.lstat(capture / name)
         except FileNotFoundError:
@@ -598,7 +615,11 @@ def regular_inputs(capture, what, names):
         if not stat.S_ISREG(st.st_mode):
             faults.append(f"{name} is not a regular file")
             continue
-        seen = IDENTITY.setdefault((capture, name), file_identity(st))
+        if seen is None:
+            if capture in INVENTORIED:
+                faults.append(f"{name} not in the inventory")
+                continue
+            seen = IDENTITY[(capture, name)] = file_identity(st)
         if seen != file_identity(st):
             faults.append(f"{name} was replaced or changed after the first check")
     if faults:
@@ -639,7 +660,7 @@ def read_once(capture, name, limit, why):
         if not stat.S_ISREG(st.st_mode):
             raise Failed(f"{name} is not a regular file when opened; not read")
         seen = IDENTITY.get((capture, name))
-        if seen is None or seen != file_identity(st):
+        if not isinstance(seen, tuple) or seen != file_identity(st):
             raise Failed(f"{name} when opened is not the file the first check found (replaced or "
                          "changed); not read")
         chunks, total = [], 0
@@ -758,6 +779,7 @@ def main(argv):
     IDENTITY.clear()
     SNAPSHOTS.clear()
     INVENTORY.clear()
+    INVENTORIED.clear()
     checks = (
         ("files", check_files),
         ("enclave-node", lambda c: check_node(c, rule)),

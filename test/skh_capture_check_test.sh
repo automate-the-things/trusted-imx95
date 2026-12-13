@@ -459,11 +459,12 @@ expect_fail "a 65537-byte K1 message" k1-signature "$d" "k1-msg.bin is larger th
 # a FIFO is not waited on, a symbolic link is not followed, and another
 # regular file (here a copy with the same bytes, as from another run) is not
 # the file the check found.
-# swap.py <checker> <dir> <file> fifo|link|regular|rewrite|delete <step> <k1> [read]:
+# swap.py <checker> <dir> <file> fifo|link|regular|rewrite|delete|create <step> <k1> [read]:
 # replace <file> once the step's regular_inputs passed, or with "read" once
 # the file was first read, or with the step "files" once the files check took
 # the inventory, then run the checker on <dir>. "rewrite" writes
-# counter_split=unconfigured into the same file; "delete" removes it.
+# counter_split=unconfigured into the same file; "delete" removes it;
+# "create" puts a regular copy of <k1>/<file> at the name, whatever is there.
 cat >"$work/swap.py" <<'EOF'
 import importlib.util, os, shutil, sys
 check, d, name, kind, step, k1 = sys.argv[1:7]
@@ -483,6 +484,11 @@ def swap():
         return
     if kind == "delete":
         os.unlink(path)
+        return
+    if kind == "create":
+        tmp = os.path.join(os.path.dirname(d), "swap.tmp")
+        shutil.copyfile(os.path.join(k1, name), tmp)
+        os.replace(tmp, path)
         return
     if kind == "regular":
         tmp = os.path.join(os.path.dirname(d), "swap.tmp")
@@ -616,6 +622,30 @@ for gone in "k1-sig.bin K1 k1-signature k" "k1-trace.jsonl K1 k1-signature k" "k
 		echo "ok   $1 removed after the inventory fails $3"
 	else
 		echo "FAIL $1 removed after the inventory: rc=$rc"; cat "$work/out"; fail=1
+	fi
+done
+
+# A name the inventory found missing or not a regular file stays refused when
+# a regular file with the right bytes appears there before its step reads it
+# (Codex round 4 at 5d4627c2).
+for late in "b1-unit.txt fifo B1 daemon-unit" "b2-sig.bin missing B2 attestation" \
+	"k1-pub.bin fifo K1 k1-signature" "k1-msg.bin missing K1 k1-signature"; do
+	# shellcheck disable=SC2086 # four words: file, state at the inventory, step, check
+	set -- $late
+	d=$(k_dir); rm "$d/$1"
+	case "$2" in
+	fifo) mkfifo "$d/$1"; want="$1 is not a regular file in the inventory" ;;
+	*) want="$1 missing from the inventory" ;;
+	esac
+	case "$1" in b*) src=$good ;; *) src=$k1 ;; esac
+	rc=0; timeout 20 python3 -I "$work/swap.py" "$check" "$d" "$1" create files "$src" >"$work/out" 2>&1 || rc=$?
+	if [ "$rc" = 124 ]; then
+		echo "FAIL $1 $2 at the inventory, then a regular file: the checker hung"; fail=1
+	elif [ "$rc" = 1 ] && [ -f "$d/$1" ] && grep -q "^FAIL files: " "$work/out" &&
+		grep -qF "FAIL $4: $3 not judged, nothing opened: $want" "$work/out" && ! grep -q "^PASS $4: " "$work/out"; then
+		echo "ok   $1 $2 at the inventory, then a regular file, fails $4"
+	else
+		echo "FAIL $1 $2 at the inventory, then a regular file: rc=$rc"; cat "$work/out"; fail=1
 	fi
 done
 
