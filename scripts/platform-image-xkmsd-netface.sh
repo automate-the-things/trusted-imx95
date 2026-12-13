@@ -30,8 +30,9 @@
 # The node is initialised and unsealed before anything is measured, with
 # secrets made at run time in the temp dir (none is a literal in the tree,
 # none is printed, none is on a command line): the configuration above with
-# its shipped client-CA file (the board CA init writes), `xkmsd init`,
-# started; it must answer as sealed (503) over its bootstrap certificate
+# its shipped client-CA file (the board CA init writes), started the debug
+# image's way from an empty state directory (dev/50-xkmsd-dev.conf: its
+# provisioning step runs `xkmsd init`, then xkmsd); it must answer as sealed (503) over its bootstrap certificate
 # before the unseal, accept the unseal with a 2xx, and within one hard
 # deadline answer /health 200 and /v1/barrier/status 200 with the admin
 # client certificate, reporting "sealed": false, over a certificate its
@@ -202,16 +203,129 @@ write_config() {
 	printf '%s\n' "$c" >"$dir/xkmsd.yaml"
 }
 
-# launch DIR: xkmsd on DIR/xkmsd.yaml in the background, its log in
+# Root of the namespace's own user namespace only (the caller outside): the
+# provisioning step and xkmsd run with no capability at all.
+drop=()
+[ "$(id -u)" != 0 ] || drop=(setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
+# The debug image's startup path: its drop-in (dev/50-xkmsd-dev.conf) resets
+# xkmsd.service's ExecStart to the development config and adds the
+# provisioning step (dev/xkmsd-dev-provision.sh) as ExecStartPre, which runs
+# `xkmsd init` on an empty state only. The measured node is started that way:
+# the profile's client-CA file (tls.ca_file) is the board CA init writes, and
+# the daemon refuses to start without it.
+dropin=$root/platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf
+provision=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev-provision.sh
+# unit_cmd DIR LINE: the command of one Exec line of the drop-in, in ucmd, its
+# image paths mapped to the node of DIR (config DIR/xkmsd.yaml, state
+# DIR/state). A prefix, quoting, an expansion, a glob or an image path with
+# no mapping fails: the drop-in runs nothing this check does not run.
+unit_cmd() {
+	local w
+	local -a words
+	ucmd=()
+	case $2 in
+	[-+!@:]*)
+		why="dev/50-xkmsd-dev.conf: '$2' has an Exec prefix this check does not run"
+		return 1
+		;;
+	*'"'* | *"'"* | *'\'* | *'%'* | *'$'* | *'*'* | *'?'* | *'['*)
+		why="dev/50-xkmsd-dev.conf: '$2' quotes, escapes, expands or globs: not a command this check maps"
+		return 1
+		;;
+	esac
+	read -r -a words <<<"$2"
+	for w in "${words[@]}"; do
+		case $w in
+		/usr/libexec/xkmsd-dev-provision)
+			[ "${#ucmd[@]}" -eq 0 ] || {
+				why="dev/50-xkmsd-dev.conf: '$2' passes the provisioning step as an argument"
+				return 1
+			}
+			ucmd=(sh "$provision")
+			;;
+		/usr/bin/xkmsd) ucmd+=("$bindir/xkmsd") ;;
+		/etc/xkms/xkmsd-dev.yaml) ucmd+=("$1/xkmsd.yaml") ;;
+		/var/lib/xkms) ucmd+=("$1/state") ;;
+		/*)
+			why="dev/50-xkmsd-dev.conf: '$w' is an image path this check does not map"
+			return 1
+			;;
+		*) ucmd+=("$w") ;;
+		esac
+	done
+}
+# unit_pre DIR: reads the drop-in as systemd does for xkmsd.service (the
+# unit's own ExecStart reset, one ExecStart, ExecStartPre lines in order; any
+# other setting fails), runs each ExecStartPre for the node of DIR with the
+# unit's UMask=0077 and no capability, its output in DIR/provision.log, and
+# sets main_cmd to the ExecStart. Called directly, not in $(...): main_cmd
+# and why are globals. On failure sets why and returns 1.
+main_cmd=()
+unit_pre() {
+	local l key val n=0 sect='' reset='' start=''
+	local -a pre=()
+	why=
+	[ -f "$dropin" ] || {
+		why="the development drop-in dev/50-xkmsd-dev.conf is missing"
+		return 1
+	}
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		case $l in
+		'' | '#'* | ';'*) continue ;;
+		'['*)
+			sect=$l
+			continue
+			;;
+		esac
+		key=${l%%=*}
+		val=${l#*=}
+		if [ "$sect" != '[Service]' ] || [ "$key" = "$l" ]; then
+			why="dev/50-xkmsd-dev.conf line $n: '$l' is not a [Service] setting"
+			return 1
+		fi
+		case $key in
+		ExecStart)
+			if [ -z "$val" ]; then
+				reset=1 start=''
+			elif [ -z "$reset" ] || [ -n "$start" ]; then
+				why="dev/50-xkmsd-dev.conf line $n: a second ExecStart (one is left without a reset)"
+				return 1
+			else
+				start=$val
+			fi
+			;;
+		ExecStartPre)
+			if [ -z "$val" ]; then pre=(); else pre+=("$val"); fi
+			;;
+		*)
+			why="dev/50-xkmsd-dev.conf line $n: $key= is not a setting this check runs"
+			return 1
+			;;
+		esac
+	done <"$dropin"
+	[ -n "$start" ] || {
+		why="dev/50-xkmsd-dev.conf sets no ExecStart"
+		return 1
+	}
+	for l in ${pre[@]+"${pre[@]}"}; do
+		unit_cmd "$1" "$l" || return 1
+		if ! (umask 077 && exec ${drop[@]+"${drop[@]}"} "${ucmd[@]}") >>"$1/provision.log" 2>&1 </dev/null; then
+			tail -n 5 "$1/provision.log" >&2
+			why="the provisioning step (ExecStartPre=$l) failed"
+			return 1
+		fi
+	done
+	unit_cmd "$1" "$start" || return 1
+	main_cmd=("${ucmd[@]}")
+}
+
+# launch DIR: main_cmd (unit_pre DIR) in the background, its log in
 # DIR/run.log; returns 1 once it has not logged a listener within the bound.
 launch() {
 	local dir=$1 p
 	: >"$dir/run.log"
-	# Root of the namespace's own user namespace only (the caller outside):
-	# xkmsd starts with no capability at all.
-	local drop=()
-	[ "$(id -u)" != 0 ] || drop=(setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
-	${drop[@]+"${drop[@]}"} "$bindir/xkmsd" --config "$dir/xkmsd.yaml" >"$dir/run.log" 2>&1 </dev/null &
+	${drop[@]+"${drop[@]}"} "${main_cmd[@]}" >"$dir/run.log" 2>&1 </dev/null &
 	pid=$!
 	echo "$pid" >"$dir/mainpid"
 	for p in "REST server started addr=127.0.0.1:$rest_port" "gRPC server started addr=127.0.0.1:$grpc_port" 'Unix socket server started'; do
@@ -317,19 +431,10 @@ bring_up() {
 		}
 	done
 	write_config "$work"
-	(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$work/pin")
-	if ! XKMS_SO_PIN=$(<"$work/pin") "$bindir/xkmsd" init -config "$work/xkmsd.yaml" \
-		-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$st" >"$work/init.log" 2>&1 </dev/null; then
-		tail -n 5 "$work/init.log" >&2
-		up_fail init
+	unit_pre "$work" || {
+		up_fail "$why"
 		return 1
-	fi
-	for f in admin-cert.pem admin-key.pem ca-bundle.pem; do
-		[ -s "$st/$f" ] || {
-			up_fail "init wrote no $f"
-			return 1
-		}
-	done
+	}
 	launch "$work" || {
 		up_fail "xkmsd did not start on the loopback configuration"
 		return 1
@@ -353,7 +458,7 @@ bring_up() {
 		return 1
 		;;
 	esac
-	(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$work/pin" | base64 | tr -d '\n')" >"$work/unseal.json")
+	(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$work/state/dev-so-pin" | base64 | tr -d '\n')" >"$work/unseal.json")
 	code=$(node_req bootstrap 10 /v1/barrier/unseal "$work/unseal.body" -H 'Content-Type: application/json' --data "@$work/unseal.json")
 	rm -f "$work/unseal.json"
 	case $code in 2??) ;; *)

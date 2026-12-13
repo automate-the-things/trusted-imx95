@@ -164,7 +164,7 @@ expect "MEASURED_PROTOCOLS names rest and grpc" test "$mp" = "rest grpc"
 
 # A failed bring-up fails the run before the burn-in; nothing skips to a pass.
 case_run init-fail FAKE_INIT=fail
-check "init failing: exits non-zero" nonzero "bring-up(init)" "xkmsd-netface: FAIL:"
+check "init failing: exits non-zero" nonzero "bring-up(the provisioning step (ExecStartPre=" "xkmsd-netface: FAIL:"
 expect "init failing: the burn-in never ran" no_burnin
 left=$(ls -A "$C/tmp")
 expect "init failing: temp dir removed" test -z "$left"

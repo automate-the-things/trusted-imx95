@@ -39,10 +39,12 @@ REPO_UNIT = "platform-image/recipes-security/xkmsd/files/xkmsd.service"
 # (check h). Read from --repo, or from the checkout this script lives in.
 REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
 # The development xkmsd profile (check h), debug image only: the recipe, the
-# configuration it installs, and its drop-in, which may set exactly
-# DEV_DROPIN_SETS (start xkmsd on that configuration) and nothing else.
+# configuration it installs, its provisioning step, and its drop-in, which may
+# set exactly DEV_DROPIN_SETS (start xkmsd on that configuration after the
+# provisioning step) and nothing else.
 DEV_RECIPE = "platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb"
 DEV_CONFIG = "etc/xkms/xkmsd-dev.yaml"
+DEV_PROVISION = "usr/libexec/xkmsd-dev-provision"
 DEV_DROPIN = "50-xkmsd-dev.conf"
 # The system unit directory packages install units into (in UNIT_DIRS), and
 # the one path the recipe installs the drop-in at: the same name elsewhere is
@@ -50,7 +52,9 @@ DEV_DROPIN = "50-xkmsd-dev.conf"
 SYSTEM_UNIT_DIR = "usr/lib/systemd/system"
 DEV_DROPIN_PATH = f"{SYSTEM_UNIT_DIR}/xkmsd.service.d/{DEV_DROPIN}"
 DEV_DROPIN_SETS = [("Service", "ExecStart", ""),
-                   ("Service", "ExecStart", "/usr/bin/xkmsd --config /etc/xkms/xkmsd-dev.yaml")]
+                   ("Service", "ExecStart", "/usr/bin/xkmsd --config /etc/xkms/xkmsd-dev.yaml"),
+                   ("Service", "ExecStartPre",
+                    "/usr/libexec/xkmsd-dev-provision /usr/bin/xkmsd /etc/xkms/xkmsd-dev.yaml /var/lib/xkms")]
 SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # systemd unit types (systemd.unit(5)); the archive keeps these files whole.
 UNIT_SUFFIXES = (".service", ".socket", ".target", ".path", ".timer", ".mount", ".automount",
@@ -1369,10 +1373,14 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
     # same content elsewhere included, fails as in production. With
     # --profile production anything at DEV_CONFIG fails unless it is absent
     # (absent): a dangling or looping link too; the drop-in fails as any other.
+    # DEV_PROVISION, the drop-in's provisioning step, is held the same way: an
+    # executable regular file in debug, absent in production.
     c = "units"
     debug = profile == "debug"
     final, err, _ = walk(members, DEV_CONFIG)
     dev_config = err is None and members[final].kind == "reg"
+    pfinal, perr, _ = walk(members, DEV_PROVISION)
+    dev_provision = perr is None and members[pfinal].kind == "reg" and members[pfinal].mode & 0o111 != 0
     rep.start()
     children = dir_children(members)
     names = unit_names(members, "xkmsd.service")
@@ -1391,6 +1399,14 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
         # link is named with the reason the walk stopped.
         why = f" ({err})" if err is not None else ""
         rep.line("FAIL", c, f"{show(DEV_CONFIG)} is the development configuration: never on a production image{why}")
+    if debug:
+        if not dev_provision:
+            rep.line("FAIL", c, f"no {show(DEV_PROVISION)} executable regular file: the debug image runs it "
+                     f"before xkmsd; {recipe}")
+    elif not absent(members, DEV_PROVISION):
+        why = f" ({perr})" if perr is not None else ""
+        rep.line("FAIL", c, f"{show(DEV_PROVISION)} is the development provisioning step: never on a production "
+                 f"image{why}")
     if (debug or auto_enable == "enable") and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
     if auto_enable == "disable" and not debug:

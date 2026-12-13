@@ -84,12 +84,21 @@ holds it:
   root:xkmsd, as `xkmsd_git.bb` installs the production file;
 - the drop-in `dev/50-xkmsd-dev.conf`, installed as
   `/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf`, which clears
-  `ExecStart=` and starts xkmsd on that file;
+  `ExecStart=` and starts xkmsd on that file, after its provisioning step;
+- the provisioning step `dev/xkmsd-dev-provision.sh`, installed as
+  `/usr/libexec/xkmsd-dev-provision` (0755) and run by the drop-in's
+  `ExecStartPre=` before every start. When `/var/lib/xkms/storage` does not
+  exist it makes a PIN at `/var/lib/xkms/dev-so-pin` (0600, never printed or
+  passed on a command line) and runs `xkmsd init` with it; when it exists, in
+  any state, it changes nothing, so a node keeps its CA and keys across
+  restarts and xkmsd never sees a second init (which it refuses). A failed init
+  removes the storage it created, and the next start provisions again. To start
+  a debug node over, stop the unit and remove `/var/lib/xkms/storage`;
 - the `multi-user.target.wants/xkmsd.service` link that enables the unit.
 
 `xkmsd_git.bb` and `xkmsd.service` are unchanged: the production package still
 ships the unit disabled and never names the development file. The recipe
-depends on the `xkmsd` package for the daemon, fetches only those two local
+depends on the `xkmsd` package for the daemon, fetches only those three local
 files and builds nothing. Its name does not start with `xkmsd`, so
 `make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
 `xkmsd*` and `go-xkms*` recipe, does not read it; B5 is unchanged for every
@@ -106,14 +115,21 @@ Checks:
   does not install `trusted-imx95-xkmsd-dev`, and when any other recipe,
   class, include or configuration file under `platform-image/` names it.
 - The rootfs audit (docs/platform-image/rootfs-audit.md, check h) requires
-  the configuration, the enabled unit and the drop-in with
-  `--profile debug`, and fails a production rootfs that carries the
-  development configuration.
+  the configuration, the enabled unit, the drop-in and an executable
+  provisioning step with `--profile debug`, and fails a production rootfs that
+  carries the development configuration or the provisioning step.
 
 ## What the smoke script checks
 
 `make platform-image-xkmsd-smoke` builds the pinned go-xkms with the recipe's
-build script and starts the daemon on a scratch state directory. Its offline
+build script and starts the daemon the debug image's way on an empty scratch
+state directory: it reads `dev/50-xkmsd-dev.conf`, runs its `ExecStartPre=`
+provisioning step and then its `ExecStart=`, the image paths mapped to the
+scratch directory (a drop-in line it cannot map fails the run). The node must
+reach its ready state. A second start over that state must leave it
+byte-identical after the provisioning step and must keep the node's CA, keys
+and PIN after the daemon runs again; a drop-in without the provisioning step
+fails. The listener measurement starts its node the same way. Its offline
 stubbed test is `test/platform_image_xkmsd_test.sh`, which runs in `make test`.
 
 The image's daemon is built with go-xkms's server tags plus `noui`: no web
@@ -204,8 +220,8 @@ anything else fails it (it never skips):
   the ready line must end with status 0 and the line `Shutdown signal received
   before the server was up (sealed wait ended); exiting`, and without `Server
   shutdown complete`.
-- **Unsealed**: a node of its own is initialised with a PIN made at run time,
-  given the client-CA file and unsealed over REST on the loopback address (the
+- **Unsealed**: a node of its own is initialised by the provisioning step
+  (a PIN made at run time), given the client-CA file and unsealed over REST on the loopback address (the
   local socket answers no REST request). It must go from sealed to unsealed:
   `/v1/barrier/status` answers 503 (or `"sealed": true`) before the unseal, the
   unseal POST answers 2xx, and within one deadline `/health` answers 200 and

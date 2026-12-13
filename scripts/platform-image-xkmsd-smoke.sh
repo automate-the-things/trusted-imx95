@@ -3,11 +3,14 @@
 # What the static checks of test/platform_image_xkmsd_test.sh cannot show:
 #   1. the pinned go-xkms commit the recipe names builds with the recipe's own
 #      build script (files/xkmsd-build.sh, the one do_compile runs);
-#   2. the daemon starts on the development config (dev/xkmsd-dev.yaml, software
-#      key custody, never installed; state and socket paths redirected into a
-#      temp dir), reaches its ready state (the local socket is served; the node
-#      is sealed until an operator unseals it) and stops cleanly on SIGTERM
-#      (exit status 0 and its "Server shutdown complete" log line);
+#   2. the debug image's startup path (dev/50-xkmsd-dev.conf: its provisioning
+#      step, then the daemon on the development config dev/xkmsd-dev.yaml,
+#      software key custody; state and socket paths redirected into a temp
+#      dir) brings a node up from an empty state directory to its ready state
+#      (the local socket is served; the node is sealed until an operator
+#      unseals it), a second start over that state changes none of it before
+#      the daemon starts and keeps the node's CA and keys, and the daemon stops
+#      cleanly on SIGTERM (exit status 0 and its shutdown log line);
 #   3. it refuses the packaged production config (files/xkmsd.yaml), which
 #      configures no key custody: no enclave backend exists at the pin;
 #   4. it refuses to start when its state directory is read-only.
@@ -58,7 +61,7 @@ if [ -z "$repo" ]; then
 	repo=https://${repo#git://}
 fi
 [ "$(id -u)" != 0 ] || die "run as a non-root user: a read-only directory does not stop root"
-for tool in git go gcc pkg-config curl od base64; do
+for tool in git go gcc pkg-config curl od base64 python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
 
@@ -200,28 +203,157 @@ c=${c//\/run\/xkms/$work/run}
 mkdir -p "$work/state" "$work/run"
 printf '%s\n' "$c" >"$work/xkmsd.yaml"
 
-# init_node DIR: initialises the node of DIR/xkmsd.yaml (state in DIR/state)
-# with a PIN made here (DIR/pin, mode 0600, never printed, never on a command
-# line: init reads it from its environment). The profile's client-CA file
-# (tls.ca_file) is the board CA init writes, and the daemon refuses to start
-# without it, so every run below starts on an initialised node, as on the
-# board. On failure prints the reason and returns 1.
-init_node() {
-	local l
-	(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$1/pin")
-	if ! XKMS_SO_PIN=$(<"$1/pin") "$bin" init -config "$1/xkmsd.yaml" \
-		-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$1/state/storage" >"$1/init.log" 2>&1 </dev/null; then
-		tail -n 5 "$1/init.log" >&2
-		echo "xkmsd init failed"
+# The debug image's startup path: its drop-in (dev/50-xkmsd-dev.conf) resets
+# xkmsd.service's ExecStart to the development config and adds the
+# provisioning step (dev/xkmsd-dev-provision.sh) as ExecStartPre, which runs
+# `xkmsd init` on an empty state only. Every node below is started that way:
+# the profile's client-CA file (tls.ca_file) is the board CA init writes, and
+# the daemon refuses to start without it.
+dropin=$root/platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf
+provision=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev-provision.sh
+# unit_cmd DIR LINE: the command of one Exec line of the drop-in, in ucmd, its
+# image paths mapped to the node of DIR (config DIR/xkmsd.yaml, state
+# DIR/state). A prefix, quoting, an expansion, a glob or an image path with
+# no mapping fails: the drop-in runs nothing this check does not run.
+unit_cmd() {
+	local w
+	local -a words
+	ucmd=()
+	case $2 in
+	[-+!@:]*)
+		why="dev/50-xkmsd-dev.conf: '$2' has an Exec prefix this check does not run"
 		return 1
-	fi
-	for l in admin-cert.pem admin-key.pem ca-bundle.pem; do
-		[ -s "$1/state/storage/$l" ] || {
-			echo "xkmsd init wrote no $l"
+		;;
+	*'"'* | *"'"* | *'\'* | *'%'* | *'$'* | *'*'* | *'?'* | *'['*)
+		why="dev/50-xkmsd-dev.conf: '$2' quotes, escapes, expands or globs: not a command this check maps"
+		return 1
+		;;
+	esac
+	read -r -a words <<<"$2"
+	for w in "${words[@]}"; do
+		case $w in
+		/usr/libexec/xkmsd-dev-provision)
+			[ "${#ucmd[@]}" -eq 0 ] || {
+				why="dev/50-xkmsd-dev.conf: '$2' passes the provisioning step as an argument"
+				return 1
+			}
+			ucmd=(sh "$provision")
+			;;
+		/usr/bin/xkmsd) ucmd+=("$bin") ;;
+		/etc/xkms/xkmsd-dev.yaml) ucmd+=("$1/xkmsd.yaml") ;;
+		/var/lib/xkms) ucmd+=("$1/state") ;;
+		/*)
+			why="dev/50-xkmsd-dev.conf: '$w' is an image path this check does not map"
 			return 1
-		}
+			;;
+		*) ucmd+=("$w") ;;
+		esac
 	done
 }
+# unit_pre DIR: reads the drop-in as systemd does for xkmsd.service (the
+# unit's own ExecStart reset, one ExecStart, ExecStartPre lines in order; any
+# other setting fails), runs each ExecStartPre for the node of DIR with the
+# unit's UMask=0077, its output in DIR/provision.log, and sets main_cmd to the
+# ExecStart. Called directly, not in $(...): main_cmd and why are globals. On
+# failure sets why and returns 1.
+main_cmd=()
+unit_pre() {
+	local l key val n=0 sect='' reset='' start=''
+	local -a pre=()
+	why=
+	[ -f "$dropin" ] || {
+		why="the development drop-in dev/50-xkmsd-dev.conf is missing"
+		return 1
+	}
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		case $l in
+		'' | '#'* | ';'*) continue ;;
+		'['*)
+			sect=$l
+			continue
+			;;
+		esac
+		key=${l%%=*}
+		val=${l#*=}
+		if [ "$sect" != '[Service]' ] || [ "$key" = "$l" ]; then
+			why="dev/50-xkmsd-dev.conf line $n: '$l' is not a [Service] setting"
+			return 1
+		fi
+		case $key in
+		ExecStart)
+			if [ -z "$val" ]; then
+				reset=1 start=''
+			elif [ -z "$reset" ] || [ -n "$start" ]; then
+				why="dev/50-xkmsd-dev.conf line $n: a second ExecStart (one is left without a reset)"
+				return 1
+			else
+				start=$val
+			fi
+			;;
+		ExecStartPre)
+			if [ -z "$val" ]; then pre=(); else pre+=("$val"); fi
+			;;
+		*)
+			why="dev/50-xkmsd-dev.conf line $n: $key= is not a setting this check runs"
+			return 1
+			;;
+		esac
+	done <"$dropin"
+	[ -n "$start" ] || {
+		why="dev/50-xkmsd-dev.conf sets no ExecStart"
+		return 1
+	}
+	for l in ${pre[@]+"${pre[@]}"}; do
+		unit_cmd "$1" "$l" || return 1
+		if ! (umask 077 && exec "${ucmd[@]}") >>"$1/provision.log" 2>&1 </dev/null; then
+			tail -n 5 "$1/provision.log" >&2
+			why="the provisioning step (ExecStartPre=$l) failed"
+			return 1
+		fi
+	done
+	unit_cmd "$1" "$start" || return 1
+	main_cmd=("${ucmd[@]}")
+}
+# tree_sum DIR [PATH...]: every path under DIR (or only each PATH, relative to
+# DIR; a missing one reads "absent") with its mode and its content (size and
+# sha256) or link target, sorted, one per line.
+tree_sum() {
+	python3 -I - "$@" <<'PY'
+import hashlib
+import os
+import stat
+import sys
+
+top = sys.argv[1]
+paths = sys.argv[2:]
+if not paths:
+    for d, dirs, files in os.walk(top):
+        paths += [os.path.relpath(os.path.join(d, n), top) for n in dirs + files]
+out = []
+for r in paths:
+    p = os.path.join(top, r)
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        out.append(r + " absent")
+        continue
+    if stat.S_ISLNK(st.st_mode):
+        v = "link " + os.readlink(p)
+    elif stat.S_ISREG(st.st_mode):
+        with open(p, "rb") as f:
+            v = "file %d %s" % (st.st_size, hashlib.sha256(f.read()).hexdigest())
+    else:
+        v = "type %o" % stat.S_IFMT(st.st_mode)
+    out.append("%s %o %s" % (r, stat.S_IMODE(st.st_mode), v))
+print("\n".join(sorted(out)))
+PY
+}
+# The node's CA and keys: the PIN the provisioning step made, what init wrote
+# (the CA bundle, the admin client pair, the SPKI pin) and the bootstrap TLS
+# pair.
+keyset=(dev-so-pin storage/ca-bundle.pem storage/admin-cert.pem storage/admin-key.pem storage/spki-pin.txt
+	storage/unified-tls/cert.pem storage/unified-tls/key.pem)
 
 # wait_for FILE REGEX SECONDS: the pattern shows in FILE while the daemon runs.
 wait_for() {
@@ -288,10 +420,12 @@ shutdown_line='Server shutdown complete'
 # 'Server shutdown complete'. Before v0.67.0-alpha it logged that line.
 sealed_line='Shutdown signal received before the server was up (sealed wait ended); exiting'
 
-# 3. Start on the development config, reach ready (sealed), stop on SIGTERM:
-# status 0 and the sealed-wait line, exactly.
-why=$(init_node "$work") || die "$why on the development config"
-"$bin" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 &
+# 3. The debug image's startup path from an empty state directory (as
+# StateDirectory= leaves it on a new device): the drop-in's provisioning step,
+# then xkmsd on the development config; it must reach ready (sealed) and stop
+# on SIGTERM with status 0 and the sealed-wait line, exactly.
+unit_pre "$work" || die "$why on the development config"
+"${main_cmd[@]}" >"$work/run.log" 2>&1 &
 pid=$!
 if ! wait_for "$work/run.log" 'Unix socket server started' 120; then
 	tail -n 20 "$work/run.log" >&2
@@ -303,10 +437,35 @@ ok "xkmsd reaches its ready state on the development config (socket served, node
 if term_stop "$work/run.log" "$sealed_line" "$shutdown_line" sealed; then
 	ok "a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
 fi
+# 3'. The next start over the state the first one left: the provisioning step
+# changes nothing in it, byte for byte (no second init), and the node it then
+# starts reaches ready with the same CA and keys.
+tree1=$(tree_sum "$work/state") || die "cannot read the state the first start left"
+unit_pre "$work" || die "$why on the second start over the existing state"
+tree2=$(tree_sum "$work/state") || die "cannot read the state after the second provisioning step"
+if [ "$tree1" != "$tree2" ]; then
+	diff <(printf '%s\n' "$tree1") <(printf '%s\n' "$tree2") | head -n 20 >&2 || true
+	die "the provisioning step changed the existing state on the second start"
+fi
+keys1=$(tree_sum "$work/state" "${keyset[@]}") || die "cannot read the node's CA and keys"
+"${main_cmd[@]}" >"$work/run2.log" 2>&1 &
+pid=$!
+if ! wait_for "$work/run2.log" 'Unix socket server started' 120; then
+	tail -n 20 "$work/run2.log" >&2
+	die "xkmsd did not reach its ready state on the second start over the existing state"
+fi
+term_stop "$work/run2.log" "$sealed_line" "$shutdown_line" second-start || true
+keys2=$(tree_sum "$work/state" "${keyset[@]}") || die "cannot read the node's CA and keys after the second start"
+if [ "$keys1" != "$keys2" ]; then
+	diff <(printf '%s\n' "$keys1") <(printf '%s\n' "$keys2") >&2 || true
+	die "the second start changed the node's CA or keys"
+fi
+ok "a second start over the existing state: the provisioning step leaves it byte-identical, the node keeps its CA and keys"
 
-# 3a. The same stop on an unsealed node: one of its own (see init_node), with
-# REST on a loopback port for the unseal (the local socket answers no REST
-# request); the unseal reads the PIN from a file. It must answer /health 200
+# 3a. The same stop on an unsealed node: one of its own, started the debug
+# image's way (see unit_pre), with REST on a loopback port for the unseal (the
+# local socket answers no REST request); the unseal reads the PIN the
+# provisioning step made. It must answer /health 200
 # and report "sealed": false, then stop on SIGTERM with status 0 and 'Server
 # shutdown complete', exactly. The client-CA file is the shipped one: the path
 # rewrite above maps it to the board CA init writes into this node.
@@ -325,7 +484,7 @@ c=${c//\/run\/xkms/$un/run}
 c=${c/  host: \"127.0.0.1\"/  host: \"127.0.0.1\"${nl}  rest_port: $rest_port}
 c=${c/  rest: false/  rest: true}
 printf '%s\n' "$c" >"$un/xkmsd.yaml"
-[ -n "$un_fail" ] || un_fail=$(init_node "$un") || true
+if [ -z "$un_fail" ] && ! unit_pre "$un"; then un_fail=$why; fi
 # tls_curl CA [CURL ARGS...]: curl that trusts CA and nothing else. -q (first)
 # skips every .curlrc, whose "insecure" would accept any server; --capath is
 # an empty directory and the CA variables name CA, so no system or user store
@@ -363,7 +522,7 @@ left() {
 	printf '%s' "$n"
 }
 if [ -z "$un_fail" ]; then
-	"$bin" --config "$un/xkmsd.yaml" >"$un/run.log" 2>&1 </dev/null &
+	"${main_cmd[@]}" >"$un/run.log" 2>&1 </dev/null &
 	pid=$!
 	if ! wait_for "$un/run.log" "REST server started" 120; then
 		tail -n 20 "$un/run.log" >&2
@@ -385,7 +544,7 @@ if [ -z "$un_fail" ]; then
 		if [ "$code" != 503 ]; then
 			un_fail="/v1/barrier/status answered $code before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
 		else
-			(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/pin" | base64 | tr -d '\n')" >"$un/unseal.json")
+			(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/state/dev-so-pin" | base64 | tr -d '\n')" >"$un/unseal.json")
 			code=$(req bootstrap 10 /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
 			rm -f "$un/unseal.json"
 			case $code in 2??) ;; *) un_fail="the unseal answered $code, not 2xx" ;; esac
@@ -454,18 +613,18 @@ if grep -q 'Unix socket server started' "$work/prod/run.log" || [ -S "$work/prod
 ok "xkmsd refuses the production config, which configures no key custody (status $rc)"
 
 # 4. Fails closed on a read-only state directory (development config): an
-# initialised node (see init_node) whose whole state is then made read-only.
+# initialised node (see unit_pre) whose whole state is then made read-only.
 mkdir -p "$work/ro/state" "$work/ro/run"
 c=$(<"$devconf")
 c=${c//\/var\/lib\/xkms/$work/ro/state}
 c=${c//\/run\/xkms/$work/ro/run}
 printf '%s\n' "$c" >"$work/ro/xkmsd.yaml"
-why=$(init_node "$work/ro") || die "$why for the read-only check"
+unit_pre "$work/ro" || die "$why for the read-only check"
 chmod -R a-w "$work/ro/state"
 for d in "$work/ro/state" "$work/ro/state/storage"; do
 	if (: >"$d/probe") 2>/dev/null; then die "a read-only directory is still writable here: the read-only check proves nothing"; fi
 done
-"$bin" --config "$work/ro/xkmsd.yaml" >"$work/ro/run.log" 2>&1 &
+"${main_cmd[@]}" >"$work/ro/run.log" 2>&1 &
 pid=$!
 for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$pid" 2>/dev/null; then die "xkmsd keeps running on a read-only state directory"; fi

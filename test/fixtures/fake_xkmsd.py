@@ -11,8 +11,10 @@ an unverified certificate fails the handshake. Every route but /health then
 needs a verified peer, else 401.
 
 Environment:
-  FAKE_INIT=fail         init exits 1 and writes nothing
-  FAKE_DAEMON            noready, serve-any, ignore-ro, sigterm-silent,
+  FAKE_INIT=fail         init exits 1 and writes nothing (as does every init
+                         of a node that has its ca-bundle.pem already)
+  FAKE_DAEMON            noready, serve-any, ignore-ro, rekey (one more line
+                         in admin-key.pem at every start), sigterm-silent,
                          sigterm-nonzero, sigterm-die, sealed-shutdown,
                          sealed-text (see the term handler); exit-early (right
                          after its first ready status answer the node logs
@@ -49,6 +51,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -74,6 +77,10 @@ if len(sys.argv) > 1 and sys.argv[1] == "init":
         print("stub: init failed")
         sys.exit(1)
     st = sys.argv[sys.argv.index("-data-dir") + 1]
+    if os.path.exists(st + "/ca-bundle.pem"):
+        # As xkmsd: a second init of a node is refused (status 1).
+        print("stub: already initialised")
+        sys.exit(1)
     os.makedirs(st + "/unified-tls", exist_ok=True)
     selfsigned("127.0.0.1", st + "/unified-tls/key.pem", st + "/unified-tls/cert.pem")
     selfsigned("xkms-admin", st + "/admin-key.pem", st + "/admin-cert.pem")
@@ -130,6 +137,21 @@ if not os.access(state, os.W_OK):
     print("stub: the state directory is read-only")
     sys.exit(1)
 storage = re.search(r'datastore:.*?path: "([^"]+)"', cfg, re.S).group(1)
+cafile_cfg = re.search(r'ca_file: "([^"]+)"', cfg)
+if mode != "serve-any" and cafile_cfg and not os.path.exists(cafile_cfg.group(1)):
+    # v0.67.0-alpha on a state init never wrote: the server CA bundle the
+    # configuration names is missing, the daemon refuses to start.
+    p = cafile_cfg.group(1)
+    print(json.dumps({"level": "ERROR", "msg": "Failed to create server",
+                      "error": "failed to initialize qrdb storage: failed to create embedded qrdb node: qrdb node: "
+                               "build unified server TLS config: failed to read %s: open %s: no such file or directory"
+                               % (p, p)}), flush=True)
+    sys.exit(1)
+if mode == "rekey":
+    # A daemon that rewrites a key at every start (one more line in the
+    # admin client key, which still loads).
+    with open(storage + "/admin-key.pem", "a") as f:
+        f.write("\n")
 ui = os.environ.get("FAKE_UI", "noui")
 unseal_mode = os.environ.get("FAKE_UNSEAL", "")
 status_delay = [int(os.environ.get("FAKE_STATUS_DELAY", "0"))]
@@ -276,6 +298,10 @@ gport = re.search(r"grpc_port: (\d+)", cfg)
 if re.search(r"^  grpc: true", cfg, re.M) and gport:
     print("gRPC server started addr=127.0.0.1:%s" % gport.group(1), flush=True)
 s = socket.socket(socket.AF_UNIX)
+# A second start on the same state finds the socket file of the first one
+# (the fixture does not remove it on exit); xkmsd starts there again.
+if os.path.exists(sock) and stat.S_ISSOCK(os.lstat(sock).st_mode):
+    os.unlink(sock)
 s.bind(sock)
 s.listen(1)
 SEALED = "Shutdown signal received before the server was up (sealed wait ended); exiting"

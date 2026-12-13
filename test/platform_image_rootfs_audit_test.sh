@@ -403,15 +403,20 @@ for mut in muts:
             sys.exit(f"mk.py: unknown xkms-link {arg}")
     elif name == "dev-profile":
         # The development xkmsd profile the debug image installs: its
-        # configuration, the repository's drop-in that starts xkmsd on it, and
-        # the link that enables the unit. arg names one part to leave out
-        # (config, dropin, enable) or "extra", a drop-in that sets one more line;
-        # "shared" or "etc" installs the repository's drop-in, the same name
-        # and content, in the shared service.d/ or under /etc instead.
-        if arg not in ("", "config", "dropin", "enable", "extra", "shared", "etc"):
+        # configuration, its provisioning step, the repository's drop-in that
+        # starts xkmsd on it, and the link that enables the unit. arg names one
+        # part to leave out (config, provision, dropin, enable), "noexec" (the
+        # provisioning step without an execute bit) or "extra", a drop-in that
+        # sets one more line; "shared" or "etc" installs the repository's
+        # drop-in, the same name and content, in the shared service.d/ or under
+        # /etc instead.
+        if arg not in ("", "config", "provision", "noexec", "dropin", "enable", "extra", "shared", "etc"):
             sys.exit(f"mk.py: unknown dev-profile {arg}")
         if arg != "config":
             f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
+        if arg != "provision":
+            d("usr/libexec")
+            f("usr/libexec/xkmsd-dev-provision", b"#!/bin/sh\n", 0o644 if arg == "noexec" else 0o755)
         if arg != "dropin":
             with open(os.path.join(os.path.dirname(unit_path), "..", "dev", "50-xkmsd-dev.conf"), "rb") as fh:
                 dropin = fh.read()
@@ -915,6 +920,12 @@ mk dev-noconfig.tar dev-profile=config
 audit --tar "$TMP_ROOT/dev-noconfig.tar" --profile debug
 check "a debug rootfs without the development configuration fails" 1 \
 	"FAIL units: no /etc/xkms/xkmsd-dev.yaml regular file: the debug image runs xkmsd on it; $DEVP"
+for part in provision noexec; do
+	mk "dev-$part.tar" "dev-profile=$part"
+	audit --tar "$TMP_ROOT/dev-$part.tar" --profile debug
+	check "a debug rootfs without an executable provisioning step ($part) fails" 1 \
+		"FAIL units: no /usr/libexec/xkmsd-dev-provision executable regular file: the debug image runs it before xkmsd; $DEVP"
+done
 mk dev-nodropin.tar dev-profile=dropin
 audit --tar "$TMP_ROOT/dev-nodropin.tar" --profile debug
 check "a debug rootfs without the development drop-in fails" 1 \
@@ -922,11 +933,12 @@ check "a debug rootfs without the development drop-in fails" 1 \
 mk dev-extra.tar dev-profile=extra
 audit --tar "$TMP_ROOT/dev-extra.tar" --profile debug
 check "a development drop-in that sets one more line fails" 1 \
-	"FAIL units: $DEVD line 8: [Service] User=: a drop-in changes xkmsd.service" \
+	"FAIL units: $DEVD line 9: [Service] User=: a drop-in changes xkmsd.service" \
 	"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service"
 audit --tar "$TMP_ROOT/dev.tar"
 check "the development profile on a production rootfs fails" 1 \
 	"FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image" \
+	"FAIL units: /usr/libexec/xkmsd-dev-provision is the development provisioning step: never on a production image" \
 	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service)$DIS" \
 	"FAIL units: $DEVD line 6: [Service] ExecStart=: a drop-in changes xkmsd.service"
 # On a production image anything at /etc/xkms/xkmsd-dev.yaml fails, whether

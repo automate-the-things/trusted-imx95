@@ -13,6 +13,8 @@ image_rel=platform-image/recipes-core/images/trusted-imx95-image.bb
 unit_rel=platform-image/recipes-security/xkmsd/files/xkmsd.service
 conf_rel=platform-image/recipes-security/xkmsd/files/xkmsd.yaml
 dev_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml
+dropin_rel=platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf
+provision_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev-provision.sh
 netface_rel=scripts/platform-image-xkmsd-netface.sh
 build_rel=platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
 mount_rel=platform-image/recipes-security/xkmsd/files/var-lib-xkms.mount
@@ -437,6 +439,8 @@ dev_recipe_ok() {
 	done
 	has "$f" 'file://xkmsd-dev.yaml' || { echo "the development config is not in SRC_URI"; return 1; }
 	has "$f" 'file://50-xkmsd-dev.conf' || { echo "the drop-in is not in SRC_URI"; return 1; }
+	has "$f" 'file://xkmsd-dev-provision.sh' || { echo "the provisioning step is not in SRC_URI"; return 1; }
+	has "$f" '${libexecdir}/xkmsd-dev-provision' || { echo "the provisioning step is not installed"; return 1; }
 	[ "$(val "$f" 'RDEPENDS:${PN}')" = xkmsd ] || { echo "RDEPENDS is not the xkmsd package"; return 1; }
 	return 0
 }
@@ -485,7 +489,9 @@ smoke_ok() {
 	for want in 'rev=$(val SRCREV)' 'build=$root/platform-image/recipes-security/xkmsd/files/xkmsd-build.sh' \
 		'sh "$build" "$src" "$bin" "$pv" "$rev"' 'conf=$root/platform-image/recipes-security/xkmsd/files/xkmsd.yaml' \
 		'devconf=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml' \
-		'"$bin" --config "$work/xkmsd.yaml"' '"$bin" --config "$work/prod/xkmsd.yaml"' 'refuses the production config' 'Server shutdown complete' \
+		'dropin=$root/platform-image/recipes-security/xkmsd/dev/50-xkmsd-dev.conf' 'unit_pre "$work"' '"${main_cmd[@]}"' \
+		'the provisioning step changed the existing state on the second start' 'the second start changed the node' \
+		'"$bin" --config "$work/prod/xkmsd.yaml"' 'refuses the production config' 'Server shutdown complete' \
 		'chmod -R a-w "$work/ro/state"' 'the read-only check proves nothing' "refuses to start on a read-only state directory" \
 		'status --porcelain --ignored' "stat -c '%u %a'" 'systemd-analyze verify' 'systemd-analyze condition'; do
 		has "$s" "$want" || { echo "the smoke test lacks '$want'"; return 1; }
@@ -712,7 +718,7 @@ mkdir -p "$smk/scripts" "$smk/bin" "$sx/files" "$sx/dev"
 cp "$ROOT/scripts/platform-image-xkmsd-smoke.sh" "$ROOT/$netface_rel" "$smk/scripts/"
 cp "$ROOT/$recipe_rel" "$sx/"
 cp "$ROOT/$conf_rel" "$ROOT/$unit_rel" "$ROOT/$mount_rel" "$sx/files/"
-cp "$ROOT/$dev_rel" "$sx/dev/"
+cp "$ROOT/$dev_rel" "$ROOT/$dropin_rel" "$ROOT/$provision_rel" "$sx/dev/"
 cat >"$smk/bin/git" <<'EOF'
 #!/bin/sh
 d=.
@@ -762,6 +768,7 @@ else
 	check "smoke: a stubbed clean build-and-start passes" 0 "xkmsd-smoke: all passed" \
 		"ok   xkmsd reaches its ready state" \
 		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
+		"ok   a second start over the existing state: the provisioning step leaves it byte-identical, the node keeps its CA and keys" \
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
@@ -1033,7 +1040,7 @@ else
 		"bring-up(the unseal answered 503, not 2xx)"
 	no_burnin "netface: a node left sealed gets no burn-in"
 	nf_run FAKE_INIT=fail
-	check "netface: a failed init fails, it does not skip" nonzero "bring-up(init)" "xkmsd-netface: FAIL:"
+	check "netface: a failed init fails, it does not skip" nonzero "bring-up(the provisioning step (ExecStartPre=" "xkmsd-netface: FAIL:"
 	no_burnin "netface: a failed init gets no burn-in"
 	nf_run FAKE_UNSEAL=open-at-start
 	check "netface: a node that starts unsealed fails" nonzero \
@@ -1139,6 +1146,44 @@ else
 	else
 		fail "the debug profile in the smoke tree names the board CA" "no '$noca' in $dev_rel"
 	fi
+	# Both scripts start xkmsd the debug image's way: the drop-in's
+	# provisioning step, then its ExecStart, from an empty state directory.
+	# A drop-in without the provisioning step fails both: nothing else
+	# initialises the node.
+	nopre=$'\nExecStartPre=/usr/libexec/xkmsd-dev-provision /usr/bin/xkmsd /etc/xkms/xkmsd-dev.yaml /var/lib/xkms'
+	if t=$(mut_tree nopre "$dropin_rel" "$nopre" ''); then
+		SMOKE_TREE=$t smoke_run nopre
+		check "smoke: a drop-in without the provisioning step fails" nonzero \
+			"xkmsd-smoke: FAIL: xkmsd did not reach its ready state"
+		NF_TREE=$t nf_run
+		check "netface: a drop-in without the provisioning step fails" nonzero \
+			"xkmsd-netface: FAIL:" "bring-up("
+		no_burnin "netface: a drop-in without the provisioning step gets no burn-in"
+	else
+		fail "the drop-in runs the provisioning step" "no '$nopre' in $dropin_rel"
+	fi
+	# The second start over the existing state: a provisioning step that
+	# writes to it, or that runs init again, fails; so does a daemon that
+	# changes the node's keys.
+	keep=$'\techo "xkmsd-dev-provision: $storage exists: nothing changed"\n\texit 0'
+	if t=$(mut_tree provtouch "$provision_rel" "$keep" $'\tdate >"$state/last-start"\n\texit 0'); then
+		SMOKE_TREE=$t smoke_run provtouch
+		check "smoke: a provisioning step that writes to the existing state fails" nonzero \
+			"xkmsd-smoke: FAIL: the provisioning step changed the existing state on the second start"
+	else
+		fail "the provisioning step leaves existing state alone" "no exists branch in $provision_rel"
+	fi
+	again='if [ -e "$storage" ] || [ -L "$storage" ]; then'
+	if t=$(mut_tree provagain "$provision_rel" "$again" 'if false; then'); then
+		SMOKE_TREE=$t smoke_run provagain
+		check "smoke: a provisioning step that runs init over the existing state fails" nonzero \
+			"xkmsd-smoke: FAIL: the provisioning step (ExecStartPre=" "failed on the second start over the existing state"
+	else
+		fail "the provisioning step tests for existing state" "no '$again' in $provision_rel"
+	fi
+	smoke_run rekey FAKE_DAEMON=rekey
+	check "smoke: a second start that changes the node's keys fails" nonzero \
+		"xkmsd-smoke: FAIL: the second start changed the node's CA or keys"
 fi
 
 finish
