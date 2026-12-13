@@ -58,7 +58,7 @@ if [ -z "$repo" ]; then
 	repo=https://${repo#git://}
 fi
 [ "$(id -u)" != 0 ] || die "run as a non-root user: a read-only directory does not stop root"
-for tool in git go gcc pkg-config; do
+for tool in git go gcc pkg-config curl od base64; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
 
@@ -211,7 +211,49 @@ wait_for() {
 	return 1
 }
 
-# 3. Start on the development config, reach ready, stop on SIGTERM.
+# term_stop LOG WANT UNWANTED: SIGTERM to $pid; the stop must take under 30 s,
+# exit with status 0, panic nowhere, log WANT and not UNWANTED (fixed strings,
+# exact text). A failure is recorded in sigterm_fail, not fatal: steps 3b and 4
+# below are security checks of their own and must run and report whatever the
+# stop does. The script fails after them (see the end).
+sigterm_fail=
+term_stop() {
+	local i rc=0 why=
+	kill -TERM "$pid"
+	for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -KILL "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		why="did not stop within 30 s of SIGTERM"
+	else
+		wait "$pid" || rc=$?
+		# A status of 143 is the signal killing the process (nothing shut
+		# down); it fails like any other non-zero status.
+		if [ "$rc" -ne 0 ]; then
+			why="stopped on SIGTERM with status $rc, not 0"
+		elif grep -q -E 'panic:|^goroutine ' "$1"; then
+			why="panicked on SIGTERM"
+		elif ! grep -q -F -- "$2" "$1"; then
+			why="stopped on SIGTERM without logging '$2'"
+		elif grep -q -F -- "$3" "$1"; then
+			why="logged '$3' on SIGTERM"
+		fi
+	fi
+	pid=
+	[ -n "$why" ] || return 0
+	tail -n 20 "$1" >&2
+	echo "xkmsd-smoke: FAIL: $4: xkmsd $why" >&2
+	sigterm_fail="${sigterm_fail:+$sigterm_fail; }$4: $why"
+	return 1
+}
+shutdown_line='Server shutdown complete'
+# Since go-xkms v0.67.0-alpha a node stopped while still sealed ends its sealed
+# wait with this line and status 0; its servers never came up, so there is no
+# 'Server shutdown complete'. Before v0.67.0-alpha it logged that line.
+sealed_line='Shutdown signal received before the server was up (sealed wait ended); exiting'
+
+# 3. Start on the development config, reach ready (sealed), stop on SIGTERM:
+# status 0 and the sealed-wait line, exactly.
 "$bin" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 &
 pid=$!
 if ! wait_for "$work/run.log" 'Unix socket server started' 120; then
@@ -221,38 +263,86 @@ fi
 [ -S "$work/run/xkms.sock" ] || die "the ready state is logged but $work/run/xkms.sock is no socket"
 kill -0 "$pid" 2>/dev/null || die "xkmsd exited after it was ready"
 ok "xkmsd reaches its ready state on the development config (socket served, node sealed)"
-kill -TERM "$pid"
-for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-# The stop is checked fail-closed, but its failure is recorded, not fatal here:
-# steps 3b and 4 below are security checks of their own and must run and report
-# whatever the stop does. The script fails after them (see the end).
-sigterm_fail=
-if kill -0 "$pid" 2>/dev/null; then
-	kill -KILL "$pid" 2>/dev/null || true
-	wait "$pid" 2>/dev/null || true
-	sigterm_fail="xkmsd did not stop within 30 s of SIGTERM"
-else
-	rc=0
-	wait "$pid" || rc=$?
-	# Only a clean stop passes: exit status 0 and the daemon's own
-	# shutdown-complete log line. A status of 143 (the signal killed the
-	# process, nothing shut down) or any other non-zero status fails, and so does
-	# status 0 with no such line.
-	if [ "$rc" -ne 0 ]; then
-		tail -n 20 "$work/run.log" >&2
-		sigterm_fail="xkmsd stopped on SIGTERM with status $rc, not 0"
-	elif grep -q -E 'panic:|^goroutine ' "$work/run.log"; then
-		sigterm_fail="xkmsd panicked on SIGTERM"
-	elif ! grep -q 'Server shutdown complete' "$work/run.log"; then
-		tail -n 20 "$work/run.log" >&2
-		sigterm_fail="xkmsd stopped on SIGTERM without logging 'Server shutdown complete'"
+if term_stop "$work/run.log" "$sealed_line" "$shutdown_line" sealed; then
+	ok "a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
+fi
+
+# 3a. The same stop on an unsealed node: one of its own, initialised with a
+# PIN made here (temp dir, mode 0600, never printed, never on a command line:
+# init reads it from its environment, the unseal from a file), with the
+# client-CA file and REST on a loopback port for the unseal (the local socket
+# answers no REST request). It must answer /health 200 (unsealed), then stop on
+# SIGTERM with status 0 and 'Server shutdown complete', exactly.
+un=$work/un
+st=$un/state/storage
+rest_port=${XKMSD_SMOKE_REST_PORT:-18643}
+mkdir -p "$un/state" "$un/run"
+c=$(<"$devconf")
+c=${c//\/var\/lib\/xkms/$un/state}
+c=${c//\/run\/xkms/$un/run}
+nl=$'\n'
+un_fail=
+for l in '  host: "127.0.0.1"' '  rest: false' '  client_auth: "verify"'; do
+	[[ $c == *"$l"* ]] || un_fail="dev/xkmsd-dev.yaml lacks the line '$l'"
+done
+c=${c/  host: \"127.0.0.1\"/  host: \"127.0.0.1\"${nl}  rest_port: $rest_port}
+c=${c/  rest: false/  rest: true}
+c=${c/  client_auth: \"verify\"/  client_auth: \"verify\"${nl}  ca_file: \"$st/ca-bundle.pem\"}
+printf '%s\n' "$c" >"$un/xkmsd.yaml"
+(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$un/pin")
+if [ -z "$un_fail" ] && ! XKMS_SO_PIN=$(<"$un/pin") "$bin" init -config "$un/xkmsd.yaml" \
+	-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$st" >"$un/init.log" 2>&1 </dev/null; then
+	tail -n 5 "$un/init.log" >&2
+	un_fail="xkmsd init failed"
+fi
+for l in admin-cert.pem admin-key.pem ca-bundle.pem; do
+	[ -n "$un_fail" ] || [ -s "$st/$l" ] || un_fail="xkmsd init wrote no $l"
+done
+# req PATH OUT [CURL ARGS...]: a request with the admin client certificate,
+# the server checked against the node's own TLS files (the bundle once
+# unsealed, the self-signed certificate before); prints the status.
+req() {
+	local f code path=$1 out=$2
+	shift 2
+	for f in "$st/unified-tls/ca-bundle.pem" "$st/unified-tls/cert.pem"; do
+		[ -s "$f" ] || continue
+		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" --cert "$st/admin-cert.pem" \
+			--key "$st/admin-key.pem" -o "$out" -w '%{http_code}' "$@" \
+			"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err"); then
+			printf '%s' "$code"
+			return 0
+		fi
+	done
+	printf '000'
+}
+if [ -z "$un_fail" ]; then
+	"$bin" --config "$un/xkmsd.yaml" >"$un/run.log" 2>&1 </dev/null &
+	pid=$!
+	if ! wait_for "$un/run.log" "REST server started" 120; then
+		tail -n 20 "$un/run.log" >&2
+		un_fail="xkmsd did not start REST on 127.0.0.1:$rest_port"
+	else
+		(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/pin" | base64 | tr -d '\n')" >"$un/unseal.json")
+		code=$(req /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
+		rm -f "$un/unseal.json"
+		for ((i = 0; i < ${XKMSD_SMOKE_UNSEAL_WAIT:-60}; i++)); do
+			[ "$(req /health "$un/health.body")" = 200 ] && break
+			sleep 1
+		done
+		[ "$i" -lt "${XKMSD_SMOKE_UNSEAL_WAIT:-60}" ] ||
+			un_fail="the node did not unseal (the unseal answered $code; /health never answered 200)"
 	fi
 fi
-pid=
-if [ -n "$sigterm_fail" ]; then
-	echo "xkmsd-smoke: FAIL: $sigterm_fail" >&2
-else
-	ok "xkmsd stops cleanly on SIGTERM (status 0, 'Server shutdown complete' logged)"
+if [ -n "$un_fail" ]; then
+	if [ -n "$pid" ]; then
+		kill -KILL "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		pid=
+	fi
+	sigterm_fail="${sigterm_fail:+$sigterm_fail; }unsealed: $un_fail"
+	echo "xkmsd-smoke: FAIL: unsealed: $un_fail" >&2
+elif term_stop "$un/run.log" "$shutdown_line" "$sealed_line" unsealed; then
+	ok "an unsealed xkmsd stops on SIGTERM with status 0 and '$shutdown_line'"
 fi
 
 # 3b. The packaged (production) config configures no key custody, and go-xkms at
@@ -293,7 +383,7 @@ pid=
 if grep -q 'Unix socket server started' "$work/ro/run.log"; then die "xkmsd served its socket on a read-only state directory"; fi
 ok "xkmsd refuses to start on a read-only state directory (status $rc)"
 
-# The SIGTERM stop (step 3) was recorded and the refusal checks above ran either
+# The SIGTERM stops (steps 3 and 3a) were recorded and the refusal checks above ran either
 # way; a failed stop fails the run here, after they reported.
 [ -z "$sigterm_fail" ] || die "the SIGTERM stop failed ($sigterm_fail); steps 3b and 4 ran and reported above"
 
