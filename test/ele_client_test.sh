@@ -1275,24 +1275,49 @@ EOF
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
 
 	# An unlisted key parameter (ML-DSA): exit 4 and no library call. The
-	# generate's own record, the K2 evidence, is judged alone: it names the
-	# parameter asked for, sent and acknowledged no flag, holds no key and
-	# carries exit 4.
+	# generate's own record, the K2 evidence, is judged alone, as the board
+	# step runs it (docs/secure-key-handling/board-validation.md, K2: no
+	# --split-confirmed): it names the parameter asked for, sent and
+	# acknowledged no flag, holds no key and carries exit 4. The trace file
+	# is compared byte for byte, its one newline included.
 	k2_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
-	k2_gen_ok() { # k2_gen_ok TRACE: TRACE is exactly the K2 generate record
-		[ "$(cat "$1")" = "$k2_gen" ]
+	printf '%s\n' "$k2_gen" >"$tmp/k2_want.jsonl"
+	k2_gen_ok() { # k2_gen_ok TRACE: TRACE is exactly the K2 generate record and its newline
+		cmp -s "$tmp/k2_want.jsonl" "$1"
 	}
-	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log"
-	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
+	k2_doc='ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>'
+	if grep -qF -- "| \`$k2_doc\`" "$ROOT/docs/secure-key-handling/board-validation.md"; then
+		pass "the board's K2 command is the invocation traced here, without --split-confirmed"
+	else
+		fail "board-validation.md's K2 command is not: $k2_doc"
+	fi
+	# The comparison itself: an extra blank line, or no final newline, fails.
+	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
+	printf '%s' "$k2_gen" >"$tmp/k2_nonl.jsonl"
+	if k2_gen_ok "$tmp/k2_blank.jsonl" || k2_gen_ok "$tmp/k2_nonl.jsonl"; then
+		fail "the K2 comparison accepts an extra blank line or a missing newline"
+	else
+		pass "the K2 comparison refuses an extra blank line and a missing newline"
+	fi
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log" "$tmp/k2_blank.jsonl" "$tmp/k2_nonl.jsonl"
+	trun 4 --trace-fd 8 5 3 gen ml-dsa-65
 	mv "$tmp/tr_fake.jsonl" "$tmp/tr_k2gen.jsonl"
 	if k2_gen_ok "$tmp/tr_k2gen.jsonl"; then
-		pass "gen ml-dsa-65 traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4"
+		pass "gen ml-dsa-65 (the board's K2 command) traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4"
 	else
-		fail "gen ml-dsa-65 traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4" \
+		fail "gen ml-dsa-65 (the board's K2 command) traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4" \
 			"got: $(cat "$tmp/tr_k2gen.jsonl")"
 	fi
+	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
+	if k2_gen_ok "$tmp/tr_fake.jsonl"; then
+		pass "gen ml-dsa-65 with --split-confirmed traces the same record"
+	else
+		fail "gen ml-dsa-65 with --split-confirmed traces another record" "got: $(cat "$tmp/tr_fake.jsonl")"
+	fi
+	rm -f "$tmp/tr_fake.jsonl"
 	trun 4 --trace-fd 8 5 3 sign ml-dsa-65 7 6
-	[ "$(cat "$tmp/tr_fake.jsonl")" = '{"api":"hsm","op":"sign","key_id":7,"exit":4}' ] ||
+	printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":4}' >"$tmp/k2_sign_want.jsonl"
+	cmp -s "$tmp/k2_sign_want.jsonl" "$tmp/tr_fake.jsonl" ||
 		fail "sign ml-dsa-65 did not trace one sign record with exit 4" "got: $(cat "$tmp/tr_fake.jsonl")"
 	[ ! -e "$tmp/hsm.log" ] || fail "an unsupported request over the fake made a library call"
 	cat "$tmp/tr_k2gen.jsonl" "$tmp/tr_fake.jsonl" >"$tmp/tr_k2.jsonl"
@@ -1313,7 +1338,7 @@ EOF
 	check "the wrong-exit client compiles" 0
 	rm -f "$tmp/tr_gexit.jsonl"
 	rc=0
-	"$tmp/ele_cli_gexit" --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65 3<"$tmp/tnonce" 8>>"$tmp/tr_gexit.jsonl" \
+	"$tmp/ele_cli_gexit" --trace-fd 8 5 3 gen ml-dsa-65 3<"$tmp/tnonce" 8>>"$tmp/tr_gexit.jsonl" \
 		>/dev/null 2>&1 || rc=$?
 	[ "$rc" = 4 ] || fail "the wrong-exit client's gen ml-dsa-65 exited $rc, want 4"
 	if k2_gen_ok "$tmp/tr_gexit.jsonl"; then
