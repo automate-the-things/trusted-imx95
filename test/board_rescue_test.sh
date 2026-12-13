@@ -871,7 +871,7 @@ done
 big_manifest() { # big_manifest <dir> <raw bytes of mmcblk0>
 	local d f b s
 	rm -rf "$1"
-	cp -r "$tmp/bk" "$1"
+	cp -R "$tmp/bk" "$1"
 	while read -r d f b s; do
 		[ "$d" != mmcblk0 ] || b=$2
 		echo "$d $f $b $s"

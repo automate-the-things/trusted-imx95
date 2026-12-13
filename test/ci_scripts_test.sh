@@ -2499,7 +2499,7 @@ scanroute() { # scanroute <run id> <attempt> <annotations reply> [job conclusion
 }
 note() { printf '200 [{"title":"releasability-scan","message":"%s","annotation_level":"notice"}]' "$1"; }
 mqreset() { # #11 queued alone on main, both scans successful
-	rm -f "$mqr"/*
+	rm -f "${mqr:?}"/*
 	route refs "200 [$(qref 11 "$MB" "$M11")]"
 	route pull-11 "$(pull 11 "$MH11")"
 	route "runs-$MH11-pull_request_target" "$(ok "$MH11" pull_request_target)"
@@ -2772,7 +2772,7 @@ relbase=
 # the parents. Each case is one pull request queued alone, both scans
 # successful.
 mqone() { # mqone <pr> <base> <head> <queue commit>
-	rm -f "$mqr"/*
+	rm -f "${mqr:?}"/*
 	route refs "200 [$(qref "$1" "$2" "$4")]"
 	route "pull-$1" "$(pull "$1" "$3")"
 	route "runs-$3-pull_request_target" "$(ok "$3" pull_request_target)"

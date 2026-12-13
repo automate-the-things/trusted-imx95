@@ -88,7 +88,7 @@ PATTERNS=(
 # GNU grep may print "binary file matches" for a line that is not valid in the
 # locale; -a keeps it printing the line. BusyBox grep has no -a and no such rule.
 GREP_TEXT=()
-if printf 'x\n' | grep -a -q x 2>/dev/null; then GREP_TEXT=(-a); fi
+if grep -a -q x <<<x 2>/dev/null; then GREP_TEXT=(-a); fi
 
 # scan <root>: print "<relative path>:<line>:<text>" for every hit, rc 0 when none.
 scan() {
