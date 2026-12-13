@@ -38,6 +38,9 @@ tls:
   # "verify" checks a certificate a client presents and still lets /health
   # answer without one; the production file requires one.
   client_auth: "verify"
+  # Client certificates verify against the board CA that `xkmsd init` writes
+  # (<datastore.path>/ca-bundle.pem), never the system roots.
+  ca_file: "/var/lib/xkms/storage/ca-bundle.pem"
   # v0.67.0-alpha also needs the Common Name of the CA-issued server
   # certificate: the loopback address server.host binds, no host name.
   server_cn: "127.0.0.1"

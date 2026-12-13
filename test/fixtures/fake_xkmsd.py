@@ -14,7 +14,20 @@ Environment:
   FAKE_INIT=fail         init exits 1 and writes nothing
   FAKE_DAEMON            noready, serve-any, ignore-ro, sigterm-silent,
                          sigterm-nonzero, sigterm-die, sealed-shutdown,
-                         sealed-text (see the term handler)
+                         sealed-text (see the term handler); exit-early (right
+                         after its first ready status answer the node logs
+                         'Server shutdown complete' and exits 0, before any
+                         signal)
+  FAKE_TLS               the server certificates. By default the sealed node
+                         serves the bootstrap certificate init wrote
+                         (unified-tls/cert.pem); the first unseal writes a
+                         server CA (unified-tls/ca-bundle.pem) and the node
+                         then serves a certificate that CA issued. no-bundle:
+                         no bundle is written; keep-bootstrap: the node keeps
+                         its bootstrap certificate; untrusted: the sealed node
+                         serves a certificate init did not write
+  FAKE_STATUS_SLOW=S     each ready /v1/barrier/status answer after the unseal
+                         waits S seconds
   FAKE_UI                noui (default: /ui/ is an unknown route), console
                          (/ui/ serves a page), body (/ui/ is a 404 with a body
                          of its own), sealed (every unseal is refused: 503)
@@ -24,8 +37,9 @@ Environment:
                          /v1/barrier/status still reports sealed: true)
   FAKE_STATUS_DELAY=N    the first N GETs of /v1/barrier/status after the
                          unseal answer 503 (a server still provisioning)
-  FAKE_RECORD=DIR        the daemon writes its PID to DIR/daemon.pid and a
-                         copy of its config to DIR/config.yaml
+  FAKE_RECORD=DIR        the daemon writes its PID to DIR/daemon.pid, a copy
+                         of its config to DIR/config.yaml, and DIR/unseal.posted
+                         when an unseal request reaches it
 """
 import base64
 import json
@@ -121,6 +135,48 @@ unseal_mode = os.environ.get("FAKE_UNSEAL", "")
 status_delay = [int(os.environ.get("FAKE_STATUS_DELAY", "0"))]
 unsealed = [unseal_mode == "open-at-start"]
 lock = threading.Lock()
+tls_mode = os.environ.get("FAKE_TLS", "")
+status_slow = float(os.environ.get("FAKE_STATUS_SLOW", "0"))
+tls_dir = storage + "/unified-tls"
+serving = {}
+
+
+def openssl(*args):
+    subprocess.run(["openssl", *args], check=True, capture_output=True)
+
+
+def server_ctx(cert, key):
+    # Asks for a client certificate and verifies a given one against the
+    # client CA (the config's ca_file); /health stays open without one, as on
+    # the real node.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    cafile = re.search(r'ca_file: "([^"]+)"', cfg)
+    if cafile and os.path.exists(cafile.group(1)):
+        ctx.load_verify_locations(cafile.group(1))
+        ctx.verify_mode = ssl.CERT_OPTIONAL
+    return ctx
+
+
+def transition():
+    # The first unseal: a server CA, a certificate it issues for 127.0.0.1,
+    # the CA as unified-tls/ca-bundle.pem, and the listener on that
+    # certificate from the next connection on.
+    d = state + "/stub-server-ca"
+    os.makedirs(d, exist_ok=True)
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+            "-subj", "/CN=xkms server CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", d + "/ca-key.pem", "-out", d + "/ca.pem")
+    openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-subj", "/CN=127.0.0.1", "-keyout", d + "/key.pem", "-out", d + "/req.pem")
+    with open(d + "/ext", "w") as f:
+        f.write("subjectAltName=IP:127.0.0.1\n")
+    openssl("x509", "-req", "-in", d + "/req.pem", "-CA", d + "/ca.pem", "-CAkey", d + "/ca-key.pem",
+            "-CAcreateserial", "-days", "1", "-extfile", d + "/ext", "-out", d + "/cert.pem")
+    if tls_mode != "no-bundle":
+        shutil.copy(d + "/ca.pem", tls_dir + "/ca-bundle.pem")
+    if tls_mode != "keep-bootstrap":
+        serving["ctx"] = server_ctx(d + "/cert.pem", d + "/key.pem")
 
 
 class H(BaseHTTPRequestHandler):
@@ -144,6 +200,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if record and self.path == "/v1/barrier/unseal":
+            open(record + "/unseal.posted", "w").close()
         if not self.verified():
             return
         if self.path != "/v1/barrier/unseal" or ui == "sealed":
@@ -157,6 +215,9 @@ class H(BaseHTTPRequestHandler):
         if not good:
             return self.answer(400, b'{"error":"bad secret"}\n', "application/json")
         unsealed[0] = True
+        transition()
+        if mode == "exit-early":
+            print("Server shutdown complete", flush=True)
         if unseal_mode == "reject-open":
             return self.answer(500, b'{"error":"internal"}\n', "application/json")
         self.answer(204)
@@ -175,7 +236,14 @@ class H(BaseHTTPRequestHandler):
                     return self.answer(503, b'{"error":"provisioning"}\n', "application/json")
             if unseal_mode == "status-sealed":
                 return self.answer(200, b'{"sealed": true}\n', "application/json")
-            return self.answer(200, b'{"sealed": false, "initialized": true}\n', "application/json")
+            time.sleep(status_slow)
+            self.answer(200, b'{"sealed": false, "initialized": true}\n', "application/json")
+            if mode == "exit-early":
+                # Gone before any stop: the shutdown line is already in the
+                # log from the unseal, and the exit status is 0.
+                self.wfile.flush()
+                os._exit(0)
+            return
         if self.path.startswith("/ui/") and ui == "console":
             return self.answer(200, b"<html><body>console</body></html>\n", "text/html")
         if self.path.startswith("/ui/") and ui == "body":
@@ -185,16 +253,23 @@ class H(BaseHTTPRequestHandler):
 
 if re.search(r"^  rest: true", cfg, re.M) and os.path.exists(storage + "/unified-tls/cert.pem"):
     port = int(re.search(r"rest_port: (\d+)", cfg).group(1))
-    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(storage + "/unified-tls/cert.pem", storage + "/unified-tls/key.pem")
-    cafile = re.search(r'ca_file: "([^"]+)"', cfg)
-    if cafile and os.path.exists(cafile.group(1)):
-        # Asks for a client certificate and verifies a given one against the
-        # client CA; /health stays open without one, as on the real node.
-        ctx.load_verify_locations(cafile.group(1))
-        ctx.verify_mode = ssl.CERT_OPTIONAL
-    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+
+    class TLSServer(ThreadingHTTPServer):
+        # Each connection gets the certificate the node serves at that moment.
+        def get_request(self):
+            conn, addr = self.socket.accept()
+            return serving["ctx"].wrap_socket(conn, server_side=True, do_handshake_on_connect=False), addr
+
+        def handle_error(self, *_):
+            pass
+
+    srv = TLSServer(("127.0.0.1", port), H)
+    if tls_mode == "untrusted":
+        os.makedirs(state + "/stub-untrusted", exist_ok=True)
+        selfsigned("127.0.0.1", state + "/stub-untrusted/key.pem", state + "/stub-untrusted/cert.pem")
+        serving["ctx"] = server_ctx(state + "/stub-untrusted/cert.pem", state + "/stub-untrusted/key.pem")
+    else:
+        serving["ctx"] = server_ctx(tls_dir + "/cert.pem", tls_dir + "/key.pem")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("REST server started addr=127.0.0.1:%d" % port, flush=True)
 gport = re.search(r"grpc_port: (\d+)", cfg)
@@ -211,7 +286,10 @@ def term(*_):
     # 'Server shutdown complete'; both exit 0. sigterm-silent logs nothing;
     # sigterm-nonzero logs the right line and exits 1; sealed-shutdown logs
     # the unsealed line while sealed (the v0.64.2-alpha behaviour);
-    # sealed-text logs other words for the sealed wait.
+    # sealed-text logs other words for the sealed wait; exit-early ignores
+    # the signal once unsealed (it exits by itself).
+    if mode == "exit-early" and unsealed[0]:
+        return
     line = "Server shutdown complete" if unsealed[0] else SEALED
     if not unsealed[0] and mode == "sealed-shutdown":
         line = "Server shutdown complete"

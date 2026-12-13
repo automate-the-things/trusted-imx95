@@ -249,10 +249,13 @@ development host:
   it initialised and unsealed before the burn-in, and fails on a served
   console, on a node left sealed (503 on every route) and on a 404 whose body
   is not the unknown route's.
-- The listener measurement (`make platform-image-xkmsd-netface`) did not run
-  as a whole: its isolated stage needs `unshare`, which the container it was
-  run in refuses. The `/ui/` result above was taken by hand on such a node.
-  No netface inventory or TLS-posture result is recorded for this pin.
+- The S4 run (`make platform-image-xkmsd-netface`) is not done for this pin.
+  Its isolated stage needs `unshare`, which the container it was tried in
+  refuses, so it needs a host that allows user namespaces. On such a host its
+  inventory is still expected to fail on the HTTP/3 listener below until go-xkms
+  decides what that listener is. The `/ui/` result above was taken by hand on
+  such a node. No netface inventory or TLS-posture result is recorded for this
+  pin.
 - **Finding, HTTP/3:** xkmsd never passes its `protocols.quic` key to the
   embedded node, and the node opens an HTTP/3 (UDP) listener on the REST port
   whenever REST is on, with no key to turn it off. The packaged config turns

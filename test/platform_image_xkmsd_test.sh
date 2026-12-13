@@ -486,7 +486,7 @@ smoke_ok() {
 		'sh "$build" "$src" "$bin" "$pv" "$rev"' 'conf=$root/platform-image/recipes-security/xkmsd/files/xkmsd.yaml' \
 		'devconf=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml' \
 		'"$bin" --config "$work/xkmsd.yaml"' '"$bin" --config "$work/prod/xkmsd.yaml"' 'refuses the production config' 'Server shutdown complete' \
-		'chmod 0555 "$work/ro/state"' "refuses to start on a read-only state directory" \
+		'chmod -R a-w "$work/ro/state"' 'the read-only check proves nothing' "refuses to start on a read-only state directory" \
 		'status --porcelain --ignored' "stat -c '%u %a'" 'systemd-analyze verify' 'systemd-analyze condition'; do
 		has "$s" "$want" || { echo "the smoke test lacks '$want'"; return 1; }
 	done
@@ -647,6 +647,12 @@ printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "/etc/ssl/certs/ca-certific
 neg "negative: tls.ca_file is the system bundle" clientca_ok "$scratch/sysca.yaml"
 printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"$'"\n  client_cas: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/clientcas.yaml"
 neg "negative: tls.client_cas widens the pool beyond the board CA" clientca_ok "$scratch/clientcas.yaml"
+# The shipped debug profile asks for client certificates (client_auth:
+# verify), so it must name the board CA itself, not leave it to the runtime
+# checks to add.
+t "the development config verifies client certificates against the board CA" clientca_ok "$ROOT/$dev_rel"
+printf '%s\n' "${d0/$'\n  ca_file: "'"$board_ca"'"'/}" >"$scratch/devnoca.yaml"
+neg "negative: the development config without its tls.ca_file line" clientca_ok "$scratch/devnoca.yaml"
 printf '%s\n' "${c0/$'ratelimit:\n  enabled: true'/$'ratelimit:\n  enabled: false'}" >"$scratch/norl.yaml"
 neg "negative: the rate limit is off" ratelimit_ok "$scratch/norl.yaml"
 printf '%s\n' "${c0/  requests_per_min: 60/  requests_per_min: 0}" >"$scratch/rl0.yaml"
@@ -815,6 +821,52 @@ else
 	smoke_run statussealed FAKE_UNSEAL=status-sealed
 	check "smoke: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 200"
+	# The readiness deadline is hard: a status that answers 200 "sealed":
+	# false but only after the deadline fails; one inside it passes.
+	smoke_run statusslow FAKE_STATUS_SLOW=2
+	check "smoke: a ready status answered 2s late, inside the 5s deadline, passes" 0 "xkmsd-smoke: all passed" \
+		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
+	smoke_run statuslate FAKE_STATUS_SLOW=8
+	check "smoke: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
+		"FAIL: unsealed: the node was not ready 5s after the unseal (/health 200, /v1/barrier/status 000"
+	# Certificate per window: sealed requests trust the bootstrap
+	# unified-tls/cert.pem, requests after the unseal trust only the server CA
+	# bundle the unseal writes (unified-tls/ca-bundle.pem), with no fallback.
+	smoke_run nobundle FAKE_TLS=no-bundle
+	check "smoke: a node that writes no server CA bundle at the unseal fails" nonzero \
+		"FAIL: unsealed: the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal"
+	smoke_run keepboot FAKE_TLS=keep-bootstrap
+	check "smoke: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
+		"FAIL: unsealed: the node still presents its bootstrap certificate 5s after the unseal, not one its server CA bundle issued"
+	# A curl configuration file that turns verification off changes nothing:
+	# with an untrusted server certificate the unseal is never sent.
+	mkdir -p "$scratch/curlhome"
+	printf 'insecure\n' >"$scratch/curlhome/.curlrc"
+	printf 'insecure\n' >"$scratch/curlhome/curlrc"
+	curlrc=(HOME="$scratch/curlhome" CURL_HOME="$scratch/curlhome" XDG_CONFIG_HOME="$scratch/curlhome" FAKE_TLS=untrusted)
+	mkdir -p "$scratch/rec-curlrc"
+	smoke_run curlrc "${curlrc[@]}" FAKE_RECORD="$scratch/rec-curlrc"
+	check "smoke: a .curlrc with 'insecure' does not get an untrusted node unsealed" nonzero \
+		"FAIL: unsealed: /v1/barrier/status answered 000 before the unseal"
+	if [ -e "$scratch/rec-curlrc/unseal.posted" ]; then
+		fail "smoke: the untrusted node got no unseal request" "the unseal was posted to a node whose certificate is untrusted"
+	else
+		pass "smoke: the untrusted node got no unseal request"
+	fi
+	# SIGTERM proves the signal: a daemon gone before the signal, with the
+	# shutdown line already in its log, fails the unsealed stop.
+	smoke_run exitearly FAKE_DAEMON=exit-early
+	check "smoke: a daemon that exits 0 before the SIGTERM, shutdown line already logged, fails the unsealed stop" nonzero \
+		"FAIL: unsealed: xkmsd" \
+		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
+		"ok   xkmsd refuses the production config" \
+		"ok   xkmsd refuses to start on a read-only state directory" \
+		"FAIL: the SIGTERM stop failed"
+	if [[ $OUT == *"ok   an unsealed xkmsd stops on SIGTERM"* ]]; then
+		fail "smoke: an early exit is not counted as a SIGTERM stop" "$OUT"
+	else
+		pass "smoke: an early exit is not counted as a SIGTERM stop"
+	fi
 	smoke_run prodserve FAKE_DAEMON=serve-any
 	check "smoke: a daemon that serves the production config (no key custody) fails" nonzero \
 		"FAIL: xkmsd keeps running on the production config"
@@ -997,18 +1049,42 @@ else
 	nf_run FAKE_UNSEAL=status-sealed
 	check "netface: a status that still reports sealed after the unseal fails at the deadline" nonzero \
 		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 200"
+	nf_run FAKE_STATUS_SLOW=2
+	check "netface: a ready status answered 2s late, inside the 5s deadline, passes" 0 "${nf_pass[@]}"
+	nf_run FAKE_STATUS_SLOW=8
+	check "netface: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
+		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 000"
+	no_burnin "netface: a late ready status gets no burn-in"
+	nf_run FAKE_TLS=no-bundle
+	check "netface: a node that writes no server CA bundle at the unseal fails" nonzero \
+		"bring-up(the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the 5s after the unseal)"
+	no_burnin "netface: a node with no server CA bundle gets no burn-in"
+	nf_run FAKE_TLS=keep-bootstrap
+	check "netface: a node that keeps its bootstrap certificate after the unseal fails" nonzero \
+		"bring-up(the node still presents its bootstrap certificate 5s after the unseal, not one its server CA bundle issued)"
+	no_burnin "netface: a node on its bootstrap certificate gets no burn-in"
+	mkdir -p "$scratch/rec-nfcurlrc"
+	nf_run "${curlrc[@]}" FAKE_RECORD="$scratch/rec-nfcurlrc"
+	check "netface: a .curlrc with 'insecure' does not get an untrusted node unsealed" nonzero \
+		"bring-up(/v1/barrier/status answered 000 before the unseal"
+	if [ -e "$scratch/rec-nfcurlrc/unseal.posted" ]; then
+		fail "netface: the untrusted node got no unseal request" "the unseal was posted to a node whose certificate is untrusted"
+	else
+		pass "netface: the untrusted node got no unseal request"
+	fi
 	# The request helpers must send the admin client certificate: with the
 	# --cert/--key pair taken out of either, the positive run fails.
 	certs='--cert "$st/admin-cert.pem" --key "$st/admin-key.pem"'
-	# mut_tree NAME FILE: a copy of the smoke tree whose FILE has the request
-	# helper's client-certificate pair removed; prints the tree.
+	# mut_tree NAME FILE [FROM TO]: a copy of the smoke tree whose FILE has
+	# every FROM replaced by TO (default: the request helper's
+	# client-certificate pair removed); prints the tree.
 	mut_tree() {
-		local t=$scratch/mut-$1 f c
+		local t=$scratch/mut-$1 f c from=${3-$certs} to=${4-}
 		cp -R "$smk" "$t"
 		f=$t/$2
 		c=$(<"$f")
-		[[ $c == *"$certs"* ]] || return 1
-		printf '%s\n' "${c//"$certs"/}" >"$f"
+		[[ $c == *"$from"* ]] || return 1
+		printf '%s\n' "${c//"$from"/"$to"}" >"$f"
 		printf '%s' "$t"
 	}
 	if t=$(mut_tree smoke scripts/platform-image-xkmsd-smoke.sh); then
@@ -1024,6 +1100,44 @@ else
 			"bring-up(/v1/barrier/status answered 401 before the unseal"
 	else
 		fail "netface: the request helper sends the admin certificate" "no '$certs' line in the netface script"
+	fi
+	# The .curlrc cases above fail because of curl -q: without it the same
+	# curlrc turns verification off and the untrusted node gets unsealed.
+	if t=$(mut_tree smoke-noq scripts/platform-image-xkmsd-smoke.sh 'curl -q -sS ' 'curl -sS '); then
+		mkdir -p "$scratch/rec-noq"
+		SMOKE_TREE=$t smoke_run noq "${curlrc[@]}" FAKE_RECORD="$scratch/rec-noq"
+		if [ -e "$scratch/rec-noq/unseal.posted" ]; then
+			pass "smoke: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)"
+		else
+			fail "smoke: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)" "$OUT"
+		fi
+	else
+		fail "smoke: the request helper ignores curl configuration files" "no 'curl -q -sS ' in the smoke script"
+	fi
+	if t=$(mut_tree netface-noq scripts/platform-image-xkmsd-netface.sh 'curl -q -sS ' 'curl -sS '); then
+		mkdir -p "$scratch/rec-nfnoq"
+		NF_TREE=$t nf_run "${curlrc[@]}" FAKE_RECORD="$scratch/rec-nfnoq"
+		if [ -e "$scratch/rec-nfnoq/unseal.posted" ]; then
+			pass "netface: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)"
+		else
+			fail "netface: without curl -q the .curlrc reaches curl (the .curlrc check is not vacuous)" "$OUT"
+		fi
+	else
+		fail "netface: the request helper ignores curl configuration files" "no 'curl -q -sS ' in the netface script"
+	fi
+	# The runtime checks use the shipped debug profile's client-CA file: a
+	# profile without it fails both, nothing adds it back.
+	noca=$'\n  ca_file: "'"$board_ca"'"'
+	if t=$(mut_tree devnoca "$dev_rel" "$noca" ''); then
+		SMOKE_TREE=$t smoke_run devnoca
+		check "smoke: a debug profile without tls.ca_file fails" nonzero \
+			"FAIL: unsealed: dev/xkmsd-dev.yaml lacks the line '  ca_file: \"$board_ca\"'"
+		NF_TREE=$t nf_run
+		check "netface: a debug profile without tls.ca_file fails" nonzero \
+			"bring-up(dev/xkmsd-dev.yaml lacks the line '  ca_file: \"$board_ca\"')"
+		no_burnin "netface: a debug profile without tls.ca_file gets no burn-in"
+	else
+		fail "the debug profile in the smoke tree names the board CA" "no '$noca' in $dev_rel"
 	fi
 fi
 

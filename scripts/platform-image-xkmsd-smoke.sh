@@ -200,6 +200,29 @@ c=${c//\/run\/xkms/$work/run}
 mkdir -p "$work/state" "$work/run"
 printf '%s\n' "$c" >"$work/xkmsd.yaml"
 
+# init_node DIR: initialises the node of DIR/xkmsd.yaml (state in DIR/state)
+# with a PIN made here (DIR/pin, mode 0600, never printed, never on a command
+# line: init reads it from its environment). The profile's client-CA file
+# (tls.ca_file) is the board CA init writes, and the daemon refuses to start
+# without it, so every run below starts on an initialised node, as on the
+# board. On failure prints the reason and returns 1.
+init_node() {
+	local l
+	(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$1/pin")
+	if ! XKMS_SO_PIN=$(<"$1/pin") "$bin" init -config "$1/xkmsd.yaml" \
+		-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$1/state/storage" >"$1/init.log" 2>&1 </dev/null; then
+		tail -n 5 "$1/init.log" >&2
+		echo "xkmsd init failed"
+		return 1
+	fi
+	for l in admin-cert.pem admin-key.pem ca-bundle.pem; do
+		[ -s "$1/state/storage/$l" ] || {
+			echo "xkmsd init wrote no $l"
+			return 1
+		}
+	done
+}
+
 # wait_for FILE REGEX SECONDS: the pattern shows in FILE while the daemon runs.
 wait_for() {
 	local i
@@ -218,24 +241,37 @@ wait_for() {
 # stop does. The script fails after them (see the end).
 sigterm_fail=
 term_stop() {
-	local i rc=0 why=
-	kill -TERM "$pid"
-	for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-	if kill -0 "$pid" 2>/dev/null; then
+	local i rc=0 why= off s=
+	# The stop is proved by what follows the signal: the process must still
+	# run when it is sent (a zombie no one has waited for yet counts as gone,
+	# kill succeeds on it), and only the log written from here on counts.
+	off=$(wc -c <"$1")
+	{ read -r s <"/proc/$pid/stat"; } 2>/dev/null || s=
+	s=${s##*) }
+	if [ -z "$s" ] || [ "${s%% *}" = Z ] || ! kill -TERM "$pid" 2>/dev/null; then
+		wait "$pid" 2>/dev/null || rc=$?
+		why="had exited (status $rc) before SIGTERM was sent"
+	else
+		for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+	fi
+	if [ -n "$why" ]; then
+		:
+	elif kill -0 "$pid" 2>/dev/null; then
 		kill -KILL "$pid" 2>/dev/null || true
 		wait "$pid" 2>/dev/null || true
 		why="did not stop within 30 s of SIGTERM"
 	else
 		wait "$pid" || rc=$?
+		tail -c +$((off + 1)) "$1" >"$1.after"
 		# A status of 143 is the signal killing the process (nothing shut
 		# down); it fails like any other non-zero status.
 		if [ "$rc" -ne 0 ]; then
 			why="stopped on SIGTERM with status $rc, not 0"
-		elif grep -q -E 'panic:|^goroutine ' "$1"; then
+		elif grep -q -E 'panic:|^goroutine ' "$1.after"; then
 			why="panicked on SIGTERM"
-		elif ! grep -q -F -- "$2" "$1"; then
+		elif ! grep -q -F -- "$2" "$1.after"; then
 			why="stopped on SIGTERM without logging '$2'"
-		elif grep -q -F -- "$3" "$1"; then
+		elif grep -q -F -- "$3" "$1.after"; then
 			why="logged '$3' on SIGTERM"
 		fi
 	fi
@@ -254,6 +290,7 @@ sealed_line='Shutdown signal received before the server was up (sealed wait ende
 
 # 3. Start on the development config, reach ready (sealed), stop on SIGTERM:
 # status 0 and the sealed-wait line, exactly.
+why=$(init_node "$work") || die "$why on the development config"
 "$bin" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 &
 pid=$!
 if ! wait_for "$work/run.log" 'Unix socket server started' 120; then
@@ -267,54 +304,63 @@ if term_stop "$work/run.log" "$sealed_line" "$shutdown_line" sealed; then
 	ok "a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
 fi
 
-# 3a. The same stop on an unsealed node: one of its own, initialised with a
-# PIN made here (temp dir, mode 0600, never printed, never on a command line:
-# init reads it from its environment, the unseal from a file), with the
-# client-CA file and REST on a loopback port for the unseal (the local socket
-# answers no REST request). It must answer /health 200 (unsealed), then stop on
-# SIGTERM with status 0 and 'Server shutdown complete', exactly.
+# 3a. The same stop on an unsealed node: one of its own (see init_node), with
+# REST on a loopback port for the unseal (the local socket answers no REST
+# request); the unseal reads the PIN from a file. It must answer /health 200
+# and report "sealed": false, then stop on SIGTERM with status 0 and 'Server
+# shutdown complete', exactly. The client-CA file is the shipped one: the path
+# rewrite above maps it to the board CA init writes into this node.
 un=$work/un
 st=$un/state/storage
 rest_port=${XKMSD_SMOKE_REST_PORT:-18643}
-mkdir -p "$un/state" "$un/run"
-c=$(<"$devconf")
-c=${c//\/var\/lib\/xkms/$un/state}
-c=${c//\/run\/xkms/$un/run}
+mkdir -p "$un/state" "$un/run" "$un/no-capath"
+d=$(<"$devconf")
 nl=$'\n'
 un_fail=
-for l in '  host: "127.0.0.1"' '  rest: false' '  client_auth: "verify"'; do
-	[[ $c == *"$l"* ]] || un_fail="dev/xkmsd-dev.yaml lacks the line '$l'"
+for l in '  host: "127.0.0.1"' '  rest: false' '  client_auth: "verify"' '  ca_file: "/var/lib/xkms/storage/ca-bundle.pem"'; do
+	[[ $d == *"$l"* ]] || un_fail="dev/xkmsd-dev.yaml lacks the line '$l'"
 done
+c=${d//\/var\/lib\/xkms/$un/state}
+c=${c//\/run\/xkms/$un/run}
 c=${c/  host: \"127.0.0.1\"/  host: \"127.0.0.1\"${nl}  rest_port: $rest_port}
 c=${c/  rest: false/  rest: true}
-c=${c/  client_auth: \"verify\"/  client_auth: \"verify\"${nl}  ca_file: \"$st/ca-bundle.pem\"}
 printf '%s\n' "$c" >"$un/xkmsd.yaml"
-(umask 077 && od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$un/pin")
-if [ -z "$un_fail" ] && ! XKMS_SO_PIN=$(<"$un/pin") "$bin" init -config "$un/xkmsd.yaml" \
-	-hostname 127.0.0.1 -sans 127.0.0.1 -data-dir "$st" >"$un/init.log" 2>&1 </dev/null; then
-	tail -n 5 "$un/init.log" >&2
-	un_fail="xkmsd init failed"
-fi
-for l in admin-cert.pem admin-key.pem ca-bundle.pem; do
-	[ -n "$un_fail" ] || [ -s "$st/$l" ] || un_fail="xkmsd init wrote no $l"
-done
-# req PATH OUT [CURL ARGS...]: a request with the admin client certificate,
-# the server checked against the node's own TLS files (the bundle once
-# unsealed, the self-signed certificate before); prints the status.
+[ -n "$un_fail" ] || un_fail=$(init_node "$un") || true
+# tls_curl CA [CURL ARGS...]: curl that trusts CA and nothing else. -q (first)
+# skips every .curlrc, whose "insecure" would accept any server; --capath is
+# an empty directory and the CA variables name CA, so no system or user store
+# adds a root.
+tls_curl() {
+	local ca=$1
+	shift
+	SSL_CERT_FILE=$ca SSL_CERT_DIR=$un/no-capath CURL_CA_BUNDLE=$ca \
+		curl -q -sS --noproxy '*' --cacert "$ca" --capath "$un/no-capath" "$@"
+}
+# req CERT SECONDS PATH OUT [CURL ARGS...]: a request with the admin client
+# certificate, at most SECONDS long; prints the status (000: no answer). The
+# server is checked against one file only: CERT bootstrap is the certificate
+# init wrote, which the sealed node serves; CERT bundle is the server CA
+# bundle the node writes at its first unseal, and the only one checked after
+# it (no fall-back to the bootstrap certificate).
 req() {
-	local f code path=$1 out=$2
-	shift 2
-	for f in "$st/unified-tls/ca-bundle.pem" "$st/unified-tls/cert.pem"; do
-		[ -s "$f" ] || continue
-		if code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$f" \
-			--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
-			-o "$out" -w '%{http_code}' "$@" \
-			"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err"); then
-			printf '%s' "$code"
-			return 0
-		fi
-	done
-	printf '000'
+	local ca=$st/unified-tls/cert.pem code t=$2 path=$3 out=$4
+	[ "$1" = bootstrap ] || ca=$st/unified-tls/ca-bundle.pem
+	shift 4
+	if [ -s "$ca" ] && code=$(tls_curl "$ca" --max-time "$t" \
+		--cert "$st/admin-cert.pem" --key "$st/admin-key.pem" \
+		-o "$out" -w '%{http_code}' "$@" \
+		"https://127.0.0.1:$rest_port$path" 2>>"$un/curl.err"); then
+		printf '%s' "$code"
+	else
+		printf '000'
+	fi
+}
+# left: the whole seconds before $deadline; fails once it has passed. Each
+# request gets them as its --max-time, so none runs past the deadline.
+left() {
+	local n=$((deadline - SECONDS))
+	[ "$n" -gt 0 ] || return 1
+	printf '%s' "$n"
 }
 if [ -z "$un_fail" ]; then
 	"$bin" --config "$un/xkmsd.yaml" >"$un/run.log" 2>&1 </dev/null &
@@ -327,7 +373,10 @@ if [ -z "$un_fail" ]; then
 		# true. No answer yet (000) is retried within the same bound.
 		unseal_wait=${XKMSD_SMOKE_UNSEAL_WAIT:-60}
 		deadline=$((SECONDS + unseal_wait))
-		while code=$(req /v1/barrier/status "$un/sealed.body") && [ "$code" = 000 ] && [ "$SECONDS" -lt "$deadline" ]; do
+		code=000
+		while t=$(left); do
+			code=$(req bootstrap "$t" /v1/barrier/status "$un/sealed.body")
+			[ "$code" = 000 ] || break
 			sleep 1
 		done
 		if [ "$code" = 200 ] && grep -Eq '"sealed"[[:space:]]*:[[:space:]]*true' "$un/sealed.body"; then
@@ -337,7 +386,7 @@ if [ -z "$un_fail" ]; then
 			un_fail="/v1/barrier/status answered $code before the unseal, not 503 or \"sealed\": true: the node did not start sealed"
 		else
 			(umask 077 && printf '{"secret":"%s"}' "$(tr -d '\n' <"$un/pin" | base64 | tr -d '\n')" >"$un/unseal.json")
-			code=$(req /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
+			code=$(req bootstrap 10 /v1/barrier/unseal "$un/unseal.body" -H 'Content-Type: application/json' --data "@$un/unseal.json")
 			rm -f "$un/unseal.json"
 			case $code in 2??) ;; *) un_fail="the unseal answered $code, not 2xx" ;; esac
 		fi
@@ -347,15 +396,25 @@ if [ -z "$un_fail" ]; then
 			# that with status 1): the admin certificate's request to
 			# /v1/barrier/status reporting "sealed": false is the server
 			# up. A status failure meanwhile is retried until the one
-			# deadline.
+			# deadline. The deadline is hard: no request starts after it
+			# and an answer that comes after it does not count.
 			deadline=$((SECONDS + unseal_wait))
+			h=000 code=000
 			while :; do
-				h=$(req /health "$un/health.body")
-				code=$(req /v1/barrier/status "$un/status.body")
-				[ "$h" = 200 ] && [ "$code" = 200 ] &&
-					grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$un/status.body" && break
+				if t=$(left); then h=$(req bundle "$t" /health "$un/health.body"); fi
+				if t=$(left); then code=$(req bundle "$t" /v1/barrier/status "$un/status.body"); fi
+				if [ "$SECONDS" -lt "$deadline" ] && [ "$h" = 200 ] && [ "$code" = 200 ] &&
+					grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false' "$un/status.body"; then
+					break
+				fi
 				if [ "$SECONDS" -ge "$deadline" ]; then
-					un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false)"
+					if [ ! -s "$st/unified-tls/ca-bundle.pem" ]; then
+						un_fail="the node wrote no server CA bundle (unified-tls/ca-bundle.pem) in the ${unseal_wait}s after the unseal"
+					elif [ "$(req bootstrap 10 /health "$un/boot.body")" = 200 ]; then
+						un_fail="the node still presents its bootstrap certificate ${unseal_wait}s after the unseal, not one its server CA bundle issued"
+					else
+						un_fail="the node was not ready ${unseal_wait}s after the unseal (/health $h, /v1/barrier/status $code with the admin certificate; ready is 200, 200 and \"sealed\": false)"
+					fi
 					break
 				fi
 				sleep 1
@@ -394,14 +453,18 @@ pid=
 if grep -q 'Unix socket server started' "$work/prod/run.log" || [ -S "$work/prod/run/xkms.sock" ]; then die "xkmsd served its socket on the production config, which configures no key custody"; fi
 ok "xkmsd refuses the production config, which configures no key custody (status $rc)"
 
-# 4. Fails closed on a read-only state directory (development config).
+# 4. Fails closed on a read-only state directory (development config): an
+# initialised node (see init_node) whose whole state is then made read-only.
 mkdir -p "$work/ro/state" "$work/ro/run"
 c=$(<"$devconf")
 c=${c//\/var\/lib\/xkms/$work/ro/state}
 c=${c//\/run\/xkms/$work/ro/run}
 printf '%s\n' "$c" >"$work/ro/xkmsd.yaml"
-chmod 0555 "$work/ro/state"
-if (: >"$work/ro/state/probe") 2>/dev/null; then die "a 0555 directory is still writable here: the read-only check proves nothing"; fi
+why=$(init_node "$work/ro") || die "$why for the read-only check"
+chmod -R a-w "$work/ro/state"
+for d in "$work/ro/state" "$work/ro/state/storage"; do
+	if (: >"$d/probe") 2>/dev/null; then die "a read-only directory is still writable here: the read-only check proves nothing"; fi
+done
 "$bin" --config "$work/ro/xkmsd.yaml" >"$work/ro/run.log" 2>&1 &
 pid=$!
 for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
