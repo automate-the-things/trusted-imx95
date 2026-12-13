@@ -104,10 +104,12 @@ test_refs() { # test_refs OBJ: OBJ names a test hook, getenv or ELE_FAKE_
 }
 # shellcheck disable=SC2329
 no_test_refs() { [ -s "$1" ] && ! test_refs "$1"; }
+# shellcheck disable=SC2329 # called through check
 probe_refs() { # probe_refs OBJ: OBJ carries the board-validation probe (symbols or its command word)
 	nm "$1" | grep -Eq '\b(hsm_probe|op_probe|trace_probe)\b' && return 0
 	strings -a "$1" | grep -Eq '^probe$|probe <key-params>'
 }
+# shellcheck disable=SC2329 # called through check
 no_probe_refs() { [ -s "$1" ] && ! probe_refs "$1"; }
 if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1 && command -v strings >/dev/null 2>&1; then
 	decl=$tmp/decl

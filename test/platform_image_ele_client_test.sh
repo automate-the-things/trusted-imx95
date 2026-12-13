@@ -203,6 +203,7 @@ cp "$PI/$REL" "$s/unit.bb"
 printf 'SYSTEMD_SERVICE:${PN} = "x.service"\n' >>"$s/unit.bb"
 neg "a recipe with a unit fails case 2" "$(check_content "$s/unit.bb")"
 cp "$PI/$REL" "$s/bv.bb"
+# shellcheck disable=SC2016  # the replacement is a literal ${B}
 sed -E -i 's|-o \$\{B\}/ele_client |-DELE_BOARD_VALIDATION -o ${B}/ele_client |' "$s/bv.bb"
 neg "a recipe compiling the probe in (-DELE_BOARD_VALIDATION) fails case 2" "$(check_content "$s/bv.bb")"
 cp "$BUILD" "$s/bvbuild.sh"
