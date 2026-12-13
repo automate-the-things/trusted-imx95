@@ -80,6 +80,17 @@ vec bad-json '{"op":'
 run python3 "$CHK" "$TMP_ROOT/bad-json.jsonl"
 check "a record that is not JSON stops the check" 2 "bad-json.jsonl:1:"
 
+# A record naming one member twice: the default decoder would keep the last
+# (here the good) value, so the record is refused instead.
+vec dup-flags '{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":["strict","monotonic"],"request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
+run python3 "$CHK" "$TMP_ROOT/dup-flags.jsonl"
+check "a record with two request_flags members stops the check" 2 "dup-flags.jsonl:1:" \
+	"member 'request_flags' appears more than once in one object"
+vec dup-exit '{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],"ack_flags":[],"exit":0,"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
+run python3 "$CHK" "$TMP_ROOT/dup-exit.jsonl"
+check "a record with two exit members stops the check" 2 "dup-exit.jsonl:1:" \
+	"member 'exit' appears more than once in one object"
+
 vec bad-flags '{"op":"key_update","api":"hsm","request_flags":"strict"}'
 run python3 "$CHK" "$TMP_ROOT/bad-flags.jsonl"
 check "flags that are not a list stop the check" 2 "request_flags must be a list of strings"

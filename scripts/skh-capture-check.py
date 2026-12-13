@@ -353,15 +353,33 @@ def check_attestation(capture):
             f"a {ATTEST_SIG_LEN}-byte signature (not verified here)")
 
 
+class DuplicateMember(ValueError):
+    pass
+
+
+def unique_members(pairs):
+    """The object of one JSON member list, refusing a member name given twice:
+    the default decoder keeps the last, so one record could carry two values."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DuplicateMember(key)
+        obj[key] = value
+    return obj
+
+
 def trace_records(name, data):
     """The JSON objects of a trace snapshot, one per line; other lines are
-    skipped (skh-policy-check.py refuses them)."""
+    skipped (skh-policy-check.py refuses them). A record that names a member
+    twice fails."""
     import json
 
     records = []
     for line in decode_lines(name, data):
         try:
-            rec = json.loads(line)
+            rec = json.loads(line, object_pairs_hook=unique_members)
+        except DuplicateMember as err:
+            raise Failed(f"{name}: a record names the member {json.dumps(str(err))} more than once") from err
         except ValueError:
             continue
         if isinstance(rec, dict):

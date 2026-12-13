@@ -296,6 +296,34 @@ d=$(k_dir); printf '%s\n' "$k2_bare,\"ack_flags\":[],$k2_tail" >"$d/k2-trace.jso
 expect_fail "a K2 record that names no key parameter" k2-unsupported "$d" 'no key_params, expected "ml-dsa-65"'
 d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":4}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 refusal from another command (sign)" k2-unsupported "$d" "no key_generate record that exited 4"
+# A record that names a member twice is refused: the default decoder keeps
+# the last value, so the flags sent or the exit would be the reader's choice
+# (Codex round 4 at 5d4627c2). Each fixture's last values are the good ones.
+for member in request_flags exit; do
+	set -- "$member"
+	case "$1" in
+	request_flags) dup="${k2_head/\"request_flags\":\[\]/\"request_flags\":[\"strict\",\"monotonic\"],\"request_flags\":[]},\"ack_flags\":[],$k2_tail" ;;
+	*) dup="$k2_head,\"ack_flags\":[],\"exit\":0,$k2_tail" ;;
+	esac
+	d=$(k_dir); printf '%s\n' "$dup" >"$d/k2-trace.jsonl"
+	expect_fail "a K2 record with two $1 members" k2-unsupported "$d" "member '$1' appears more than once in one object"
+	rc=0; python3 -I - "$check" "$d/k2-trace.jsonl" >"$work/out" 2>&1 <<'EOF' || rc=$?
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("skh_capture_check", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+try:
+    mod.trace_records("k2-trace.jsonl", open(sys.argv[2], "rb").read())
+except mod.Failed as err:
+    print(err)
+    sys.exit(1)
+EOF
+	if [ "$rc" = 1 ] && grep -qF "k2-trace.jsonl: a record names the member \"$1\" more than once" "$work/out"; then
+		echo "ok   the capture check's own decoder refuses two $1 members"
+	else
+		echo "FAIL the capture check's own decoder took two $1 members: rc=$rc"; cat "$work/out"; fail=1
+	fi
+done
 
 # A K1 input that is not a regular file is refused before anything is opened:
 # a FIFO would block the read.
