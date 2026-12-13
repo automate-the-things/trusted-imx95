@@ -53,6 +53,7 @@ SERVICES = {
     "sign": "RM00284 §3.4",
     "data_storage": "RM00284 §3.8",
     "attest": "RM00284 §3.12",
+    "pub_key_recovery": "RM00284 §3.21",
 }
 ROLLBACK_OPS = ("key_update", "key_delete")
 ROLLBACK_FLAGS = ("strict", "monotonic")

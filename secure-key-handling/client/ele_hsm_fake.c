@@ -399,3 +399,32 @@ hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_a
 	note("sign key=%u len=%u", (unsigned)args->key_identifier, (unsigned)args->message_size);
 	return HSM_NO_ERROR;
 }
+
+hsm_err_t hsm_pub_key_recovery(hsm_hdl_t key_store_hdl, op_pub_key_recovery_args_t *args)
+{
+	const char *e = getenv("ELE_FAKE_PUB_SIZE");
+	uint32_t i, want;
+
+	(void)key_store_hdl;
+	fake.pub_calls++;
+	fake.pub_key = args->key_identifier;
+	fake.pub_out_size = args->out_key_size;
+	want = key_scheme() == (uint32_t)ALGO_ECDSA_SHA384 ? 96u : 64u;
+	if (fake.pub_err) {
+		note("pub refused key=%u", (unsigned)args->key_identifier);
+		return (hsm_err_t)fake.pub_err;
+	}
+	/* Known bytes, per key: byte i is (key_id + 5*i) & 0xff. */
+	for (i = 0; i < want && i < args->out_key_size; i++)
+		args->out_key[i] = (uint8_t)(args->key_identifier + 5u * i);
+	/* Like the pinned source (sab_key_recovery.c:66): the response size is
+	 * stored in exp_out_key_size (PSA build). */
+	if (fake.pub_exp_set)
+		args->exp_out_key_size = (uint16_t)fake.pub_exp_size;
+	else if (e && *e)
+		args->exp_out_key_size = (uint16_t)strtoul(e, NULL, 0);
+	else
+		args->exp_out_key_size = (uint16_t)want;
+	note("pub key=%u size=%u", (unsigned)args->key_identifier, (unsigned)args->out_key_size);
+	return HSM_NO_ERROR;
+}

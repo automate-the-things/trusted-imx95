@@ -214,3 +214,41 @@ fail:
 	ele_secure_zero(out, cap);
 	return -1;
 }
+
+size_t ele_pub_len(const struct ele_key_params *kp)
+{
+	if (!kp || !kp->listed)
+		return 0;
+	return 2u * (((size_t)kp->bits + 7u) / 8u);
+}
+
+int ele_public_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out,
+		   size_t *out_len)
+{
+	size_t cap, n, want;
+	int rc = -1;
+
+	if (!out || !out_len)
+		return -1;
+	cap = *out_len;
+	*out_len = 0;
+	if (!kp)
+		goto fail;
+	/* A parameter no firmware lists: refused, nothing sent. */
+	if (!kp->listed) {
+		rc = ELE_OP_UNSUPPORTED;
+		goto fail;
+	}
+	want = ele_pub_len(kp);
+	if (!c || !c->ops || !c->ops->pubkey || want == 0 || want > ELE_PUB_MAX || cap < want)
+		goto fail;
+	n = cap;
+	/* Only the parameter's length is accepted: X then Y, no prefix. */
+	if (c->ops->pubkey(c->ctx, kp, key_id, out, &n) != 0 || n != want)
+		goto fail;
+	*out_len = n;
+	return 0;
+fail:
+	ele_secure_zero(out, cap);
+	return rc;
+}

@@ -41,7 +41,9 @@ static int usage(void)
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>\n"
 			"       <key-params> is ecdsa-p256 or ecdsa-p384: the curve and size of the key gen asks for;\n"
 			"       sign takes the key's parameter: the signature is 64 bytes for ecdsa-p256, 96 for ecdsa-p384\n"
-			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id>\n"
+			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id> | pub <key-params> <key-id>\n"
+			"       pub prints the key's public coordinates, X then Y (64 bytes for ecdsa-p256, 96 for ecdsa-p384),\n"
+			"       as hex, or exactly with --raw\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
@@ -352,7 +354,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	 * (ML-DSA): refused first, before the split check, the message, the
 	 * nonce and any HSM call. Exit 4, distinct from a usage error (2, an
 	 * unknown name) and a failure (1); the trace line has nothing sent. */
-	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN) && cmd.params && !cmd.params->listed) {
+	if ((cmd.op == ELE_CLI_GEN || cmd.op == ELE_CLI_SIGN || cmd.op == ELE_CLI_PUB) && cmd.params &&
+	    !cmd.params->listed) {
 		fprintf(stderr, "ele_client: unsupported %s\n", cmd.params->name);
 		return 4;
 	}
@@ -479,6 +482,27 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		if (rc == 1 && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the data to stdout\n");
 		break;
+	case ELE_CLI_PUB:
+		/* A read: no started marker, so a failure is a plain failure.
+		 * X then Y, each the curve's coordinate size, as one line of
+		 * lowercase hex or exactly with --raw. */
+		n = ELE_PUB_MAX;
+		rc = ele_public_key(&cl, cmd.params, cmd.key_id, sig, &n) == 0 ? 0 : 1;
+		if (rc == 0 && cmd.raw) {
+			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))
+				rc = 1;
+		} else if (rc == 0) {
+			for (i = 0; i < n && rc == 0; i++)
+				if (printf("%02x", sig[i]) < 0)
+					rc = 1;
+			if (rc == 0 && putchar('\n') == EOF)
+				rc = 1;
+		}
+		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
+			rc = 1;
+		if (rc == 1 && ferror(stdout))
+			fprintf(stderr, "ele_client: cannot write the public key to stdout\n");
+		break;
 	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
 		break;
 	}
@@ -568,6 +592,11 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		l.op = ELE_TRACE_DATA_GET;
 		l.has_key_id = true;
 		l.key_id = cmd->data_id;
+		break;
+	case ELE_CLI_PUB:
+		l.op = ELE_TRACE_PUB_KEY;
+		l.has_key_id = true;
+		l.key_id = cmd->key_id;
 		break;
 	}
 	if (ele_trace_write(cmd->trace_fd, &l) != 0) {

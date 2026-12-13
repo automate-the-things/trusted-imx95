@@ -71,7 +71,16 @@ static int tr_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *o
 	return t->inner->data_retrieve(t->inner_ctx, data_id, out, out_len);
 }
 
-const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve };
+static int tr_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_trace_rec *t = ctx;
+
+	if (!t || !t->inner || !t->inner->pubkey)
+		return -1;
+	return t->inner->pubkey(t->inner_ctx, kp, key_id, out, out_len);
+}
+
+const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve, tr_pubkey };
 
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx)
 {
@@ -109,7 +118,7 @@ static bool plain_name(const char *s)
 int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 {
 	static const char *const names[] = { "key_generate", "key_delete", "sign", "attest", "data_storage",
-					     "data_storage" };
+					     "data_storage", "pub_key_recovery" };
 	size_t n = 0;
 	int w;
 	bool update, data;
@@ -122,7 +131,7 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 		n += (size_t)w;                                         \
 	} while (0)
 
-	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_DATA_GET)
+	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_PUB_KEY)
 		return -1;
 	update = l->op == ELE_TRACE_GENERATE || l->op == ELE_TRACE_DELETE;
 	data = l->op == ELE_TRACE_DATA_PUT || l->op == ELE_TRACE_DATA_GET;
