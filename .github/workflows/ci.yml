@@ -2571,7 +2571,7 @@ jobs:
           docs_only=false lint_gates=true gomod=false integration_paths=true code_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
-              printf '%s\n' "$files" | grep -qE "$INTEGRATION_PATTERN" || integration_paths=false
+              grep -qE "$INTEGRATION_PATTERN" <<<"$files" || integration_paths=false
               printf '%s\n' "$files"
             fi
           fi
@@ -2580,20 +2580,20 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             if ! names=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
               gomod=true
-            elif printf '%s\n' "$names" | grep -qE '(^|/)go\.(mod|sum)$'; then
+            elif grep -qE '(^|/)go\.(mod|sum)$' <<<"$names"; then
               gomod=true
             fi
           fi
           if [ "$EVENT" = pull_request ] && { [ "$CI_FULL_LABEL" != true ] || [ "$MERGE_QUEUE" = true ]; }; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
-              if ! printf '%s\n' "$files" | grep -qvE "$DOCS_ONLY_PATTERN"; then
+              if ! grep -qvE "$DOCS_ONLY_PATTERN" <<<"$files"; then
                 docs_only=true
               fi
-              printf '%s\n' "$files" | grep -qE "$LINT_GATES_PATTERN" || lint_gates=false
-              printf '%s\n' "$files" | grep -qE "$SECURE_WORLD_PATTERN" || secure_world=false
+              grep -qE "$LINT_GATES_PATTERN" <<<"$files" || lint_gates=false
+              grep -qE "$SECURE_WORLD_PATTERN" <<<"$files" || secure_world=false
               if [ "$MERGE_QUEUE" = true ]; then
                 rc=0
-                printf '%s\n' "$files" | grep -qE -- "${CODE_PATTERN:-.}" || rc=$?
+                grep -qE -- "${CODE_PATTERN:-.}" <<<"$files" || rc=$?
                 [ "$rc" != 1 ] || code_paths=false
               fi
               [ "$CI_FULL_LABEL" = true ] || printf '%s\n' "$files"
@@ -2616,7 +2616,7 @@ jobs:
                       [ ! -f go.work ] || sed -nE 's#^[[:space:]]*(use[[:space:]]+)?\./([^[:space:])]+)[[:space:]]*$#\2#p' go.work; } | sed 's#/$##')
             all=false comps=, go=false
             # m <regex> <path>: 0 match, 1 no match, 2 a regex grep refuses.
-            m() { local rc=0; printf '%s\n' "$2" | grep -qE -- "$1" || rc=$?; return "$rc"; }
+            m() { local rc=0; grep -qE -- "$1" <<<"$2" || rc=$?; return "$rc"; }
             while IFS= read -r f; do
               [ -n "$f" ] || continue
               rc=0; m "$ALWAYS_ALL" "$f" || rc=$?
@@ -2660,7 +2660,7 @@ jobs:
           # true. `Runner labels (ruling 633)` runs only when it is true.
           workflows=true
           if [ "$EVENT" = pull_request ] && wf=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$wf" ]; then
-            printf '%s\n' "$wf" | grep -q '^\.github/workflows/' || workflows=false
+            grep -q '^\.github/workflows/' <<<"$wf" || workflows=false
           fi
           echo "docs only: $docs_only; lint-gates: $lint_gates; workflows changed: $workflows; go.mod or go.sum changed: $gomod"
           echo "integration paths: $integration_paths; code paths: $code_paths; secure-world: $secure_world; components: $components; go_paths: $go_paths"
@@ -3464,8 +3464,9 @@ jobs:
           # and the runner pool's hosted-backlog rule (CI_HOSTED_SHARE unset is 150).
           # v1.86.1: it moves with the CI_RUNNER_POOL switch (hosted, self-hosted,
           # balanced), the required caps and the two-way backlog overflow.
+          # #178: it moves with ShellCheck 0.12.0's here-string greps (SC2337).
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "27d564d6a3e26b08e9b9603b3589f38d029e9418c7420503f98e11add48328d1"
+          PRODUCER_SHA256 = "8060b991787929fd320c166a8b72c152501de35cadb390635946637ba073c40a"
           SELF_STEP = "Runner labels (ruling 633)"
 
 

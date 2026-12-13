@@ -157,7 +157,7 @@ jobs:
               lno=$tok i=2
             else
               text=${tok%%$'\n'*}
-              if printf '%s\n' "$text" | grep -q -E -e "$waiver"; then
+              if grep -q -E -e "$waiver" <<<"$text"; then
                 waived+=$(show waived: "$path" "$lno")$'\n'; nw=$((nw + 1))
               else
                 hits+=$(show match: "$path" "$lno")$'\n'; nh=$((nh + 1))
