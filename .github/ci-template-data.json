@@ -1,5 +1,5 @@
 {
-  "version": "ci-template v1.86.0",
+  "version": "ci-template v1.86.1",
   "comment": "trusted-imx95's jobs for the template tests (test/testdata/ci-v185-tests.py, ci-v186-tests.py). No Go module: no job runs the affected-package selector and there is no affected-audit job.",
   "consumers": [
     "lint",
