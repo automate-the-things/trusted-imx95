@@ -157,9 +157,10 @@ refused "a FINAL_S without the error report's calls" \
 refused "a FINAL_S without the steps' boundaries" \
 	's.replace("3 * FINAL_LOCAL_S + STEP_GAPS_S ))", "3 * FINAL_LOCAL_S ))", 1)'
 # v5.20.3: the Codex status comment left the review job for an API-only job,
-# so the job runs 25 steps; JOB_STEPS=26 keeps one spare, and one short is 24.
+# so the job ran 25 steps; v5.21.0's steps make it 28: JOB_STEPS=29 keeps
+# one spare, and one short is 27.
 refused "a JOB_STEPS one short of the review job's runner steps" \
-	's.replace("          JOB_STEPS=26\n", "          JOB_STEPS=24\n", 1)'
+	's.replace("          JOB_STEPS=29\n", "          JOB_STEPS=27\n", 1)'
 refused "a step boundary at 0 s" \
 	's.replace("          STEP_GAP_S=1\n", "          STEP_GAP_S=0\n", 1)'
 refused "a POST_S short of the posting step's GETs" \
@@ -882,6 +883,9 @@ set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
 CODEX_MASTER=codex-master
+# The preparation's daily Codex budget check (v5.21.0) passes: a budget, no round today.
+ACTIONS_TOKEN=t CODEX_BUDGET=1
+rounds_today() { echo '[]'; }
 as_codex() {
 	# uid 1000's reap (kill -KILL -1) would end this test's own processes.
 	[ "$1 $2" != "bash -c" ] || return 0

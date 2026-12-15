@@ -9,6 +9,51 @@ workflow. The workflow's own header keeps only the current version and what a
 reader needs to act. The text of each entry is as it was in the header.
 
 ```text
+# v5.21.0 (Tenant order, owner ruling 2029): THE REVIEW GUARDS.
+# Code only: NON_CODE_PATHS, one extended regex (CI configuration, build and
+# image files, build and CI scripts, dependency manifests and lockfiles,
+# CI test data, documents, root data files), extended per repository by
+# ci-template-data.json review_not_code_paths, is never sent to Codex or
+# Claude. A source suffix, a data file under a source tree, a symlink and a
+# submodule pointer are code; a generated file (*.pb.go, dist/, *.map) is
+# code unless the base ci-template-data.json generated_verified names its
+# pattern with a regeneration check green at the head. A dependency change
+# beyond a version change of an existing entry (a new module, replace,
+# toolchain, a changed go.sum hash, a foreign pseudo-version, a package.json
+# tag, range or URL) is held for the Tenant App. A rename counts both names,
+# so code renamed to not-code stays code. A mixed head whose not-code part
+# holds a held, sensitive, REVIEWED_PATHS or CONFIG_ONLY_EXCLUDE file needs
+# the model's and the Tenant App's approvals of the head (CR_HELD). A head
+# with no code file gets no round: once its CI Gate is green the workflow
+# approves it as the review App and sets the status (a head InfoSec's guard
+# holds waits for the Tenant's approval). A mixed head is reviewed on its
+# code: the diff and file list carry pathspec exclusions, and the tier reads
+# the code files alone. CODEX_DEEP_MODEL at high only for a code file on
+# DEEP_REVIEW_PATHS. Guard 1: one round per head (a dismissed verdict at
+# the sha counts), on a green CI Gate settled REVIEW_STABLE_SECONDS, never on
+# a superseded, draft or held head; on GitHub no label and no row branch is
+# required, and code-review-on-ci.yml starts the round of a head that went
+# green. Guard 2: this repository's REVIEW_CODEX_DAILY_TOKENS (unset is
+# zero) against today's tokens in its own round artifacts, serialised by
+# the review lock; over, unset or unread is Claude's round, with a notice.
+# Guard 4: the pinned default CODEX_DEFAULT_MODEL; a model off CODEX_MODELS
+# is Claude's round. Guard 5: after a usage-limit refusal no Codex call
+# that day. Guard 6: the commit status `Code Review`; under REVIEW_GATE=status
+# a designed exit ends in success with a notice. Guard 7: the daily summary
+# line. InfoSec's Y-6 names statuses and write-all.
+# code-review-claude.yml v1.3.6: a round the route gives Claude needs no
+# marker; the marker's checks apply to the fallback after Codex failed, and
+# B5 counts open PRs from the branch only.
+# Tests: code-review-v5210-tests.py.
+# v5.20.8 (Tenant order): EACH CODEX-UNAVAILABLE MARKER IS A NEW COMMENT.
+# The error step finds this head's codex-review:error comment and edits it.
+# A round whose Codex is unavailable now posts a new comment instead, so
+# its codex-review:unavailable marker is never an edited one, which
+# code-review-claude.yml (v1.3.0) refuses. Before this, a second Codex
+# failure on a head that already had an error comment edited it, and the
+# Claude fallback refused every later round on that head. An ordinary
+# error still edits the head's newest error comment.
+# Tests: code-review-v5208-tests.py.
 # v5.20.7 (Tenant order): CI GATE IS ITS NEWEST CHECK RUN ON THE HEAD.
 # ci_gate_state (the lib, the norunner job, code-review-claude.yml's wait
 # and code-review-on-ci.yml) reads only the newest `CI Gate` check run of
@@ -1997,4 +2042,365 @@ Comment paragraphs that opened with a version tag inside code-review.yml v5.19.0
 # v5.20.0 (B2): on the Claude route the hosted gate carries `Code Review (codex)` with the gate's rules; this
 # job only starts the Claude review of a head the shared scope reader (the scope job) says needs one.
 #
+```
+
+## Inline notes moved out of the workflow in v5.21.0
+
+Comment paragraphs moved out of code-review.yml v5.21.0, verbatim, by job and step, in file order.
+
+```text
+# [(top) / (top)]
+# v5.21.0 (owner ruling 2029): NOT CODE is never sent to a model (CI, gitleaks, govulncheck and InfoSec's guard
+# still check it). cr_split, per changed path, first rule that applies: 1. a symlink, a submodule pointer or a
+# path in neither tree: CODE; 2. a source suffix (src in cr_split): CODE wherever it lives and whatever it is
+# called, except the template suites by name; a generated file (*.pb.go, dist/, *.map) is not code only on a
+# generated_verified pattern whose check is green at the head (cr_gen_re); a data file under a source tree
+# (pkg|internal|cmd|sdk|api|src|web|app/) is CODE; 3. a shell script: CODE unless under .github/ or scripts/ci-*;
+# 4. NON_CODE_PATHS or review_not_code_paths: not code, but a dependency file (deps) is held for the Tenant App
+# unless cr_facts passed it; 5. anything else: CODE. Filename rules are anchored to the whole basename.
+#
+# [(top) / (top)]
+# cr_not_code_re BASE HDR... -> NON_CODE_PATHS|^(x)$ for the BASE commit's .github/ci-template-data.json
+# review_not_code_paths (anchored extended regexes). It FAILS CLOSED to `^$` (every file code) on an entry not
+# anchored, invalid or matching a generic path, or an answer but 200 or 404.
+# cr_facts FILES BASE HEAD HDR... -> {modes: {path: {base, head}}, deps: {path: pass|hold}}, or null (not GitHub,
+# a tree unread or truncated). deps: a modified go.mod passes when only require versions of the same modules
+# change, to a release version or one of ours; go.sum when it adds no module, no foreign pseudo-version and no
+# changed hash; package.json when only existing versions change, to exact, ^ or ~ versions. Every other
+# dependency file (package-lock.json, yarn.lock, Cargo.lock ...) is held.
+# cr_gen_re BASE HEAD HDR... -> the BASE generated_verified patterns whose named check is green at HEAD, or ''.
+# cr_split FILES RE FACTS GEN -> {code, not, hold}: with any code file, held entries are code AND listed in hold.
+# cr_held FILES BASE HEAD HDR... exports CR_HELD (hold) for cr_sensitive: a mixed head needs the Tenant App too.
+#
+# [(top) / (top)]
+# v5.14.7: the approver of a config-only PR's head (jq, input {pr, reviews: <every review>, head: <sha>}, output
+# a login or ""): per reviewer, the latest decisive (APPROVED or CHANGES_REQUESTED), not dismissed review whose
+# commit is the head; "" when any allow-listed approver's or $REVIEWER's requests changes, else the first
+# allow-listed approver, not the PR's author nor $REVIEWER, whose is APPROVED.
+#
+# [(top) / (top)]
+# v5.14.6: THE SECURITY PATHS (model-usage.md §4, Review tiers), from security-review.md §1: one entry per
+# line, `<repository name> <path>`. The repository is a name (go-xkms) or `*` for every repository; the
+# path is a directory prefix when it ends in `/`, `**` for every path of the repository, else one file.
+# v5.21.0 (ruling 2029 (d)): a head with a CODE file (old or new name) here is a deep review (REVIEW_TIER);
+# nothing else is. Change it with security-review.md §1. Every review engine reads it and REVIEW_TIER from
+# the base branch's workflow, never a copy and never the PR head's.
+#
+# [(top) / (top)]
+# v5.21.0: THE REVIEW TIER (jq; input {labels, files: the CODE files (cr_split .code) or null when unread, repo};
+# output {tier, rule}): unread: complex; a code path on DEEP_REVIEW_PATHS: deep; a model:/effort: label:
+# labelled; REVIEW_LARGE_FILES code files or more: complex; else default. A malformed DEEP_REVIEW_PATHS errors.
+#
+# [(top) / (top)]
+# v5.17.0 (owner ruling 1856): THE CODEX-UNAVAILABLE FALLBACK IS THE CLAUDE REVIEW (phase 1). The codex
+# job's error step writes the codex-review:unavailable marker and dispatches code-review-claude.yml; no
+# GPU verdict stands in.
+# Root's (0711: uid 1000 may pass through to its codex-home/, never list):
+# the token header, the prompt, the findings, the log of errors, all 0600.
+# Outside the checkout, so nothing here can be mistaken for the change.
+#
+# [(top) / (top)]
+# v5.20.1 (N2, N3): cr_fallback HEAD DEFAULT_BRANCH -> {fallback, notes}, the one reader of Claude's fallback marker (the
+# route, norunner, code-review-claude.yml). It counts only unedited, as github-actions[bot]'s `<!-- review-fallback head=HEAD
+# to=codex run=ID -->`, ID being a workflow_dispatch run of the default branch's code-review-claude.yml for this PR and HEAD,
+# created before the comment and not completed before it (any workflow can post as github-actions[bot]; the run binds it).
+# Any other is ignored and named in notes. Exits 1 when a comment page or a run is unread. The token goes in a 0600
+# header file in the working directory, removed after, never on a command line.
+#
+# [(top) / (top)]
+# v5.14.5 (owner decision 12-02): THE TRUE CAUSE OF NO APPROVAL. skip_cause names a guard skip= reason (GUARD_SKIP) as
+# the action that clears it, never a label the PR already carries; both gates and, v5.20.1, the guard's status step.
+# v5.21.0 (guard 6): THE COMMIT STATUS `Code Review` (review, gate, queue and norunner jobs, the job token,
+# statuses: write), only under REVIEW_GATE=status: success when the head or queue commit passes, else pending.
+# The status is then the gate: a designed failure ends the step with a notice (the sensitive-path exit aside).
+#
+# [scope / Is the change CI/SDLC-only and inside InfoSec's guard?]
+# Owner ruling 443 review skip, InfoSec guard Y-1 to Y-8 and Y-10. It reads the
+# event data and the pull request through the API only (no checkout). Any
+# failed rule, error, missing datum or limit gives skip=false (a normal review
+# round). It prints one line per failed rule and path, never file contents.
+#
+# [runner / Choose the reviewer, model, effort and account]
+# Absent: in this workflow's runs (the only one with `codex` jobs) a
+# codex job has waited NO_RUNNER_AFTER s or more with no runner, AND no
+# codex job is in progress on a runner or started or ended on one in
+# that time. Bounds: 2 pages of 100 runs per active status, 2 pages of
+# runs completed in 90 min (only those updated in the window opened),
+# 60 job reads, 20 s a call, 150 s in all.
+#
+# [review / Is the change CI/SDLC-only and inside InfoSec's guard?]
+# Owner ruling 443 review skip, InfoSec guard Y-1 to Y-8 and Y-10. It reads the
+# event data and the pull request through the API only (no checkout). Any
+# failed rule, error, missing datum or limit gives skip=false (a normal review
+# round). It prints one line per failed rule and path, never file contents.
+#
+# [review / Check the container, the request, the head and any standing verdict]
+# THE LOCK WAITS IN THE JOB'S BUDGET (v5.12.5, Tenant Agent ruling
+# 1012). JOB_BUDGET is the review job's timeout-minutes in seconds.
+# lock_wait NEED prints the seconds a flock on the review lock may
+# wait: the budget left since $WORK/job-start, less the NEED seconds
+# the job still uses once it holds the lock. No time left: die.
+#
+# [review / Check the container, the request, the head and any standing verdict]
+# jq -e exits 1 for false; any other non-zero is an unreadable body.
+# TWIN ORDER (v5.10.9): run $id comes first when its codex job
+# is in progress and (started_at, run id) sorts before
+# ($my_start, this run id). A start the API does not give
+# (null) sorts first: the run waits rather than review twice.
+#
+# [review / Check the container, the request, the head and any standing verdict]
+# v5.14.6: THE REVIEW TIER (model-usage.md §4, Review tiers; REVIEW_TIER over
+# DEEP_REVIEW_PATHS). codex's routing labels are the live labels, less
+# agent: and model: under agent:opencode (those are the opencode job's).
+# With none of model: or effort:, the tier reads every changed file of
+# the PR from the API; a list not read in full is null, and REVIEW_TIER
+# fails it closed to the deep tier. deep runs CODEX_DEEP_MODEL at high,
+# complex the routed model at high; labelled and default run as routed.
+#
+# [review / Check the container, the request, the head and any standing verdict]
+# FRESHNESS: codex holds no refresh token, so the access token must
+# outlive the job (timeout-minutes). Only root refreshes the master,
+# under the per-host review lock, never inside the codex run. If the
+# refresh path does not renew it, fail closed: never run codex with
+# an expiring token.
+#
+# [review / Fetch the first-party modules the change requires]
+# get URL FILE -> the HTTP code; the body goes to FILE. Never dies.
+# GitHub (v5.9.0): the API headers, and redirects followed over https
+# (curl keeps the Authorization header to the API host only). This
+# step reads only the base go.mod files through it: no module comes
+# from a forge archive (v5.10.3). Further arguments go to curl.
+#
+# [review / Re-run a newer twin's failed gate on this head]
+# Best effort: an API error is a warning and exit 0, so this run's
+# pass stands; the newer gate then stays red (fail closed).
+# v5.12.11: a newer run that never ends inside the bound is no
+# warning: the step fails (exit 5), so the stuck newest suite is
+# visible on this run too.
+#
+# [review / Re-run a newer twin's failed gate on this head]
+# v5.12.11 (header, ruling 1079): a newer run still in progress is
+# read again every HANDOFF_POLL_S seconds, for at most
+# HANDOFF_WAIT_S seconds over the whole step: 300 s inside the
+# gate's 600 s (timeout-minutes 10), which leaves the first step
+# and the retried API calls the rest. Only the tests set them.
+#
+# [review-opencode / Check the token, the request, the head, any standing verdict and the model]
+# The one way anything runs as uid 1000 (v5.2.2). env -i: no token,
+# no GITHUB_*, no runner variable reaches it. XDG_CONFIG_HOME and
+# $HOME/.opencode are root-owned and empty (the run step), so the
+# only config opencode loads is OPENCODE_CONFIG, root's. The egress
+# proxy passes through as in the codex job; NO_PROXY does not.
+#
+# [review-opencode / Prepare the reviewer's config, the change and the prompt]
+# UNTRUSTED MODEL, UNTRUSTED HEAD. opencode runs as uid 1000 (as_reviewer)
+# only after every separation below is checked, and its output reaches
+# only root-owned files under ::stop-commands::. opencode exits 0 when the
+# model stops talking, so a run that ends with no marked body is resumed
+# ONCE with `--continue` (same session, context kept).
+#
+# [gate / Re-run a newer twin's failed gate on this head]
+# Best effort: an API error is a warning and exit 0, so this run's
+# pass stands; the newer gate then stays red (fail closed).
+# v5.12.11: a newer run that never ends inside the bound is no
+# warning: the step fails (exit 5), so the stuck newest suite is
+# visible on this run too.
+#
+# [gate / Re-run a newer twin's failed gate on this head]
+# v5.12.11 (header, ruling 1079): a newer run still in progress is
+# read again every HANDOFF_POLL_S seconds, for at most
+# HANDOFF_WAIT_S seconds over the whole step: 300 s inside the
+# gate's 600 s (timeout-minutes 10), which leaves the first step
+# and the retried API calls the rest. Only the tests set them.
+#
+# [gate / Re-run a newer twin's failed gate on this head]
+# v5.20.3 (ruling 1900, no silent failure): the review-status:codex comment, out of the review job, which later
+# checks out the head: this job checks out nothing and holds pull-requests: write alone. It reads the review job's
+# outputs and runs whatever that job's result, so a guard skip=, a failed or a cancelled review is said on the PR in
+# the one comment (edited in place; the same text on the same head is not rewritten).
+#
+# [queue / Require an allowlisted approval of the queued PR's head]
+# v5.14.2 (P1-b): THE ORDINARY GATE'S ATTEMPT AND LINEAGE
+# CHECKS. The reviews endpoint alone let a requested re-review still
+# running, or one that failed or was cancelled with no verdict,
+# leave this check green on the older approval. The helpers below
+# are both gates' own, verbatim; this job's runs stay hosted.
+#
+# [queue / Require an allowlisted approval of the queued PR's head]
+# v5.16.0: the Codex checks (a non-empty body, no review of the head
+# live or failed since, the lineage) hold when the deciding approval
+# is $REVIEWER's. Another allowlisted login's approval fails on a
+# live review only: a failed or cancelled review does not void it
+# (Codex unavailable, ruling 590), and it is never carried.
+```
+
+## Inline notes moved out of this repository's workflow in v5.21.0
+
+Comment paragraphs moved out of this repository's code-review.yml v5.21.0, verbatim, by job and step, in file order.
+
+```text
+# [review / Check the container, the request, the head and any standing verdict]
+# THE FINALIZATION HAS ITS WORST CASE TOO (Codex rounds 10 to 15 on
+# #373). After codex ends, the job posts the verdict, confirms it,
+# re-arms auto-merge and removes its files; only then the gate steps
+# (their 540 s, cut from JOB_BUDGET above). FINAL_S is that work at
+# the bound of every call it makes on a codex review, and every
+# deadline after the preparation keeps it: codex_pass's and the
+# refresh's lock waits, the continuation pass and the vendor fetch.
+# A list read in it (api_all) makes at most FINAL_PAGES requests,
+# its terminating empty page among them: the posting and confirm
+# steps set API_PAGES, and api_all dies past it. The preparation
+# refuses a PR whose reviews would not leave FINAL_GROWTH more on
+# those pages, before codex runs.
+#   POST_S: the live PR (GET), my_verdicts (FINAL_PAGES GETs), the
+#     POST of the review, relabel's GET, Gitea's label_id
+#     (FINAL_PAGES GETs), DELETE and GET;
+#   CONFIRM_S: the live PR, my_verdicts and owner_hold's GET;
+#   ARM_S: the re-arm step's gh_call, every one of its ARM_CALLS
+#     calls (no path makes them all; each is counted);
+#   REPORT_S: the error report after a failed step, its comment
+#     list (FINAL_PAGES GETs) and one PATCH or POST. The re-arm
+#     runs only after a passed confirm and the report only after
+#     a failure, so one of them runs; both are kept;
+#   FINAL_LOCAL_S: the timeout-minutes of each of the three
+#     cleanup steps (codex's login, the review files, the API
+#     steps' directory);
+#   FINAL_STEP_S: each API step's own work around its calls.
+# THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
+# on #373). The review's preparation (the chown, the check of the
+# modules, the GET of the pull request, the git calls and the
+# prompt) runs in its own step before the vendor fetch, as long as
+# it ran on main. The fetch's deadline is then VENDOR_MARGIN before
+# the head's own need (codex_pass's lock_wait), so that lock_wait
+# still has time when it comes. VENDOR_MARGIN is the sum of what
+# runs from the deadline to that call, each part bounded where it
+# runs:
+#   VENDOR_STOP_S, the fetch step past its deadline: the watchdog's
+#     next look (one du, killed at VENDOR_DU_S), killtree (all of
+#     git's processes within VENDOR_KILL_S), the removal of the
+#     dropped tree and of the scratch directory (VENDOR_RM_S each,
+#     then killed: the cleanup step removes what is left) and
+#     VENDOR_REST_S for the rest (the trees left are skipped, the
+#     lists written). A tree is finished (HEAD checked, .git and
+#     links removed, measured, made root's and read-only) under the
+#     watchdog, so a tree not finished at the deadline is dropped;
+#   VENDOR_CHECK_S, the review step's find over the vendor trees,
+#     killed then: a check that does not end drops the trees, never
+#     the review (Codex round 4 on #373);
+#   REVIEW_REST_S, the rest of the review step before the lock: its
+#     start, reading back what the preparation left, the checks of
+#     its own runner files and of the separation (no network, no
+#     walk of a tree), and the vendor part of the prompt;
+#   LOCK_SLACK_S, lock_wait's own 1 s and 1 s for the clock's
+#     whole seconds.
+# The fetch is optional: the refresh reserves REVIEW_NEED alone, as
+# main did, and a fetch step that starts at or past its deadline
+# fetches nothing.
+# TWIN WAIT (v5.9.7, GitHub; ahead of the identity probe since v5.10.1):
+# every twin of a head runs, so one
+# whose older twin's codex job is still reviewing this head waits
+# for that verdict and then reads it below. Only an in-progress codex
+# job is waited for: a queued one may be waiting for this runner.
+# v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at
+# go-luks2 #436): "older" is not the lower run id, which let a
+# lower-id twin whose job started later review beside a higher-id
+# one. The twins are ordered by the key (codex job started_at, run
+# id), the same for every twin that reads it: a run waits for any
+# other run on $EVENT_SHA whose codex job is in progress with a key
+# before its own. A run that finds none reads the runs once more
+# after TWIN_SETTLE seconds, so a twin whose start the API showed
+# late is still ordered, before this run takes the review.
+# v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-luks2
+# #436): a twin is a run of THIS pull request on $EVENT_SHA: its
+# display_title (the workflow's run-name: PR, base, head) is this
+# run's. Two PRs from one branch into different bases share the
+# head sha, and the later one waited for the other's verdict, then
+# read its own PR's and died with no verdict. The runs'
+# pull_requests list is not read: it is not reliable for
+# pull_request_target on a shared head.
+# THE REVIEW KEY (v5.9.8, Tenant Agent m2179 (1)): the patch-id of
+# the PR's change, merge base to head (`git patch-id --verbatim`, v5.10.1). A
+# head that only merged main in (ruling 107) keeps it, so codex does
+# not review the same change twice. No diff from the forge (GitHub
+# refuses one over its size limit) leaves it empty: the head is the
+# key, as before v5.9.8.
+# v5.10.2 (Tenant Agent m2286 (3)): the patch-id leaves out the
+# whole `@@` line, so the same edit moved elsewhere keeps it.
+# hunk_ctx is the second half of the key: the sha1 of one
+# "<path><TAB><@@ line>" line per hunk, in diff order. v5.10.4: the
+# whole `@@` line, its line numbers with the function context, so
+# an edit moved within a function, or in a file with no function
+# context, changes it. Merging main in keeps it while the PR's
+# lines stay where they were; a merge that moves them reviews again.
+# v5.10.6 (Tenant Agent m2331 (2), ruling 410): pr_diff reads the
+# change pinned to $EVENT_SHA (merge base to $EVENT_SHA), never the
+# PR's live head, so the key is the reviewed commit's even when the
+# head moves while this run waits; on Gitea the head is the key.
+# v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-qrdb
+# #1436): A LEFTOVER OWNER-RESUME IS NOT EVIDENCE. A restarted
+# round whose verdict was filed but whose label did not come off
+# (a failed delete, a cancelled job) left it on, and a later cycle
+# at the owner limit restarted the count on it. On every run that
+# reaches here with `owner-resume` on, the guard dates the label's
+# LATEST addition in the issue timeline (GitHub: a `labeled` event;
+# Gitea: a `label` entry with body "1", an addition; body "" is a
+# removal). The label is fresh only when that addition is after
+# the latest verdict (any addition, with no verdict yet; both
+# times are read as seconds since the epoch, Z or offset) and no
+# verdict marker records its timeline id as resume=. A label that
+# is not fresh, or one with an addition the timeline does not date,
+# is a leftover: the guard takes it off, says so, and counts as if
+# it were absent. A fresh label is never taken off here (v5.10.9):
+# the posting step takes it off once the round's verdict is filed.
+# v5.10.7: THE OWNER RESUMES. A count at the round limit starts
+# over on the owner's evidence, as re-adding `code-review` does
+# (which anyone with label rights can do already).
+# v5.10.8 (Tenant Agent m2349 (2), ruling 416; Codex's P1 on
+# v5.10.7 at go-qrdb #1436): ONLY ON EVIDENCE. A relabel can lose a
+# label, so `needs-owner` absent is not the owner. The count starts
+# over on an `owner-resume` label, taken off once used (v5.10.9:
+# after the post), or, on GitHub, when the issue timeline records
+# `needs-owner` taken off after the latest verdict by a person: not
+# a bot, not the reviewer, not an agent principal (a login that starts `agent-`). Otherwise
+# the count stands (v5.14.4: and no label is set).
+# v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at go-qrdb
+# #1436): the guard only READS `owner-resume`. It stays on until the
+# posting step has filed the restarted round's verdict (its marker
+# round=1 records the resume) and then takes it off, so a run that
+# fails before that (the checkout, the login, codex, the post)
+# leaves the evidence for the next run. v5.10.10: only a fresh
+# label is evidence (above), and its marker records resume=.
+# v5.14.5 (owner decision 12-01): the resume is read at the round
+# limit (five rounds); no label but `needs-owner` and
+# `owner-resume` takes part in it.
+# v5.20.0: the routing labels the route kept (trusted and allowed) and the Codex default model.
+#
+# [review / Prepare the review as uid 1000]
+# THE PREPARATION COMES BEFORE THE VENDOR FETCH (Codex round 5 on
+# #373). This step is the review step's preparation as main ran it:
+# the chown, the check of the modules, the GET of the pull request,
+# the git calls and the prompt. It runs before the vendor fetch, so
+# the fetch takes only time left once it is done: the fetch's
+# deadline is the head's own need ($WORK/need) and VENDOR_MARGIN
+# before the job's end, and the review step after it does only the
+# vendor trees' check and the checks of its own step's files.
+# THE PREPARATION HAS THE JOB'S CLOCK (Codex round 4 on #373). Each
+# step of it that can take long runs under `bounded`, killed once it
+# has run so long that codex_pass's lock_wait for NEED could no
+# longer find its 1 s: then main's review died too, so no bound
+# stops a review main would have run. NEED is the small pass's until
+# the head's size is known, then the head's own.
+#
+# [review / Fetch the pinned vendor sources]
+# The commit fetched is the base's (Tenant security read on #273,
+# over Codex round 1): a forge serves any commit of a fork network
+# through the parent's URL, so a pin a PR writes may be a commit of
+# its own fork, and must never be shown as the vendor's tree. The
+# base's VENDOR_TREES names each tree, its URL, its pin and the
+# file:key the pin is read from. That key's value in the head's
+# checkout is read as text, the way the module step reads go.mod,
+# never run. When it differs from the base pin, or is not one 40-hex
+# value of a regular file there, the base pin is still the one
+# fetched, and the prompt names both pins and says the new one's
+# provenance is not verified.
 ```
