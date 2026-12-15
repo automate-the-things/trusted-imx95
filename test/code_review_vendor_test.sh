@@ -869,6 +869,31 @@ done
 exec $real_install "\${args[@]}"
 FAKE
 chmod +x "$pp/bin/find" "$pp/bin/stat" "$pp/bin/chown" "$pp/bin/install"
+# The budget check (v5.21.0) takes the repository's lock on an open fd with
+# util-linux's flock -w SECS FD, as the runner has it. A host whose flock
+# lacks -w (BusyBox's, the toolchain image) gets one that has, so the check
+# runs and not the host's usage error (which would hand the round to Claude).
+if ! (exec 9>>"$pp/probe.lock" && flock -w 1 9) 2>/dev/null; then
+	cat > "$pp/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+# flock -w SECS FD: an exclusive lock on the caller's open file, as util-linux's.
+[ "$#" -eq 3 ] && [ "$1" = -w ] || { echo "flock (test): only -w SECS FD" >&2; exit 64; }
+exec python3 -I -c '
+import fcntl, sys, time
+w, fd = float(sys.argv[1]), int(sys.argv[2])
+end = time.monotonic() + w
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sys.exit(0)
+    except BlockingIOError:
+        if time.monotonic() >= end:
+            sys.exit(1)
+        time.sleep(0.1)
+' "$2" "$3"
+FAKE
+	chmod +x "$pp/bin/flock"
+fi
 git -C "$pp/src" init -q
 git -C "$pp/src" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m base
 for i in $(seq 300); do echo "$i" > "$pp/src/f$i"; done
@@ -882,7 +907,8 @@ cat > "$pp/stubs.sh" <<'LIB'
 set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
-CODEX_MASTER=codex-master
+# The budget check's lock (v5.21.0) is made under CODEX_MASTER: the work dir, not the checkout.
+CODEX_MASTER=$WORK/codex-master
 # The preparation's daily Codex budget check (v5.21.0) passes: a budget, no round today.
 ACTIONS_TOKEN=t CODEX_BUDGET=1
 rounds_today() { echo '[]'; }
