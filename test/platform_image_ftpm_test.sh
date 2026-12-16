@@ -345,6 +345,76 @@ expect "rpmb: the recipes' conf.mk check takes the last CFG_INSECURE line" conf_
 expect "the recipes' conf.mk check stops on embedded tests" conf_refused "$ck/tests" "CFG_ENABLE_EMBEDDED_TESTS=y"
 expect "the recipes' conf.mk check stops on an unset gate flag" conf_refused "$ck/unset" "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=<unset>"
 expect "the recipes' conf.mk check stops when OP-TEE wrote no conf.mk" conf_refused "$ck/none" "OP-TEE wrote no conf.mk"
+
+# The NV protection level (plan 378 slice 8): the TA build states it, the image
+# installs that statement, and optee-os refuses a TA of the other selection.
+expect "the TA recipe fetches the level generator" ncstr "$ftpm_bb" 'file://ftpm-nv-level'
+expect "the level generator is in the TA recipe's directory" test -s "$odir/optee-ftpm/ftpm-nv-level"
+expect "the TA's do_deploy writes the level from the TA's own selection" nc "$ftpm_bb" \
+	'^    sh \$\{UNPACKDIR\}/ftpm-nv-level "\$\{TRUSTED_IMX95_FTPM_NV\}" >\$\{DEPLOYDIR\}/optee-ftpm/ftpm-nv-level$'
+expect "the TA's do_deploy writes the selection word beside the TA" nc "$ftpm_bb" \
+	'^    printf .%s\\n. "\$\{TRUSTED_IMX95_FTPM_NV\}" >\$\{DEPLOYDIR\}/optee-ftpm/ftpm-nv$'
+expect "optee-os runs the NV selection match before do_compile" nc "$os_app" '^do_compile\[prefuncs\] \+= "trusted_imx95_ftpm_nv_match"$'
+# shellcheck disable=SC2016 # bitbake variables, literal
+expect "optee-os reads the selection the TA deployed" ncstr "$os_app" 'f="${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv"'
+# shellcheck disable=SC2016 # bitbake variables, literal
+expect "optee-os's match stops the build naming both values" ncstr "$os_app" \
+	'bbfatal "the fTPM TA was built with TRUSTED_IMX95_FTPM_NV=${ta:-<empty>}, OP-TEE with TRUSTED_IMX95_FTPM_NV=${TRUSTED_IMX95_FTPM_NV}'
+# shellcheck disable=SC2016 # bitbake variables, literal
+expect "the NV recipe installs the level from optee-ftpm's deploy, mode 0444" ncstr "$nv" \
+	'install -m 0444 ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ${D}${datadir}/trusted-imx95/ftpm-nv-level'
+# shellcheck disable=SC2016 # bitbake variables, literal
+expect "the NV recipe stops when optee-ftpm deployed no level" ncstr "$nv" \
+	'[ -f ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ] || bbfatal'
+expect "the NV recipe's do_install waits for optee-ftpm's deploy" nc "$nv" '^do_install\[depends\] \+= "optee-ftpm:do_deploy"$'
+expect "the NV recipe is the machine's package" nc "$nv" '^PACKAGE_ARCH = "\$\{MACHINE_ARCH\}"$'
+expect "the NV recipe packages the level" nc "$nv" '^FILES:\$\{PN\} \+= "\$\{datadir\}/trusted-imx95/ftpm-nv-level"$'
+expect "the NV recipe sets no NV selector of its own" none 'TRUSTED_IMX95_FTPM_NV' "$nv"
+expect "the NV recipe installs no generator" none 'UNPACKDIR}/ftpm-nv-level' "$nv"
+expect "README: the image states the level at its path" has "$ROOT/docs/ftpm/README.md" '/usr/share/trusted-imx95/ftpm-nv-level'
+expect "README: the development line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-level: REE FS, no rollback protection'
+expect "README: the production line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-level: RPMB'
+expect "README: the level is bound to no evidence" has "$ROOT/docs/ftpm/README.md" 'is bound to no evidence'
+expect "README: the level is given to no appraiser" has "$ROOT/docs/ftpm/README.md" 'is given to no appraiser'
+
+# nv_match TA OS: optee-os's trusted_imx95_ftpm_nv_match with the TA's deployed
+# selection TA ("-" for no file) and OP-TEE's TRUSTED_IMX95_FTPM_NV OS.
+nv_match() {
+	local l body='' on=0 dd
+	while IFS= read -r l || [ -n "$l" ]; do
+		[ "$l" = 'trusted_imx95_ftpm_nv_match() {' ] && on=1
+		[ "$on" = 1 ] && body+="$l"$'\n'
+		[ "$on" = 1 ] && [ "$l" = '}' ] && break
+	done <"$os_app"
+	[ -n "$body" ] || return 2
+	dd=$(mktemp -d "$TMP_ROOT/deploy.XXXXXX")
+	mkdir -p "$dd/optee-ftpm"
+	[ "$1" = - ] || printf '%s\n' "$1" >"$dd/optee-ftpm/ftpm-nv"
+	(
+		# The body reads both through eval, and calls bbfatal.
+		# shellcheck disable=SC2329
+		bbfatal() { echo "bbfatal: $*"; exit 1; }
+		# shellcheck disable=SC2034
+		DEPLOY_DIR_IMAGE=$dd TRUSTED_IMX95_FTPM_NV=$2
+		eval "$body"
+		trusted_imx95_ftpm_nv_match
+	)
+}
+nv_match_ok() { nv_match "$1" "$2" >/dev/null; }
+nv_match_refused() { # nv_match_refused TA OS TEXT...
+	local o r=0 t
+	o=$(nv_match "$1" "$2") || r=$?
+	[ "$r" = 1 ] && [[ $o == "bbfatal: "* ]] || return 1
+	shift 2
+	for t in "$@"; do [[ $o == *"$t"* ]] || return 1; done
+}
+expect "optee-os's NV match passes a reefs TA under reefs" nv_match_ok reefs reefs
+expect "optee-os's NV match passes an rpmb TA under rpmb" nv_match_ok rpmb rpmb
+expect "optee-os's NV match stops an rpmb TA under reefs, naming both values" \
+	nv_match_refused rpmb reefs 'TRUSTED_IMX95_FTPM_NV=rpmb' 'TRUSTED_IMX95_FTPM_NV=reefs'
+expect "optee-os's NV match stops a reefs TA under rpmb, naming both values" \
+	nv_match_refused reefs rpmb 'TRUSTED_IMX95_FTPM_NV=reefs' 'TRUSTED_IMX95_FTPM_NV=rpmb'
+expect "optee-os's NV match stops when the TA deployed no selection" nv_match_refused - reefs 'deployed no NV selection'
 rm -rf "$ck"
 expect "measured boot stays off" none CFG_TA_MEASURED_BOOT=y "$ftpm_bb" "$os_app" "$flags"
 
