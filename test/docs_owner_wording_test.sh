@@ -123,6 +123,8 @@ need docs/system-manager-config/architecture.md $'are the accepted configuration
 need docs/system-manager-config/architecture.md "\`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)"
 need docs/system-manager-config/architecture.md "keep the pinned release, \`lf-6.18.37-2.1.0\` | owner decision 1873, queue item 456 |"
 need docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457);"
+need docs/system-manager-config/architecture.md "A boot from a microSD is for observation only and does not count as a RAM pass: the RAM runs that Q9 and the release prerequisite need are still serial download to RAM."
+need docs/system-manager-config/architecture.md "That work is still open: finding the pin is evidence for a later owner decision, not the owner's approval to widen the M7's hardware permissions, and H2 waits until the owner approves a specific PHY control for the M7 |"
 need docs/system-manager-config/build.md "| \`M=0\`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456);"
 need docs/system-manager-config/build.md "The product monitor mode is \`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an \`M=2\` image is a development image."
 need docs/system-manager-config/build.md "only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays."

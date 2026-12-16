@@ -381,7 +381,7 @@ the board-row plans accepted as written).
 | Q2 | Which monitor mode does the product image take? | Accepted: mode 0. Mode 2 stays for development builds, which are never signed with the production key. Then H1 of the plan: `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)) | owner decision 1873, queue item 456 |
 | Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Accepted: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision 1873, queue item 456 |
 | Q4 | How does the M7 take the network down on tamper? | Accepted: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision 1873, queue item 456 |
-| Q5 | How are the PHYs silenced? | Accepted: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is the plan's conditional work H2, which has no slice number | owner decision 1873, queue item 456 |
+| Q5 | How are the PHYs silenced? | Accepted: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is the plan's conditional work H2, which has no slice number. That work is still open: finding the pin is evidence for a later owner decision, not the owner's approval to widen the M7's hardware permissions, and H2 waits until the owner approves a specific PHY control for the M7 | owner decision 1873, queue item 456 |
 | Q6 | Which BSP baseline? | Accepted: keep the pinned release, `lf-6.18.37-2.1.0` | owner decision 1873, queue item 456 |
 | Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Accepted: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision 1873, queue item 456 |
 | Q8 | Does the M7 keep full rights on its own performance domain? | Accepted: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
@@ -389,7 +389,9 @@ the board-row plans accepted as written).
 
 The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each boots its
 container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457); none writes the eMMC, RPMB or a fuse, and the fuse words are
-read before and after each run, both kept in the run record.
+read before and after each run, both kept in the run record. A boot from a microSD is for observation only
+and does not count as a RAM pass: the RAM runs that Q9 and the release prerequisite need are still serial
+download to RAM.
 
 Two choices outside this row stay open in [SPEC.md](../SPEC.md): the firmware split between this repository and
 trusted-firmware's `imx95` row (Release criteria), and whether the Cortex-A55 side of `hsm-self-defence` is built
