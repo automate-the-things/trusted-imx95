@@ -114,6 +114,9 @@ if [ "$effective_nv" != "$ftpm_nv" ]; then
 	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv'; make them equal"
 fi
 echo "platform-image-parse: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+# OP-TEE (optee-os) must use the TA's selection; the level line the image carries.
+ftpm_nv_report_check "$effective_nv" "$root"
+echo "platform-image-parse: fTPM NV protection level '$effective_nv_level' (optee-ftpm)"
 # The fTPM endorsement key the image creates on first boot: its persistent handle
 # and algorithm are defaults (??=) of
 # platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb, so a conf file

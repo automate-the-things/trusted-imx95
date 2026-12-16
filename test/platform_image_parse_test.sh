@@ -17,7 +17,7 @@ real_bash=$(command -v bash)
 # A PATH with only the tools the script uses, and no bitbake of the host.
 tools=$tmp/tools
 mkdir -p "$tools" "$tmp/stub"
-for t in env sed cp mkdir dirname basename cat rm rmdir git; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git sh; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 
@@ -52,13 +52,21 @@ case $1 in
 		esac
 		exit 1
 	fi
+	# BB_OS_FAIL: OP-TEE's recipe (optee-os) fails to parse.
+	if [ "$2" = optee-os ] && [ -n "${BB_OS_FAIL:-}" ]; then
+		echo "ERROR: ParseError in optee-os: syntax error" >&2
+		exit 1
+	fi
 	echo "MACHINE=\"$BB_MACHINE\""
 	echo "DISTRO=\"${BB_DISTRO-trusted-imx95}\""
 	echo "INIT_MANAGER=\"${BB_INIT-systemd}\""
 	echo "IMAGE_FEATURES=\"${BB_FEATURES-read-only-rootfs tools-debug package-management}\""
 	# What bitbake holds for the selector: the environment's value (it is passed
-	# through) or the recipe default; BB_NV overrides both.
-	echo "TRUSTED_IMX95_FTPM_NV=\"${BB_NV-${TRUSTED_IMX95_FTPM_NV:-reefs}}\""
+	# through) or the recipe default; BB_NV overrides both, and BB_OS_NV overrides
+	# that for optee-os alone (a value set for one recipe, :pn-optee-os).
+	nv=${BB_NV-${TRUSTED_IMX95_FTPM_NV:-reefs}}
+	[ "$2" != optee-os ] || nv=${BB_OS_NV-$nv}
+	echo "TRUSTED_IMX95_FTPM_NV=\"$nv\""
 	# The EK recipe's defaults; BB_EK_HANDLE and BB_EK_ALG override them, and
 	# BB_EK_FAIL makes the recipe fail to parse (as an emptied value skips it).
 	if [ "$2" = trusted-imx95-ftpm-ek ] && [ -n "${BB_EK_FAIL:-}" ]; then
@@ -91,6 +99,7 @@ run "$tmp/stub:$tools" "$want"
 expect "matching MACHINE: the script passes" test "$rc" -eq 0
 expect "matching MACHINE: it reports OK" test "${out##*parse: OK*}" != "$out"
 expect "the fTPM recipe, the EK recipe and both image targets were queried" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
 trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
@@ -104,6 +113,7 @@ expect "rpmb: the parse passes" test "$rc" -eq 0
 expect "rpmb: it reports OK" test "${out##*parse: OK*}" != "$out"
 expect "rpmb: the run says the backend is rpmb, from the environment" test "${out##*fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)*}" != "$out"
 expect "rpmb: the production image was checked, the debug image was only probed for its skip" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
 trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
@@ -124,6 +134,7 @@ expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out
 # reefs set explicitly parses both images, as the default does.
 TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
 expect "reefs: the parse passes and queries both images" test "$rc" -eq 0 -a "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
 trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
@@ -141,6 +152,7 @@ expect "another EK handle: the script fails" test "$rc" -ne 0
 msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_HANDLE is '0x81010002', the documented EK handle is '0x81010001'"
 expect "another EK handle: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
 expect "another EK handle: the EK recipe was asked for, no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
 trusted-imx95-ftpm-ek"
 expect "another EK handle: no OK line" test "${out##*parse: OK*}" = "$out"
 BB_EK_ALG=ecc256 run "$tmp/stub:$tools" "$want"
@@ -157,6 +169,7 @@ BB_EK_FAIL=1 run "$tmp/stub:$tools" "$want"
 expect "an EK recipe that does not parse: the script fails" test "$rc" -ne 0
 expect "an EK recipe that does not parse: it says so" test "${out##*bitbake -e trusted-imx95-ftpm-ek failed*}" != "$out"
 expect "an EK recipe that does not parse: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
 trusted-imx95-ftpm-ek"
 
 # The environment and bitbake must agree.
@@ -167,6 +180,36 @@ expect "disagreeing backends: it says they disagree" test "${out##*the fTPM NV b
 # The same the other way round.
 TRUSTED_IMX95_FTPM_NV=reefs BB_NV=rpmb run "$tmp/stub:$tools" "$want"
 expect "environment reefs, bitbake rpmb: the script fails" test "$rc" -ne 0
+
+# OP-TEE's selection (bitbake -e optee-os) must be the TA's, the comparison the
+# optee-os do_compile pre-function makes; the parse reports a disagreement
+# before any image is queried, and prints the level line the image carries.
+for nv in reefs rpmb; do
+	TRUSTED_IMX95_FTPM_NV=$nv run "$tmp/stub:$tools" "$want"
+	case $nv in
+	reefs) level="ftpm-nv-level: REE FS, no rollback protection" ;;
+	*) level="ftpm-nv-level: RPMB" ;;
+	esac
+	expect "$nv: OP-TEE agrees with the TA: the parse passes" test "$rc" -eq 0
+	msg="platform-image-parse: fTPM NV protection level '$level' (optee-ftpm)"
+	expect "$nv: the run prints the level line" test "${out##*"$msg"*}" != "$out"
+	expect "$nv: optee-os was queried after optee-ftpm" test "$(sed -n 1,2p "$tmp/log")" = "optee-ftpm
+optee-os"
+done
+for pair in reefs:rpmb rpmb:reefs; do
+	TRUSTED_IMX95_FTPM_NV=${pair%%:*} BB_OS_NV=${pair##*:} run "$tmp/stub:$tools" "$want"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: the parse fails" test "$rc" -ne 0
+	msg="optee-os: TRUSTED_IMX95_FTPM_NV is '${pair##*:}', the TA (bitbake -e optee-ftpm) uses '${pair%%:*}'"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: it names both values" test "${out##*"$msg"*}" != "$out"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: no level line, no OK line" test "${out##*protection level*}" = "$out" -a "${out##*parse: OK*}" = "$out"
+done
+BB_OS_FAIL=1 run "$tmp/stub:$tools" "$want"
+expect "a failing bitbake -e optee-os: the parse fails" test "$rc" -ne 0
+expect "a failing bitbake -e optee-os: it says so" test "${out##*bitbake -e optee-os failed*}" != "$out"
+expect "a failing bitbake -e optee-os: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os"
 expect "the build conf was written from the templates" test -f "$tmp/d/build/conf/bblayers.conf" -a -f "$tmp/d/build/conf/local.conf"
 
 run "$tmp/stub:$tools" other-machine
