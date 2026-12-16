@@ -121,6 +121,8 @@ need docs/system-manager-config/architecture.md $'are the accepted configuration
 # Plan 379's answers to Q1, Q2 and Q7, accepted by owner decision 1873, queue
 # item 456, in the plan's own words: each pin holds the citation and the answer.
 need docs/system-manager-config/architecture.md "\`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)"
+need docs/system-manager-config/architecture.md "keep the pinned release, \`lf-6.18.37-2.1.0\` | owner decision 1873, queue item 456 |"
+need docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457);"
 need docs/system-manager-config/build.md "| \`M=0\`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456);"
 need docs/system-manager-config/build.md "The product monitor mode is \`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an \`M=2\` image is a development image."
 need docs/system-manager-config/build.md "only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays."
