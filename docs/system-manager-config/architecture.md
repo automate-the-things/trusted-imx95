@@ -387,9 +387,12 @@ the board-row plans accepted as written).
 | Q8 | Does the M7 keep full rights on its own performance domain? | Accepted: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
 | Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Accepted: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision 1873, queue item 456 |
 
-The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each boots its
-container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457); none writes the eMMC, RPMB or a fuse, and the fuse words are
-read before and after each run, both kept in the run record.
+The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each step that counts
+loads its container into RAM over the serial download path and runs from RAM, as the plan's "Board steps" require:
+only such a run passes B1 (acceptance criterion 4 above) or counts toward Q9's B1 to B4. A run that boots the
+container from a removable microSD is observation only (owner decision 1873, queue item 457): it may be recorded,
+but it passes no board step and never counts toward Q9. No run writes the eMMC, RPMB or a fuse, and the fuse words
+are read before and after each run, both kept in the run record.
 
 Two choices outside this row stay open in [SPEC.md](../SPEC.md): the firmware split between this repository and
 trusted-firmware's `imx95` row (Release criteria), and whether the Cortex-A55 side of `hsm-self-defence` is built

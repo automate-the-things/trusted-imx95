@@ -122,7 +122,10 @@ need docs/system-manager-config/architecture.md $'are the accepted configuration
 # item 456, in the plan's own words: each pin holds the citation and the answer.
 need docs/system-manager-config/architecture.md "\`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)"
 need docs/system-manager-config/architecture.md "keep the pinned release, \`lf-6.18.37-2.1.0\` | owner decision 1873, queue item 456 |"
-need docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457);"
+# Plan 379's board steps run from RAM; item 457's microSD boot is observation
+# only and never counts toward B1 or Q9's B1 to B4 (#818).
+need docs/system-manager-config/architecture.md "Each step that counts loads its container into RAM over the serial download path and runs from RAM, as the plan's \"Board steps\" require: only such a run passes B1 (acceptance criterion 4 above) or counts toward Q9's B1 to B4."
+need docs/system-manager-config/architecture.md "A run that boots the container from a removable microSD is observation only (owner decision 1873, queue item 457): it may be recorded, but it passes no board step and never counts toward Q9."
 need docs/system-manager-config/build.md "| \`M=0\`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456);"
 need docs/system-manager-config/build.md "The product monitor mode is \`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an \`M=2\` image is a development image."
 need docs/system-manager-config/build.md "only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays."
@@ -149,6 +152,20 @@ need docs/secure-key-handling/architecture.md "Whether it holds any key is owner
 need docs/secure-key-handling/architecture.md "2. Does the SE051 hold any key, and what is its role beside the enclave? Accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; Q3 of the [plan](../plans/380.md#owner-questions)): no: it stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework."
 need docs/system-manager-config/architecture.md "stopped, suspended or not yet started (proposed, pending owner question 43)."
 need docs/system-manager-config/architecture.md "No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249)."
+
+# avoid FILE PHRASE: FILE (relative to the repository) no longer carries PHRASE.
+avoid() {
+	local text
+	text=$(flat "$ROOT/$1")
+	if [[ $text == *"$2"* ]]; then
+		echo "FAIL $1 still carries: $2"
+		fails=$((fails + 1))
+	else
+		echo "ok   $1 drops: $2"
+	fi
+}
+# The wording #818 replaced: microSD and RAM runs as equals.
+avoid docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM"
 
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
