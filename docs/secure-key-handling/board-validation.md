@@ -20,7 +20,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 - No step sets a fuse, writes the RPMB or changes the lifecycle. Only B4 and K1 would use a key store, a test key
   store with neither the strict nor the monotonic flag, and no step creates a strict key store.
 - Running B4 or K1 on the board is blocked until the owner decides what evidence stands in for B3 (below), as
-  [plan 764](../plans/764.md) records, and K1 waits for the physical board. The capture check judges a B4 or K1
+  [plan 764](../plans/764.md) records, and K1 and K2 wait for the physical board. The capture check judges a B4 or K1
   capture on its content: it does not decide whether the step may run.
 
 ## Steps
@@ -34,6 +34,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` only when the query itself succeeded with no warning; on an enclave error or a warning nothing is written. No result of it shows that no split is configured, so it never authorizes B4 or K1 (below) | `b3-split.txt` | owner question Q5, accepted (below): once, after B1 and B2; [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
 | B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign ecdsa-p256 <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only under the owner's answer to Q6, accepted (below): only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe built outside the image that is never installed. No B3 result shows that, so B4 is not run (B3, below) |
 | K1 | `head -c 64 /dev/urandom > k1-msg.bin`, then the out-of-image probe, built outside the image, as for B4: in one run, within one lifetime of a key-store service opened with neither the strict nor the monotonic flag, it generates a volatile P-384 key, signs `k1-msg.bin` with it (`sign ecdsa-p384`) and recovers its public key (`pub ecdsa-p384`), writing its trace to `k1-trace.jsonl` | `k1-msg.bin`, `k1-sig.bin`, `k1-pub.bin`, `k1-trace.jsonl` | blocked: physical board, and pending an owner decision as B4 (owner question Q6). RAM-only, on the conditions of B4: only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile P-384 key, neither flag; the probe is built outside the image and never installed |
+| K2 | `ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>`, from a tmpfs | `k2-trace.jsonl` | RAM-only: the binary runs from a tmpfs and sends nothing to the enclave. Waits for the physical board |
 | B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, accepted (below): never a step here; it waits for a board the owner assigns for it |
 
 **B1.** The enclave node exists under the name the access rule expects, with the owner, group and mode that
@@ -75,7 +76,7 @@ the board stays blocked until the owner decides what evidence stands in for it; 
 until then. The capture check's verdicts are the host's: a B4 capture is judged as before (below), and a K1 capture
 that passes every content check passes. A K1 capture next to a `b3-split.txt` fails K1: a configured split contradicts
 the condition K1 runs on, and `counter_split=unconfigured` is a reading no B3 reply gives. A B3 capture with no K1
-files is judged by its form alone.
+or K2 files is judged by its form alone.
 
 **B4.** A signature from a key the enclave holds (RM00284 Rev. 4.5 §3.4): B4 stays a P-256 step (`ecdsa-p256`), so it is 64 bytes, and it is verified off the
 board against the key's public part, not by the capture check. The trace must keep the row and hold a `sign` record
@@ -124,6 +125,19 @@ runs K1 is therefore built outside the image, as for B4, and never installed; it
 that fails ends its run, so a K1 trace holds one record for each step that succeeded, and a retry is a second run.
 The message is at most 65,536 bytes (`ELE_MSG_MAX`), as for `sign`.
 
+**K2.** An ML-DSA request is refused on the board's binary before any enclave call. `gen ml-dsa-65` exits 4: the
+parameter is known but no firmware lists it ([client.md](client.md)). The trace must keep the row and hold exactly one
+record, the `key_generate` record the client writes for the refusal: `key_params` `ml-dsa-65`, the key parameter the
+command asked for (`ele_trace.c`), so the record is bound to `gen ml-dsa-65`; `exit` the integer 4, `request_flags` and
+`ack_flags` both present and empty, `warnings` present and empty, `counter_split` the JSON `false`, no `key_id`, and
+`claimed` `not-committed`. Both `warnings` and `counter_split` come from the enclave's acknowledgement, which the
+refusal never receives (`ele_trace.c`). A second record, a refusal of another command or of another key parameter, a
+record that names no key parameter, a record with any other exit, a flag sent or acknowledged, a warning, a counter
+split, a key id, a committed outcome or a record that names one member twice fails the step. K2 evidence needs an
+`ele_client` built from the change that added `key_params` to the trace or a later one, because earlier clients do not
+name the requested parameters. `k2-trace.jsonl` must be a regular file and not a symbolic link; otherwise the step
+fails before it is opened; it is then read once, and refused if replaced, as K1's files are. Without the file the
+check reports `SKIP`.
 
 **B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here.
 Owner question Q4 of the [plan](../plans/380.md#owner-questions) asked whether the counter split may be configured,
@@ -136,12 +150,13 @@ for a board the owner assigns for it.
 
 `make skh-capture-check SKH_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when no check
 fails. A trace record passes only when its `exit` is the
-JSON integer 0: the `attest` record of B2, the `sign` record of B4 and every probe record of K1. `false`, `0.0`, `"0"` and a missing `exit` fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
+JSON integer its operation expects: 0 for the `attest` record of B2, the `sign` record of B4 and every probe record of K1, and 4 for the `key_generate`
+refusal of K2. `false`, `0.0`, `"0"` and a missing `exit` fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
 against, the default rule or the one given with `--rule`:
 
 | Check | Fails when |
 |---|---|
-| `files` | a file the steps do not name, a missing file of B1 or B2, B4 or K1 captured in part, an entry that is not a regular file; it takes the inventory the later checks judge by |
+| `files` | a file the steps do not name, a missing file of B1 or B2, B4, K1 or K2 captured in part, an entry that is not a regular file; it takes the inventory the later checks judge by |
 | `enclave-node` | another node name, not a character device, another owner, group or mode than the access rule, an access control list; or a file it reads that is not a regular file (nothing is opened), is gone or is replaced after the inventory, or is larger than its bound |
 | `daemon-unit` | no service unit, or not loaded, active and running; or a file it reads that is not a regular file (nothing is opened), is gone or is replaced after the inventory, or is larger than its bound |
 | `attestation` | a challenge that is not 16 bytes, a response version other than 2 or 3, a signature that is not 96 bytes, an empty or oversized signed region, the challenge not exactly once in it; or a file it reads that is not a regular file (nothing is opened), is gone or is replaced after the inventory, or is larger than its bound |
@@ -149,5 +164,6 @@ against, the default rule or the one given with `--rule`:
 | `counter-split` | B3 captured in another form than one `counter_split=unconfigured` or `counter_split=<a>:<b>` line, a file over 256 bytes, or a file that is not a regular file, is gone or is replaced after the inventory (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes, or a B4 file that is not a regular file, is gone or is replaced after the inventory (skipped without it) |
 | `k1-signature` | a K1 signature or public key that is not 96 bytes, a signature that does not verify over `k1-msg.bin` as ECDSA P-384 with SHA-384, no `openssl` on the host, a trace that `scripts/skh-policy-check.py` refuses, a trace that is not exactly `sign` and `pub_key_recovery`, once each and in that order, after one `key_generate` record or without it, each exiting with the integer 0 and naming one integer `key_id`, a `key_generate` record that does not claim `not-committed` or whose `request_flags`, `ack_flags` or `warnings` are missing or not empty or whose `counter_split` is not `false`, a message over 65,536 bytes, a K1 file that is not a regular file (nothing is opened) or is replaced or rewritten after that check, a temporary directory that cannot be written, a `key_id` outside 1 to 4,294,967,295, a `key_generate` record whose `key_params` is missing or not `ecdsa-p384`, a K1 file gone after the inventory, `b3-split.txt` reading a configured split or `counter_split=unconfigured`, or not usable (skipped without K1) |
+| `k2-unsupported` | a trace that `scripts/skh-policy-check.py` refuses, a trace that is not a regular file (it is not opened), is gone or is replaced after the inventory, no `key_generate` record that exited with the integer 4, a record whose `key_params` is missing or not `ml-dsa-65`, any second record, a record that names one member twice, `request_flags`, `ack_flags` or `warnings` missing or not empty, `counter_split` other than `false`, a `key_id`, or `claimed` other than `not-committed` (skipped without K2) |
 
 `test/skh_capture_check_test.sh` builds a passing capture at run time and one failing capture per rule.
