@@ -48,6 +48,11 @@ enum ele_trace_op {
 struct ele_trace_line {
 	enum ele_trace_op op;
 	const struct ele_trace_rec *rec;	/* generate, delete: the recorder (NULL: nothing sent) */
+	/* generate only: the request name of the key parameter asked for
+	 * (lowercase letters, digits and hyphens), written as "key_params"
+	 * after "generated_in". NULL writes no such member: the record is
+	 * byte-for-byte what it was without the field. */
+	const char *key_params;
 	bool has_key_id;
 	uint32_t key_id;	/* the data identifier on data storage */
 	/* The reported commit state: required on generate, delete and data put
