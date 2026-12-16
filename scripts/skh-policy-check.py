@@ -38,6 +38,13 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
   a data_storage claim of "rollback-protected" fails (RM00284 section 3.8).
   A data_storage record without a direction names the service only and is
   judged by the rules above.
+- "key_params", the key parameters a generate asked for (ele_client
+  --trace-fd), may appear on a key_generate record only; on any other op it
+  fails, as ele_client never writes it there.
+
+A record that names one member twice cannot be read: the default JSON
+decoder keeps the last value, so another reader could see the first. It
+stops the check like a line that is not JSON.
 
 Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.
@@ -61,6 +68,16 @@ ROLLBACK_FLAGS = ("strict", "monotonic")
 # operations that can commit one.
 CLAIMS = ("rollback-protected", "committed-not-rollback-protected", "not-committed", "outcome-unknown")
 CLAIM_OPS = ("key_generate", "key_update", "key_delete", "data_storage")
+
+
+def unique_members(pairs):
+    """The object of one JSON member list, refusing a member name given twice."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"member {key!r} appears more than once in one object")
+        obj[key] = value
+    return obj
 
 
 def flag_list(rec, field):
@@ -102,6 +119,8 @@ def check(rec):
         faults.append("key material in the clear (RM00284 §2.4, §3.2)")
     if op == "key_generate" and rec.get("generated_in") != "enclave":
         faults.append("key not generated in the enclave (RM00284 §2.4, §3.2)")
+    if "key_params" in rec and op != "key_generate":
+        faults.append(f"key_params on {op}: only a key_generate record names the key parameters it asked for")
     # Exit 4 is a key parameter no firmware lists, refused before any HSM
     # call (docs/secure-key-handling/client.md): a flag sent contradicts it.
     if rec.get("exit") == 4 and flag_list(rec, "request_flags"):
@@ -166,7 +185,7 @@ def main(argv):
         if not line.strip():
             continue
         try:
-            faults, verdict = check(json.loads(line))
+            faults, verdict = check(json.loads(line, object_pairs_hook=unique_members))
         except (ValueError, TypeError) as err:
             print(f"skh-policy-check: {argv[1]}:{n}: {err}", file=sys.stderr)
             return 2
