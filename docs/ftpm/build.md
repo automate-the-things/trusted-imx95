@@ -170,6 +170,36 @@ Not shown by this run: that OP-TEE reaches the board's RPMB at runtime (no board
 programmed), what `CFG_REE_FS_INTEGRITY_RPMB=y` does to the REE FS objects when a full-image flash recreates `tee-data`
 empty, and the Yocto image under `rpmb` (never built; the parse with `rpmb` ran at `c4533749`, [rpmb-parse.md](rpmb-parse.md)).
 
+### The NV protection level in the package
+
+The package `trusted-imx95-tee-nv` carries the level the fTPM TA's build states
+([README.md](README.md#nv-storage)). Built from commit `73a0eb7`, clone clean, the fetched tree, `rm_work` and every
+work and output directory outside the clone; machine architecture `imx95_19x19_lpddr5_frdm_pro`. No image was built, and nothing was
+flashed, copied to a board or signed. For each selection: `TRUSTED_IMX95_FTPM_NV=<selection> bitbake trusted-imx95-tee-nv`
+(exit status 0), then `trusted-imx95-tee-nv_1.0-r0_imx95_19x19_lpddr5_frdm_pro.ipk` from `DEPLOY_DIR_IPK` unpacked into
+an empty directory (`ar x`, then `tar -xf data.tar.*`).
+
+| Selection | `usr/share/trusted-imx95/ftpm-nv-level` in the package | Mode | `cmp` with `sh platform-image/recipes-security/optee/optee-ftpm/ftpm-nv-level <selection>` | `${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv` |
+|---|---|---|---|---|
+| `reefs` | `ftpm-nv-level: REE FS, no rollback protection` | 0444 | identical | `reefs` |
+| `rpmb` | `ftpm-nv-level: RPMB` | 0444 | identical | `rpmb` |
+
+Under `reefs`, `bitbake -c compile optee-os` then passed the `trusted_imx95_ftpm_nv_match` pre-function (exit status 0).
+
+The negative, under `reefs`: with `TRUSTED_IMX95_FTPM_NV:pn-optee-ftpm = "rpmb"` added to the build's `local.conf`
+and no wrapper script, `bitbake optee-os` exited 1. `optee-ftpm` deployed `rpmb` as its selection, and `do_compile` of
+`optee-os` stopped at the pre-function, before any compile, with
+
+```
+ERROR: optee-os-4.10.0.imx-r0 do_compile: the fTPM TA was built with TRUSTED_IMX95_FTPM_NV=rpmb, OP-TEE with TRUSTED_IMX95_FTPM_NV=reefs: one value must reach both recipes
+```
+
+No `tee.bin` was deployed. The line was taken out of `local.conf` again after the run.
+
+Not shown by this run: the file in a booted image, and any appraisal of the level. The file states the build
+selection; it is bound to no evidence and given to no appraiser ([README.md](README.md#open-questions-for-the-owner),
+questions 8 and 9).
+
 ### Reproducible build
 
 ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check.
