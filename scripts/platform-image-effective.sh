@@ -51,3 +51,25 @@ effective_check() {
 		esac
 	done
 }
+
+# ftpm_nv_report_check NV ROOT: OP-TEE's effective TRUSTED_IMX95_FTPM_NV
+# (`bitbake -e optee-os`) equals NV, the TA's (`bitbake -e optee-ftpm`, as
+# ftpm_nv_select confirmed). This is the comparison the optee-os do_compile
+# pre-function makes at compile time, which is the check that holds (a direct
+# bitbake run bypasses this script); here it is reported at parse time, before
+# any image is built. A failed query stops. Sets effective_nv_level to the line
+# the TA build's own generator (optee-ftpm/ftpm-nv-level) gives for NV, the
+# line the image carries as /usr/share/trusted-imx95/ftpm-nv-level.
+ftpm_nv_report_check() {
+	local nv=$1 root=$2 oenv
+	oenv=$(bitbake -e optee-os) || {
+		echo "${effective_who:-platform-image}: bitbake -e optee-os failed" >&2
+		exit 1
+	}
+	must_equal optee-os TRUSTED_IMX95_FTPM_NV "$(bbval "$oenv" TRUSTED_IMX95_FTPM_NV)" "$nv" "the TA (bitbake -e optee-ftpm) uses"
+	# shellcheck disable=SC2034 # read by platform-image-parse.sh and -build.sh (the level line)
+	effective_nv_level=$(sh "$root/platform-image/recipes-security/optee/optee-ftpm/ftpm-nv-level" "$nv") || {
+		echo "${effective_who:-platform-image}: ftpm-nv-level $nv failed" >&2
+		exit 1
+	}
+}
