@@ -153,6 +153,10 @@ need docs/secure-key-handling/architecture.md "2. Does the SE051 hold any key, a
 need docs/system-manager-config/architecture.md "stopped, suspended or not yet started (proposed, pending owner question 43)."
 need docs/system-manager-config/architecture.md "No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249)."
 
+# Q5: a PHY pin found in the design files is evidence, not approval; H2 waits
+# for the owner to approve a specific PHY control for the M7 (#818).
+need docs/system-manager-config/architecture.md "The plan's conditional work H2, which has no slice number, stays open: a PHY reset or enable pin that the board's design files name is evidence for a later owner decision, not approval. H2 starts only when the owner approves a specific PHY control for the M7 | owner decision 1873, queue item 456 |"
+
 # avoid FILE PHRASE: FILE (relative to the repository) no longer carries PHRASE.
 avoid() {
 	local text
@@ -164,8 +168,10 @@ avoid() {
 		echo "ok   $1 drops: $2"
 	fi
 }
-# The wording #818 replaced: microSD and RAM runs as equals.
+# The wording #818 replaced: microSD and RAM runs as equals, and a found PHY
+# pin as the condition for H2 without the owner's approval.
 avoid docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM"
+avoid docs/system-manager-config/architecture.md "when the board's design files name one, is the plan's conditional work H2"
 
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
