@@ -371,6 +371,11 @@ expect "the NV recipe is the machine's package" nc "$nv" '^PACKAGE_ARCH = "\$\{M
 expect "the NV recipe packages the level" nc "$nv" '^FILES:\$\{PN\} \+= "\$\{datadir\}/trusted-imx95/ftpm-nv-level"$'
 expect "the NV recipe sets no NV selector of its own" none 'TRUSTED_IMX95_FTPM_NV' "$nv"
 expect "the NV recipe installs no generator" none 'UNPACKDIR}/ftpm-nv-level' "$nv"
+expect "README: the image states the level at its path" has "$ROOT/docs/ftpm/README.md" '/usr/share/trusted-imx95/ftpm-nv-level'
+expect "README: the development line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-level: REE FS, no rollback protection'
+expect "README: the production line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-level: RPMB'
+expect "README: the level is bound to no evidence" has "$ROOT/docs/ftpm/README.md" 'is bound to no evidence'
+expect "README: the level is given to no appraiser" has "$ROOT/docs/ftpm/README.md" 'is given to no appraiser'
 
 # nv_match TA OS: optee-os's trusted_imx95_ftpm_nv_match with the TA's deployed
 # selection TA ("-" for no file) and OP-TEE's TRUSTED_IMX95_FTPM_NV OS.

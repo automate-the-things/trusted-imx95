@@ -108,6 +108,21 @@ stays read-only, which is why the NV cannot live on it. The NV therefore persist
 the same disk as `/` (never a global partition label, which could name another medium's NV) and fails closed if there
 is none or more than one. The NV is plain files that root on Linux can copy or roll back.
 
+**The level the image states.** Both images carry `/usr/share/trusted-imx95/ftpm-nv-level`, mode 0444, on the
+read-only root file system. It holds one line, the NV protection level of the selection the image was built with:
+
+| `TRUSTED_IMX95_FTPM_NV` | `/usr/share/trusted-imx95/ftpm-nv-level` |
+|---|---|
+| `reefs` (development boards) | `ftpm-nv-level: REE FS, no rollback protection` |
+| `rpmb` (production) | `ftpm-nv-level: RPMB` |
+
+The TA's own build writes the line: `do_deploy` of `optee-ftpm_4.10.0.bb` runs the recipe's `ftpm-nv-level` with its
+`TRUSTED_IMX95_FTPM_NV` and deploys the line beside the selection (`optee-ftpm/ftpm-nv`), and
+`trusted-imx95-tee-nv` installs it. `optee-os` stops before it compiles (`bbfatal`, naming both values) when the TA
+was built with another selection than its own, so an image cannot state one level while its TA stores in the other.
+The file states the build selection, nothing more. It observes nothing at run time, is bound to no evidence
+(question 9 below) and is given to no appraiser (question 8 below): it is the build's word, not a measurement.
+
 ## EK lifecycle
 
 1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
@@ -255,3 +270,16 @@ web-console build and the barrier re-init. The boot media does not change.
    evidence that starts at U-Boot or at the kernel is accepted.
 7. **The TPM identity and the key tier.** Confirm that the EK and the attestation keys are the device's TPM
    identity, held outside the enclave, and not board keys under the `secure-key-handling` row.
+8. **How the level reaches the appraiser. Open.** The SPEC row says the NV protection level "is reported" and names
+   no channel and no recipient. Recommendation, not an answer: the evidence collector of the `device-lifecycle` row
+   reads `/usr/share/trusted-imx95/ftpm-nv-level` and carries it to go-xkms endorse-01 as a new field of the
+   endorse-01 evidence bundle. That is a new version of the bundle ([evidence-bundle.md](../device-lifecycle/evidence-bundle.md))
+   and a change of go-xkms's verifier; neither is planned.
+9. **Whether the statement binds to evidence. Open.** The file is the build's own word: the level is fixed when
+   `tee.bin` is built (the TA's `CFG_FTPM_TA_TEE_STORAGE_ID` and OP-TEE's `CFG_RPMB_FS`), and nothing a device
+   presents today proves which `tee.bin` it runs. Recommendation, not an answer: on development boards accept the
+   unbound statement and call it a statement, not evidence; on production devices bind it through the signed boot
+   container that holds `tee.bin`, with the `boot-container` and `measured-boot-chain` rows.
+10. **Whether "fTPM is the host TPM" joins the SPEC row. Open.** The row does not hold that sentence; it holds the
+    result, "`platform-rooted` with no `vtpm.boundary`", and its text is the owner's. Recommendation, not an answer:
+    nothing needs the sentence; whether the row states the reason beside the result is the owner's wording to choose.
