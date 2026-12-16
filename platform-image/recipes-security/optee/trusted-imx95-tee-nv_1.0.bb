@@ -20,6 +20,14 @@ inherit systemd
 
 RDEPENDS:${PN} = "optee-client"
 
+# The fTPM NV protection level, one line, comes from optee-ftpm's deploy: the TA
+# build states the level of the selection it was built with (docs/ftpm/README.md,
+# "NV storage"). This recipe sets no selector of its own. The file is a statement
+# of the build's selection; it observes nothing at run time. It comes from a
+# machine's deploy directory, so the package is the machine's.
+do_install[depends] += "optee-ftpm:do_deploy"
+PACKAGE_ARCH = "${MACHINE_ARCH}"
+
 do_install() {
     # Mountpoint of /data; the root file system is read-only. The tee-data partition of
     # the disk holding / is mounted there by tee-data-mount.service (not by a global
@@ -42,6 +50,11 @@ do_install() {
     install -d ${D}${sysconfdir}/systemd/system/multi-user.target.wants
     ln -sf ${systemd_system_unitdir}/trusted-imx95-tpm.target \
         ${D}${sysconfdir}/systemd/system/multi-user.target.wants/trusted-imx95-tpm.target
+    # The NV protection level the image's TA was built for, read-only.
+    [ -f ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ] || bbfatal "${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level: optee-ftpm deployed no NV protection level"
+    install -d ${D}${datadir}/trusted-imx95
+    install -m 0444 ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ${D}${datadir}/trusted-imx95/ftpm-nv-level
 }
 
+FILES:${PN} += "${datadir}/trusted-imx95/ftpm-nv-level"
 FILES:${PN} += "/data ${sbindir}/tee-data-mount ${systemd_system_unitdir} ${sysconfdir}/systemd/system ${sysconfdir}/default"

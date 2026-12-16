@@ -1,0 +1,27 @@
+#!/bin/sh
+# ftpm-nv-level SELECTION: print the fTPM NV protection level of a TA built with
+# TRUSTED_IMX95_FTPM_NV=SELECTION, one line, in the SPEC row's words ("RPMB on
+# production, REE FS with "no rollback protection" on development boards).
+# optee-ftpm's do_deploy runs it with the selection that set the TA's storage ID,
+# and trusted-imx95-tee-nv installs its output as
+# /usr/share/trusted-imx95/ftpm-nv-level (docs/ftpm/README.md, "NV storage").
+# The line states the build's selection: it reads no device and no TPM, writes
+# no file and observes nothing at run time.
+# Any argument other than exactly one of reefs or rpmb prints nothing on
+# standard output and exits 2 (test/platform_image_ftpm_nv_level_test.sh).
+set -eu
+
+usage() {
+	echo "usage: ftpm-nv-level reefs|rpmb" >&2
+	exit 2
+}
+
+[ "$#" -eq 1 ] || usage
+case $1 in
+reefs) echo "ftpm-nv-level: REE FS, no rollback protection" ;;
+rpmb) echo "ftpm-nv-level: RPMB" ;;
+*)
+	echo "ftpm-nv-level: unknown selection '$1', want reefs or rpmb" >&2
+	exit 2
+	;;
+esac

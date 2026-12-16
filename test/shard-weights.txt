@@ -125,6 +125,7 @@
 1 test/platform_image_ele_client_test.sh
 1 test/platform_image_enclave_access_test.sh
 2 test/platform_image_ftpm_ek_test.sh
+1 test/platform_image_ftpm_nv_level_test.sh
 1 test/platform_image_hsd_a55_test.sh
 1 test/platform_image_xkmsd_network_test.sh
 1 test/platform_image_ftpm_test.sh

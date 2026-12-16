@@ -16,6 +16,7 @@ SRCREV_ftpm = "a09269b15de635e1816fe832e26adfbfb44c5455"
 SRCREV_mstpm = "98b60a44aba79b15fcce1c0d1e46cf5918400f6a"
 SRC_URI = "git://github.com/OP-TEE/optee_ftpm.git;protocol=https;nobranch=1;name=ftpm \
            git://github.com/microsoft/ms-tpm-20-ref.git;protocol=https;nobranch=1;name=mstpm;destsuffix=ms-tpm-20-ref \
+           file://ftpm-nv-level \
           "
 
 DEPENDS = "optee-os-tadevkit python3-pycryptodomex-native"
@@ -50,5 +51,13 @@ do_install[noexec] = "1"
 do_deploy() {
     install -d ${DEPLOYDIR}/optee-ftpm
     install -m 0644 ${S}/${FTPM_TA_UUID}.stripped.elf ${DEPLOYDIR}/optee-ftpm/
+    # The NV protection level this TA was built for, from the selection that set
+    # CFG_FTPM_TA_TEE_STORAGE_ID above, never from a selector of its own:
+    # trusted-imx95-tee-nv installs it in the image (docs/ftpm/README.md, "NV
+    # storage"). The selection word itself goes beside it for optee-os, whose
+    # do_compile refuses a TA built for another storage than its own flags.
+    # A failing generator fails the task.
+    sh ${UNPACKDIR}/ftpm-nv-level "${TRUSTED_IMX95_FTPM_NV}" >${DEPLOYDIR}/optee-ftpm/ftpm-nv-level
+    printf '%s\n' "${TRUSTED_IMX95_FTPM_NV}" >${DEPLOYDIR}/optee-ftpm/ftpm-nv
 }
 addtask deploy after do_compile before do_build
