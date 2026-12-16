@@ -562,7 +562,6 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 	switch (cmd->op) {
 	case ELE_CLI_GEN:
 		l.op = ELE_TRACE_GENERATE;
-		l.key_params = cmd->params->name;
 		l.rec = tr;
 		l.has_key_id = id != 0;	/* 0 is never a returned key */
 		l.key_id = id;
