@@ -368,6 +368,9 @@ if [ "$effective_nv" != "$ftpm_nv" ]; then
 	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (an assignment BitBake reads that the standalone build does not, or the reverse); make them equal"
 fi
 echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+# OP-TEE (optee-os) must use the TA's selection; the level line the image carries.
+ftpm_nv_report_check "$effective_nv" "$root"
+echo "platform-image-build: fTPM NV protection level '$effective_nv_level' (optee-ftpm)"
 
 # The U-Boot revision bitbake builds (u-boot-imx's effective SRCREV), recorded
 # as uboot_commit in build-info.txt, where scripts/boot-image-inputs.sh

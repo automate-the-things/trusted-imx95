@@ -38,9 +38,10 @@ document. Both run offline.
 
 ## The `rpmb` parse on a build host
 
-The run for #378, on branch `row/378-rpmb-run` at main `112d6dba` (the script as merged, with the debug-recipe skip
-probe of #462), clone clean, the fetched tree, the build directory and the host tools outside the clone. Host tools from
-`make platform-image-hosttools`, then:
+The run for #378, on branch `row/378-nv-report-build-check` at `7718320e` (the script with the debug-recipe skip probe of
+#462 and the fTPM NV protection level check of plan 378 slice 10), clone clean, the fetched tree and the build directory
+outside the clone, the build host's own host tools. The host had no `en_US.UTF-8` locale installed, so BitBake was given
+one through `LOCPATH` (passed through to BitBake), a copy of the host's C.UTF-8 locale under that name. Then:
 
 ```
 TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse
@@ -57,12 +58,13 @@ among them:
 | `meta-imx` | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` |
 | `meta-security` | `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808` |
 
-The output after the fetch (`platform-image-fetch: OK (19 layers ...)`), with the one BitBake warning (the shared sstate
-directory of the host tools) left out:
+The output after the fetch (`platform-image-fetch: OK (19 layers ...)`); BitBake printed no warning:
 
 ```
-Parsing of 3636 .bb files complete (0 cached, 3636 parsed). 6124 targets, 652 skipped, 1 masked, 0 errors.
+Parsing of 3643 .bb files complete (0 cached, 3643 parsed). 6131 targets, 652 skipped, 1 masked, 0 errors.
 platform-image-parse: fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)
+platform-image-parse: fTPM NV protection level 'ftpm-nv-level: RPMB' (optee-ftpm)
+platform-image-parse: fTPM EK handle 0x81010001, algorithm rsa2048 (trusted-imx95-ftpm-ek)
 platform-image-parse: trusted-imx95-image MACHINE=imx95-19x19-lpddr5-frdm-pro DISTRO=trusted-imx95 INIT_MANAGER=systemd
 platform-image-parse: trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb (development boards only)
 platform-image-parse: OK
