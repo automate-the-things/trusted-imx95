@@ -1297,7 +1297,7 @@ EOF
 	# nonce from <nonce-file>, or nothing runs. No other word, operator,
 	# redirection, path or option (--split-confirmed among them) passes.
 	k2_cmd_ok() { # k2_cmd_ok CMD: CMD is the K2 command shape, else the reason on stdout
-		local re='^ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 (3> k2-trace\.jsonl 4< <nonce-file>|4< <nonce-file> 3> k2-trace\.jsonl)$'
+		local re='^ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace\.jsonl 4< <nonce-file>$'
 		# The descriptors first, by name: the client exits 4 before it reads
 		# the nonce, so a wrong nonce descriptor would not show in the run.
 		local fds='^ele_client --trace-fd ([0-9]+) <store-id> ([0-9]+) gen '
@@ -1307,6 +1307,10 @@ EOF
 		fi
 		[[ $1 == *' 3> k2-trace.jsonl'* ]] || { echo "the trace is not written to fd 3 (3> k2-trace.jsonl)"; return 1; }
 		[[ $1 == *' 4< <nonce-file>'* ]] || { echo "the nonce is not read on fd 4 (4< <nonce-file>)"; return 1; }
+		# The documented order, trace then nonce: bash applies redirections
+		# left to right, so the trace is truncated before the nonce is opened
+		# and a nonce that cannot be opened leaves no earlier trace behind.
+		[[ $1 == *' 3> k2-trace.jsonl 4< <nonce-file>'* ]] || { echo "the redirections are not in the documented order (3> k2-trace.jsonl, then 4< <nonce-file>)"; return 1; }
 		[[ $1 =~ $re ]] && return 0
 		echo "not the K2 command shape: ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65, 3> k2-trace.jsonl and 4< <nonce-file>"
 		return 1
@@ -1349,6 +1353,7 @@ ele_client --trace-fd 3 <store-id> 5 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-f
 ele_client --trace-fd 3 <store-id> 5 gen ml-dsa-65 3> k2-trace.jsonl 5< <nonce-file>|the nonce descriptor argument is 5, want 4
 ele_client --trace-fd 8 <store-id> 4 gen ml-dsa-65 8> k2-trace.jsonl 4< <nonce-file>|the trace descriptor argument is 8, want 3
 ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 5> k2-trace.jsonl 4< <nonce-file>|the trace is not written to fd 3 (3> k2-trace.jsonl)
+ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 4< <nonce-file> 3> k2-trace.jsonl|the redirections are not in the documented order (3> k2-trace.jsonl, then 4< <nonce-file>)
 K2FDS
 	# The comparison itself: an extra blank line, or no final newline, fails.
 	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
