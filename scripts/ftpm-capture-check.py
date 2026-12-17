@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check a captured set of read-only tpm2-tools outputs from the board's fTPM.
 
-Usage: ftpm-capture-check.py [--recipe FILE] CAPTURE_DIR
+Usage: ftpm-capture-check.py [--recipe FILE] [--nv reefs|rpmb] CAPTURE_DIR
 
-CAPTURE_DIR holds nine files, each the output of one read-only command
+CAPTURE_DIR holds ten files, each the output of one read-only command
 (docs/ftpm/README.md, "Checking a capture"):
 
   properties-fixed.txt  tpm2_getcap properties-fixed
@@ -16,8 +16,9 @@ CAPTURE_DIR holds nine files, each the output of one read-only command
   pcr-values.txt        tpm2_pcrread sha256
   fuses-before.txt      a read-only fuse read, before the first boot command
   fuses-after.txt       the same read, after the last one
+  nv-level.txt          cat /usr/share/trusted-imx95/ftpm-nv-level
 
-Eight checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
+Nine checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
 
   tpm-identity      the TPM that answers reports the manufacturer and vendor
                     strings of the optee_ftpm revision the recipe pins
@@ -34,6 +35,11 @@ Eight checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
                     digits>' lines, <n> counting up from 0, with '#' comment
                     lines first; a read that does not parse makes the check
                     UNKNOWN naming the file, and no message prints a fuse value
+  nv-protection     nv-level.txt is exactly the line ftpm-nv-level prints for
+                    the expected selection (--nv, default reefs) and one
+                    newline: the image's statement of its fTPM NV protection
+                    level, not an appraised result; the other selection's line
+                    is FAIL, anything else UNKNOWN
 
 A missing, empty, truncated or unparsable input makes a check UNKNOWN, never
 PASS. Exit status: 0 when every check is PASS, 1 otherwise, 2 on a usage error.
@@ -80,6 +86,16 @@ FILES = {
     "pcr_values": "pcr-values.txt",
     "fuses_before": "fuses-before.txt",
     "fuses_after": "fuses-after.txt",
+    "nv_level": "nv-level.txt",
+}
+
+# The line ftpm-nv-level (platform-image/recipes-security/optee/optee-ftpm/)
+# prints for each TRUSTED_IMX95_FTPM_NV selection, byte for byte; the image
+# carries it as /usr/share/trusted-imx95/ftpm-nv-level (docs/ftpm/README.md,
+# "NV storage"). The first key is the default of --nv.
+NV_LEVELS = {
+    "reefs": "ftpm-nv-level: REE FS, no rollback protection",
+    "rpmb": "ftpm-nv-level: RPMB",
 }
 
 # The device nodes and units the device-node and tpm-target checks expect, in
@@ -421,8 +437,25 @@ def check_fuses_unchanged(capture):
     return f"the fuse words read after the run equal those read before ({lines} lines)"
 
 
+def check_nv_protection(capture, nv):
+    # The file states the selection the image was built with: PASS only on
+    # exactly the expected line and one newline, FAIL on the other selection's
+    # line, UNKNOWN on anything else (more than one line, other text).
+    text = read_text(capture, "nv_level")
+    expected = NV_LEVELS[nv]
+    if text == expected + "\n":
+        return f"{FILES['nv_level']} states {expected!r}, the {nv} level (the image's statement, not an appraised result)"
+    for level, line in NV_LEVELS.items():
+        if level != nv and text == line + "\n":
+            raise Failed(f"{FILES['nv_level']} states the {level} level ({line!r}), expected the {nv} level ({expected!r})")
+    if text.count("\n") > 1:
+        raise Unknown(f"{FILES['nv_level']} holds more than one line")
+    raise Unknown(f"{FILES['nv_level']} is not an ftpm-nv-level line")
+
+
 def parse_args(argv):
     recipe = None
+    nv = next(iter(NV_LEVELS))
     rest = []
     args = iter(argv)
     for a in args:
@@ -430,21 +463,25 @@ def parse_args(argv):
             recipe = next(args, None)
             if not recipe:
                 raise UsageError("--recipe needs a file")
+        elif a == "--nv":
+            nv = next(args, None)
+            if nv not in NV_LEVELS:
+                raise UsageError("--nv needs " + " or ".join(NV_LEVELS))
         elif a.startswith("-") and a != "-":
             raise UsageError(f"unknown option {a}")
         else:
             rest.append(a)
     if len(rest) != 1:
         raise UsageError("give one capture directory")
-    return recipe, Path(rest[0])
+    return recipe, Path(rest[0]), nv
 
 
 def main(argv):
     try:
-        recipe, capture = parse_args(argv)
+        recipe, capture, nv = parse_args(argv)
     except UsageError as err:
         print(f"{PROG}: {err}", file=sys.stderr)
-        print(f"usage: {PROG} [--recipe FILE] CAPTURE_DIR", file=sys.stderr)
+        print(f"usage: {PROG} [--recipe FILE] [--nv reefs|rpmb] CAPTURE_DIR", file=sys.stderr)
         return 2
     if not capture.is_dir():
         print(f"{PROG}: {os.fsdecode(capture)} is not a directory", file=sys.stderr)
@@ -471,6 +508,7 @@ def main(argv):
         ("tpm-target", check_tpm_target),
         ("pcr-unextended", check_pcr_unextended),
         ("fuses-unchanged", check_fuses_unchanged),
+        ("nv-protection", lambda c: check_nv_protection(c, nv)),
     )
     ok = True
     for name, fn in checks:
