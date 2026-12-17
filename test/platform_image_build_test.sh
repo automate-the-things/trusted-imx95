@@ -159,7 +159,9 @@ cat >"$stub/bitbake" <<'EOF'
 #!/bin/sh
 case $1 in
 -m) exit 0 ;;
--e) # u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
+-e) # Every metadata query's target, in order, to $BB_LOG.meta.
+	[ -z "${BB_LOG:-}" ] || echo "${2:-}" >>"$BB_LOG.meta"
+	# u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
 	# prints none).
 	if [ "${2:-}" = u-boot-imx ]; then
 		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
@@ -298,12 +300,18 @@ chmod +x "$stub/bitbake"
 brun() {
 	local p=$1
 	shift
-	rm -f "$tmp/log"
+	rm -f "$tmp/log" "$tmp/log.meta"
 	RC=0
 	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_MACHINE=$want \
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
+# bbmeta: the targets of the run's `bitbake -e` queries, in order, on one line.
+bbmeta() { [ ! -e "$tmp/log.meta" ] || tr '\n' ' ' <"$tmp/log.meta"; }
+# no_image_queried: no `bitbake -e` of an image target in the run.
+no_image_queried() { [[ "$(bbmeta)" != *trusted-imx95-image* ]]; }
+# meta_starts PREFIX: the run's metadata queries begin with PREFIX.
+meta_starts() { [[ "$(bbmeta)" == "$1"* ]]; }
 
 # Missing host tools are all named, and nothing is fetched.
 brun "$tools"
@@ -376,6 +384,21 @@ expect "PI_DEBUG=1: seven debug files and seven production files are listed" \
 rm -rf "$tmp/d" "$tmp/out"
 PLATFORM_IMAGE_BITBAKE_ARGS=-k brun "$stub:$tools"
 expect "PLATFORM_IMAGE_BITBAKE_ARGS goes before the targets" test "$(bbtargets)" = "-k trusted-imx95-image"
+rm -rf "$tmp/d" "$tmp/out"
+PLATFORM_IMAGE_BITBAKE_ARGS="-k -v --no-setscene" brun "$stub:$tools"
+check "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: passes" 0 "OK, 13 artefacts"
+# Options that can change configuration would reach the build but not the
+# metadata queries (the reported fTPM NV level): refused before any query.
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/post.conf"
+for a in "-R $tmp/post.conf" "--postread=$tmp/post.conf" "-r $tmp/post.conf" "-k --read $tmp/post.conf" "-e"; do
+	rm -rf "$tmp/d" "$tmp/out"
+	PLATFORM_IMAGE_BITBAKE_ARGS=$a brun "$stub:$tools"
+	bad=${a#-k }
+	check "PLATFORM_IMAGE_BITBAKE_ARGS=$a: refused" nonzero "PLATFORM_IMAGE_BITBAKE_ARGS: '${bad%% *}' is not allowed"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: no metadata query" test -z "$(bbmeta)"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: bitbake built nothing" test -z "$(bbtargets)"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: nothing published" test ! -e "$tmp/out"
+done
 
 # Failures.
 rm -rf "$tmp/d" "$tmp/out"
@@ -792,18 +815,21 @@ for nv in reefs rpmb; do
 	esac
 	TRUSTED_IMX95_FTPM_NV=$nv brun "$stub:$tools"
 	check "$nv: OP-TEE agrees with the TA: builds and prints the level line" 0 "OK, 13 artefacts" "platform-image-build: fTPM NV protection level '$level' (optee-ftpm)"
+	expect "$nv: optee-ftpm, then optee-os, are queried before any image" meta_starts "optee-ftpm optee-os trusted-imx95-image "
 done
 for pair in reefs:rpmb rpmb:reefs; do
 	rm -rf "$tmp/d" "$tmp/out"
 	TRUSTED_IMX95_FTPM_NV=${pair%%:*} BB_OS_NV=${pair##*:} brun "$stub:$tools"
 	check "TA ${pair%%:*}, optee-os ${pair##*:}: fails closed, naming both values" nonzero "optee-os: TRUSTED_IMX95_FTPM_NV is '${pair##*:}', the TA (bitbake -e optee-ftpm) uses '${pair%%:*}'"
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: bitbake built nothing" test -z "$(bbtargets)"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: no image target queried" no_image_queried
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: nothing published" test ! -e "$tmp/out"
 done
 rm -rf "$tmp/d" "$tmp/out"
 BB_OS_FAIL=1 brun "$stub:$tools"
 check "a failing bitbake -e optee-os: fails closed" nonzero "bitbake -e optee-os failed"
 expect "a failing bitbake -e optee-os: bitbake built nothing" test -z "$(bbtargets)"
+expect "a failing bitbake -e optee-os: no image target queried" no_image_queried
 expect "a failing bitbake -e optee-os: nothing published" test ! -e "$tmp/out"
 # A value that is neither backend is refused.
 rm -rf "$tmp/d" "$tmp/out"

@@ -78,6 +78,19 @@ out=${PLATFORM_IMAGE_OUT-$root/.platform-image/out}
 targets=trusted-imx95-image
 [ "${PI_DEBUG:-0}" != 1 ] || targets="$targets trusted-imx95-image-debug"
 force=${PLATFORM_IMAGE_BUILD_FORCE:-0}
+# PLATFORM_IMAGE_BITBAKE_ARGS reaches the build only, not the `bitbake -e`
+# metadata queries below, so it may hold only options that change no
+# configuration: an option such as -r or -R (a pre- or post-read conf file)
+# could give the build another fTPM NV backend, MACHINE or DISTRO than the
+# values checked and reported here. Anything outside this list is refused.
+set -f
+for a in ${PLATFORM_IMAGE_BITBAKE_ARGS:-}; do
+	case $a in
+	-k | --continue | -v | --verbose | -q | --quiet | -D | -DD | -DDD | --debug | --no-setscene | --skip-setscene) ;;
+	*) die "PLATFORM_IMAGE_BITBAKE_ARGS: '$a' is not allowed (only -k, --continue, -v, --verbose, -q, --quiet, -D, -DD, -DDD, --debug, --no-setscene, --skip-setscene: options that change no configuration, since the metadata queries do not take them)" ;;
+	esac
+done
+set +f
 localt=$root/platform-image/conf/local.conf.template
 bblt=$root/platform-image/conf/bblayers.conf.template
 
@@ -316,6 +329,39 @@ export effective_who=platform-image-build
 effective_distro=
 # shellcheck disable=SC1091
 . "$root/scripts/platform-image-effective.sh"
+# The fTPM NV backend bitbake builds the image with (the optee-ftpm recipe's
+# datastore, which holds the recipe default too) against the selection of
+# scripts/secure-world-build.sh, resolved here with the same helper from the
+# environment, the templates, this build's conf/*.conf and every file they
+# include or require. The two must be equal whether or not a selector is
+# exported: the boot container's tee.bin and the image's OP-TEE must use the
+# same storage (docs/SPEC.md, secure storage). Configuration the helper cannot
+# resolve is refused. The debug image refuses rpmb on the effective value,
+# whichever way it was set. All of it runs before any image target is queried
+# (`bitbake -e <image>`) or built, so a metadata error of an image cannot hide a
+# selector mismatch (plan 378, slice 10).
+effective_nv=$(bbval "$(bitbake -e optee-ftpm)" TRUSTED_IMX95_FTPM_NV)
+case $effective_nv in
+reefs | rpmb) ;;
+*) die "bitbake -e optee-ftpm: TRUSTED_IMX95_FTPM_NV is '$effective_nv', not reefs or rpmb" ;;
+esac
+case " $targets " in
+*" trusted-imx95-image-debug "*)
+	[ "$effective_nv" != rpmb ] || die "the debug image is for development boards only: the effective TRUSTED_IMX95_FTPM_NV is rpmb (production); build trusted-imx95-image only, or select reefs"
+	;;
+esac
+ftpm_nv_who=platform-image-build
+# shellcheck source=scripts/ftpm-nv-select.sh
+. "$root/scripts/ftpm-nv-select.sh"
+ftpm_nv_select "$root" "$conf" || exit 1
+if [ "$effective_nv" != "$ftpm_nv" ]; then
+	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (an assignment BitBake reads that the standalone build does not, or the reverse); make them equal"
+fi
+echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+# OP-TEE (optee-os) must use the TA's selection; the level line the image carries.
+ftpm_nv_report_check "$effective_nv" "$root"
+echo "platform-image-build: fTPM NV protection level '$effective_nv_level' (optee-ftpm)"
+
 # BOOT_FILES names its dtb as a literal while the machine comes from the lock:
 # each target's effective KERNEL_DEVICETREE (from the same `bitbake -e` of the
 # image, whose boot files come from it) must list that dtb by basename, so a
@@ -340,37 +386,6 @@ for t in $targets; do
 	[ -n "$dtb_found" ] || die "$boot_dtb is not in the effective KERNEL_DEVICETREE of $machine ($effective_kernel_devicetree)"
 done
 distro=$effective_distro
-
-# The fTPM NV backend bitbake builds the image with (the optee-ftpm recipe's
-# datastore, which holds the recipe default too) against the selection of
-# scripts/secure-world-build.sh, resolved here with the same helper from the
-# environment, the templates, this build's conf/*.conf and every file they
-# include or require. The two must be equal whether or not a selector is
-# exported: the boot container's tee.bin and the image's OP-TEE must use the
-# same storage (docs/SPEC.md, secure storage). Configuration the helper cannot
-# resolve is refused. The debug image refuses rpmb on the effective value,
-# whichever way it was set.
-effective_nv=$(bbval "$(bitbake -e optee-ftpm)" TRUSTED_IMX95_FTPM_NV)
-case $effective_nv in
-reefs | rpmb) ;;
-*) die "bitbake -e optee-ftpm: TRUSTED_IMX95_FTPM_NV is '$effective_nv', not reefs or rpmb" ;;
-esac
-case " $targets " in
-*" trusted-imx95-image-debug "*)
-	[ "$effective_nv" != rpmb ] || die "the debug image is for development boards only: the effective TRUSTED_IMX95_FTPM_NV is rpmb (production); build trusted-imx95-image only, or select reefs"
-	;;
-esac
-ftpm_nv_who=platform-image-build
-# shellcheck source=scripts/ftpm-nv-select.sh
-. "$root/scripts/ftpm-nv-select.sh"
-ftpm_nv_select "$root" "$conf" || exit 1
-if [ "$effective_nv" != "$ftpm_nv" ]; then
-	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (an assignment BitBake reads that the standalone build does not, or the reverse); make them equal"
-fi
-echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
-# OP-TEE (optee-os) must use the TA's selection; the level line the image carries.
-ftpm_nv_report_check "$effective_nv" "$root"
-echo "platform-image-build: fTPM NV protection level '$effective_nv_level' (optee-ftpm)"
 
 # The U-Boot revision bitbake builds (u-boot-imx's effective SRCREV), recorded
 # as uboot_commit in build-info.txt, where scripts/boot-image-inputs.sh
