@@ -403,14 +403,36 @@ expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: each reaches bitbake as 
 # logs the same argument bytes, so the build count is held to one as well.
 expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: bitbake ran exactly one build" \
 	test "$(bbtargets | wc -l)" -eq 1
-# bbargs tells an argument list apart from one that logs the same lines: the
-# three flags as one newline-joined argument, or an extra empty argument.
-printf '%s\0' "$(printf '%s\n%s\n%s' -k -v --no-setscene)" trusted-imx95-image >"$tmp/log.args"
+# The stub's recorder keeps an argument list's shape: each edge case goes
+# through the stub bitbake (BB_FAIL=1: it records, then stops before the
+# deploy files) and its record is compared with bytes written out by hand.
+# bbrec ARGS...: one stub build of ARGS, recorded afresh in $tmp/log.args.
+bbrec() {
+	rm -f "$tmp/log" "$tmp/log.args" "$tmp/log.sstate"
+	BB_LOG=$tmp/log BB_FAIL=1 "$stub/bitbake" "$@" || :
+}
+nl=$'\n'
+bbrec "-k$nl-v$nl--no-setscene" trusted-imx95-image
+printf -- '-k\n-v\n--no-setscene\000trusted-imx95-image\000' >"$tmp/want.nl"
+expect "stub recorder: an argument holding newlines stays one argument" cmp -s "$tmp/want.nl" "$tmp/log.args"
 expect "bbargs: one argument holding the three flags is not three arguments" \
 	not_bbargs -k -v --no-setscene trusted-imx95-image
-printf '%s\0' -k -v --no-setscene trusted-imx95-image '' >"$tmp/log.args"
+bbrec -k -v --no-setscene trusted-imx95-image ''
+printf -- '-k\000-v\000--no-setscene\000trusted-imx95-image\000\000' >"$tmp/want.empty"
+expect "stub recorder: an empty argument is kept" cmp -s "$tmp/want.empty" "$tmp/log.args"
 expect "bbargs: an extra empty argument is a different argument list" \
 	not_bbargs -k -v --no-setscene trusted-imx95-image
+bbrec -k -v --no-setscene trusted-imx95-image
+printf -- '-k\000-v\000--no-setscene\000trusted-imx95-image\000' >"$tmp/want.plain"
+expect "stub recorder: the ordinary flags are four NUL-terminated arguments" cmp -s "$tmp/want.plain" "$tmp/log.args"
+expect "bbargs: the ordinary flags match through the stub" bbargs -k -v --no-setscene trusted-imx95-image
+# Two builds, flags then target, record the same bytes as one: only the build
+# count (asserted above) tells them apart.
+bbrec -k -v --no-setscene
+BB_LOG=$tmp/log BB_FAIL=1 "$stub/bitbake" trusted-imx95-image || :
+expect "stub recorder: a flags-only build then a target-only build log the same bytes" \
+	cmp -s "$tmp/want.plain" "$tmp/log.args"
+expect "stub recorder: those are two builds" test "$(bbtargets | wc -l)" -eq 2
 # Options that can change configuration would reach the build but not the
 # metadata queries (the reported fTPM NV level): refused before any query.
 printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/post.conf"
