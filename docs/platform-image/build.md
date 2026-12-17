@@ -371,7 +371,11 @@ untracked `pyshtables.py` and `__pycache__` files of the layer checkouts (else i
 fails closed), fetches the pins, writes the build
 directory's conf from the templates (it refuses to overwrite a conf that
 differs unless `PLATFORM_IMAGE_BUILD_FORCE=1`), runs bitbake (extra bitbake
-arguments such as `-k` go in `PLATFORM_IMAGE_BITBAKE_ARGS`), then copies the
+arguments such as `-k` go in `PLATFORM_IMAGE_BITBAKE_ARGS`, which takes only options
+that change no configuration, `-k`, `--continue`, `-v`, `--verbose`, `-q`, `--quiet`,
+`-D`, `-DD`, `-DDD`, `--debug`, `--no-setscene` and `--skip-setscene`, since the
+`bitbake -e` checks before the build do not take them; any other, such as `-R`, fails
+the build before the first query), then copies the
 real wic and rootfs files of the deploy directory, with each target's package
 manifest (`.manifest`) and SPDX SBOM (`.spdx.json`; a target with an image
 artefact but no SBOM fails the build, because `create-spdx` stays on), not the
