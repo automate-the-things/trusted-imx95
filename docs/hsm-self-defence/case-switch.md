@@ -193,6 +193,14 @@ the same file name: `pool` and `coverage` FAIL on the secure window
 records for every stock blob, open until row 377 slices 6 and 7b: the overlay adds no
 finding and removes none, and the gate passes on no device tree of this kernel yet.
 
+Row 377 has since given the image its own board tree, `imx95-19x19-frdm-pro-trusted.dtb`
+(the BSP tree plus the secure-window reservation), and the gate passes on it. The
+overlay rule above still composes the case-switch device tree from the BSP's
+`imx95-19x19-frdm-pro.dtb`, so the record above still holds for it, and an image
+build with the switch on publishes nothing while it fails the gate. Moving the base
+to the trusted tree, and a passing `make platform-image-dt-check` on the result, is
+slice 22 of [plan 26](../plans/26.md#slice-22-case-switch-on-trusted-tree).
+
 With the switch on, the image's `IMAGE_BOOT_FILES` is unchanged (parsed with
 `bitbake-getvar`): it names `Image`, `tee.bin` and the ten other device trees, not the
 new one. The new device tree is in the kernel's deploy output only and is not written
