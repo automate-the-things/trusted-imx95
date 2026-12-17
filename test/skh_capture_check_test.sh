@@ -308,6 +308,23 @@ d=$(k_dir)
 expect_check "a valid K1 capture passes; K2 passes" k1-signature "$d" \
 	"k1-sig.bin verifies over k1-msg.bin (285 bytes) as ECDSA P-384 with SHA-384 under k1-pub.bin; k1-trace.jsonl holds one successful probe run of key 7"
 grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not judged"; cat "$work/out"; fail=1; }
+# K2 stands alone: it runs while K1 is blocked, so a B1/B2/K2 capture with no
+# K1 file passes, with K1 skipped.
+k2_dir() { # k2_dir: the good capture with the K2 trace only
+	local d
+	d=$(case_dir)
+	cp "$k1/k2-trace.jsonl" "$d/"
+	echo "$d"
+}
+d=$(k2_dir)
+expect_pass "a B1/B2/K2 capture without K1 passes" "$d"
+grep -q "^PASS k2-unsupported: " "$work/out" || { echo "FAIL k2-unsupported not judged without K1"; cat "$work/out"; fail=1; }
+grep -q "^SKIP k1-signature: " "$work/out" || { echo "FAIL k1-signature not skipped without K1"; cat "$work/out"; fail=1; }
+# The policy check reads an omitted request_flags as empty: K2's own check
+# requires the member.
+d=$(k2_dir); printf '%s\n' "${k2_line/\"request_flags\":\[\],/}" >"$d/k2-trace.jsonl"
+expect_fail "a standalone K2 record without request_flags" k2-unsupported "$d" \
+	"no request_flags, expected the explicit empty list"
 d=$(k_dir); python3 -I -c 'import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[95] ^= 1; open(p, "wb").write(bytes(b))' "$d/k1-sig.bin"
 expect_fail "an altered K1 signature" k1-signature "$d" "does not verify"
 d=$(k_dir); echo "another message" >"$d/k1-msg.bin"
@@ -453,6 +470,14 @@ d=$(k_dir); printf '%s\n' "${k2_line/\"claimed\":\"not-committed\"/\"claimed\":\
 expect_fail "a K2 record with a committed outcome" k2-unsupported "$d" 'claimed "committed-not-rollback-protected"'
 d=$(k_dir); printf '%s\n' "$k2_head,$k2_tail" >"$d/k2-trace.jsonl"
 expect_fail "a K2 record without ack_flags" k2-unsupported "$d" "no ack_flags, expected the explicit empty list"
+# An interrupted trace write: the client keeps exit 4 when the write fails,
+# and a record cut after its closing brace still parses. Only the newline
+# shows the write completed.
+d=$(k_dir); printf '%s' "$k2_line" >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace cut before its final newline" k2-unsupported "$d" \
+	"the trace does not end with a newline, an incomplete or interrupted write"
+d=$(k_dir); printf '%s' "${k2_line%\"exit\":4\}}" >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace cut inside its record" k2-unsupported "$d" "the trace does not end with a newline"
 d=$(k_dir); printf '%s\n' "$k2_line" '{"api":"hsm","op":"attest","exit":0}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 trace with a second operation record" k2-unsupported "$d" "2 operation records"
 # The refusal never reaches the enclave: a warning or a split is a reply.
