@@ -399,6 +399,10 @@ PLATFORM_IMAGE_BITBAKE_ARGS="-k -v --no-setscene" brun "$stub:$tools"
 check "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: passes" 0 "OK, 13 artefacts"
 expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: each reaches bitbake as its own argument, before the target" \
 	bbargs -k -v --no-setscene trusted-imx95-image
+# One build got them all: a flags-only build followed by a target-only build
+# logs the same argument bytes, so the build count is held to one as well.
+expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: bitbake ran exactly one build" \
+	test "$(bbtargets | wc -l)" -eq 1
 # bbargs tells an argument list apart from one that logs the same lines: the
 # three flags as one newline-joined argument, or an extra empty argument.
 printf '%s\0' "$(printf '%s\n%s\n%s' -k -v --no-setscene)" trusted-imx95-image >"$tmp/log.args"
