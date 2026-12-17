@@ -159,7 +159,9 @@ cat >"$stub/bitbake" <<'EOF'
 #!/bin/sh
 case $1 in
 -m) exit 0 ;;
--e) # u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
+-e) # Every metadata query's target, in order, to $BB_LOG.meta.
+	[ -z "${BB_LOG:-}" ] || echo "${2:-}" >>"$BB_LOG.meta"
+	# u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
 	# prints none).
 	if [ "${2:-}" = u-boot-imx ]; then
 		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
@@ -298,12 +300,14 @@ chmod +x "$stub/bitbake"
 brun() {
 	local p=$1
 	shift
-	rm -f "$tmp/log"
+	rm -f "$tmp/log" "$tmp/log.meta"
 	RC=0
 	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_MACHINE=$want \
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
+# bbmeta: the targets of the run's `bitbake -e` queries, in order, on one line.
+bbmeta() { [ ! -e "$tmp/log.meta" ] || tr '\n' ' ' <"$tmp/log.meta"; }
 
 # Missing host tools are all named, and nothing is fetched.
 brun "$tools"
@@ -376,6 +380,21 @@ expect "PI_DEBUG=1: seven debug files and seven production files are listed" \
 rm -rf "$tmp/d" "$tmp/out"
 PLATFORM_IMAGE_BITBAKE_ARGS=-k brun "$stub:$tools"
 expect "PLATFORM_IMAGE_BITBAKE_ARGS goes before the targets" test "$(bbtargets)" = "-k trusted-imx95-image"
+rm -rf "$tmp/d" "$tmp/out"
+PLATFORM_IMAGE_BITBAKE_ARGS="-k -v --no-setscene" brun "$stub:$tools"
+check "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: passes" 0 "OK, 13 artefacts"
+# Options that can change configuration would reach the build but not the
+# metadata queries (the reported fTPM NV level): refused before any query.
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/post.conf"
+for a in "-R $tmp/post.conf" "--postread=$tmp/post.conf" "-r $tmp/post.conf" "-k --read $tmp/post.conf" "-e"; do
+	rm -rf "$tmp/d" "$tmp/out"
+	PLATFORM_IMAGE_BITBAKE_ARGS=$a brun "$stub:$tools"
+	bad=${a#-k }
+	check "PLATFORM_IMAGE_BITBAKE_ARGS=$a: refused" nonzero "PLATFORM_IMAGE_BITBAKE_ARGS: '${bad%% *}' is not allowed"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: no metadata query" test -z "$(bbmeta)"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: bitbake built nothing" test -z "$(bbtargets)"
+	expect "PLATFORM_IMAGE_BITBAKE_ARGS=$a: nothing published" test ! -e "$tmp/out"
+done
 
 # Failures.
 rm -rf "$tmp/d" "$tmp/out"

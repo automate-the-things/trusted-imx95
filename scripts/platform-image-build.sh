@@ -78,6 +78,19 @@ out=${PLATFORM_IMAGE_OUT-$root/.platform-image/out}
 targets=trusted-imx95-image
 [ "${PI_DEBUG:-0}" != 1 ] || targets="$targets trusted-imx95-image-debug"
 force=${PLATFORM_IMAGE_BUILD_FORCE:-0}
+# PLATFORM_IMAGE_BITBAKE_ARGS reaches the build only, not the `bitbake -e`
+# metadata queries below, so it may hold only options that change no
+# configuration: an option such as -r or -R (a pre- or post-read conf file)
+# could give the build another fTPM NV backend, MACHINE or DISTRO than the
+# values checked and reported here. Anything outside this list is refused.
+set -f
+for a in ${PLATFORM_IMAGE_BITBAKE_ARGS:-}; do
+	case $a in
+	-k | --continue | -v | --verbose | -q | --quiet | -D | -DD | -DDD | --debug | --no-setscene | --skip-setscene) ;;
+	*) die "PLATFORM_IMAGE_BITBAKE_ARGS: '$a' is not allowed (only -k, --continue, -v, --verbose, -q, --quiet, -D, -DD, -DDD, --debug, --no-setscene, --skip-setscene: options that change no configuration, since the metadata queries do not take them)" ;;
+	esac
+done
+set +f
 localt=$root/platform-image/conf/local.conf.template
 bblt=$root/platform-image/conf/bblayers.conf.template
 
