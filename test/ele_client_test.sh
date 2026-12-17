@@ -1285,12 +1285,29 @@ EOF
 	k2_gen_ok() { # k2_gen_ok TRACE: TRACE is exactly the K2 generate record and its newline
 		cmp -s "$tmp/k2_want.jsonl" "$1"
 	}
-	k2_doc='ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>'
-	if grep -qF -- "| \`$k2_doc\`" "$ROOT/docs/secure-key-handling/board-validation.md"; then
-		pass "the board's K2 command is the invocation traced here, without --split-confirmed"
-	else
-		fail "board-validation.md's K2 command is not: $k2_doc"
-	fi
+	# The board's K2 command as board-validation.md's K2 row writes it: its
+	# arguments, its descriptors and its redirections, run below with only the
+	# placeholders replaced by fixture values.
+	k2_row=$(grep -m 1 -F -- '| K2 | `' "$ROOT/docs/secure-key-handling/board-validation.md" || true)
+	k2_cmd=${k2_row#'| K2 | `'}
+	k2_cmd=${k2_cmd%%'`'*}
+	case $k2_cmd in
+	'ele_client '*'<store-id>'*' gen ml-dsa-65 '*'<nonce-file>'*) ;;
+	*)
+		fail "board-validation.md's K2 row has no ele_client gen ml-dsa-65 command with <store-id> and <nonce-file>" "got: $k2_cmd"
+		k2_cmd=
+		;;
+	esac
+	case $k2_cmd in
+	*--split-confirmed*) fail "board-validation.md's K2 command passes --split-confirmed" "got: $k2_cmd" ;;
+	esac
+	# Only words and redirections: nothing in the row may run another command.
+	case $k2_cmd in
+	*[\;\&\|\$\`\(\)\\]*)
+		fail "board-validation.md's K2 command holds a shell operator" "got: $k2_cmd"
+		k2_cmd=
+		;;
+	esac
 	# The comparison itself: an extra blank line, or no final newline, fails.
 	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
 	printf '%s' "$k2_gen" >"$tmp/k2_nonl.jsonl"
@@ -1300,12 +1317,24 @@ EOF
 		pass "the K2 comparison refuses an extra blank line and a missing newline"
 	fi
 	rm -f "$tmp/tr_fake.jsonl" "$tmp/hsm.log" "$tmp/k2_blank.jsonl" "$tmp/k2_nonl.jsonl"
-	trun 4 --trace-fd 8 5 3 gen ml-dsa-65
-	mv "$tmp/tr_fake.jsonl" "$tmp/tr_k2gen.jsonl"
+	# Run in its own directory, ele_client on PATH, into a trace file that
+	# already holds a stale line: the board's 3> truncates it, so the file
+	# holds the one record only.
+	rm -rf "$tmp/k2run" "$tmp/k2bin"
+	mkdir "$tmp/k2run" "$tmp/k2bin"
+	ln -s "$tmp/ele_cli" "$tmp/k2bin/ele_client"
+	printf '%s\n' '{"api":"hsm","op":"attest","exit":0}' >"$tmp/k2run/k2-trace.jsonl"
+	k2_run=${k2_cmd//'<store-id>'/5}
+	k2_run=${k2_run//'<nonce-file>'/$(printf '%q' "$tmp/tnonce")}
+	rc=0
+	(cd "$tmp/k2run" && PATH="$tmp/k2bin:$PATH" ELE_FAKE_LOG="$tmp/hsm.log" bash -c "$k2_run") >"$tmp/k2run.out" 2>&1 || rc=$?
+	[ "$rc" = 4 ] || fail "board-validation.md's K2 command exited $rc, want 4" "command: $k2_run; output: $(cat "$tmp/k2run.out")"
+	[ ! -e "$tmp/hsm.log" ] || fail "board-validation.md's K2 command made a library call"
+	cp "$tmp/k2run/k2-trace.jsonl" "$tmp/tr_k2gen.jsonl"
 	if k2_gen_ok "$tmp/tr_k2gen.jsonl"; then
-		pass "gen ml-dsa-65 (the board's K2 command) traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4"
+		pass "board-validation.md's K2 command, run as written, traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4"
 	else
-		fail "gen ml-dsa-65 (the board's K2 command) traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4" \
+		fail "board-validation.md's K2 command, run as written, traces one generate record: key_params ml-dsa-65, no flag, no key, exit 4" \
 			"got: $(cat "$tmp/tr_k2gen.jsonl")"
 	fi
 	trun 4 --split-confirmed --trace-fd 8 5 3 gen ml-dsa-65
