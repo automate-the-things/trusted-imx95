@@ -113,6 +113,11 @@ need docs/secure-key-handling/client.md "Q1 stays open in its second half (the c
 need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): yes, once, after B1 and B2. The public source reads the all-zero form as a query, and the shipped client already sends it before every generate, so no key can be generated on any board without it."
 need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): yes, only after B3 shows no split is configured, with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not approved, B4 is not run."
 need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no. They stay with \`oem-key-provisioning\` at the provisioning station. B5 waits for a board the owner assigns for it."
+# Plan 380 keeps B4 blocked (#857): Q6's accepted answer needs a B3 result that
+# no B3 reply can give, so B4 waits for the owner to approve other evidence.
+need docs/plans/380.md "| B4 | A signature from a key the enclave holds: its size and that it verifies off the board (RM00284 §3.4) | Blocked, not run:"
+need docs/plans/380.md "B4 stays blocked until the owner approves another source of that evidence."
+need docs/plans/380.md "| Board step B4 | The owner's approval of another source of evidence that no split is configured; until then B4 is blocked, whatever Q6's answer |"
 need docs/secure-world/architecture.md "approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:"
 need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)."
 # \x28 again, as above: with an open bracket that no bracket closes, the
