@@ -1298,6 +1298,15 @@ EOF
 	# redirection, path or option (--split-confirmed among them) passes.
 	k2_cmd_ok() { # k2_cmd_ok CMD: CMD is the K2 command shape, else the reason on stdout
 		local re='^ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 (3> k2-trace\.jsonl 4< <nonce-file>|4< <nonce-file> 3> k2-trace\.jsonl)$'
+		# The descriptors first, by name: the client exits 4 before it reads
+		# the nonce, so a wrong nonce descriptor would not show in the run.
+		local fds='^ele_client --trace-fd ([0-9]+) <store-id> ([0-9]+) gen '
+		if [[ $1 =~ $fds ]]; then
+			[ "${BASH_REMATCH[1]}" = 3 ] || { echo "the trace descriptor argument is ${BASH_REMATCH[1]}, want 3"; return 1; }
+			[ "${BASH_REMATCH[2]}" = 4 ] || { echo "the nonce descriptor argument is ${BASH_REMATCH[2]}, want 4"; return 1; }
+		fi
+		[[ $1 == *' 3> k2-trace.jsonl'* ]] || { echo "the trace is not written to fd 3 (3> k2-trace.jsonl)"; return 1; }
+		[[ $1 == *' 4< <nonce-file>'* ]] || { echo "the nonce is not read on fd 4 (4< <nonce-file>)"; return 1; }
 		[[ $1 =~ $re ]] && return 0
 		echo "not the K2 command shape: ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65, 3> k2-trace.jsonl and 4< <nonce-file>"
 		return 1
@@ -1324,6 +1333,23 @@ EOF
 		fi
 	done
 	[ "${k2_bit:-}" = no ] || pass "the K2 grammar refuses redirections outside the run directory, extra redirections and operators"
+	# The descriptors: trace on fd 3, nonce on fd 4, as argument and as
+	# redirection. Each mutant names its own wrong descriptor.
+	while IFS='|' read -r k2_bad k2_want; do
+		if k2_why=$(k2_cmd_ok "$k2_bad"); then
+			fail "the K2 grammar accepts a wrong descriptor" "got: $k2_bad"
+		elif [ "$k2_why" != "$k2_want" ]; then
+			fail "the K2 grammar refuses a wrong descriptor for another reason" "got: $k2_why; want: $k2_want; command: $k2_bad"
+		else
+			pass "the K2 grammar refuses: $k2_want"
+		fi
+	done <<'K2FDS'
+ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 5< <nonce-file>|the nonce is not read on fd 4 (4< <nonce-file>)
+ele_client --trace-fd 3 <store-id> 5 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>|the nonce descriptor argument is 5, want 4
+ele_client --trace-fd 3 <store-id> 5 gen ml-dsa-65 3> k2-trace.jsonl 5< <nonce-file>|the nonce descriptor argument is 5, want 4
+ele_client --trace-fd 8 <store-id> 4 gen ml-dsa-65 8> k2-trace.jsonl 4< <nonce-file>|the trace descriptor argument is 8, want 3
+ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 5> k2-trace.jsonl 4< <nonce-file>|the trace is not written to fd 3 (3> k2-trace.jsonl)
+K2FDS
 	# The comparison itself: an extra blank line, or no final newline, fails.
 	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
 	printf '%s' "$k2_gen" >"$tmp/k2_nonl.jsonl"
