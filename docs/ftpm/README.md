@@ -167,7 +167,7 @@ The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
 
 ## Checking a capture
 
-`make ftpm-capture-check FTPM_CAPTURE=<dir>` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
+`make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb]` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
 captured on the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
 
 | File | Command on the board |
@@ -181,13 +181,14 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
 | `fuses-before.txt` | read-only fuse read; command not yet recorded. Read before the first boot command of the run |
 | `fuses-after.txt` | the same read after the last boot command of the run |
+| `nv-level.txt` | `cat /usr/share/trusted-imx95/ftpm-nv-level > nv-level.txt` |
 
 The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
-`systemctl is-active` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
+`systemctl is-active`, `cat` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
-The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all eight pass:
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all nine pass:
 
 - `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
   answers is the fTPM TA and not another TPM;
@@ -201,7 +202,13 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and
 - `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
   Both reads must be `word <n>: 0x<8 hex digits>` lines, `<n>` counting up from 0, with `#` comment lines first; a
   read that does not parse makes the check `UNKNOWN` naming the file, a `FAIL` names the first differing line, and no
-  message prints a fuse value.
+  message prints a fuse value;
+- `nv-protection`: `nv-level.txt` is exactly the line `ftpm-nv-level` prints for the expected NV selection, the
+  line the image carries at `/usr/share/trusted-imx95/ftpm-nv-level`, and one newline: `ftpm-nv-level: REE FS, no rollback protection` for `reefs` (the default), or
+  `ftpm-nv-level: RPMB` for `rpmb` (`FTPM_NV=rpmb`, the checker's `--nv rpmb`). The other selection's line is a
+  `FAIL` naming the level found and the level expected; a missing or empty file, more than one line or any other text
+  is `UNKNOWN`. A `PASS` shows the statement the image was built with ([NV storage](#nv-storage)), not an appraised
+  result: the file observes nothing at run time and is bound to no evidence.
 
 A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own

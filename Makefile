@@ -641,12 +641,12 @@ okp-policy-check: ## Check the trace of a provisioning run against the oem-key-p
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
 
-# FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
-export FTPM_CAPTURE
+# FTPM_CAPTURE and FTPM_NV reach the recipe through the environment, never expanded into its shell source.
+export FTPM_CAPTURE FTPM_NV
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
-	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
+	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
 
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
