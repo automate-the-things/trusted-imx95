@@ -308,6 +308,10 @@ brun() {
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
 # bbmeta: the targets of the run's `bitbake -e` queries, in order, on one line.
 bbmeta() { [ ! -e "$tmp/log.meta" ] || tr '\n' ' ' <"$tmp/log.meta"; }
+# no_image_queried: no `bitbake -e` of an image target in the run.
+no_image_queried() { [[ "$(bbmeta)" != *trusted-imx95-image* ]]; }
+# meta_starts PREFIX: the run's metadata queries begin with PREFIX.
+meta_starts() { [[ "$(bbmeta)" == "$1"* ]]; }
 
 # Missing host tools are all named, and nothing is fetched.
 brun "$tools"
@@ -811,18 +815,21 @@ for nv in reefs rpmb; do
 	esac
 	TRUSTED_IMX95_FTPM_NV=$nv brun "$stub:$tools"
 	check "$nv: OP-TEE agrees with the TA: builds and prints the level line" 0 "OK, 13 artefacts" "platform-image-build: fTPM NV protection level '$level' (optee-ftpm)"
+	expect "$nv: optee-ftpm, then optee-os, are queried before any image" meta_starts "optee-ftpm optee-os trusted-imx95-image "
 done
 for pair in reefs:rpmb rpmb:reefs; do
 	rm -rf "$tmp/d" "$tmp/out"
 	TRUSTED_IMX95_FTPM_NV=${pair%%:*} BB_OS_NV=${pair##*:} brun "$stub:$tools"
 	check "TA ${pair%%:*}, optee-os ${pair##*:}: fails closed, naming both values" nonzero "optee-os: TRUSTED_IMX95_FTPM_NV is '${pair##*:}', the TA (bitbake -e optee-ftpm) uses '${pair%%:*}'"
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: bitbake built nothing" test -z "$(bbtargets)"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: no image target queried" no_image_queried
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: nothing published" test ! -e "$tmp/out"
 done
 rm -rf "$tmp/d" "$tmp/out"
 BB_OS_FAIL=1 brun "$stub:$tools"
 check "a failing bitbake -e optee-os: fails closed" nonzero "bitbake -e optee-os failed"
 expect "a failing bitbake -e optee-os: bitbake built nothing" test -z "$(bbtargets)"
+expect "a failing bitbake -e optee-os: no image target queried" no_image_queried
 expect "a failing bitbake -e optee-os: nothing published" test ! -e "$tmp/out"
 # A value that is neither backend is refused.
 rm -rf "$tmp/d" "$tmp/out"
