@@ -1291,23 +1291,39 @@ EOF
 	k2_row=$(grep -m 1 -F -- '| K2 | `' "$ROOT/docs/secure-key-handling/board-validation.md" || true)
 	k2_cmd=${k2_row#'| K2 | `'}
 	k2_cmd=${k2_cmd%%'`'*}
-	case $k2_cmd in
-	'ele_client '*'<store-id>'*' gen ml-dsa-65 '*'<nonce-file>'*) ;;
-	*)
-		fail "board-validation.md's K2 row has no ele_client gen ml-dsa-65 command with <store-id> and <nonce-file>" "got: $k2_cmd"
+	# The row is run by bash below, and bash opens every redirection target
+	# before the client starts: the whole command must match one narrow
+	# grammar, the trace into k2-trace.jsonl in the run directory and the
+	# nonce from <nonce-file>, or nothing runs. No other word, operator,
+	# redirection, path or option (--split-confirmed among them) passes.
+	k2_cmd_ok() { # k2_cmd_ok CMD: CMD is the K2 command shape, else the reason on stdout
+		local re='^ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 (3> k2-trace\.jsonl 4< <nonce-file>|4< <nonce-file> 3> k2-trace\.jsonl)$'
+		[[ $1 =~ $re ]] && return 0
+		echo "not the K2 command shape: ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65, 3> k2-trace.jsonl and 4< <nonce-file>"
+		return 1
+	}
+	if ! k2_why=$(k2_cmd_ok "$k2_cmd"); then
+		fail "board-validation.md's K2 command: $k2_why" "got: $k2_cmd"
 		k2_cmd=
-		;;
-	esac
-	case $k2_cmd in
-	*--split-confirmed*) fail "board-validation.md's K2 command passes --split-confirmed" "got: $k2_cmd" ;;
-	esac
-	# Only words and redirections: nothing in the row may run another command.
-	case $k2_cmd in
-	*[\;\&\|\$\`\(\)\\]*)
-		fail "board-validation.md's K2 command holds a shell operator" "got: $k2_cmd"
-		k2_cmd=
-		;;
-	esac
+	fi
+	# The grammar bites: a row that writes, reads or runs anything else fails it.
+	k2_doc='ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>'
+	k2_cmd_ok "$k2_doc" >/dev/null || fail "the K2 grammar refuses the documented command" "got: $k2_doc"
+	for k2_bad in \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> /etc/k2-trace.jsonl 4< <nonce-file>' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> ../k2-trace.jsonl 4< <nonce-file>' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file> > /tmp/k2-out' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file> 2>> ~/.bashrc' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3>k2-trace.jsonl 4<<nonce-file>' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>; true' \
+		'ele_client --split-confirmed --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>' \
+		'ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file> 5> x'; do
+		if k2_cmd_ok "$k2_bad" >/dev/null; then
+			fail "the K2 grammar accepts a command that redirects or runs more" "got: $k2_bad"
+			k2_bit=no
+		fi
+	done
+	[ "${k2_bit:-}" = no ] || pass "the K2 grammar refuses redirections outside the run directory, extra redirections and operators"
 	# The comparison itself: an extra blank line, or no final newline, fails.
 	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
 	printf '%s' "$k2_gen" >"$tmp/k2_nonl.jsonl"
