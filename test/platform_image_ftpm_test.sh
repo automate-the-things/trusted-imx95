@@ -469,6 +469,11 @@ expect "docs/ftpm/rpmb-parse.md names no /home path" none '/home/' "$pdoc"
 expect "docs/ftpm/rpmb-parse.md records the Yocto parse with rpmb" has "$pdoc" 'TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse'
 expect "docs/ftpm/rpmb-parse.md quotes the parse's OK line" has "$pdoc" 'platform-image-parse: OK'
 expect "docs/ftpm/rpmb-parse.md quotes the parse's rpmb protection level line" has "$pdoc" "platform-image-parse: fTPM NV protection level 'ftpm-nv-level: RPMB' (optee-ftpm)"
+expect "docs/ftpm/rpmb-parse.md records the default Yocto parse" has "$pdoc" '
+make platform-image-parse
+'
+expect "docs/ftpm/rpmb-parse.md quotes the parse's reefs protection level line" has "$pdoc" "platform-image-parse: fTPM NV protection level 'ftpm-nv-level: REE FS, no rollback protection' (optee-ftpm)"
+expect "docs/ftpm/rpmb-parse.md quotes the default parse checking the debug image" has "$pdoc" 'platform-image-parse: trusted-imx95-image-debug MACHINE='
 expect "docs/ftpm/rpmb-parse.md quotes the debug image skipped" has "$pdoc" 'trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/rpmb-parse.md says the image was not built with rpmb" has "$pdoc" 'The image was not built with `rpmb`'
