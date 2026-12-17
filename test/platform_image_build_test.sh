@@ -21,7 +21,7 @@ hosttools="gcc g++ make git python3 tar xz bzip2 patch perl unzip wget diffstat 
 tools=$tmp/tools
 stub=$tmp/stub
 mkdir -p "$tools" "$stub"
-for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln sh; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 for t in $hosttools; do
@@ -165,6 +165,11 @@ case $1 in
 		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
 		exit 0
 	fi
+	# optee-os: BB_OS_FAIL makes its recipe fail to parse.
+	if [ "${2:-}" = optee-os ] && [ -n "${BB_OS_FAIL:-}" ]; then
+		echo "ERROR: ParseError in optee-os: syntax error" >&2
+		exit 1
+	fi
 	# the effective values (BB_EXTRA_FEATURES: what an auto.conf adds), then SDE.
 	# TRUSTED_IMX95_FTPM_NV: BB_NV is a conf assignment (it wins); else the
 	# environment's, only when the script passes it through to bitbake; else the
@@ -173,6 +178,8 @@ case $1 in
 	if [ -z "$nv" ]; then
 		case " ${BB_ENV_PASSTHROUGH_ADDITIONS:-} " in *" TRUSTED_IMX95_FTPM_NV "*) nv=${TRUSTED_IMX95_FTPM_NV:-} ;; esac
 	fi
+	# BB_OS_NV: a value set for optee-os alone (:pn-optee-os).
+	[ "${2:-}" != optee-os ] || nv=${BB_OS_NV-$nv}
 	printf '%s\n' "MACHINE=\"$BB_MACHINE\"" "DISTRO=\"trusted-imx95\"" "INIT_MANAGER=\"$BB_INIT\"" \
 		"IMAGE_FEATURES=\"ssh-server-dropbear\"" "EXTRA_IMAGE_FEATURES=\"${BB_EXTRA_FEATURES:-}\"" \
 		"TRUSTED_IMX95_FTPM_NV=\"${nv:-reefs}\""
@@ -774,6 +781,30 @@ for pair in rpmb:reefs reefs:rpmb; do
 	expect "exported ${pair%%:*}, bitbake uses ${pair##*:}: bitbake built nothing" test -z "$(bbtargets)"
 	expect "exported ${pair%%:*}, bitbake uses ${pair##*:}: nothing published" test ! -e "$tmp/out"
 done
+# OP-TEE's selection (bitbake -e optee-os) must be the TA's, the comparison the
+# optee-os do_compile pre-function makes; the build reports a disagreement before
+# bitbake builds anything, and prints the level line the image carries.
+for nv in reefs rpmb; do
+	rm -rf "$tmp/d" "$tmp/out"
+	case $nv in
+	reefs) level="ftpm-nv-level: REE FS, no rollback protection" ;;
+	*) level="ftpm-nv-level: RPMB" ;;
+	esac
+	TRUSTED_IMX95_FTPM_NV=$nv brun "$stub:$tools"
+	check "$nv: OP-TEE agrees with the TA: builds and prints the level line" 0 "OK, 13 artefacts" "platform-image-build: fTPM NV protection level '$level' (optee-ftpm)"
+done
+for pair in reefs:rpmb rpmb:reefs; do
+	rm -rf "$tmp/d" "$tmp/out"
+	TRUSTED_IMX95_FTPM_NV=${pair%%:*} BB_OS_NV=${pair##*:} brun "$stub:$tools"
+	check "TA ${pair%%:*}, optee-os ${pair##*:}: fails closed, naming both values" nonzero "optee-os: TRUSTED_IMX95_FTPM_NV is '${pair##*:}', the TA (bitbake -e optee-ftpm) uses '${pair%%:*}'"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: bitbake built nothing" test -z "$(bbtargets)"
+	expect "TA ${pair%%:*}, optee-os ${pair##*:}: nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_OS_FAIL=1 brun "$stub:$tools"
+check "a failing bitbake -e optee-os: fails closed" nonzero "bitbake -e optee-os failed"
+expect "a failing bitbake -e optee-os: bitbake built nothing" test -z "$(bbtargets)"
+expect "a failing bitbake -e optee-os: nothing published" test ! -e "$tmp/out"
 # A value that is neither backend is refused.
 rm -rf "$tmp/d" "$tmp/out"
 BB_NV=emmc brun "$stub:$tools"
