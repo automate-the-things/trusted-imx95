@@ -453,6 +453,14 @@ d=$(k_dir); printf '%s\n' "${k2_line/\"claimed\":\"not-committed\"/\"claimed\":\
 expect_fail "a K2 record with a committed outcome" k2-unsupported "$d" 'claimed "committed-not-rollback-protected"'
 d=$(k_dir); printf '%s\n' "$k2_head,$k2_tail" >"$d/k2-trace.jsonl"
 expect_fail "a K2 record without ack_flags" k2-unsupported "$d" "no ack_flags, expected the explicit empty list"
+# An interrupted trace write: the client keeps exit 4 when the write fails,
+# and a record cut after its closing brace still parses. Only the newline
+# shows the write completed.
+d=$(k_dir); printf '%s' "$k2_line" >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace cut before its final newline" k2-unsupported "$d" \
+	"the trace does not end with a newline, an incomplete or interrupted write"
+d=$(k_dir); printf '%s' "${k2_line%\"exit\":4\}}" >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace cut inside its record" k2-unsupported "$d" "the trace does not end with a newline"
 d=$(k_dir); printf '%s\n' "$k2_line" '{"api":"hsm","op":"attest","exit":0}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 trace with a second operation record" k2-unsupported "$d" "2 operation records"
 # The refusal never reaches the enclave: a warning or a split is a reply.

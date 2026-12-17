@@ -738,6 +738,12 @@ def check_k2(capture):
         raise Skipped("K2 not captured (physical board)")
     regular_inputs(capture, "K2 not judged", names)
     trace = read_snapshot(capture, "k2-trace.jsonl")
+    # The client ends its one record with a newline (ele_trace.c) and keeps
+    # exit 4 even when the trace write fails: a record cut after its closing
+    # brace still parses, so only the newline shows the write completed.
+    if not trace.endswith(b"\n"):
+        raise Failed("k2-trace.jsonl: the trace does not end with a newline, an incomplete or "
+                     "interrupted write; discard the capture")
     detail = policy_check("k2-trace.jsonl", trace, "key_generate", want=UNSUPPORTED_EXIT)
     # The refusal reaches no enclave call: any other record is a request
     # that went further.
