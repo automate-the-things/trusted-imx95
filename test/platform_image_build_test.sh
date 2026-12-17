@@ -191,6 +191,9 @@ case $1 in
 	printf '%s\n' "${BB_E_OUT-export SOURCE_DATE_EPOCH=\"1700000000\"}"; exit 0 ;;
 esac
 echo "bitbake $*" >>"$BB_LOG"
+# Each argument of a build on a line of its own, so a flag the caller drops or
+# joins with another shows.
+printf '%s\n' "$@" >>"$BB_LOG.args"
 n=0
 for f in "${SSTATE_DIR:-/nonexistent}"/* "${SSTATE_DIR:-/nonexistent}"/.[!.]*; do [ -e "$f" ] && n=$((n + 1)); done
 echo "${SSTATE_DIR-unset} $n" >>"$BB_LOG.sstate"
@@ -300,12 +303,14 @@ chmod +x "$stub/bitbake"
 brun() {
 	local p=$1
 	shift
-	rm -f "$tmp/log" "$tmp/log.meta"
+	rm -f "$tmp/log" "$tmp/log.meta" "$tmp/log.args"
 	RC=0
 	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_MACHINE=$want \
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
+# bbargs: the build's bitbake arguments, one per line as bitbake received them.
+bbargs() { [ ! -e "$tmp/log.args" ] || cat "$tmp/log.args"; }
 # bbmeta: the targets of the run's `bitbake -e` queries, in order, on one line.
 bbmeta() { [ ! -e "$tmp/log.meta" ] || tr '\n' ' ' <"$tmp/log.meta"; }
 # no_image_queried: no `bitbake -e` of an image target in the run.
@@ -387,6 +392,8 @@ expect "PLATFORM_IMAGE_BITBAKE_ARGS goes before the targets" test "$(bbtargets)"
 rm -rf "$tmp/d" "$tmp/out"
 PLATFORM_IMAGE_BITBAKE_ARGS="-k -v --no-setscene" brun "$stub:$tools"
 check "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: passes" 0 "OK, 13 artefacts"
+expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: -k, -v and --no-setscene reach bitbake, each its own argument, before the image target" \
+	test "$(bbargs)" = "$(printf '%s\n' -k -v --no-setscene trusted-imx95-image)"
 # Options that can change configuration would reach the build but not the
 # metadata queries (the reported fTPM NV level): refused before any query.
 printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/post.conf"
