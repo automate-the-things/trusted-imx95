@@ -569,7 +569,7 @@ skh-policy-check: ## Check a trace of enclave operations against the secure-key-
 # SKH_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export SKH_CAPTURE
 
-skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 to B4 and K1 (SKH_CAPTURE=<dir>; docs/secure-key-handling/board-validation.md): files (only those the procedure names), enclave-node (name, owner, group and mode of the access rule), daemon-unit, attestation (16-byte challenge once in the signed region, 96-byte signature, response version 2 or 3), trace (skh-policy-check), counter-split and signature when captured, k1-signature (96-byte P-384 signature verified with openssl dgst -sha384 against the 96-byte public key) when captured; host-side, no enclave
+skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 to B4, K1 and K2 (SKH_CAPTURE=<dir>; docs/secure-key-handling/board-validation.md): files (only those the procedure names), enclave-node (name, owner, group and mode of the access rule), daemon-unit, attestation (16-byte challenge once in the signed region, 96-byte signature, response version 2 or 3), trace (skh-policy-check), counter-split and signature when captured, k1-signature (96-byte P-384 signature verified with openssl dgst -sha384 against the 96-byte public key) and k2-unsupported (gen ml-dsa-65 exit 4, no flag sent) when captured; host-side, no enclave
 	@[ -n "$$SKH_CAPTURE" ] || { echo "skh-capture-check: set SKH_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/skh-capture-check.py "$$SKH_CAPTURE"
 

@@ -4,8 +4,8 @@
 Usage: skh-capture-check.py [--rule FILE] CAPTURE_DIR
 
 CAPTURE_DIR holds the files that the board steps of
-docs/secure-key-handling/board-validation.md write: B1 and B2 always, B3, B4
-and K1 only when they were run. No enclave is needed: the check reads the
+docs/secure-key-handling/board-validation.md write: B1 and B2 always, B3, B4,
+K1 and K2 only when they were run. No enclave is needed: the check reads the
 files only, and runs openssl on the host for K1.
 Each check prints one line, PASS, FAIL, SKIP or UNKNOWN; the exit status is 0
 when no check is FAIL or UNKNOWN, 1 otherwise, and 2 on a usage error.
@@ -31,6 +31,9 @@ counter_split=unconfigured or <n>:<n>; next to a K1 capture either reading
 fails K1, since neither shows that no split is configured.
 B4 is judged as the row first wrote it: a sign record that exited 0 and a
 64-byte signature.
+K2 is the client's trace of `gen ml-dsa-65`: the one key_generate record
+names the key parameter it asked for (key_params, ele_trace.c), so a refusal
+of another command or parameter does not pass.
 The files check takes the inventory: which steps were captured and the
 identity of each of their files. Every later check works from it, so a step
 whose file disappears or changes after the inventory fails, never SKIPs, and
@@ -57,8 +60,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RULE = ROOT / "platform-image/recipes-security/enclave-access/files/90-enclave-access.rules"
 POLICY_CHECK = ROOT / "scripts/skh-policy-check.py"
 
-# Every file the procedure names, by step. B1 and B2 are required; B3, B4 and
-# K1 are run only with the owner's answer, and each is all or nothing.
+# Every file the procedure names, by step. B1 and B2 are required; B3, B4, K1
+# and K2 are run only with the owner's answer, and each is all or nothing.
 REQUIRED = (
     "b1-node.txt",
     "b1-unit.txt",
@@ -72,6 +75,7 @@ OPTIONAL_STEPS = {
     "B3": ("b3-split.txt",),
     "B4": ("b4-sig.bin", "b4-trace.jsonl"),
     "K1": ("k1-sig.bin", "k1-pub.bin", "k1-msg.bin", "k1-trace.jsonl"),
+    "K2": ("k2-trace.jsonl",),
 }
 # The most bytes read of each required file: an ls -l line, a few systemctl
 # show lines, one hex line, one digit, the signed region (the check then
@@ -98,11 +102,13 @@ K1_PUB_LEN = 2 * P384_LEN  # X||Y
 # SubjectPublicKeyInfo of an uncompressed P-384 point, up to the 0x04 of the
 # point: id-ecPublicKey with the named curve secp384r1 (RFC 5480).
 P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + b"\x04"
+UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
+K2_PARAMS = "ml-dsa-65"  # the K2 command of docs/plans/764.md: gen ml-dsa-65
 K1_PARAMS = "ecdsa-p384"  # the probe's volatile key: K1 verifies a P-384 signature
 # The most bytes ele_client signs (ELE_MSG_MAX of ele_cli_args.h): a larger
 # message is refused before any enclave call, so K1 never verifies one.
 ELE_MSG_MAX = 65536
-# The most bytes read of any other B4 or K1 file: each is a few lines or
+# The most bytes read of any other B4, K1 or K2 file: each is a few lines or
 # under a hundred bytes.
 SNAPSHOT_MAX = 1 << 20
 # The most bytes read of b3-split.txt: one counter_split=<a>:<b> line.
@@ -436,11 +442,11 @@ def probe_records(name, records):
     return ids.pop()
 
 
-def policy_check(name, data, op):
+def policy_check(name, data, op, want=0):
     """Pass the trace snapshot `data` through skh-policy-check.py on its
     standard input, never the path, so the policy and the checks after it
     judge the same bytes; require an `op` record whose exit is the JSON
-    integer 0."""
+    integer `want`; an exit-4 record must send no flag."""
     import json
 
     proc = subprocess.run([sys.executable, "-I", str(POLICY_CHECK), "/dev/stdin"], input=data,
@@ -455,16 +461,20 @@ def policy_check(name, data, op):
         if rec.get("op") != op:
             continue
         if "exit" not in rec:
-            raise Failed(f"{name}: {op} record has no exit, expected the integer 0")
+            raise Failed(f"{name}: {op} record has no exit, expected the integer {want}")
         code = rec["exit"]
         # A JSON integer only: bool is a subclass of int, and 0.0 == 0.
         if type(code) is not int:
             raise Failed(f"{name}: {op} record exit {json.dumps(code)} is a "
-                         f"{type(code).__name__}, expected the integer 0")
-        if code == 0:
-            found = True
+                         f"{type(code).__name__}, expected the integer {want}")
+        if code != want:
+            continue
+        if want == UNSUPPORTED_EXIT and rec.get("request_flags", []) != []:
+            raise Failed(f"{name}: {op} record exit {want} sent flags {json.dumps(rec['request_flags'])}, "
+                         "expected none")
+        found = True
     if not found:
-        raise Failed(f"{name}: no {op} record that exited 0")
+        raise Failed(f"{name}: no {op} record that exited {want}")
     return f"{name} keeps the row and records {op}"
 
 
@@ -715,6 +725,56 @@ def check_k1(capture):
             "(running K1 on the board stays blocked: board-validation.md)")
 
 
+def check_k2(capture):
+    """The client's trace of `gen ml-dsa-65` (ele_trace.c): one key_generate
+    record that names the key parameter ml-dsa-65, exit 4, no flag sent or
+    acknowledged, no key returned, not committed. The parameter binds the
+    record to the K2 command: a refusal of another command or parameter, or a
+    record that names none, fails."""
+    import json
+
+    names = OPTIONAL_STEPS["K2"]
+    if not captured(capture, "K2"):
+        raise Skipped("K2 not captured (physical board)")
+    regular_inputs(capture, "K2 not judged", names)
+    trace = read_snapshot(capture, "k2-trace.jsonl")
+    detail = policy_check("k2-trace.jsonl", trace, "key_generate", want=UNSUPPORTED_EXIT)
+    # The refusal reaches no enclave call: any other record is a request
+    # that went further.
+    records = trace_records("k2-trace.jsonl", trace)
+    if len(records) != 1:
+        raise Failed(f"k2-trace.jsonl: {len(records)} operation records, expected only the one "
+                     f"key_generate refused with exit {UNSUPPORTED_EXIT}")
+    rec = records[0]
+    faults = []
+    if "key_params" not in rec:
+        faults.append(f"no key_params, expected {json.dumps(K2_PARAMS)} (the K2 command, gen {K2_PARAMS})")
+    elif rec["key_params"] != K2_PARAMS:
+        faults.append(f"key_params {json.dumps(rec['key_params'])}, expected {json.dumps(K2_PARAMS)} "
+                      f"(the K2 command, gen {K2_PARAMS})")
+    for field in ("request_flags", "ack_flags"):
+        if field not in rec:
+            faults.append(f"no {field}, expected the explicit empty list")
+        elif rec[field] != []:
+            faults.append(f"{field} {json.dumps(rec[field])}, expected []")
+    # Both come from the enclave's acknowledgement (ele_trace.c), which the
+    # exit-4 refusal never receives: a warning or a split is a reply that
+    # contradicts the refusal.
+    if "warnings" not in rec:
+        faults.append("no warnings, expected the explicit empty list")
+    elif type(rec["warnings"]) is not list or rec["warnings"] != []:
+        faults.append(f"warnings {json.dumps(rec['warnings'])}, expected [] (no enclave reply)")
+    if rec.get("counter_split", None) is not False:
+        faults.append(f"counter_split {json.dumps(rec.get('counter_split'))}, expected false (no enclave reply)")
+    if "key_id" in rec:
+        faults.append(f"key_id {json.dumps(rec['key_id'])}, a refused generate returns no key")
+    if rec.get("claimed") != "not-committed":
+        faults.append(f"claimed {json.dumps(rec.get('claimed'))}, expected \"not-committed\"")
+    if faults:
+        raise Failed("k2-trace.jsonl: the key_generate record has " + "; ".join(faults))
+    return detail + (f" for gen {K2_PARAMS}, refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, "
+                     "no warning, no counter split, no key, not committed")
+
 
 def parse_args(argv):
     rule = RULE
@@ -750,6 +810,7 @@ def main(argv):
         ("counter-split", check_split),
         ("signature", check_signature),
         ("k1-signature", check_k1),
+        ("k2-unsupported", check_k2),
     )
     ok = True
     for name, fn in checks:
