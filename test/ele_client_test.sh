@@ -1275,15 +1275,22 @@ EOF
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
 
 	# An unlisted key parameter (ML-DSA): exit 4 and no library call. The
-	# generate's own record, the K2 evidence, is judged alone, as a board
-	# step runs it (no --split-confirmed): it names the parameter asked for,
-	# sent and acknowledged no flag, holds no key and carries exit 4. The trace file
+	# generate's own record, the K2 evidence, is judged alone, as the board
+	# step runs it (docs/secure-key-handling/board-validation.md, K2: no
+	# --split-confirmed): it names the parameter asked for, sent and
+	# acknowledged no flag, holds no key and carries exit 4. The trace file
 	# is compared byte for byte, its one newline included.
 	k2_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","key_params":"ml-dsa-65","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
 	printf '%s\n' "$k2_gen" >"$tmp/k2_want.jsonl"
 	k2_gen_ok() { # k2_gen_ok TRACE: TRACE is exactly the K2 generate record and its newline
 		cmp -s "$tmp/k2_want.jsonl" "$1"
 	}
+	k2_doc='ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>'
+	if grep -qF -- "| \`$k2_doc\`" "$ROOT/docs/secure-key-handling/board-validation.md"; then
+		pass "the board's K2 command is the invocation traced here, without --split-confirmed"
+	else
+		fail "board-validation.md's K2 command is not: $k2_doc"
+	fi
 	# The comparison itself: an extra blank line, or no final newline, fails.
 	printf '%s\n\n' "$k2_gen" >"$tmp/k2_blank.jsonl"
 	printf '%s' "$k2_gen" >"$tmp/k2_nonl.jsonl"
