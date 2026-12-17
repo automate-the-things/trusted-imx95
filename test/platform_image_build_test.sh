@@ -191,8 +191,9 @@ case $1 in
 	printf '%s\n' "${BB_E_OUT-export SOURCE_DATE_EPOCH=\"1700000000\"}"; exit 0 ;;
 esac
 echo "bitbake $*" >>"$BB_LOG"
-# Each argument of a build, on a line of its own (bbargs).
-printf '%s\n' "$@" >>"$BB_LOG.args"
+# Each argument of a build, NUL-terminated (bbargs): an argument holding a
+# newline, or an empty one, stays distinct.
+printf '%s\0' "$@" >>"$BB_LOG.args"
 n=0
 for f in "${SSTATE_DIR:-/nonexistent}"/* "${SSTATE_DIR:-/nonexistent}"/.[!.]*; do [ -e "$f" ] && n=$((n + 1)); done
 echo "${SSTATE_DIR-unset} $n" >>"$BB_LOG.sstate"
@@ -308,8 +309,13 @@ brun() {
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
-# bbargs: the arguments of the run's builds, one per line, as bitbake received them.
-bbargs() { [ ! -e "$tmp/log.args" ] || cat "$tmp/log.args"; }
+# bbargs WANT...: the run's builds passed bitbake exactly the arguments WANT,
+# compared byte for byte as NUL-terminated records.
+bbargs() {
+	printf '%s\0' "$@" >"$tmp/want.args"
+	test -e "$tmp/log.args" && cmp -s "$tmp/want.args" "$tmp/log.args"
+}
+not_bbargs() { ! bbargs "$@"; }
 # bbmeta: the targets of the run's `bitbake -e` queries, in order, on one line.
 bbmeta() { [ ! -e "$tmp/log.meta" ] || tr '\n' ' ' <"$tmp/log.meta"; }
 # no_image_queried: no `bitbake -e` of an image target in the run.
@@ -392,7 +398,15 @@ rm -rf "$tmp/d" "$tmp/out"
 PLATFORM_IMAGE_BITBAKE_ARGS="-k -v --no-setscene" brun "$stub:$tools"
 check "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: passes" 0 "OK, 13 artefacts"
 expect "PLATFORM_IMAGE_BITBAKE_ARGS of allowed options: each reaches bitbake as its own argument, before the target" \
-	test "$(bbargs)" = "$(printf '%s\n' -k -v --no-setscene trusted-imx95-image)"
+	bbargs -k -v --no-setscene trusted-imx95-image
+# bbargs tells an argument list apart from one that logs the same lines: the
+# three flags as one newline-joined argument, or an extra empty argument.
+printf '%s\0' "$(printf '%s\n%s\n%s' -k -v --no-setscene)" trusted-imx95-image >"$tmp/log.args"
+expect "bbargs: one argument holding the three flags is not three arguments" \
+	not_bbargs -k -v --no-setscene trusted-imx95-image
+printf '%s\0' -k -v --no-setscene trusted-imx95-image '' >"$tmp/log.args"
+expect "bbargs: an extra empty argument is a different argument list" \
+	not_bbargs -k -v --no-setscene trusted-imx95-image
 # Options that can change configuration would reach the build but not the
 # metadata queries (the reported fTPM NV level): refused before any query.
 printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/post.conf"
