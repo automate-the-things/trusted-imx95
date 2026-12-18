@@ -153,10 +153,18 @@ image's check pass, then `bitbake -e trusted-imx95-image-debug` fails with
 `Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'`, as the debug image still
 installs the skipped recipe, and the run prints no OK line. The parse refuses
 an edited `build/conf/local.conf`, so to check both images give it a
-throwaway public key file outside the tree through BitBake's environment:
-`TRUSTED_IMX95_DEBUG_SSH_PUBKEY=<dir>/throwaway.pub
-BB_ENV_PASSTHROUGH_ADDITIONS=TRUSTED_IMX95_DEBUG_SSH_PUBKEY make
-platform-image-parse` (the script adds its own names to that list).
+throwaway public key file outside the tree through BitBake's environment,
+adding the variable to the passthrough list already set (the host-tools
+environment sets one, and a build host may add more, such as `LOCPATH`), not
+replacing it:
+
+```sh
+TRUSTED_IMX95_DEBUG_SSH_PUBKEY=<dir>/throwaway.pub \
+BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} TRUSTED_IMX95_DEBUG_SSH_PUBKEY" \
+	make platform-image-parse
+```
+
+The script adds its own names to that list too.
 `do_install` stops on a line of the file that is not an OpenSSH public key,
 a private key among them.
 
