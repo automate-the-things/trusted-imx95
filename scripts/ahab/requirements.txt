@@ -84,8 +84,8 @@ hidapi==0.15.0 \
     --hash=sha256:b0f4411fd479345ca86742d9dda77200476a902749d8e47ed438f31ec98af418
 humanfriendly==10.1 \
     --hash=sha256:4b81ab6caae69668d04ba85f5446bf193a96e98ecc585ed211043892e912ac87
-idna==3.20 \
-    --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
+idna==3.22 \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
 importlib-metadata==8.9.0 \
     --hash=sha256:e0f761b6ea91ced3b0844c14c9d955224d538105921f8e6754c00f6ca79fba7f
 importlib-resources==7.1.0 \
