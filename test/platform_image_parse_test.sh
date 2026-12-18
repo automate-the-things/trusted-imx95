@@ -139,7 +139,7 @@ expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out
 
 # TRUSTED_IMX95_DEBUG_SSH_PUBKEY unset (issue #834): the production image is
 # checked, then the debug image stops the parse, as docs/platform-image/build.md says.
-BB_DBG_KEY=unset run "$tmp/stub:$tools" "$want"
+BB_DBG_KEY='unset' run "$tmp/stub:$tools" "$want"
 expect "debug key unset: the parse fails" test "$rc" -ne 0
 expect "debug key unset: bitbake's reason is shown" test "${out##*"Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'"*}" != "$out"
 expect "debug key unset: the production image was checked before the debug image" test "$(cat "$tmp/log")" = "optee-ftpm
