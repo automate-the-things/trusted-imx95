@@ -155,8 +155,18 @@ expect "build.md does not say the parse goes on for both images with the key uns
 	lacks 'goes on for both images' "$doc"
 expect "build.md says the parse stops on the debug image with the key unset" \
 	grep -q "Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'" "$doc"
-expect "build.md names the passthrough that supplies a throwaway key" \
-	grep -q 'BB_ENV_PASSTHROUGH_ADDITIONS=TRUSTED_IMX95_DEBUG_SSH_PUBKEY' "$doc"
+# shellcheck disable=SC2016 # the documented command line, quoted as it is written
+expect "build.md adds the throwaway key's variable to the passthrough list already set" \
+	grep -qF 'BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} TRUSTED_IMX95_DEBUG_SSH_PUBKEY"' "$doc"
+expect "build.md does not replace the passthrough list with the key's variable alone" \
+	lacks 'BB_ENV_PASSTHROUGH_ADDITIONS=TRUSTED_IMX95_DEBUG_SSH_PUBKEY' "$doc"
+# The documented form keeps the names the environment already passes through
+# (LOCPATH on the build host of docs/ftpm/rpmb-parse.md) and the script adds its own.
+BB_ENV_PASSTHROUGH_ADDITIONS="PLATFORM_IMAGE_DIR LOCPATH TRUSTED_IMX95_DEBUG_SSH_PUBKEY" \
+	TRUSTED_IMX95_DEBUG_SSH_PUBKEY=/nonexistent/throwaway.pub run "$tmp/stub:$tools" "$want"
+expect "an appended passthrough list: the parse passes" test "$rc" -eq 0
+expect "an appended passthrough list keeps LOCPATH and the key's variable" \
+	test "$(cat "$tmp/kill.pass")" = "PLATFORM_IMAGE_DIR LOCPATH TRUSTED_IMX95_DEBUG_SSH_PUBKEY BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
 
 # reefs set explicitly parses both images, as the default does.
 TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
