@@ -147,8 +147,16 @@ committed. To build the debug image:
 
 With the variable unset, not an absolute path, naming a file inside the
 repository or no readable file, the key recipe skips itself at parse and a
-build of the debug image stops with the reason, which names the variable. A
-parse of the layer (`make platform-image-parse`) goes on for both images.
+build of the debug image stops with the reason, which names the variable.
+`make platform-image-parse` stops too: `bitbake -p` and the production
+image's check pass, then `bitbake -e trusted-imx95-image-debug` fails with
+`Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'`, as the debug image still
+installs the skipped recipe, and the run prints no OK line. The parse refuses
+an edited `build/conf/local.conf`, so to check both images give it a
+throwaway public key file outside the tree through BitBake's environment:
+`TRUSTED_IMX95_DEBUG_SSH_PUBKEY=<dir>/throwaway.pub
+BB_ENV_PASSTHROUGH_ADDITIONS=TRUSTED_IMX95_DEBUG_SSH_PUBKEY make
+platform-image-parse` (the script adds its own names to that list).
 `do_install` stops on a line of the file that is not an OpenSSH public key,
 a private key among them.
 
