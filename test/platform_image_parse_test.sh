@@ -52,6 +52,12 @@ case $1 in
 		esac
 		exit 1
 	fi
+	# BB_DBG_KEY=unset: TRUSTED_IMX95_DEBUG_SSH_PUBKEY is unset, the key recipe
+	# skips itself and the debug image, which installs it, does not parse.
+	if [ "$2" = trusted-imx95-image-debug ] && [ "${BB_DBG_KEY-set}" = unset ]; then
+		echo "ERROR: Nothing RPROVIDES 'trusted-imx95-debug-ssh-key' (but trusted-imx95-image-debug RDEPENDS on or otherwise requires it)" >&2
+		exit 1
+	fi
 	# BB_OS_FAIL: OP-TEE's recipe (optee-os) fails to parse.
 	if [ "$2" = optee-os ] && [ -n "${BB_OS_FAIL:-}" ]; then
 		echo "ERROR: ParseError in optee-os: syntax error" >&2
@@ -130,6 +136,27 @@ TRUSTED_IMX95_FTPM_NV=rpmb BB_DBG_MODE=other run "$tmp/stub:$tools" "$want"
 expect "rpmb: a debug image failing for another reason fails the parse" test "$rc" -ne 0
 msg="but not with the recipe's 'was skipped' reason"
 expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out"
+
+# TRUSTED_IMX95_DEBUG_SSH_PUBKEY unset (issue #834): the production image is
+# checked, then the debug image stops the parse, as docs/platform-image/build.md says.
+BB_DBG_KEY='unset' run "$tmp/stub:$tools" "$want"
+expect "debug key unset: the parse fails" test "$rc" -ne 0
+expect "debug key unset: bitbake's reason is shown" test "${out##*"Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'"*}" != "$out"
+expect "debug key unset: the production image was checked before the debug image" test "$(cat "$tmp/log")" = "optee-ftpm
+optee-os
+trusted-imx95-ftpm-ek
+trusted-imx95-image
+trusted-imx95-image-debug"
+expect "debug key unset: the production image line is printed" test "${out##*trusted-imx95-image MACHINE=*}" != "$out"
+expect "debug key unset: no debug image line, no OK line" test "${out##*trusted-imx95-image-debug MACHINE=*}" = "$out" -a "${out##*parse: OK*}" = "$out"
+doc=$ROOT/docs/platform-image/build.md
+lacks() { ! grep -q "$1" "$2"; }
+expect "build.md does not say the parse goes on for both images with the key unset" \
+	lacks 'goes on for both images' "$doc"
+expect "build.md says the parse stops on the debug image with the key unset" \
+	grep -q "Nothing RPROVIDES 'trusted-imx95-debug-ssh-key'" "$doc"
+expect "build.md names the passthrough that supplies a throwaway key" \
+	grep -q 'BB_ENV_PASSTHROUGH_ADDITIONS=TRUSTED_IMX95_DEBUG_SSH_PUBKEY' "$doc"
 
 # reefs set explicitly parses both images, as the default does.
 TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
