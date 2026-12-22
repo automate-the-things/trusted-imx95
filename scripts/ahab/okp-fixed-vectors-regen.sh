@@ -91,7 +91,7 @@ message:
       derived_key_id: 0
       private_key_id: 0
       input_peer_public_key_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
-      input_user_fixed_info_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
+      input_user_fixed_info: '0x00000000000000000000000000000000'
 EOF
 
 # The key_import configuration of scripts/ahab/key-import-test.sh.

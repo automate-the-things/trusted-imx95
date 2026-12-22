@@ -214,6 +214,13 @@ cur=$(od -An -tu1 -j "$body_off" -N 1 "$work/msg.bin" | tr -d ' ')
 if [ "$cur" = 255 ]; then new='\000'; else new='\377'; fi
 printf '%b' "$new" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
 if sigcheck "$work/flipped.bin"; then bad "flipped signed byte accepted at step 3"; else ok "flipped signed byte refused at step 3"; fi
+# A non-zero user fixed info digest (the payload's last 32 bytes, right before
+# the signature block): SPSDK derives with the plaintext fixed info, which the
+# message does not carry, so the double refuses the message.
+cp "$work/msg.bin" "$work/fixedinfo.bin"
+printf '%b' '\001' | dd of="$work/fixedinfo.bin" bs=1 seek=$((block - 1)) conv=notrunc 2>/dev/null
+double enclave.pem fixedinfo.bin oem.pub import.bin
+refused message "message with a non-zero user fixed info digest"
 
 [ "$fails" -eq 0 ] || die "$fails FAILED"
 echo "okp-chain-test: OK"
