@@ -43,7 +43,7 @@ leaves it, with the debug-recipe skip probe of #462 and the fTPM NV protection l
 tree and the build directory outside the clone, the build host's own host tools. The host had no `en_US.UTF-8` locale
 installed, so BitBake was given one through `LOCPATH` (passed through to BitBake), a copy of the host's C.UTF-8 locale
 under that name. The debug image needs `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` ([build.md](../platform-image/build.md)): both
-runs passed it through to BitBake from the environment, naming a throwaway public key outside the clone, since the
+runs passed it through to BitBake from the environment, added to the passthrough list beside `LOCPATH`, naming a throwaway public key outside the clone, since the
 parse refuses a `conf/local.conf` that differs from the template. Then, in the same build directory:
 
 ```
