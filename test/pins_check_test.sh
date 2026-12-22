@@ -42,7 +42,7 @@ bad_reqs() {
 }
 
 run bash "$CHECK"
-check "real files pass" 0 "pins-check: OK (2 tools, 2 source tools, 7 module sums,"
+check "real files pass" 0 "pins-check: OK (1 tools, 3 source tools, 9 module sums,"
 run bash "$CHECK" "$PINS" "$REQS"
 check "explicit real files pass" 0 "workflow actions)"
 run bash "$CHECK" "$PINS" "$REQS" "$BUILD" "$WFDIR"
@@ -76,30 +76,37 @@ bad_wf() {
 	check "$name" 1 "$@"
 }
 
-bad_pins "URL on the old version" "download/v0.77.0/" "download/v0.76.1/" "TRIVY_URL" "rule b"
-bad_pins "URL repo mismatch" "TRIVY_REPO=aquasecurity/trivy" "TRIVY_REPO=other/trivy" "TRIVY_URL" "rule b"
-bad_pins "63-hex SHA256" "TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a" \
-	"TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9" "TRIVY_SHA256" "rule c"
+bad_pins "URL on the old version" "download/v0.12.0/" "download/v0.11.0/" "SHELLCHECK_URL" "rule b"
+bad_pins "URL repo mismatch" "SHELLCHECK_REPO=koalaman/shellcheck" "SHELLCHECK_REPO=other/shellcheck" "SHELLCHECK_URL" "rule b"
+bad_pins "63-hex SHA256" "SHELLCHECK_SHA256=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e" \
+	"SHELLCHECK_SHA256=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294" "SHELLCHECK_SHA256" "rule c"
 bad_pins "uppercase hex SHA256" "SHELLCHECK_SHA256=11b3" "SHELLCHECK_SHA256=11B3" "SHELLCHECK_SHA256" "rule c"
 bad_pins "uv SHA256 short" "SW_UV_SHA256=d7f4" "SW_UV_SHA256=d7" "SW_UV_SHA256" "rule c"
 bad_pins "digest without sha256:" "ALPINE_DIGEST=sha256:" "ALPINE_DIGEST=" "ALPINE_DIGEST" "rule d"
 bad_pins "python digest short" "SW_PYTHON_DIGEST=sha256:a5a7" "SW_PYTHON_DIGEST=sha256:" "SW_PYTHON_DIGEST" "rule d"
 bad_pins "bad snapshot" "SW_DEBIAN_SNAPSHOT=20261122T000000Z" "SW_DEBIAN_SNAPSHOT=2026-11-22" "SW_DEBIAN_SNAPSHOT" "rule e"
-bad_pins "PINNED_TOOLS name with no URL" "PINNED_TOOLS=SHELLCHECK,TRIVY" \
-	"PINNED_TOOLS=SHELLCHECK,TRIVY,NOSUCH" "NOSUCH_URL" "rule a"
-bad_pins "tool with a URL missing from PINNED_TOOLS" "PINNED_TOOLS=SHELLCHECK,TRIVY" \
-	"PINNED_TOOLS=SHELLCHECK" "TRIVY_URL" "rule f"
-bad_pins "tool without HOLD" "TRIVY_HOLD=" "TRIVY_X=" "TRIVY_HOLD" "rule a"
+bad_pins "PINNED_TOOLS name with no URL" "PINNED_TOOLS=SHELLCHECK" \
+	"PINNED_TOOLS=SHELLCHECK,NOSUCH" "NOSUCH_URL" "rule a"
+bad_pins "tool with a URL missing from PINNED_TOOLS" "PINNED_TOOLS=SHELLCHECK" \
+	"PINNED_TOOLS=NOSUCH" "SHELLCHECK_URL" "rule f"
+bad_pins "tool without HOLD" "SHELLCHECK_HOLD=" "SHELLCHECK_X=" "SHELLCHECK_HOLD" "rule a"
+bad_pins "source tool without HOLD" "TRIVY_HOLD=" "TRIVY_X=" "TRIVY_HOLD" "rule k"
 
 # The from-source tools (SOURCE_TOOLS): a malformed or missing module sum, for
 # each tool and each raised dependency, fails closed.
-for s in ACTIONLINT_SUM GITLEAKS_SUM GITLEAKS_COMPRESS_SUM GITLEAKS_XCRYPTO_SUM GITLEAKS_XTEXT_SUM; do
+for s in ACTIONLINT_SUM GITLEAKS_SUM GITLEAKS_COMPRESS_SUM GITLEAKS_XCRYPTO_SUM GITLEAKS_XTEXT_SUM TRIVY_SUM TRIVY_XNET_SUM; do
 	bad_pins "$s not an h1: sum" "$s=h1:" "$s=h2:" "$s" "rule l"
 	bad_pins "$s one character long" "$s=h1:" "$s=h1:x" "$s" "rule l"
 	bad_pins "$s empty" "$s=h1:" "$s=" "$s"
 done
 bad_pins "ACTIONLINT_SUM missing" "ACTIONLINT_SUM=" "ACTIONLINT_X=" "ACTIONLINT_SUM" "rule k"
 bad_pins "GITLEAKS_SUM missing" "GITLEAKS_SUM=" "GITLEAKS_X=" "GITLEAKS_SUM" "rule k"
+bad_pins "TRIVY_SUM missing" "TRIVY_SUM=" "TRIVY_X=" "TRIVY_SUM" "rule k"
+bad_pins "TRIVY_COMMIT short" "TRIVY_COMMIT=4443" "TRIVY_COMMIT=443" "TRIVY_COMMIT" "rule k"
+bad_pins "trivy x/net version without v" "TRIVY_XNET_VERSION=v" "TRIVY_XNET_VERSION=" "TRIVY_XNET_VERSION" "rule l"
+bad_pins "trivy back on a release URL" "TRIVY_HOLD=" \
+	"TRIVY_HOLD=
+TRIVY_URL=https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "TRIVY_URL" "rule f"
 bad_pins "dependency sum without a version" "GITLEAKS_XTEXT_VERSION=" "GITLEAKS_XTEXT_V=" \
 	"GITLEAKS_XTEXT_VERSION" "rule l"
 bad_pins "dependency version without v" "GITLEAKS_COMPRESS_VERSION=v" "GITLEAKS_COMPRESS_VERSION=" \
@@ -107,16 +114,25 @@ bad_pins "dependency version without v" "GITLEAKS_COMPRESS_VERSION=v" "GITLEAKS_
 bad_pins "source tool version with v" "ACTIONLINT_VERSION=1" "ACTIONLINT_VERSION=v1" "ACTIONLINT_VERSION" "rule k"
 bad_pins "source tool commit short" "GITLEAKS_COMMIT=83d9" "GITLEAKS_COMMIT=83d" "GITLEAKS_COMMIT" "rule k"
 bad_pins "source tool without COMMIT" "ACTIONLINT_COMMIT=" "ACTIONLINT_X=" "ACTIONLINT_COMMIT" "rule k"
-bad_pins "SOURCE_TOOLS name with no pins" "SOURCE_TOOLS=ACTIONLINT,GITLEAKS" \
-	"SOURCE_TOOLS=ACTIONLINT,GITLEAKS,NOSUCH" "NOSUCH_SUM" "rule k"
+bad_pins "SOURCE_TOOLS name with no pins" "SOURCE_TOOLS=ACTIONLINT,GITLEAKS,TRIVY" \
+	"SOURCE_TOOLS=ACTIONLINT,GITLEAKS,TRIVY,NOSUCH" "NOSUCH_SUM" "rule k"
 
 # The Dockerfile builds the source tools in its go-tools stage from the pin
-# file, and the image takes actionlint and gitleaks from there only.
+# file, and the image takes actionlint, gitleaks and trivy from there only.
 DF_TEXT=$(<"$ROOT/build/docker/devcontainer/Dockerfile")
 # shellcheck disable=SC2016 # the Dockerfile's own ${GO_IMAGE}, not expanded here
 for want in 'FROM ${GO_IMAGE} AS go-tools' 'COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/' \
 	'    sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin' 'COPY --from=go-tools /out/bin/ /usr/local/bin/'; do
 	if [[ $'\n'"$DF_TEXT"$'\n' == *$'\n'"$want"$'\n'* ]]; then pass "Dockerfile: $want"; else fail "Dockerfile: $want" "line missing"; fi
+done
+# Each SOURCE_TOOLS tool has a build line in go-tools-build.sh and no fetch line
+# in fetch-tools.sh, so no release binary of it reaches the image.
+GTB_TEXT=$(<"$ROOT/scripts/go-tools-build.sh")
+FT_TEXT=$(<"$ROOT/scripts/fetch-tools.sh")
+IFS=',' read -r -a SRC_TOOLS <<<"$(bash -c '. "$1"; echo "$SOURCE_TOOLS"' _ "$PINS")"
+for t in "${SRC_TOOLS[@]}"; do
+	if [[ $'\n'"$GTB_TEXT" == *$'\n'"build $t "* ]]; then pass "go-tools-build.sh builds $t"; else fail "go-tools-build.sh builds $t" "no 'build $t' line"; fi
+	if [[ $'\n'"$FT_TEXT" == *$'\n'"fetch $t "* ]]; then fail "fetch-tools.sh does not fetch $t" "a 'fetch $t' line"; else pass "fetch-tools.sh does not fetch $t"; fi
 done
 if [[ "$DF_TEXT" == *actionlint_*.tar.gz* || "$DF_TEXT" == *gitleaks_*.tar.gz* ]]; then
 	fail "no release tarball of actionlint or gitleaks in the Dockerfile"
@@ -157,7 +173,7 @@ bad_wf "two workflows, two checkout commits" releasability.yml "$co" \
 	"actions/checkout@0000000000000000000000000000000000000001" "rule i" "actions/checkout" "is pinned to"
 
 # gosec_pins <pins> <dockerfile>: gosec is pinned at 2.30.0 and golang.org/x/net
-# at v0.63.0 or later, every gosec source pin is well formed, and the
+# at v0.64.0 or later, every gosec source pin is well formed, and the
 # Dockerfile's gosec stage takes its ARG defaults from the pins and is the only
 # source of the image's gosec binary. Each problem is printed.
 DOCKERFILE=$ROOT/build/docker/devcontainer/Dockerfile
@@ -171,7 +187,7 @@ gosec_pins() {
 	[ "${p[GOSEC_VERSION]:-}" = 2.30.0 ] || { echo "GOSEC_VERSION is '${p[GOSEC_VERSION]:-}', not 2.30.0"; bad=1; }
 	if [[ "${p[GOSEC_XNET_VERSION]:-}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
 		local maj=${BASH_REMATCH[1]} min=${BASH_REMATCH[2]}
-		((10#$maj > 0 || 10#$min >= 63)) || { echo "GOSEC_XNET_VERSION ${p[GOSEC_XNET_VERSION]} is below v0.63.0"; bad=1; }
+		((10#$maj > 0 || 10#$min >= 64)) || { echo "GOSEC_XNET_VERSION ${p[GOSEC_XNET_VERSION]} is below v0.64.0"; bad=1; }
 	else
 		echo "GOSEC_XNET_VERSION '${p[GOSEC_XNET_VERSION]:-}' is not vMAJOR.MINOR.PATCH"; bad=1
 	fi
@@ -205,21 +221,21 @@ gosec_bad() {
 	check "$name" 1 "$@"
 }
 run gosec_pins "$PINS" "$DOCKERFILE"
-check "gosec 2.30.0, x/net >= v0.63.0, Dockerfile stage matches the pins" 0
-gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSION=v0.62.0" "below v0.63.0"
+check "gosec 2.30.0, x/net >= v0.64.0, Dockerfile stage matches the pins" 0
+gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.64.0" "GOSEC_XNET_VERSION=v0.63.0" "below v0.64.0"
 gosec_bad "gosec 2.29.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.29.0" "not 2.30.0"
 gosec_bad "gosec 2.31.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.31.0" "not 2.30.0"
-gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSION=0.63.0" "not vMAJOR.MINOR.PATCH"
+gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.64.0" "GOSEC_XNET_VERSION=0.64.0" "not vMAJOR.MINOR.PATCH"
 gosec_bad "Go image digest short" "GO_DIGEST=sha256:116c" "GO_DIGEST=sha256:" "GO_DIGEST"
 gosec_bad "gosec sum not h1" "GOSEC_SUM=h1:" "GOSEC_SUM=h2:" "GOSEC_SUM is not"
-gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:HCoT" "GOSEC_XNET_SUM=h1:XCoT" \
+gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:53if" "GOSEC_XNET_SUM=h1:X3if" \
 	"lacks 'ARG GOSEC_XNET_SUM="
 N=$((N + 1))
-printf '%s\n' "${PINS_TEXT/GOSEC_XNET_VERSION=v0.63.0/GOSEC_XNET_VERSION=v0.100.0}" >"$TMP_ROOT/gosec-pins.$N"
+printf '%s\n' "${PINS_TEXT/GOSEC_XNET_VERSION=v0.64.0/GOSEC_XNET_VERSION=v0.100.0}" >"$TMP_ROOT/gosec-pins.$N"
 run gosec_pins "$TMP_ROOT/gosec-pins.$N" "$DOCKERFILE"
 # Only the Dockerfile mismatch is reported: the floor compares numbers, not text.
 check "x/net v0.100.0 is above the floor" 1 "lacks 'ARG GOSEC_XNET_VERSION=v0.100.0'"
-if [[ "$OUT" == *"below v0.63.0"* ]]; then
+if [[ "$OUT" == *"below v0.64.0"* ]]; then
 	fail "x/net v0.100.0 is not below the floor" "output: $OUT"
 else
 	pass "x/net v0.100.0 is not below the floor"

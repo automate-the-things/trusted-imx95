@@ -20,10 +20,12 @@ check "explicit real files" 0 "== workflow actions" "signatures.yml:"
 
 # The release tag comes from the URL, the version from the pin.
 p=$TMP_ROOT/pins.new
-text=${PINS_TEXT//0.77.0/0.78.0}
+text=${PINS_TEXT//0.12.0/0.12.1}
 printf '%s\n' "$text" >"$p"
 run bash "$REPORT" "$p" "$REQS" "$BUILD" "$WFDIR"
-check "changed TRIVY pin shows the new version and tag" 0 "0.78.0" "v0.78.0"
+check "changed SHELLCHECK pin shows the new version and tag" 0 "0.12.1" "v0.12.1"
+# A source tool's tag is its version, marked (src).
+check "TRIVY is a source tool" 0 "v0.77.0 (src)"
 
 # A HOLD reason is printed.
 p=$TMP_ROOT/pins.hold

@@ -46,8 +46,8 @@ RUN sh /pins/fetch-tools.sh /pins/tool-pins.sh /out/bin
 FROM ${GO_IMAGE} AS gosec
 ARG GOSEC_VERSION=2.30.0
 ARG GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
-ARG GOSEC_XNET_VERSION=v0.63.0
-ARG GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
+ARG GOSEC_XNET_VERSION=v0.64.0
+ARG GOSEC_XNET_SUM=h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
 ENV GOFLAGS=-trimpath CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out
 WORKDIR /gosec-build
 # The Go module proxy (Makefile GO_BUILD_PROXY) comes only as the BuildKit
@@ -64,11 +64,11 @@ RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
  && grep -qxF " mod github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" /tmp/gosec-version.txt \
  && grep -qxF " dep golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" /tmp/gosec-version.txt
 
-# Build-only: actionlint and gitleaks from source on the same Go, at their pins
-# in scripts/tool-pins.sh (SOURCE_TOOLS), with the dependencies the pins raise.
-# scripts/go-tools-build.sh fails the build unless go.sum holds every pinned
-# module sum and each built binary records every pinned module and sum. Only
-# the two binaries leave it.
+# Build-only: actionlint, gitleaks and trivy from source on the same Go, at their
+# pins in scripts/tool-pins.sh (SOURCE_TOOLS), with the dependencies the pins
+# raise. scripts/go-tools-build.sh fails the build unless go.sum holds every
+# pinned module sum and each built binary records every pinned module and sum.
+# Only the three binaries leave it.
 FROM ${GO_IMAGE} AS go-tools
 COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/
 # The Go module proxy comes as in the gosec stage: the secret, this RUN only.
