@@ -29,6 +29,8 @@ None yet: a milestone opens once the owner approves this file and docs/SPEC.md.
 
 None yet.
 
+- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` (owner rulings 2121, 2122) — [#885](../../issues/885) — planned
+
 ## Later
 
 Planned, undated. No issue is filed yet; each line gets its issue once the owner approves this file.
