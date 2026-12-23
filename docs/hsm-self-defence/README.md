@@ -37,8 +37,8 @@ measurement-only IMA log be built. It fails on:
 - another make target whose name contains the feature's name, or another file in `scripts/` whose name starts with it;
 - an IMA appraisal, IMA architecture-policy or EVM option set in `ima.cfg`, or a rule in `ima-policy` other than
   `measure` and `dont_measure`;
-- a changed status, folder or fixed sentence in the feature's row of `docs/SPEC.md`, or changed fixed words in its
-  lines in `ROADMAP.md`;
+- a `docs/SPEC.md` row for the feature without a status word, without a statement that the Cortex-M7 parts are not
+  built or without the folder link, or a `ROADMAP.md` line whose section or status word disagrees with that status;
 - `docs/references/README.md` without an entry for IMX95RM or for the i.MX 95 Security Reference Manual that names the
   feature.
 
