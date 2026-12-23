@@ -189,8 +189,8 @@ All options are optional:
 | `--platform-image D` | directory | `$BI_PLATFORM_IMAGE`, else stand-ins | U-Boot, SPL and OEI of a platform-image build that matches the pins and is not dirty |
 | `--m7 F` | file | stand-in | the Cortex-M7 image; its SHA-256 must be an `m7_sha256` line of the lock file |
 | `--ele F` | file | stand-in | the enclave firmware container; needs the licence, a SHA-256 that is an `ele_container_sha256` line of the lock file, and a file git does not track |
-| `--system-manager F` | file | `$SM_OUT/m33_image.bin` when that build matches its lock file, else stand-in | the System Manager image; a file given here is not checked |
-| `--bl31 F`, `--tee F` | file | `$SW_OUT/bl31.bin`, `$SW_OUT/tee.bin` when that build matches its lock file, else stand-in | the secure-world images; a file given here is not checked |
+| `--system-manager F` | file | `$SM_OUT/m33_image.bin` when the file exists (refused if that build does not match its lock file), else stand-in | the System Manager image; a file given here is not checked |
+| `--bl31 F`, `--tee F` | file | `$SW_OUT/bl31.bin`, `$SW_OUT/tee.bin` when the file exists (refused if that build does not match its lock file), else stand-in | the secure-world images; a file given here is not checked |
 | `--accept-ele-licence` | flag | off, or on with `BI_ELE_LICENCE=accepted` | you accept the NXP licence of the enclave firmware |
 | `--require-real` | flag | off | fails before anything is copied when an input is a stand-in |
 | `--lock FILE` | file | `boot-container/inputs.lock` | the lock file |
@@ -592,22 +592,44 @@ scripts/ahab/nxpele-ro.sh --help
 ### `ele-event-decode.py`
 
 `scripts/ele-event-decode.py` decodes enclave event words and the life cycle,
-offline. [ele-events.md](ele-events.md) explains the output. Give one of
-`--log`, `--lifecycle`, `--check-source` or `--lock-value`:
+offline. [ele-events.md](ele-events.md) explains the capture and the output.
+
+```text
+ele-event-decode.py --log F [--expect-none] [--strict] [--lock F]
+ele-event-decode.py --lifecycle V [WORD...] [--expect-none] [--strict] [--lock F]
+ele-event-decode.py --check-source PATH [--lock F]
+ele-event-decode.py --lock-value KEY [--lock F]
+```
+
+One of `--log`, `--lifecycle`, `--check-source` and `--lock-value` is required:
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `--log F` | file | none | a console capture with `ahab_status` output |
-| `--lifecycle V [WORD...]` | hex | none | a life-cycle value and event words; `-` reads the words from standard input |
-| `--check-source PATH` | file, directory or `.tar.gz` | none | compares the code tables with `ele_ahab.c`; takes no log, life cycle or words |
-| `--lock-value KEY` | lock file key | none | prints that value of the lock file; combines only with `--lock` |
-| `--lock F` | file | `boot-container/inputs.lock` | the lock file |
+| `--log F` | file | none | a console capture with `ahab_status` output; serial noise, CR line ends and ANSI codes are ignored |
+| `--lifecycle V [WORD...]` | hex | none | a life-cycle value and event words; `-` among the words reads words from standard input, and `--lifecycle -` reads the value, then the words, from it |
+| `--check-source PATH` | file, directory or `.tar.gz` | none | compares the code tables with U-Boot's `ele_ahab.c` instead of decoding; takes no log, life cycle or words |
+| `--lock-value KEY` | lock file key | none | prints that value of the lock file and stops; combines only with `--lock` |
+| `--lock F` | file | `boot-container/inputs.lock` | the lock file whose `uboot_commit` the tables must match |
 | `--expect-none` | flag | off | fails when the last run holds events |
-| `--strict` | flag | off | fails on events in the last run, on an unknown code in any run, and on tables from another U-Boot commit than the lock file pins |
+| `--strict` | flag | off | fails on events in the last run, on an unknown code or life cycle in any run, and on tables from another U-Boot commit than the lock file pins |
 
-Exit codes: 0 done; 1 a failed expectation, a get-events error in the last run,
-or tables that differ; 2 wrong usage, unreadable input, or an incomplete last
-run.
+Values and words are hexadecimal, with or without `0x`, up to 32 bits. Words
+given directly form one run; with no words, the log is empty.
+
+Exit codes:
+
+- 0: done, and the checks asked for passed.
+- 1: a check failed, U-Boot reported a get-events error in the last run, or the
+  tables differ from the source.
+- 2, when decoding: `--log` and `--lifecycle` are both or neither given; words are
+  given with `--log`; a value or word is not a 32-bit hexadecimal number; the
+  log is missing or empty, or holds no `ahab_status` output; its last run has no
+  events section (`SUMMARY ele-event-decode: INCOMPLETE`); or the table file
+  cannot be read.
+- 2, with `--check-source`: the source or the table file cannot be read or
+  parsed, or a log, a life cycle or words are given with it.
+- 2, with `--lock-value`: the key is not a valid key name, is missing or is empty,
+  the lock file cannot be read, or an option other than `--lock` is given.
 
 ```sh
 python3 scripts/ele-event-decode.py --lifecycle 0x8 0x0287EED6
@@ -616,24 +638,55 @@ python3 scripts/ele-event-decode.py --lifecycle 0x8 0x0287EED6
 ### `ele-commit-scan.py`
 
 `scripts/ele-commit-scan.py` finds what can reach the enclave's commit command
-in U-Boot sources and in this repository. The options are in
-[ele-commit-path.md](ele-commit-path.md).
+in U-Boot sources and in this repository. It reads files only.
+[ele-commit-path.md](ele-commit-path.md#what-the-scanner-prints) explains the
+output.
+
+```text
+ele-commit-scan.py [--uboot DIR] [--env FILE]... [--defconfig FILE] [--repo DIR] [--strict]
+```
+
+No option is required. With none, only the repository is scanned.
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `--uboot DIR` | directory | none | scans the C sources of this U-Boot tree; an `#include` of an environment file is read from its `include/` |
+| `--env FILE` | file, may repeat | none | reads a U-Boot default-environment file (`.env` form) |
+| `--defconfig FILE` | file | none | reads `bootcmd` and `preboot` from `CONFIG_BOOTCOMMAND` and `CONFIG_PREBOOT` of this defconfig |
+| `--repo DIR` | directory | this repository | the repository to scan; it is always scanned |
+| `--strict` | flag | off | an AUTO or UNKNOWN finding fails the run |
+
+Exit codes: 0 reported; 1 with `--strict`, when a finding is AUTO or UNKNOWN; 2
+wrong usage, or a missing or unreadable input.
+
+With the pinned U-Boot unpacked in `<uboot>`:
+
+```sh
+scripts/ele-commit-scan.py --uboot <uboot> \
+    --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env \
+    --defconfig <uboot>/configs/imx95_19x19_frdm_pro_defconfig
+```
 
 ### `uboot-posture-check.py`
 
 `scripts/uboot-posture-check.py` reports the closed-device settings of a U-Boot
-configuration. [uboot-posture.md](uboot-posture.md) lists the items.
+configuration. It writes and fetches nothing.
+[uboot-posture.md](uboot-posture.md) lists the items and explains the output.
+
+```text
+uboot-posture-check.py [--defconfig] [--env FILE] [--include-dir DIR]... [--strict] <config>
+```
 
 | Argument | Type | Default | Meaning |
 |---|---|---|---|
 | `<config>` | file | required | a resolved `.config`, or a defconfig with `--defconfig` |
-| `--defconfig` | flag | off | the file is a defconfig; an absent symbol is UNKNOWN |
-| `--env FILE` | file | none | the board's default environment; adds the environment items |
-| `--include-dir DIR` | directory, may repeat | none | where an `#include <...>` of the environment file is read from |
+| `--defconfig` | flag | off | the file is a defconfig: Kconfig defaults are not applied, `WARN unresolved: Kconfig defaults not applied` is printed, and an absent symbol is UNKNOWN |
+| `--env FILE` | file | none | the board's default-environment `.env` file; adds the three `env:` items |
+| `--include-dir DIR` | directory, may repeat | none | where an `#include <...>` of the environment file is read from; the first directory that holds it is used |
 | `--strict` | flag | off | an OPEN or UNKNOWN item fails the run |
 
 Exit codes: 0 reported; 1 with `--strict`, when an item is OPEN or UNKNOWN; 2
-wrong usage or an unreadable file.
+wrong usage, a file that cannot be read or a malformed configuration line.
 
 ```sh
 python3 scripts/uboot-posture-check.py --strict /path/to/uboot-build/.config
