@@ -1,13 +1,15 @@
 # ftpm — measured boot at the pinned sources
 
-> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
+> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-12-23
 
 This page answers the "unconfirmed" cells of the [README's measured-boot table](README.md#measured-boot)
 from source. It reads code only: nothing here was run on the board, no flag
 was changed and no gap is closed. A finding that only the board can settle is
-marked **unconfirmed (board)**. Each "what closing this gap would take" is an
-option for [owner question 6](README.md#open-questions-for-the-owner), not a
-decision. `CFG_TA_MEASURED_BOOT` stays off ([build.md](build.md#measured-boot-gaps)).
+marked **unconfirmed (board)**. On development boards every gap before Linux
+user space is accepted as listed ([README](README.md#measured-boot)); each
+"closing it" below is an option, not planned work. `CFG_CORE_TPM_EVENT_LOG` and
+`CFG_TA_MEASURED_BOOT` stay off until a stage writes an event log
+([build.md](build.md#measured-boot-gaps)).
 
 ## Sources
 
@@ -108,33 +110,44 @@ owner decision on boot-chain changes.
 **Finding:** imx-optee-os `99f4089` can only forward a log, and does not here.
 `mk/config.mk:829` sets `CFG_CORE_TPM_EVENT_LOG ?= n` and nothing in `plat-imx`
 sets it; `core/kernel/sub.mk:33` builds `tpm.c` only with it. When on,
-`core/kernel/tpm.c:27-82` reads `tpm_event_log_addr` and `tpm_event_log_size`
-from an `arm,tpm_event_log` node, `core/arch/arm/kernel/boot.c:1017-1022` maps
-it from the external DT, and `core/pta/system.c:313` serves it as
-`PTA_SYSTEM_GET_TPM_EVENT_LOG`. OP-TEE measures neither itself nor its early
-TAs: no PCR or measurement code in `core/kernel`, `core/pta`, `core/tee` or
-`core/arch/arm/kernel`.
+`core/kernel/tpm.c:27-82` reads the log's address and `tpm_event_log_size` from
+an `arm,tpm_event_log` node. The address property is `tpm_event_log_sm_addr`
+here, because `CFG_MAP_EXT_DT_SECURE` is off by default (`mk/config.mk:539`);
+with it on, it is `tpm_event_log_addr` (`tpm.c:35-39`).
+`core/arch/arm/kernel/boot.c:1017-1022` maps the log from the external DT, and
+`core/pta/system.c:313` serves it as `PTA_SYSTEM_GET_TPM_EVENT_LOG`. OP-TEE
+extends no PCR and logs neither itself nor its early TAs. Its attestation PTA
+(`core/pta/attestation.c`, on by default for the platform,
+`core/arch/arm/plat-imx/conf.mk:745`) hashes a TA or the OP-TEE image only when
+a caller asks, and the result does not go to the fTPM.
 
 **Closing it:** `CFG_CORE_TPM_EVENT_LOG=y` in the OP-TEE flags, useful only once
-a stage before it (SPL or a BL2) writes the log and the node. A measurement of
+a stage before it (SPL or a BL2) writes the log and the node, with the address
+property OP-TEE reads. A measurement of
 OP-TEE itself has to come from that earlier stage.
 
 ## fTPM TA
 
 **Finding:** optee_ftpm `a09269b` replays a log only with
 `CFG_TA_MEASURED_BOOT=y` (`sub.mk:101-107`). Then `fTPM.c:233-246` asks the
-system PTA for the log (`:99-120`) and `platform/fTPM_event_log.c:168-207`
-extends each event into the PCR it names, once per boot (`:24`). Off, as here,
-every PCR starts at its reset value.
+system PTA for the log (`:99-120`), and `process_event`
+(`platform/fTPM_event_log.c:168-355`) extends each event into the PCR it names.
+`process_eventlog` (`:357-393`) runs the replay once per TA instance: it returns
+at once when `log_extended` (`:24`) is set (`:362-367`), and sets it (`:369`)
+before it reads the log's header (`:370`). A log whose header is rejected is
+therefore not tried again by that instance. Off, as here, every PCR starts at
+its reset value.
 
 **Closing it:** set `CFG_TA_MEASURED_BOOT=y` after OP-TEE forwards a log; on
-its own it replays nothing. The flag is owner question 6.
+its own it replays nothing.
 
 ## U-Boot proper
 
 **Finding:** uboot-imx `bb41975`'s `imx95_19x19_frdm_pro_defconfig` sets no
-TPM, TEE, OP-TEE, RPMB, EFI loader, `MEASURED_BOOT` or TCG2 option, and the
-i.MX 9 Kconfig selects none. The fTPM driver needs `TEE`, `OPTEE` and `TPM_V2`
+TPM, TEE, OP-TEE, RPMB, `MEASURED_BOOT` or TCG2 option, and the i.MX 9 Kconfig
+selects none. The EFI loader is built, because it is on by default for Armv8
+(`lib/efi_loader/Kconfig:18`), but its TCG2 protocol depends on `TPM_V2`
+(`:437-440`), which is off. The fTPM driver needs `TEE`, `OPTEE` and `TPM_V2`
 (`drivers/tpm/Kconfig:179-181`) and a `microsoft,ftpm` node
 (`drivers/tpm/tpm2_ftpm_tee.c:241`); no i.MX device tree in this U-Boot has
 one. U-Boot's OP-TEE supplicant serves no REE FS
@@ -146,7 +159,7 @@ stage 6: the BSP does not build the driver.
 
 **Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
 `TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
-the `microsoft,ftpm` node, and the NV on RPMB (`rpmb`, the owner's decision),
+the `microsoft,ftpm` node, and the NV on RPMB (the `rpmb` selection),
 which needs the RPMB key programmed: a permanent hardware change that needs
 explicit owner approval. Under `reefs` this gap cannot close.
 
@@ -154,9 +167,13 @@ explicit owner approval. Under `reefs` this gap cannot close.
 
 **Finding:** linux-imx `6e694ed` reads a firmware event log from ACPI, EFI or a
 DT property (`drivers/char/tpm/eventlog/common.c:76-95`): `of.c:64` wants
-`linux,sml-base` on the TPM's DT node, `efi.c:32` an EFI TCG2 log table. Only
+`linux,sml-base` on the TPM's DT node, or else a reserved `memory-region` there
+(`:25-43`), and `efi.c:32` an EFI TCG2 log table. Only
 with one does `common.c:115-137` create `binary_bios_measurements`. Neither is
-produced here (no EFI TCG2 in U-Boot, no fTPM DT node). The kernel and
+produced here (no EFI TCG2 in U-Boot, no fTPM DT node). At boot U-Boot adds an
+OP-TEE node (`linaro,optee-tz`) and reserved memory to the Linux device tree,
+but no fTPM node (uboot-imx `arch/arm/mach-imx/dt_optee.c:14`, called from
+`arch/arm/mach-imx/imx9/scmi/soc.c:1960`). The kernel and
 initramfs are measured by no stage. Whether the fTPM's TEE-bus device carries
 a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 
@@ -179,8 +196,8 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | Cortex-M7 image | No | As SM, or drop M7 (`flash_a55`) | Yes |
 | U-Boot SPL | No | Measuring loader + event log + DT node; port work | Yes |
 | TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | BL2 port or SPL measurement | Yes |
-| OP-TEE OS, early TAs | No; forwarding off | `CFG_CORE_TPM_EVENT_LOG=y` after a producer exists | Q6 |
-| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` after the above | Q6 |
+| OP-TEE OS, early TAs | No; forwarding off | `CFG_CORE_TPM_EVENT_LOG=y` after a producer exists | No: off until a stage writes a log |
+| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` after the above | No: off until a stage writes a log |
 | U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
