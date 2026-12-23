@@ -57,9 +57,9 @@ ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
 # The A55 HSM service tree #183 put on main, and the detector's files (#283):
 # exactly these files, plus any further detector or reader file.
 TREE_FILES = [
-    "a55/detector-collect.sh",
     "a55/detector.c",
     "a55/detector.h",
+    "a55/detector-collect.sh",
     "a55/detector_main.c",
     "a55/detector_test.c",
     "a55/quarantine.c",
