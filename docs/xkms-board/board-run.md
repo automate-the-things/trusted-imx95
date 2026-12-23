@@ -1,5 +1,8 @@
 # The xkmsd board run
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 The host and board steps of row 382's plan (`docs/plans/382.md`, "Host and
 board steps"), in order. Each step gives its command, what it proves, what it
 leaves on the board and how to put the board back. Targets, directories,
@@ -21,8 +24,8 @@ partition, needs rework or arms tamper detection. A record or a note taken
 from a step names none of the placeholders' values: no address, host name,
 passphrase or key goes into this repository.
 
-Plan 382's question Q1 asks whether a full restore may be run on the real
-board as evidence for this row. Its recommended answer is no, and it is
+A full restore is not run on the real board as evidence for this row. That
+rule, the recommended answer to question Q1 of the plan, is
 accepted (owner decision 1873, queue item 456: every recommendation of the
 board-row plans accepted as written): a full restore (the eMMC user area and
 both boot partitions) is not a step of this run. It returns the board to
@@ -125,9 +128,8 @@ Then check the record on the host:
 (its `go-xkms-commit:` line). `record-check.sh` passes only when the verdict is
 PASS, every script of the suite's order passed, `diskfull` and `powerloss`
 ran (the destructive run), the soak itself spans at least the soak hours
-asked, the
-record's go-xkms commit equals the manifest's, every line is one of the
-fields `suite.sh` writes (any other line fails by its number), and no line
+asked, the record's go-xkms commit equals the manifest's, every line is one of
+the fields `suite.sh` writes (any other line fails by its number), and no line
 holds an address, a host name or key material. `--soak-hours` is the checker's own option
 (default 1, as `suite.sh`'s). The soak's length comes only from the record's
 `soak-start:` and `soak-end:` stamps, which `soak.sh` writes around its load
