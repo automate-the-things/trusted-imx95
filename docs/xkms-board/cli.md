@@ -159,9 +159,9 @@ you. Its first line is the barrier passphrase and must not be empty.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `XKMS_PORT` | `8443` | xkmsd's REST port, never the gRPC one |
-| `XKMS_UI_HOST` | none | host to probe when xkmsd listens on every address |
+| `XKMS_UI_HOST` | none | host the probes use instead of the listener's own address; with `XKMS_PORT` it also names the listener when no address is found |
 | `XKMS_KEEP` | `5` | backups to keep after a successful deploy |
-| `XKMS_HEALTH_WAIT` | `30` | seconds to wait for the unit and its listener |
+| `XKMS_HEALTH_WAIT` | `30` | seconds to wait for the unit and its listener, and for the barrier after an unseal |
 | `XKMS_SETTLE` | `3` | seconds the unit must stay up after the check |
 | `XKMS_MIN_FREE_KB` | `51200` | free space to leave on each filesystem, in KiB |
 | `XKMS_STAMP` | the UTC time now | name of the new backup, `YYYYMMDDTHHMMSSZ`; an existing name is refused |
@@ -316,7 +316,9 @@ fills the disk.** It removes its filler file when it ends.
 ### netface.sh
 
 Checks what xkmsd exposes to the network. It writes nothing on the board, but its
-flood phase loads xkmsd.
+flood phase loads xkmsd. The `rest`, `grpc` and `flood` phases need curl and
+openssl on this host, and `flood` needs python3. With `board-ctl.sh` as the
+`--ctl` client, the gRPC checks that need a client on this host are SKIP.
 
 | Option | Default | Range or meaning |
 | --- | --- | --- |
@@ -336,7 +338,8 @@ flood phase loads xkmsd.
 
 ### tlsposture.sh
 
-Checks the TLS setup of both ports from this host. It uses no ssh.
+Checks the TLS setup of both ports from this host. It uses no ssh. It needs curl
+and openssl.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -458,6 +461,7 @@ Makes the rescue system `rescue.cpio.gz`.
 
     scripts/board-rescue/build-initramfs.sh [<output dir>]
 
+It has no options and no `--help`: any argument is taken as the output directory.
 `<output dir>` defaults to `build/board-rescue`. `BUSYBOX_DEB` names a local copy
 of the pinned busybox package; without it the script downloads the package with
 curl and checks its hash. Needs ar, tar, xz, gzip, sha256sum and python3. Exit: 0
