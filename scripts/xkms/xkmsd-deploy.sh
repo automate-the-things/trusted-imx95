@@ -874,14 +874,15 @@ ssh_opts=(${XKMS_SSH_OPTS:--o BatchMode=yes -o ConnectTimeout=10})
 # step whose connection is dead; ssh keeps the first value it is given, so the
 # user's own options win.
 shield=0
+keepalive=()
 board() {
 	if [ "$shield" = 0 ]; then
 		board_send "$@"
 		return
 	fi
+	keepalive=(-o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 	(
 		trap '' INT TERM HUP
-		ssh_opts+=(-o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 		board_send "$@"
 	)
 }
@@ -909,7 +910,7 @@ board_send() {
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
 		# r_unseal reads its request body as the line after its own command
 		case $action in unseal | unseal_only) unseal_body ;; esac
-	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
+	} | ssh "${ssh_opts[@]}" "${keepalive[@]}" "$target" "bash -s"
 }
 
 # unseal_body: the first line of the unseal file (the passphrase), on stdout
@@ -1037,5 +1038,5 @@ board probe "$unsealed" || rollback_now "health check failed"
 # The new build is good: a signal from here on does not undo it.
 trap '' INT TERM HUP
 board prune
-echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp"
-exit 0
+# a closed output does not make a good deploy a failed one
+echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp" || true

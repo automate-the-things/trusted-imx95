@@ -140,6 +140,7 @@ gone() { # gone <FAKE_SIG> <deploy args...>: the deploy into a reader the hook e
 	local sigs=$1
 	shift
 	set +e
+	# shellcheck disable=SC2016 # the inner shell expands them
 	FAKE_SIG=$sigs XKMS_STAMP=$stamp setsid "$tmp/wrap" "$script" "$@" 2>&1 |
 		sh -c 'echo $$ >"$FAKE_SIG_DIR/reader"; exec cat' >"$tmp/i.log"
 	RC=${PIPESTATUS[0]}
@@ -182,12 +183,13 @@ while IFS= read -r l; do
 	case ${l#"${l%%[![:space:]]*}"} in "trap "*) ;; *) printf '%s\n' "$l" ;; esac
 done <"$deploy" >"$tmp/no-trap.sh"
 chmod +x "$tmp/no-trap.sh"
-ok "no trap: the copy differs" bash -c '! cmp -s "$1" "$2"' _ "$deploy" "$tmp/no-trap.sh"
+differ() { ! cmp -s "$1" "$2"; }
+ok "no trap: the copy differs" differ "$deploy" "$tmp/no-trap.sh"
 ok "no trap: the copy still parses" bash -n "$tmp/no-trap.sh"
 script=$tmp/no-trap.sh
 I INT:start:start
 ok "no trap: the signal was sent" fired INT:start:start
-ok "no trap: the old state is not restored" bash -c '! cmp -s "$1" "$2"' _ "$R/usr/local/bin/xkmsd" "$tmp/snap/xkmsd"
+ok "no trap: the old state is not restored" differ "$R/usr/local/bin/xkmsd" "$tmp/snap/xkmsd"
 ok "no trap: the exit status is not 130" [ "$RC" != 130 ]
 
 xbt_finish
