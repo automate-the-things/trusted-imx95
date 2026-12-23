@@ -33,8 +33,8 @@ The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They f
 
 What the script does, in order:
 
-1. Parses the lock (never sources it): only the known keys, each once, each in its expected form. It checks the
-   digest of the patches against `sm_patch_sha256`. `--check` stops here, offline.
+1. Parses the lock (never sources it): only the known keys, each once, each in its expected form.
+   `--check` stops here, offline. A build then checks the digest of the patches against `sm_patch_sha256`.
 2. Downloads the toolchain tarball once into `out/system-manager/cache/`, checks its SHA-256 on every run and
    extracts it fresh.
 3. Fetches the tag once into a bare cache and fails unless it names the pinned commit.
