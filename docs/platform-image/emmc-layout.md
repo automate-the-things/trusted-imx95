@@ -1,7 +1,7 @@
 # Platform image: eMMC layout
 
 > **Status: proposed, pending owner approval.** Scope: trusted-imx95 `platform-image`, part of the image build system
-> (#14).
+> (#14). Last verified: 2026-12-23.
 
 This page lists, region by region, where each piece of the image sits on the FRDM-IMX95-PRO's eMMC, with the source
 of each fact. A fact without a source is marked **unconfirmed**. The page decides nothing.
@@ -17,7 +17,7 @@ writing the device. Board steps are named only to say what they do; nothing here
 
 | ID | Source | Used for |
 |----|--------|----------|
-| M | `imx-mkimage` branch `lf-6.18.37_2.1.0`: `Readme.imx95`, `iMX95/soc.mak` | `flash.bin` contents and offsets |
+| M | `imx-mkimage` branch `lf-6.18.37_2.1.0`: `Readme.imx95`, `iMX95/soc.mak` | `flash.bin` contents |
 | B | `meta-imx` tag `rel_imx_6.18.37_2.1.0`, machine `imx95-19x19-lpddr5-frdm-pro.conf`, and `meta-freescale` `conf/machine/include/imx95-evk.inc` | The boot container the image deploys |
 | U | `uboot-imx` tag `lf-6.18.37-2.1.0`: `configs/imx95_19x19_frdm_pro_defconfig`, `drivers/fastboot/fb_fsl/fb_fsl_partitions.c`; U-Boot `doc/board/nxp/imx95_frdm.rst` (tag `v2027.01-rc1`) | The U-Boot environment, the `flash.bin` offset written by fastboot |
 | D | `mfgtools` (`uuu`) commit `450ef66`: `uuu/emmc_burn_loader.lst`, `uuu/emmc_burn_all.lst` | How `uuu` writes the boot partition and sets the boot-partition configuration |
@@ -49,7 +49,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
-| The fTPM's NV, only in a production image built with `TRUSTED_IMX95_FTPM_NV = "rpmb"`. The default is `reefs`, the REE file system, and the debug image refuses `rpmb` | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station (the owner's decision) | F (storage table) |
+| The fTPM's NV, only in a production image built with `TRUSTED_IMX95_FTPM_NV = "rpmb"`. The default is `reefs`, the REE file system, and the debug image refuses `rpmb` | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE; the path of its RPMB frames to the eMMC is unconfirmed; the production NV is written after OEM close, by the provisioning station | F (storage table) |
 | The RPMB authentication key | the device's key register | Nothing in this repository writes it. Programming it is one-time and irreversible, and is the owner's decision | F §open questions |
 
 ### User area
@@ -57,7 +57,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
 | Primary GPT: protective MBR, header and 128 entries (34 sectors) | bytes 0 to 17408 | wic, when the image is built | W line 57, P (W2) |
-| `flash.bin`: wks line 51, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); a real build's is 3197992 bytes ([real-build-checks.md](real-build-checks.md#checks-on-each-build)), and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | M, B, M1, P (W3) |
+| `flash.bin`: wks line 51, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); a real build's is 3197992 bytes ([real-build-checks.md](real-build-checks.md#checks-on-each-build)), and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | M, B, U, M1, P (W3) |
 | The U-Boot environment (16 KiB) | 7 MiB (`0x700000`, byte 7340032) to byte 7356416 | U-Boot at run time, in the user area (hardware partition 0) of the device the boot ROM booted from; **unconfirmed:** how the ROM's device instance maps to U-Boot's MMC index | U, U1 |
 | p1 `/boot` (vfat, label and GPT name `boot`, 256 MiB fixed, aligned to 8192 KiB) | 8 MiB (byte 8388608) to 264 MiB (byte 276824064) | wic | W line 52, P (W3, W6, W8) |
 | p2 `/` (ext4, label and GPT name `root`, 1024 MiB fixed, 4096-byte blocks) | 264 MiB (byte 276824064) to 1288 MiB (byte 1350565888) | wic | W line 53, P (W3, W6) |
@@ -96,7 +96,7 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
   A removable microSD is written by `make platform-image-write-sd`
   ([architecture.md](architecture.md#boot-devices)).
 - boot1's use, the boot ROM's fallback behaviour, and the RPMB block layout of the fTPM's NV.
-- The boot switch settings for each boot medium (FRDM-IMX95-PRO board user manual, UM12527).
+- The SW4 boot switch setting for each boot medium is not restated here: see UM12527 Rev. 1.0, §2.3, Table 7.
 
 ## Open questions
 
@@ -108,11 +108,14 @@ These are the owner's to answer. They are questions 1, 3 and 10 of [the row's pl
    the boot-container row.
 
 On a development board, a test image boots from a removable microSD or by serial download to RAM, for observation
-only; nothing writes the eMMC boot partitions or any fuse (owner decision 1873, queue item 457). The row's scripts
-write none of the regions above to an eMMC.
+only; nothing in that boot writes the eMMC boot partitions or any fuse (owner decision 1873, queue item 457). The
+row's scripts write none of the regions above to an eMMC. The one tool here that writes an eMMC is
+[board rescue](../../scripts/board-rescue/README.md): it restores a stock backup of the user area and both boot
+partitions, and never writes this image's layout.
 
 ## Board steps
 
 `uuu` (serial download of `flash.bin`, writing the eMMC boot partition and the user area) and `mmc partconf` (the
 boot-partition setting) are the board steps that write this layout (source D). The layout check runs neither,
-programs no RPMB key, touches no fuse and no life-cycle state, and flashes nothing; nothing else here does either.
+programs no RPMB key, touches no fuse and no life-cycle state, and flashes nothing. Nothing else in this row does
+either.
