@@ -160,6 +160,10 @@ B2 is held back until both of these are done:
 - the boot-container documentation states that starting this unsigned
   `imx-boot` on a board in its open life cycle changes no fuse word (open).
 
+The fuse words are also read before the first boot command and after the last
+one, read-only, and the two readings are compared
+([ftpm](../ftpm/README.md#board-run)). The reads do not replace the statement.
+
 ## The microSD card and board step B3
 
 `make platform-image-write-sd OUT=<build output> PI_SD_DEVICE=<device>
@@ -192,7 +196,8 @@ B3 puts the card in the board's microSD slot, sets SW4 to boot from microSD
 checked with `ROUTE=media`, and an image that runs an ssh server also with the
 [on-target check](#the-on-target-check). B3 writes neither the eMMC nor the
 FlexSPI NOR. It starts the same unsigned `imx-boot` as B2, so it is held back
-until the boot-container documentation states that no fuse word changes (open).
+until the boot-container documentation states that no fuse word changes (open),
+and the fuse words are read before and after it in the same way.
 
 ## The on-target check
 
