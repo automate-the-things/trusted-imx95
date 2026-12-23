@@ -17,6 +17,7 @@ PINS_TEXT=$(<"$PINS")
 AL=github.com/rhysd/actionlint
 GL=github.com/zricethezav/gitleaks/v8
 COMPRESS=github.com/klauspost/compress XCRYPTO=golang.org/x/crypto XTEXT=golang.org/x/text
+TV=github.com/aquasecurity/trivy XNET=golang.org/x/net
 
 # The stand-in go: `mod init` writes go.mod, `get` copies $STUB/gosum.<module>
 # to go.sum, `install` writes an empty binary into GOBIN (and logs the build
@@ -64,6 +65,11 @@ fixtures() {
 	printf '%sdep%s%s%s%s%s%s\n' "$t" "$t" "$COMPRESS" "$t" "$GITLEAKS_COMPRESS_VERSION" "$t" "$GITLEAKS_COMPRESS_SUM" \
 		"$t" "$t" "$XCRYPTO" "$t" "$GITLEAKS_XCRYPTO_VERSION" "$t" "$GITLEAKS_XCRYPTO_SUM" \
 		"$t" "$t" "$XTEXT" "$t" "$GITLEAKS_XTEXT_VERSION" "$t" "$GITLEAKS_XTEXT_SUM" >>"$d/vm.gitleaks"
+	printf '%s v%s %s\n%s %s %s\n' "$TV" "$TRIVY_VERSION" "$TRIVY_SUM" \
+		"$XNET" "$TRIVY_XNET_VERSION" "$TRIVY_XNET_SUM" >"$d/gosum.trivy-build"
+	printf '%spath%s%s/cmd/trivy\n%smod%s%s%sv%s%s%s\n%sdep%s%s%s%s%s%s\n' \
+		"$t" "$t" "$TV" "$t" "$t" "$TV" "$t" "$TRIVY_VERSION" "$t" "$TRIVY_SUM" \
+		"$t" "$t" "$XNET" "$t" "$TRIVY_XNET_VERSION" "$t" "$TRIVY_XNET_SUM" >"$d/vm.trivy"
 }
 
 # edit <file> <from> <to>: replace the first <from> in the file, or fail.
@@ -96,27 +102,31 @@ absent() {
 	if [ -e "$2" ]; then fail "$1" "$2 was installed"; else pass "$1"; fi
 }
 
-# The real pins build both tools, each with its pins on the one `go get`.
+# The real pins build every tool, each with its pins on the one `go get`.
 new_case
 build_case "$PINS"
-check "real pins build both tools" 0
+check "real pins build every tool" 0
 expect "actionlint installed" test -x "$CASE/out/actionlint"
 expect "gitleaks installed" test -x "$CASE/out/gitleaks"
+expect "trivy installed" test -x "$CASE/out/trivy"
 CALLS=$(<"$CASE/calls")
 for want in "get $AL/cmd/actionlint@v$ACTIONLINT_VERSION" \
 	"get $GL@v$GITLEAKS_VERSION $COMPRESS@$GITLEAKS_COMPRESS_VERSION $XCRYPTO@$GITLEAKS_XCRYPTO_VERSION $XTEXT@$GITLEAKS_XTEXT_VERSION" \
-	"install -ldflags=-X=$GL/version.Version=$GITLEAKS_VERSION $GL"; do
+	"install -ldflags=-X=$GL/version.Version=$GITLEAKS_VERSION $GL" \
+	"get $TV/cmd/trivy@v$TRIVY_VERSION $XNET@$TRIVY_XNET_VERSION" \
+	"install -ldflags=-X=$TV/pkg/version/app.ver=$TRIVY_VERSION $TV/cmd/trivy"; do
 	if [[ $'\n'"$CALLS"$'\n' == *$'\n'"$want"$'\n'* ]]; then pass "go $want"; else fail "go $want" "calls: $CALLS"; fi
 done
 ENVS=$(<"$CASE/env")
-if [ "$ENVS" = $'GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath\nGOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath' ]; then
-	pass "both installs run with GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath"
+E1='GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath'
+if [ "$ENVS" = "$E1"$'\n'"$E1"$'\n'"$E1" ]; then
+	pass "every install runs with GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath"
 else
-	fail "both installs run with GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath" "env: $ENVS"
+	fail "every install runs with GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath" "env: $ENVS"
 fi
 
 # A pinned module sum go.sum does not hold fails the build for that tool.
-for s in ACTIONLINT_SUM GITLEAKS_SUM GITLEAKS_COMPRESS_SUM GITLEAKS_XCRYPTO_SUM GITLEAKS_XTEXT_SUM; do
+for s in ACTIONLINT_SUM GITLEAKS_SUM GITLEAKS_COMPRESS_SUM GITLEAKS_XCRYPTO_SUM GITLEAKS_XTEXT_SUM TRIVY_SUM TRIVY_XNET_SUM; do
 	tool=${s%%_*}
 	bin=${tool,,}
 	new_case
@@ -141,6 +151,16 @@ edit "$CASE/vm.gitleaks" "$GITLEAKS_COMPRESS_VERSION" "v1.17.11"
 build_case "$PINS"
 check "gitleaks linking an older dependency fails" 1 "the built gitleaks does not record the pinned ' dep $COMPRESS $GITLEAKS_COMPRESS_VERSION"
 absent "gitleaks with an older dependency is not installed" "$CASE/out/gitleaks"
+new_case
+edit "$CASE/vm.trivy" "$TRIVY_SUM" "h1:A${TRIVY_SUM#h1:}"
+build_case "$PINS"
+check "trivy recording another module sum fails" 1 "the built trivy does not record the pinned ' mod $TV v$TRIVY_VERSION"
+absent "trivy with another sum is not installed" "$CASE/out/trivy"
+new_case
+edit "$CASE/vm.trivy" "$TRIVY_XNET_VERSION" "v0.62.0"
+build_case "$PINS"
+check "trivy linking the old x/net fails" 1 "the built trivy does not record the pinned ' dep $XNET $TRIVY_XNET_VERSION"
+absent "trivy with the old x/net is not installed" "$CASE/out/trivy"
 
 # A missing pin, a failing `go get` and missing arguments fail.
 new_case

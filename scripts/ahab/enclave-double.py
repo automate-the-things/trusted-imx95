@@ -11,8 +11,10 @@ and proves nothing about a device. Test keys only.
 
 Steps, each refusing with "enclave-double: refused at <step>":
   message  the signed message carries the ECDH HKDF SHA256 KEY IMPORT
-           algorithm and a salt flag the double can serve (bit 1, the SRK
-           hash salt, is refused: the double holds no SRK hash)
+           algorithm, a salt flag the double can serve (bit 1, the SRK
+           hash salt, is refused: the double holds no SRK hash) and a zero
+           user fixed info digest (a non-zero one is refused: SPSDK derives
+           with the plaintext fixed info, which the message does not carry)
   digest   the message's peer public key digest is SHA-256 of the given OEM
            public key's X and Y; checked before any derivation
   tlv      the blob's last two items carry the wrapped-key and signature tags
@@ -25,7 +27,7 @@ Steps, each refusing with "enclave-double: refused at <step>":
 Exit codes: 0 accepted, 1 refused, 2 input unusable. Prints no key, master key
 or shared secret.
 
-The layout and constants follow the SPSDK 3.14.1 source by file:
+The layout and constants follow the SPSDK 3.15.0 source by file:
 spsdk/image/ahab/signed_msg.py (MessageKeyExchange: payload layout, the
 derivation and its salts), spsdk/crypto/hkdf.py (HKDF-SHA256) and
 spsdk/crypto/keys.py (PublicKeyEcc.key_hash: SHA-256 over X then Y).
@@ -57,7 +59,7 @@ PAYLOAD_LEN = 108
 ALGORITHM_AT = 8  # u32, in the payload
 SALT_FLAGS_AT = 14  # u16, in the payload
 PEER_DIGEST_FROM_END = 64  # input_peer_public_key_digest, 32 bytes
-FIXED_INFO_FROM_END = 32  # input_user_fixed_info_digest, 32 bytes
+FIXED_INFO_FROM_END = 32  # SHA-256 of input_user_fixed_info, or zero, 32 bytes
 ECDH_HKDF_SHA256_KEY_IMPORT = 0x09020109
 SALT_PEER_DIGEST = 0x01
 SALT_SRKH = 0x02
@@ -100,7 +102,7 @@ def accept(own_path, msg_path, oem_path, blob_path, want_path):
         raise ValueError("P-256 private key expected")
 
     alg, salt_flags, peer_digest, fixed_info = parse_message(msg)
-    if alg != ECDH_HKDF_SHA256_KEY_IMPORT or salt_flags & ~SALT_PEER_DIGEST:
+    if alg != ECDH_HKDF_SHA256_KEY_IMPORT or salt_flags & ~SALT_PEER_DIGEST or any(fixed_info):
         raise Refused("message")
     if not hmac.compare_digest(peer_digest, hashlib.sha256(p256_xy(oem)).digest()):
         raise Refused("digest")
@@ -115,8 +117,7 @@ def accept(own_path, msg_path, oem_path, blob_path, want_path):
 
     shared = own.exchange(ec.ECDH(), oem)
     salt = peer_digest if salt_flags & SALT_PEER_DIGEST else bytes(32)
-    info = fixed_info if any(fixed_info) else b""
-    mk = kic.hkdf_sha256(shared, salt, info, 32)
+    mk = kic.hkdf_sha256(shared, salt, b"", 32)
     wrap_sk = kic.hkdf(mk, WRAP_INFO)
     cmac_sk = kic.hkdf(mk, CMAC_INFO)
 
