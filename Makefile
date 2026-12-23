@@ -592,7 +592,7 @@ endif
 endif
 export HSD_ROOT
 
-hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, the A55 detector and the measurement-only IMA log built, the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
+hsm-self-defence-check: ## Check the hsm-self-defence row: its docs/SPEC.md status agrees with ROADMAP.md, its documents are listed, the A55 detector and the measurement-only IMA log are built and the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
 	@python3 scripts/hsm-self-defence-check.py "$$HSD_ROOT"
 
 integration-test-hsm-self-defence: ## Integration test of the hsm-self-defence row: make hsm-self-defence-check on this tree and on trees that break the row
