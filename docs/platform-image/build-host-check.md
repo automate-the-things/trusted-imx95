@@ -1,6 +1,6 @@
 # Build-host check of the platform image metadata
 
-> **Status: REFERENCE** · Scope: trusted-imx95
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Provisional. Records one BitBake run of the metadata in `platform-image/`, and how to repeat it.
 
 The run parsed the metadata and configured the kernel; it built no image. Its
@@ -106,7 +106,8 @@ that `IMAGE_FEATURES` holds none of `debug-tweaks`, `empty-root-password`,
 `make platform-image-kernel-config` ran `bitbake linux-imx -c configure`
 (linux-imx 6.18.37) and checked the generated `.config` against
 `platform-image/kernel-required.txt` as it was then. Every required symbol held
-its required state (a required `n` holds when the symbol is "is not set" or absent):
+its required state (a required `n` holds when the symbol is "is not set" or
+absent):
 
 | Symbol | Required state | Result |
 |---|---|---|
