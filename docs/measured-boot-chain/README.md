@@ -3,22 +3,45 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, in progress · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-**Built: the host check of a captured event log. Not built: the measuring.** This page is the target of the
+**Built: the host check of a captured event log and quote. Not built: the measuring.** This page is the target of the
 `measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). Today no boot stage
 measures the next or writes an event log, OP-TEE does not forward one, the firmware TPM does not replay one, and no
 capture of the board is stored as a fixture. The "Today" column below gives the state of each stage.
 
 `make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
-TPM. `<dir>` holds two files: `eventlog.bin`, the kernel's `binary_bios_measurements` byte for byte, and
-`pcr-values.txt`, the text `tpm2_pcrread` prints. The check prints one line for each of two checks, starting `PASS`,
-`FAIL` or `UNKNOWN`:
+TPM. `<dir>` holds six files:
+
+- `eventlog.bin`: the kernel's `binary_bios_measurements`, byte for byte;
+- `pcr-values.txt`: the text `tpm2_pcrread` prints;
+- `quote.msg`: the TPM's attestation structure of the quote, byte for byte;
+- `quote.sig`: the plain signature over `quote.msg` (DER for ECDSA, the bare signature value for RSA), not the TPM's
+  signature structure;
+- `quote-key.pem`: the public part of the quote's key, as one PEM `PUBLIC KEY`;
+- `nonce.bin`: the nonce the quote was asked for, as raw bytes.
+
+The check prints one line for each of seven checks, starting `PASS`, `FAIL` or `UNKNOWN`:
 
 - `log-format`: the log is a crypto-agile log, and every event carries one digest for each algorithm its header lists;
-- `log-replay`: the log replays to the captured value of every register it names, in every bank of its header.
+- `log-replay`: the log replays to the captured value of every register it names, in every bank of its header, and a
+  register of 0 to 16 that no event names holds its reset value. Register 10, which the kernel's IMA may extend outside
+  this log, is reported and not judged;
+- `quote-registers`: the register digest in the quote is the digest of the captured values the quote selects;
+- `quote-selection`: the quote selects every register the log extends, in at least one bank of the log's header;
+- `quote-nonce`: the quote carries the nonce of `nonce.bin`;
+- `quote-signature`: `openssl` accepts `quote.sig` over `quote.msg` under `quote-key.pem`: ECDSA or RSASSA-PKCS1-v1_5,
+  not RSA-PSS. Whose key it is, and whether a TPM holds it, is not judged;
+- `stage-events`: the log holds exactly one event for each event stage of the list of stages, and no other event that
+  extends a register. Where the event's type defines the digest as the hash of the event data, the two are compared; for
+  another type the `PASS` line names the stage as not compared.
 
-A missing, empty or truncated file makes a check `UNKNOWN`, never `PASS`. The script exits 0 when both lines are
-`PASS`, 1 when one is not, and 2 on a usage error; `make` turns either failure into its own exit status 2. The check
-reads no quote and does not compare the log with the stage table.
+The list of stages is [stages.txt](../../measured-boot/stages.txt), the stage table below as a file; `MB_STAGES=<file>`
+names another. Its measured stages have no register, event type or event data yet, so with this list `stage-events` is
+`UNKNOWN` and the check fails on every capture. `python3 -I scripts/measured-boot-check.py gaps` reads no capture: it
+passes when the list has the stages of the stage table and names every stage section of
+[measured-boot.md](../ftpm/measured-boot.md).
+
+A missing, empty or truncated file makes a check that reads it `UNKNOWN`, never `PASS`. The script exits 0 when every
+line is `PASS`, 1 when one is not, and 2 on a usage error; `make` turns either failure into its own exit status 2.
 
 When built, the row makes the board's boot measured end to end: each stage after the boot
 ROM measures the next before running it, records a TCG event, and the events

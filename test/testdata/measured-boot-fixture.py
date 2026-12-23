@@ -5,8 +5,10 @@ Usage: measured-boot-fixture.py [option...] DIR
 
 Writes DIR/eventlog.bin (a crypto-agile event log), DIR/pcr-values.txt (the PCR
 values its replay gives, as tpm2_pcrread prints them), and a quote over those
-values: DIR/quote.msg, DIR/quote.sig, DIR/quote-key.pem and DIR/nonce.bin. DIR is
-made when it does not exist. Options, each repeatable; events are logged in argument order:
+values: DIR/quote.msg, DIR/quote.sig, DIR/quote-key.pem and DIR/nonce.bin. It also
+writes DIR/stages.txt, a list of boot stages with one event stage, stage-1 and so
+on, for each different event that extends a PCR. DIR is made when it does not
+exist. Options, each repeatable; events are logged in argument order:
 
   --alg NAME|ID:SIZE     an algorithm of the header: sha1, sha256, sha384 or
                          sha512, or an identifier and a digest size for one no
@@ -14,6 +16,8 @@ made when it does not exist. Options, each repeatable; events are logged in argu
                          values). Default: sha256
   --event PCR:TYPE:TEXT  an event; its digests are the hashes of TEXT. Type 3
                          (EV_NO_ACTION) is logged and extends nothing
+  --data EVENT:TEXT      the data of event EVENT (from 1) is TEXT, where \\0 is a
+                         NUL byte; its digests stay the hashes of its own text
   --startup-locality N   a startup-locality event of locality N
   --omit EVENT:NAME      leave algorithm NAME out of event EVENT (from 1); its
                          PCR is still extended in that bank
@@ -88,7 +92,7 @@ def sign(target, name, key):
 
 
 def main(argv):
-    algs, events, omit, extends = [], [], set(), []
+    algs, events, omit, extends, logged = [], [], set(), [], {}
     selections, quote_hash, key, unsigned = [], "sha256", None, False
     args = iter(argv)
     target = None
@@ -103,6 +107,9 @@ def main(argv):
         elif a == "--event":
             pcr, kind, text = next(args).split(":", 2)
             events.append((int(pcr), int(kind, 0), text.encode()))
+        elif a == "--data":
+            number, text = next(args).split(":", 1)
+            logged[int(number)] = text.replace("\\0", "\0").encode()
         elif a == "--startup-locality":
             events.append((0, EV_NO_ACTION, b"StartupLocality\0" + bytes([int(next(args))])))
         elif a == "--omit":
@@ -132,7 +139,7 @@ def main(argv):
     for number, (pcr, kind, data) in enumerate(events, 1):
         digests = [(ident, hashlib.new(name, data).digest() if name else b"\xa5" * size)
                    for name, ident, size in algs if (number, name) not in omit]
-        log += record(pcr, kind, digests, data)
+        log += record(pcr, kind, digests, logged.get(number, data))
 
     text = ""
     values = {}
@@ -153,6 +160,10 @@ def main(argv):
     target.mkdir(parents=True, exist_ok=True)
     (target / "eventlog.bin").write_bytes(log)
     (target / "pcr-values.txt").write_text(text)
+    cells = dict.fromkeys((pcr, kind, logged.get(number, data).decode().rstrip("\0"))
+                          for number, (pcr, kind, data) in enumerate(events, 1) if kind != EV_NO_ACTION)
+    (target / "stages.txt").write_text("# A synthetic list of stages.\n" + "".join(
+        f"stage-{n}|event|{pcr}|0x{kind:08x}|{match}|Synthetic\n" for n, (pcr, kind, match) in enumerate(cells, 1)))
     nonce = hashlib.sha256(b"nonce").digest()
     (target / "nonce.bin").write_bytes(nonce)
     selections = selections or [(name, range(24)) for name in values]

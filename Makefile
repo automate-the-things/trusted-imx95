@@ -649,18 +649,23 @@ ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
 
-# MB_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# MB_CAPTURE and MB_STAGES reach the recipe through the environment, never expanded into its shell source
 # (as HDP_TREE above): a command-line value holding a dollar sign is refused.
 ifeq ($(origin MB_CAPTURE),command line)
 ifneq ($(findstring $$,$(value MB_CAPTURE)),)
 $(error measured-boot-check: a command-line MB_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MB_CAPTURE='<dir>' make measured-boot-check)
 endif
 endif
-export MB_CAPTURE
+ifeq ($(origin MB_STAGES),command line)
+ifneq ($(findstring $$,$(value MB_STAGES)),)
+$(error measured-boot-check: a command-line MB_STAGES holding a dollar sign is refused, Make would expand it; set it in the environment instead: MB_STAGES='<file>' make measured-boot-check)
+endif
+endif
+export MB_CAPTURE MB_STAGES
 
-measured-boot-check: ## Check a captured TCG event log against the captured PCR values (MB_CAPTURE=<dir> holding eventlog.bin and pcr-values.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header); host-side, no TPM
+measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list and no other; UNKNOWN while a stage is unset); host-side, no TPM
 	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
-	@python3 -I scripts/measured-boot-check.py "$$MB_CAPTURE"
+	@python3 -I scripts/measured-boot-check.py --stages "$${MB_STAGES:-measured-boot/stages.txt}" "$$MB_CAPTURE"
 
 integration-test-measured-boot: ## Integration test of the measured-boot-chain row: make measured-boot-check end to end on captures written at run time
 	@bash test/integration/measured_boot_test.sh
