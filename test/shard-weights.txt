@@ -13,7 +13,8 @@
 # Seconds are each test's median over three CI pull request runs on 2026-12-11,
 # but no_lifecycle_close's, which is its time after its fix (PR #768 at 866145cc),
 # and key_exchange's, which adds the measured time of the
-# okp-fixed-vectors-regen.sh --check it now runs.
+# okp-fixed-vectors-regen.sh --check it now runs, and ahab_hsm's, which is its
+# CI median times the measured growth from its ML-DSA and hybrid cases.
 100 test/ahab_policy_test.sh spsdk
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
@@ -48,7 +49,7 @@
 8 test/platform_image_recipe_check_test.sh
 7 test/sm_pd_map_test.sh
 1 test/sm_scmi_check_test.sh
-70 test/ahab_hsm_test.sh spsdk
+100 test/ahab_hsm_test.sh spsdk
 20 test/ahab_key_set_test.sh spsdk
 4 test/ahab_rm_layout_test.sh
 22 test/board_rescue_test.sh

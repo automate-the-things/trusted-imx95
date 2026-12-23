@@ -117,10 +117,36 @@ AN14471's model for the custody of the signing keys (AN14471 §3.1, §3.6). `mak
 
 `test/ahab_hsm_test.sh` (in `make test`) also checks that a flipped payload byte is rejected, that an
 HSM holding a key other than the used SRK (`--hsm-key 1`) and no HSM at all (`--no-hsm`) both fail the
-export (there is no fallback to a key file), that the test HSM refuses raw data and a digest whose
-length is not that of its key's hash (32 bytes for P-256, 48 for P-384), and that the runs write nothing in the clone. The real custody, its PKCS#11 or KMS back
-end and its access control, is go-xkms's and out of this row's scope; `test-hsm.py` is never a
-production signer.
+export (there is no fallback to a key file), that the test HSM on an ECDSA key refuses raw data and a
+digest whose length is not that of its key's hash (32 bytes for P-256, 48 for P-384), and that the runs
+write nothing in the clone. The real custody, its PKCS#11 or KMS back end and its access control, is
+go-xkms's and out of this row's scope; `test-hsm.py` is never a production signer.
+
+### Hybrid container
+
+`AHAB_TEST_PQC=mldsa65 make ahab-hsm-test` signs a container with two SRK tables, ECDSA P-384 and
+ML-DSA-65, through two test HSMs; `mldsa87` does the same with ML-DSA-87. Unset, the run is the one above.
+It is a host test: no release image is signed this way.
+
+- Four ML-DSA test SRKs join the four P-384 ones, and `key-set.py ... --pqc ...` checks the set. A curve
+  other than `secp384r1`, or another ML-DSA key type, is refused before a key is made. Each table must hold
+  four keys.
+- A second `test-hsm.py` holds ML-DSA SRK 0. The second table and signer go into the configuration as
+  `srk_table_#2` and `signer_#2`. This provider string has no `prehash`: the HSM is sent the signed
+  bytes of the container, the header and image entries up to the first signature, and hashes them itself.
+- The run also fails when the second HSM logged no sign request, or when
+  [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py), which reads the container without SPSDK's parser,
+  does not accept both signatures against the two SRK 0 public keys.
+- `--pqc-hsm-key <n>` puts another ML-DSA SRK in the second HSM and `--no-pqc-hsm` starts none. Both
+  fail the export.
+
+In the exported container the second signature starts where the first one ends, both cover the same bytes,
+and the ML-DSA message is the digest of those bytes with the hash that the SRK record names: SHA-384 for
+ML-DSA-65, SHA-512 for ML-DSA-87. The test HSM picks the hash by its key's parameter set.
+
+With one byte of either signature flipped, `nxpimage ahab verify` of SPSDK 3.15.0 rejects the container,
+and `msg-sig-check.py` exits 1 and names the signature, ECDSA or ML-DSA. `test/ahab_hsm_test.sh` checks
+this for ML-DSA-65, and the ML-DSA signature for ML-DSA-87.
 
 ## External signer
 
