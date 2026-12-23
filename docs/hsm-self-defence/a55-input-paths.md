@@ -1,7 +1,7 @@
 # A55 detector: where each reader input lives
 
-**Status: REFERENCE** · Scope: the pinned linux-imx kernel source, not trusted-imx95 code · Last verified: 2026-12-23
-Conflicts with this document are defects. Fix them here first.
+> **Status: REFERENCE** · Scope: the pinned linux-imx kernel source, not trusted-imx95 code · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 This note answers one question for each input of the A55 detector's reader: which
 file on the running image carries it, and how sure the answer is. The facts come from
