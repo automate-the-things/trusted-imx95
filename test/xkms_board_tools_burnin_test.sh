@@ -281,4 +281,15 @@ for s in "$here"/scripts/xkms/burnin/*.sh; do
 	ok "burn-in $n --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 done
 
+# The summary line of a script that writes a set with its certificate says the
+# work directory holds a private CA key; the writers' scripts make none.
+for n in durability powerloss diskfull; do
+	ok "burn-in $n.sh: the summary names the private CA keys" out_has "$here/scripts/xkms/burnin/$n.sh" "work dir (ledgers and private test CA keys; keep it private, delete it after the run)"
+	ok "burn-in $n.sh: the summary does not deny key material" out_lacks "$here/scripts/xkms/burnin/$n.sh" "no key material"
+done
+for n in restart-load concurrency; do
+	ok "burn-in $n.sh: the summary says no key material" out_has "$here/scripts/xkms/burnin/$n.sh" "work dir (ledgers, no key material)"
+done
+ok "concurrency: its work directory holds no CA key" out_has "$tmp/cc-ok.log" "work dir (ledgers, no key material)"
+
 xbt_finish
