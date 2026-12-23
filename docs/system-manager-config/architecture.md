@@ -36,7 +36,7 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 ## The cores and the System Manager
 
 - The i.MX 95 on the FRDM-IMX95-PRO has six Cortex-A55, one Cortex-M33, one Cortex-M7, the EdgeLock secure
-  enclave and the NPU (UM12527 §1.2, §2.1).
+  enclave (IMX95RM §2.3.3) and the NPU. The cores and the NPU are in UM12527 §1.2 and §2.1.
 - The board boots on the Cortex-M33 (UM12527 §2.3), the core the System Manager runs on
   ([SPEC.md](../SPEC.md), Boundaries).
 - The per-core debug UARTs are described in UM12527 §2.19.
@@ -52,10 +52,9 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   protocol, name, number and permission of everything the M7 may request are in
   [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt), and the resources behind them in
   [m7-resource-ids.md](m7-resource-ids.md). NXP's own description of its SCMI protocols, agents and channels is not
-  held (see [Missing](#missing)), and the clock and power chapters (IMX95RM Ch. 17 to IMX95RM Ch. 20) are not cited
-  here. The configured values are those of the pinned
-  board file as patches 0001 to 0004 leave it ([build.md](build.md) sections 5 to 7d), and the four deltas below
-  give each patch's requirement.
+  held (see [Missing](#missing)). The power facts taken from IMX95RM are in
+  [power-domain-map.md](power-domain-map.md). The configured values are those of the pinned board file as patches 0001
+  to 0004 leave it ([build.md](build.md) sections 5 to 7d), and the four deltas below give each patch's requirement.
 - The precise set of resources the Cortex-M7 firmware requests is trusted-firmware's `imx95` row
   ([SPEC.md](../SPEC.md), Boundaries); this page links to it and does not restate it.
 - [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt) is the contract with trusted-firmware's
@@ -66,9 +65,9 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 ## Power domains and PHYs
 
 - The board's network interfaces are its two 1 GbE ports and a 10 GbE expansion card on the Slim-SAS connector
-  (UM12527 §1.2, §2.18). Which PHYs serve them, as the System Manager sees them, is not given (see
-  [Missing](#missing)). The 10 GbE card is not in the board kit and its documentation is
-  missing ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).
+  (UM12527 §1.2, §2.18). The Ethernet PHYs are two YT8521SH-CA, U54 and U56 (UM12527 §2.18). How the System Manager
+  sees them is not given there (see [Missing](#missing)). The 10 GbE card is not in the board kit and its
+  documentation is missing ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).
 - The `hsm-self-defence` response acts through the System Manager on power domains and PHYs, and through the
   enclave on key zeroisation and shutdown ([SPEC.md](../SPEC.md), `hsm-self-defence` row). Which power domain
   feeds which PHY or block, who holds it and what switching it off cuts are in
