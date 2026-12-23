@@ -1,6 +1,6 @@
 # A55 detector: where each reader input lives
 
-**Status: REFERENCE** · Scope: the pinned linux-imx kernel source, not trusted-imx95 code
+**Status: REFERENCE** · Scope: the pinned linux-imx kernel source, not trusted-imx95 code · Last verified: 2026-12-23
 Conflicts with this document are defects. Fix them here first.
 
 This note answers one question for each input of the A55 detector's reader: which
@@ -191,7 +191,8 @@ Facts:
 - The reasons are printed once, at probe, in up to four lines. Each names the scope
   (`SYS` for the system, `LM` for the logical machine), the kind (boot or shutdown), the
   reason name, the origin and the error id; the last two are `-1` when the System
-  Manager gives none. A reason that is not valid prints no line. The boot kind starts with a capital letter and the shutdown kind does
+  Manager gives none. A reason that is not valid prints no line. The boot kind starts with
+  a capital letter and the shutdown kind does
   not, so a reader that matches kinds needs to ignore case.
 - No sysfs, nvmem or procfs file carries the reason. The debugfs file is a hex dump
   of the System Manager log and needs `CONFIG_DEBUG_FS=y` (defconfig line 1128) and
