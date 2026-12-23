@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The oem-key-provisioning row's text and its detail agree: docs/SPEC.md keeps
 # every requirement the row states, and docs/oem-key-provisioning/
-# architecture.md names the policy check and its integration target, marks the
-# fuse write and the life-cycle close irreversible and owner-approved, and states that
-# the close and provisioning run at the station only.
+# architecture.md names the policy check and its integration target, the order of
+# exchange and import, the two acknowledgement flags, and the close at the station
+# only. test/docs_owner_approval_test.sh checks there that the fuse write and the
+# life-cycle close are irreversible and need the owner's approval.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -22,25 +23,42 @@ for want in \
 	"(AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.2.6.3)" \
 	"from OEM open to OEM closed through the enclave (RM00284 §3.23)" \
 	"monotonic counter fuses are configured once (RM00284 §3.24)" \
-	"IMX95RM and the i.MX 95 Security Reference Manual, both missing" \
 	"the life cycle is closed only at the provisioning station, never on a development board" \
 	"(oem-key-provisioning/architecture.md)"; do
 	expect "SPEC row states: $want" test "${row/"$want"/}" != "$row"
 done
 
-arch=$(<"$ARCH")
-arch=${arch//$'\n'/ } # the file wraps its lines; a phrase may span two
-for want in \
-	"scripts/okp-policy-check.py" "make integration-test-oem-key-provisioning" \
-	"only after a \`key_exchange\` that succeeded earlier in the same run" \
-	"acknowledged both the strict-operation flag and the monotonic-counter flag" \
-	"each carry a recorded owner approval and run at most once" \
-	"Irreversible. Needs the owner's explicit approval before it is run on any device." \
-	"Programming the hash is the owner's decision alone." \
-	"Every fuse write needs the owner's explicit, recorded approval" \
-	"the life cycle is closed only at the provisioning station, never on a development board"; do
-	expect "architecture.md states: $want" test "${arch/"$want"/}" != "$arch"
+# states NAME TEXT REVERSED REGEX: TEXT matches REGEX, and its negative case: a
+# copy of TEXT with REVERSED, the opposite, in place of every match does not.
+states() {
+	local name=$1 copy=$2 reversed=$3 re=$4 i
+	if [[ $reversed =~ $re ]]; then
+		fail "$name" "the pattern accepts its opposite: $reversed"
+		return
+	fi
+	expect "$name" test -n "$([[ $copy =~ $re ]] && echo yes)"
+	for ((i = 0; i < 20; i++)); do
+		[[ $copy =~ $re ]] || break
+		copy=${copy/"${BASH_REMATCH[0]}"/"$reversed"}
+	done
+	expect "negative: $name, reversed, is refused" test -z "$([[ $copy =~ $re ]] && echo yes)"
+}
+states "SPEC row says the i.MX 95 Security Reference Manual is missing" "$row" \
+	"Security Reference Manual, held" "Security Reference Manual[^.]*(missing|not held)"
+
+arch=$(tr -s '[:space:]' ' ' <"$ARCH") # the file wraps its lines; a phrase may span two
+for want in "scripts/okp-policy-check.py" "make integration-test-oem-key-provisioning"; do
+	expect "architecture.md names: $want" test "${arch/"$want"/}" != "$arch"
 done
+states "architecture.md lets an import count only after a key exchange that succeeded in the run" "$arch" \
+	"a \`key_import\` counts with or without a \`key_exchange\`" \
+	"key_import[^.]*only after[^.]*key_exchange[^.]*succe[^.]*same run"
+states "architecture.md asks for both flags acknowledged" "$arch" \
+	"acknowledged the strict-operation flag or the monotonic-counter flag" \
+	"acknowledge[sd]? both[^.]*strict-operation[^.]*monotonic-counter"
+states "architecture.md closes the life cycle at the station only" "$arch" \
+	"the life cycle is closed at the station or on a development board" \
+	"life.cycle[^.]*closed[^.]*only at[^.]*station[^.]*(never|not) on a development board"
 
 # ROADMAP.md names the row's issue: the entry says "issue #176" and no longer
 # "no issue yet". The negative runs the same check on a copy without the pointer.

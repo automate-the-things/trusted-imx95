@@ -11,7 +11,9 @@
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
 # Seconds are each test's median over three CI pull request runs on 2026-12-11,
-# but no_lifecycle_close's, which is its time after its fix (PR #768 at 866145cc).
+# but no_lifecycle_close's, which is its time after its fix (PR #768 at 866145cc),
+# and key_exchange's, which adds the measured time of the
+# okp-fixed-vectors-regen.sh --check it now runs.
 100 test/ahab_policy_test.sh spsdk
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
@@ -64,6 +66,7 @@
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
+6 test/manifest_evidence_capture_check_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
 3 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
@@ -94,12 +97,13 @@
 4 test/ima_capture_test.sh
 5 test/ima_log_check_test.sh
 3 test/ima_policy_check_test.sh
-19 test/key_exchange_test.sh spsdk
+43 test/key_exchange_test.sh spsdk
 10 test/key_import_test.sh spsdk
 1 test/lint_coverage_test.sh
 1 test/lint_list_paths_test.sh
 2 test/okp_import_kat_test.sh spsdk
 2 test/okp_fixed_vectors_test.sh spsdk
+4 test/measured_boot_check_test.sh
 1 test/merge_queue_test.sh
 1 test/oem_key_provisioning_docs_test.sh
 1 test/okp_docs_test.sh
