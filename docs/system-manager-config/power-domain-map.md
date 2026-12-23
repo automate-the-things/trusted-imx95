@@ -1,5 +1,8 @@
 # The power-domain slice map
 
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
 The design maps the i.MX 95's 23 power-domain (mix) slices, indices 0 to 22 (IMX95RM §19.3.1). The memory slices
 are not part of this map. This page gives, for each slice, five things:
 
@@ -23,7 +26,7 @@ and is not decided here.
   against IMX95RM §19.3.1. This page does not restate the manual.
 - The System Manager names come from imx-sm at the commit `system-manager/sm.lock` pins. `DEV_SM_PD_<x>` in
   `devices/MIMX95/sm/dev_sm_power.h` equals `PWR_MIX_SLICE_IDX_<x>` in `devices/MIMX95/drivers/fsl_power.h`, and
-  those indices run in the order of the map. All 23 names were confirmed there. The slice the map names
+  those indices run in the order of the map. The slice the map names
   DRAM is `PD_DDR` in imx-sm.
 - What each slice powers comes from the device configuration of the same commit, `devices/MIMX95/configtool/*.cfg`,
   which puts every resource in a power domain. Bookkeeping entries, such as the TRDC, CMU and block-control
@@ -90,7 +93,8 @@ The non-secure agent of the Cortex-A55 LM ("AP-NS", Linux) holds the media, I/O 
 
 These seven slices are AP-NS's because the patched configuration grants that agent devices in each one; for GPU,
 those are the GPU's protected and non-protected interfaces (`GPU_PROT`, `GPU_NPROT`), while the GPU mix's
-block-control registers (`BLK_CTRL_GPUMIX`) stay with the System Manager (LM0). Neither [m7-grants.txt](../../system-manager/m7-grants.txt) nor
+block-control registers (`BLK_CTRL_GPUMIX`) stay with the System Manager (LM0). Neither
+[m7-grants.txt](../../system-manager/m7-grants.txt) nor
 [ap-s-grants.txt](../../system-manager/ap-s-grants.txt) names any of them, and the check fails if either one starts
 to.
 
@@ -151,7 +155,8 @@ same reviewed diff.
 Each numeric SCMI power-domain identifier equals the slice index above, for all 23 slices. At the commit
 `system-manager/sm.lock` pins, `devices/MIMX95/sm/dev_sm_power.h` lines 71-93 define `DEV_SM_PD_ANA` to
 `DEV_SM_PD_WAKEUP` as `PWR_MIX_SLICE_IDX_<x>`, and `devices/MIMX95/drivers/fsl_power.h` lines 55-77 define
-`PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. The M7's one power-domain grant,
+`PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. The M7's one power-domain
+grant,
 `PD_M7` = 17, is checked in every build against [`m7-scmi.txt`](../../system-manager/m7-scmi.txt)
 ([build.md](build.md), section 7c).
 

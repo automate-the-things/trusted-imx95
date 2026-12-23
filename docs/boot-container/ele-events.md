@@ -1,22 +1,20 @@
 # EdgeLock enclave event decoder
 
-Row: `boot-container` ([SPEC.md](../SPEC.md)). `scripts/ele-event-decode.py`
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). `scripts/ele-event-decode.py`
 decodes EdgeLock enclave (ELE) event words and a life-cycle value: from a
 captured U-Boot `ahab_status` console log, or given as arguments or on
 standard input. It reads its input only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
-It follows owner questions 14 to 20 in
-[owner-questions.md](../owner-questions.md). Its choices are
-proposals, pending owner approval, and none is settled:
+These choices are proposed, not decided; settling them needs the owner's approval:
 
-- The log is read from U-Boot's `ahab_status` output: proposed, pending owner
-  approval (owner question 14).
-- The code tables are U-Boot's, kept as data with the commit they were taken
-  from: proposed, pending owner approval (owner question 16). They are checked
-  against the pinned U-Boot source; the check against RM00284 Rev. 4.5
-  (indexed in [docs/references/README.md](../references/README.md)) is still
-  to be done, because that document is not in this repository.
+- where the log is read: from U-Boot's `ahab_status` output;
+- the source of the code tables: U-Boot's, kept as data with the commit they were taken from;
+- the pass criterion, before and after the SRK hash is fused, and so when `--expect-none` applies;
+- that `--strict` fails on any event, not only on unknown codes.
 
 ## Capture
 
@@ -30,28 +28,44 @@ that runs past the prompt, or starts after the command line, can be misread.
 ```
 scripts/ele-event-decode.py --log <console capture> [--expect-none] [--strict]
 scripts/ele-event-decode.py --lifecycle <value> [<word> ...] [--expect-none] [--strict]
-scripts/ele-event-decode.py --lifecycle <value> - [--strict] < words
-scripts/ele-event-decode.py --lifecycle - [--strict] < "value word ..."
+scripts/ele-event-decode.py --lifecycle <value> - [--expect-none] [--strict] < words
+scripts/ele-event-decode.py --lifecycle - [--expect-none] [--strict] < value-and-words
+scripts/ele-event-decode.py --check-source <path> [--lock <file>]
+scripts/ele-event-decode.py --lock-value <key> [--lock <file>]
 ```
 
 Values and words are hexadecimal, with or without `0x`, up to 32 bits. A
 word decodes the same in every form: only the input differs. Given directly,
 the words form one run; with no words, the log is empty.
 
+Example, a container header event on an OEM Open part:
+
+```sh
+scripts/ele-event-decode.py --lifecycle 0x10 0x0187F029
+```
+
 | Option | Effect |
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
 | `--check-source` | compare the code tables with U-Boot's `ele_ahab.c` instead of decoding (see below) |
-| `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (owner questions 17 and 18) |
+| `--expect-none` | fail when the last run holds an event |
 | `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
-| `--strict` | fail on any event in the last run, on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (owner question 19) |
+| `--lock-value <key>` | print the value of this key of the lock and stop; it takes no other option but `--lock` |
+| `--strict` | fail on any event in the last run, on a code or life cycle the tables do not know in any run, and on a lock that pins another U-Boot commit than the tables |
 
-Exit status: `0` decoded (and the checks asked for passed); `1` a check
-failed, or U-Boot reported a get-events error; `2` the file is missing or
-empty, holds no `ahab_status` output, or its last run has no events section;
-`--log` and `--lifecycle` both or neither given; a value or word that is not
-a 32-bit hexadecimal number.
+One of `--log`, `--lifecycle`, `--check-source` and `--lock-value` is required.
+
+Exit status when decoding:
+
+- `0`: decoded, and the checks asked for passed.
+- `1`: a check failed, or U-Boot reported a get-events error in the last run.
+- `2`: the log is missing or empty, holds no `ahab_status` output, or its last run has no events section
+  (`SUMMARY ele-event-decode: INCOMPLETE`); `--log` and `--lifecycle` are both or neither given; words are
+  given with `--log`; a value or word is not a 32-bit hexadecimal number; the table file cannot be read.
+
+`--lock-value` exits `2` when the key is missing or empty, the lock cannot be read, or another option is
+given with it.
 
 ## Output
 
@@ -80,7 +94,11 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
   `events=none`.
 - **Several runs.** Each `Lifecycle:` line starts a run; a U-Boot prompt
   ends it. The enclave keeps its events since the last power cycle, so the
-  verdict is taken from the last run.
+  verdict on events is taken from the last run. An unknown code counts in
+  every run.
+- **Notes.** A run of more than 8 words gets a `NOTE` line, because U-Boot
+  prints at most 8 and the capture may mix output. A run with no events
+  section is printed as `INCOMPLETE run N`.
 
 ## Life cycle
 
@@ -89,7 +107,7 @@ closed, `0x40` OEM closed, `0x80` OEM Locked, `0x100` and `0x200` field
 return, `0x400` BRICKED, and the pre-OEM states below `0x10`. The value is
 masked with `0x7ff`, wide enough for `0x400`. U-Boot itself
 masks the fuse word with `0x3ff` before printing it, so a bricked part prints
-as `0x00000000`; the decoder adds a note when it sees a printed zero.
+as `0x00000000`; the decoder adds a note when the masked value is zero.
 
 ## Table source
 
@@ -105,7 +123,8 @@ stay in the script. The decoder fails with exit `2` on a table file it cannot
 read: an unknown table, a bad or repeated code, a missing `source` line or an
 empty table. When the lock pins another commit than the `source commit` line,
 the decoder prints `WARN tables` and the test fails; under `--strict` the run
-also fails, with a line naming both commits.
+also fails, with a line naming both commits. A lock that cannot be read prints
+`WARN tables` too, but does not fail the run, even under `--strict`.
 
 ## Checking the tables against U-Boot
 
@@ -120,7 +139,8 @@ with the table file. Any difference prints as `DIFF` lines. A `source commit`
 other than the lock's `uboot_commit` fails at once, naming both commits, with
 no `DIFF` lines: the source given is the lock's, not the table's. An archive is read only when
 its SHA-256 is the lock's `uboot_archive_sha256`. Exit status: `0` equal, `1`
-different, `2` the source or the table file cannot be read or parsed.
+different, `2` the source or the table file cannot be read or parsed, or a log, a
+life cycle or words are given with it.
 
 `make ele-event-codes-check` downloads the archive the lock pins
 (`uboot_archive_url`) once, outside the checkout (`ELE_UBOOT_ARCHIVE`,
@@ -150,16 +170,9 @@ digest and a source it cannot parse exit `2`.
 
 ## Open
 
-- The decoder reads U-Boot's console output or words given directly; it
-  does not fetch events itself, and the Linux path (`hsm_get_event()`,
-  owner question 14 (b)) is not covered.
-- That `--strict` fails on any event, not only on unknown codes, follows the
-  plan for row #376; it is proposed, pending owner approval (owner question 19).
-- The tables are checked against the pinned U-Boot source; the check against
-  RM00284 Rev. 4.5 (indexed in `docs/references/README.md`) is still to be
-  done, because that document is not in this repository (owner question 20).
-- Owner questions still open: 14 (log source), 16 (table source), 17 and
-  18 (pass criterion, and when `--expect-none` applies, after the hash is
-  fused), 19 (`--strict`). The page describes the proposals, not answers.
-- The events a board with no SRK hash fused reports for a signed image are
-  not known yet (owner question 17).
+- The decoder reads U-Boot's console output or words given directly. It does not fetch events itself, and
+  the Linux path (`hsm_get_event()`) is not covered.
+- The choices listed at the top of this page are not decided.
+- The tables are not checked against RM00284 Rev. 4.5
+  (indexed in [docs/references/README.md](../references/README.md)): that document is not in this repository.
+- The events that a board with no SRK hash fused reports for a signed image are not known.
