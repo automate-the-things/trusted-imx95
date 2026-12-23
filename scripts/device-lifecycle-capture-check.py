@@ -32,7 +32,8 @@ from pathlib import Path
 PROG = "device-lifecycle-capture-check"
 
 FUSES = ("fuses-before.txt", "fuses-after.txt")
-NAMED = ("d3-nonce.hex", "d3-args.txt", "d3-bundle.json", "d3-ek.tss") + FUSES
+NONCE_FILE, ARGS_FILE, BUNDLE_FILE = "d3-nonce.hex", "d3-args.txt", "d3-bundle.json"
+NAMED = (NONCE_FILE, ARGS_FILE, BUNDLE_FILE, "d3-ek.tss") + FUSES
 
 FORMAT = "trusted-imx95/endorse-evidence"
 VERSION = 1
@@ -98,14 +99,17 @@ def b64(value, field):
     return data
 
 
-def load_bundle(capture):
+# load_bundle, check_bundle and check_nonce take the file names as parameters:
+# scripts/manifest-evidence-capture-check.py loads this file and applies the same
+# rules to the bundle of its own capture.
+def load_bundle(capture, bundle_file=BUNDLE_FILE):
     try:
-        bundle = json.loads(read_bytes(capture, "d3-bundle.json").decode("utf-8"),
+        bundle = json.loads(read_bytes(capture, bundle_file).decode("utf-8"),
                             object_pairs_hook=unique_keys)
     except (UnicodeDecodeError, ValueError) as err:
-        raise Failed(f"d3-bundle.json is not a JSON object: {err}") from err
+        raise Failed(f"{bundle_file} is not a JSON object: {err}") from err
     if not isinstance(bundle, dict):
-        raise Failed("d3-bundle.json is not a JSON object")
+        raise Failed(f"{bundle_file} is not a JSON object")
     return bundle
 
 
@@ -150,8 +154,9 @@ def check_files(capture):
     return "the files of D3 and the two fuse readings, no other"
 
 
-def check_bundle(capture):
-    bundle = load_bundle(capture)
+def check_bundle(capture, bundle_file=BUNDLE_FILE, compare_args=True):
+    """The bundle's own rules; compare_args=False leaves out the comparison with d3-args.txt."""
+    bundle = load_bundle(capture, bundle_file)
     if set(bundle) != TOP_KEYS:
         raise Failed(f"keys {sorted(bundle)}, expected {sorted(TOP_KEYS)}")
     if bundle["format"] != FORMAT:
@@ -165,9 +170,10 @@ def check_bundle(capture):
     version = ele["response_version"]
     if type(version) is not int or version not in RESPONSE_VERSIONS:
         raise Failed(f"response version {json.dumps(version)}, expected the integer 2 or 3")
-    passed = load_args(capture)["response_version"]
-    if passed != str(version):
-        raise Failed(f"response version {version}, d3-args.txt passed {passed!r}")
+    if compare_args:
+        passed = load_args(capture)["response_version"]
+        if passed != str(version):
+            raise Failed(f"response version {version}, d3-args.txt passed {passed!r}")
     sig = b64(ele["signature"], "ele_attestation.signature")
     if len(sig) != SIG_LEN:
         raise Failed(f"the signature is {len(sig)} bytes, not {SIG_LEN}")
@@ -178,19 +184,19 @@ def check_bundle(capture):
             f"a {len(signed)}-byte signed region, a {SIG_LEN}-byte signature (not verified here)")
 
 
-def check_nonce(capture):
-    lines = text_lines(capture, "d3-nonce.hex")
+def check_nonce(capture, nonce_file=NONCE_FILE, bundle_file=BUNDLE_FILE):
+    lines = text_lines(capture, nonce_file)
     if len(lines) != 1 or not re.fullmatch(r"[0-9a-fA-F]+", lines[0]) or len(lines[0]) % 2:
-        raise Failed("d3-nonce.hex: not one line of hex")
+        raise Failed(f"{nonce_file}: not one line of hex")
     nonce = bytes.fromhex(lines[0])
     if len(nonce) != NONCE_LEN:
-        raise Failed(f"d3-nonce.hex: {len(nonce)} bytes, not {NONCE_LEN}")
-    ele = load_bundle(capture).get("ele_attestation")
+        raise Failed(f"{nonce_file}: {len(nonce)} bytes, not {NONCE_LEN}")
+    ele = load_bundle(capture, bundle_file).get("ele_attestation")
     if not isinstance(ele, dict):
         raise Failed("the bundle has no ele_attestation object")
     carried = b64(ele.get("verifier_nonce"), "ele_attestation.verifier_nonce")
     if carried != nonce:
-        raise Failed("verifier_nonce is not the nonce of d3-nonce.hex")
+        raise Failed(f"verifier_nonce is not the nonce of {nonce_file}")
     signed = b64(ele.get("signed"), "ele_attestation.signed")
     count, start = 0, 0
     while True:
@@ -200,7 +206,7 @@ def check_nonce(capture):
         count, start = count + 1, at + 1
     if count != 1:
         raise Failed(f"the nonce occurs {count} times in the signed region, not once")
-    return f"{NONCE_LEN} bytes, the nonce of d3-nonce.hex, once in the signed region"
+    return f"{NONCE_LEN} bytes, the nonce of {nonce_file}, once in the signed region"
 
 
 def check_ek(capture):
