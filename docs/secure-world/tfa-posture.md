@@ -24,7 +24,7 @@ bbappend and the build script both read. Every flag of the checker is in [cli.md
   `lib/stack_protector/stack_protector.mk` and `bl31/bl31.mk`. It mirrors `make_helpers/plat_helpers.mk` lines 26
   and 31-32 (the platform makefile is the one `plat/**/imx95/platform.mk`; the tree has no
   `platform_defaults.mk` for it). It skips the other includes (`build-rules.mk`, `common.mk`, `cpu-ops.mk`,
-  `toolchain.mk`, `compiler-rt.mk`, `backtrace.mk`, `arch_features.mk`, `libc.mk`, `gic.mk`, `constraints.mk`,
+  `toolchain.mk`, `compiler-rt.mk`, `backtrace.mk`, `arch_features.mk`, `rmmd.mk`, `libc.mk`, `gic.mk`, `constraints.mk`,
   `cflags.mk`, and the includes of `bl31.mk`); `--list-files` prints the list. The cross-check in section 3 shows
   no item takes its final value in a skipped file.
 - **Toolchain** (for the cross-check only): Arm GNU Toolchain 15.2.Rel1, the lock's `TOOLCHAIN_URL`, its SHA-256
