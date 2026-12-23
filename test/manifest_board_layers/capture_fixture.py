@@ -10,7 +10,7 @@
 
 Every byte comes from the constants below. No key and no board data: signature
 fields are a counter pattern, key fields are fixed bytes of the right shape, and
-ak.pub, event-log.bin, ima-list.bin and ek-cert.der are opaque text.
+ak.pub, event-log.raw, ima-list.raw and ek-cert.der are opaque text.
 The stored cases are test/fixtures/manifest-evidence/. To rebuild them, remove
 that directory and run build with it as OUT_DIR.
 """
@@ -96,7 +96,7 @@ def cases():
         "fuses-after.txt": FUSE_TEXT,
         **quote(NONCE),
     }
-    for name in ("ak.pub", "event-log.bin", "ima-list.bin", "ek-cert.der"):
+    for name in ("ak.pub", "event-log.raw", "ima-list.raw", "ek-cert.der"):
         good[name] = f"synthetic {name}: opaque bytes, no real structure\n".encode("ascii")
     pcrs = bytearray(good["quote.pcrs"])
     at = pcrs.index(b"\x40" * 32)  # the value of register 0

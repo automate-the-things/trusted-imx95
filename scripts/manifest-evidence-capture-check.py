@@ -13,8 +13,8 @@ evidence of every manifest layer for one verifier nonce, in exactly these files:
     quote.sig         the quote's signature (TPMT_SIGNATURE)
     quote.pcrs        the values of the quoted registers
     ak.pub            the public area of the key that signed the quote
-    event-log.bin     the TCG event log
-    ima-list.bin      the IMA measurement list
+    event-log.raw     the TCG event log
+    ima-list.raw      the IMA measurement list
     ek-cert.der       the EK certificate
     fuses-before.txt  the fuse reading before the run
     fuses-after.txt   the fuse reading after the run
@@ -33,8 +33,8 @@ Exit 0 when every check passes, 1 when one fails, 2 on a usage error or a path
 that is not a directory. A check that cannot judge its input fails.
 
 What it does not judge: no signature is verified and no root is held, so a PASS
-does not say who made the evidence. args.txt, ak.pub, event-log.bin,
-ima-list.bin and ek-cert.der are judged by the files check only; in particular
+does not say who made the evidence. args.txt, ak.pub, event-log.raw,
+ima-list.raw and ek-cert.der are judged by the files check only; in particular
 args.txt is not compared with the bundle's response version.
 It never touches a board, a TPM or an enclave.
 """
@@ -61,8 +61,8 @@ CAPS = {
     "quote.sig": 4 * KIB,
     "quote.pcrs": 64 * KIB,
     "ak.pub": 4 * KIB,
-    "event-log.bin": 16 * MIB,
-    "ima-list.bin": 64 * MIB,
+    "event-log.raw": 16 * MIB,
+    "ima-list.raw": 64 * MIB,
     "ek-cert.der": 64 * KIB,
     FUSES[0]: MIB,
     FUSES[1]: MIB,
