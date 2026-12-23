@@ -1,6 +1,6 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-**Status: NORMATIVE** · Scope: trusted-imx95
+**Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 Conflicts with this document are defects. Fix them here first.
 
 The design is **provisional**. The message contract is **proposed**: it takes effect with the
@@ -36,27 +36,30 @@ service is built.
 | Enclave | Deletes keys or aborts on request | Tell the A55 about tamper |
 | A55 HSM service | Reacts to the M7's event: refuses new key operations, ends its key-store sessions, logs, waits for the LM reset | Decide deletion, retry after quarantine, ask the M7 to stand down |
 
-Open (see [Open questions](#open-questions)): whether the M7 can use the HSM services over its own enclave messaging
-unit is **unconfirmed**, and the M7 is not a caller of the HSM API. How the M7's
+Open (see [Open questions](#open-questions)): the board's SM configuration gives the M7 LM an enclave messaging
+unit of its own (`MU_ELE5`), but whether the M7 can use the HSM services over it is **unconfirmed**, and the M7 is not a caller of the HSM API. How the M7's
 zeroisation request reaches the enclave is therefore open, and so is who persists a strict
 delete (the writer is a daemon on the A55 side).
 
 ## Candidate channels from the M7, through the SM, to the A55
 
-No channel that carries an M7 tamper event to Linux is confirmed. The candidates:
+No channel that carries an M7 tamper event to Linux is confirmed. The candidates follow. "What is
+known" is read from the SM configuration this repository builds (`configs/other/mx95frdm-pro.cfg` of
+the pinned `imx-sm`, with the patches in `system-manager/`), the SM source and the NXP kernel source,
+not from a board.
 
 | Channel | What is known | What is unconfirmed | Carries a record? |
 |---------|---------------|---------------------|-------------------|
-| A. SCMI notification of the M7 LM's state or of the system power state, to the non-secure A55 agent | A reference SM configuration grants that agent notify rights on the M7 LM and on the system protocol; the LMM protocol has an LM event notification | The board's grants; which message fires when the M7 LM is stopped; the delay before the A55 LM is stopped | No: it carries a state change, so the adapter of the contract below makes the record (source `0x02`) |
-| B. FuSa notification relayed by the SM | The SM sends FuSa notifications on every fault set or cleared, to the safety environment, which is the M7 | Any route from there to Linux | No |
-| C. SCMI Misc protocol event or reset-reason read | The Misc protocol has a system reset reason query | Any event; the reset reason is read after the fact | No |
-| D. A direct M7-to-A55 message path (a messaging unit with shared memory, for example RPMsg) | Only that the non-secure A55 agent has access to a DDR window inside the M7's range, likely the RPMsg area (not confirmed) | That it exists, who owns it, and that trusted-firmware's M7 image uses it | Yes: the record of the contract below, in full |
+| A. SCMI notification of the M7 LM's state or of the system power state, to the non-secure A55 agent | The board's SM configuration grants that agent notify rights on the M7 LM (`LMM_1 NOTIFY`) and on the system protocol (`SYS NOTIFY`). The SM sends an LM event to every agent that asked for it when an LM stops. When another LM stops or resets the A55 LM or the system, it sends a system power notification first, and a forced stop follows without a wait. The kernel's LM protocol driver handles no notification; its system power driver (`CONFIG_ARM_SCMI_POWER_CONTROL=y`) does | That a notification reaches Linux before a forced stop of the A55 LM; how the service gets it from the kernel | No: it carries a state change, so the adapter of the contract below makes the record (source `0x02`) |
+| B. FuSa notification relayed by the SM | The SM sends FuSa notifications for a fault to an agent of the safety environment that asked for them; on this board that is the M7 only | Any route from there to Linux | No |
+| C. SCMI Misc protocol event or reset-reason read | The Misc protocol has a system reset reason query; the only Misc event the kernel handles is a change of a board control | Any tamper event; the reset reason is read after the fact | No |
+| D. A direct M7-to-A55 message path (a messaging unit with shared memory, for example RPMsg) | The SM configuration gives the M7 LM and the non-secure A55 the same DDR window, `0x88000000` to `0x89ffffff`, and the board's device tree puts the RPMsg rings of the M7 node (`imx95-cm7`) at its start | That a message path runs over it, who owns it, and that trusted-firmware's M7 image uses it | Yes: the record of the contract below, in full |
 
 Provisional default: **A as the always-on trigger, D for the
-full record if it exists**. A is the only channel whose permission is partly sourced and
+full record if it exists**. A is the only channel whose permission is set in the configuration and
 that needs no new M7 code beyond the LM stop it already does; its weakness is that it
 can say only "the M7 side is going down", which maps to the single event
-`SHUTDOWN_IMMINENT`. D carries every event code, but nothing confirms it. B and C cannot reach the A55 on the evidence read, so
+`SHUTDOWN_IMMINENT`. D carries every event code, but only its memory window is confirmed. B and C cannot reach the A55 on the evidence read, so
 they are not defaults. The contract below is channel-independent: a transport adapter
 hands the service one byte buffer; the service does not know which channel produced it.
 
@@ -84,8 +87,8 @@ record rests on the channel (the SM's SCMI channel for A; the owner of the share
 for D). Delivery to the service must be through a node that only the kernel and root can
 write, so that an unprivileged A55 process cannot inject a record. For an adapter record
 (source `0x02`) the adapter in the service computes the CRC itself, so it protects nothing
-on that path. Whether the AP channels check integrity at all is **unconfirmed**; the
-reference M7 channel does and the AP channels do not.
+on that path. In the board's SM configuration the M7's SCMI channels carry a CRC-32 check and the
+AP channels carry none.
 
 ### Event codes
 
@@ -118,11 +121,11 @@ A55 parser returns them).
 | 8 | source-code-mismatch | source `0x02` with a code other than `0x0004` |
 | 9 | bad-reserved | flags or reserved field not zero |
 | 10 | bad-sequence | sequence is 0 |
-| 11 | replay | sequence is not greater than the last accepted one |
+| 11 | replay | sequence is not greater than the last accepted one of the same sender |
 
 Check 1 needs only the first 8 bytes. The size test for version 1 (fewer than 28 bytes is
 also `short`, more is `long`) runs right after check 3, so an unknown version of any size
-is `bad-version`, never `short` or `long`. A gap in the sequence (a value above last plus one) is accepted and logged,
+is `bad-version`, never `short` or `long`. A gap in the sequence (a value above the sender's last plus one) is accepted and logged,
 since the channel may lose events.
 
 Unknown event code on a record that passes every check above: **fail closed**, treat it as
@@ -249,8 +252,9 @@ it, and `make hsm-self-defence-check` refuses a build file that names it:
   | `0x08` | await the LM reset | once, on entering terminal |
   | `0x10` | event rejected | a replay, a sequence of 0 or an unknown sender; the state does not change |
 
-  It keeps one last sequence number for each sender, a counter of rejected events and a
-  counter of accepted events that follow a sequence gap.
+  It keeps one last sequence number for each sender, a counter of the events it rejects itself and
+  a counter of accepted events that follow a sequence gap. It does not count a record that the
+  parser rejected; that counter is the caller's.
 - `hsm-self-defence/a55/tamper_event_test.c`, `quarantine_test.c`, run by
   `test/hsd_a55_test.sh`, which also checks that every vector of this note is in the
   parser test.
@@ -259,12 +263,12 @@ it, and `make hsm-self-defence-check` refuses a build file that names it:
 
 Every item is to be validated on the board.
 
-- Which channel of the table above reaches Linux when the M7 LM is stopped, and its
+- Which channel of the table above reaches Linux when the M7 stops the A55 LM, and its
   latency against the A55 LM stop.
-- The PRO file's notify grants on the M7 LM and the system protocol for the non-secure A55
+- That the notify grants on the M7 LM and the system protocol work for the non-secure A55
   agent.
-- Whether a D-style shared region exists, who owns it, and that Linux cannot write to the
-  M7's side of it.
+- Whether a message path of type D works, who owns its shared region, and whether Linux can write to the
+  M7's side of it. The SM configuration gives Linux write access to the whole window.
 - That an unprivileged process cannot write to the service's delivery node.
 - That ending a key-store session after an event leaves a strict delete issued by the M7
   (or by its writer) durable, and what a restored pre-deletion blob does.
