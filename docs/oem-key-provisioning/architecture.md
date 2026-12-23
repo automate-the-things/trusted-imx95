@@ -94,7 +94,8 @@ JSONL trace of one provisioning run, one JSON record per step in the order the s
 (`make okp-policy-check OKP_TRACE=<file.jsonl>`) or passed as the script's argument. It performs no device step: it
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
 kept this row, and refuses (exit 1) when it did not. A trace it cannot read or parse, a trace with no record, and an
-SRK deny list it cannot load stop it with exit 2. It prints `ok N` or `FAIL N` for record N, `FAIL end of trace` for
+SRK deny list it cannot load stop it with exit 2; a trace that is not UTF-8 ends with exit 1 and a Python traceback.
+It prints `ok N` or `FAIL N` for record N, `FAIL end of trace` for
 an incomplete run, then a summary. The rules:
 
 - every device step (`key_exchange`, `key_import`, `counter_fuse_config`, `lifecycle_close`) carries `warnings`,
@@ -227,12 +228,10 @@ This custody does not rely on a blob being useless on another device.
 - Before any SRK hash write, the station identifies the silicon revision, and with it the hash width and the full
   word range; the width differs between silicon revisions. If the revision cannot be identified,
   it stops.
-- The development board's silicon revision was read once, read-only, from its running stock Linux: the kernel's SoC
-  bus (`/sys/devices/soc0`) reports i.MX95 revision 2.0, which is `B0` in the spelling of
-  [record-format.md](record-format.md) (the bus reports major.minor: `A0` is 1.0, `A1` is 1.1, `B0` is 2.0), so the
-  board takes the 512-bit SRK hash; the station still identifies the revision itself on every device before any SRK
-  hash write, and the board's life cycle and the enclave's stored events are not read yet (they need the boot loader's
-  prompt; the stock kernel logs no enclave firmware version).
+- The station identifies the revision itself on every device before any SRK hash write. The
+  [reading of the development board](#development-board-readings) does not replace that.
+- The kernel's SoC bus (`/sys/devices/soc0`) reports the revision as major.minor. In the spelling of
+  [record-format.md](record-format.md), 1.0 is `A0`, 1.1 is `A1` and 2.0 is `B0`.
 - It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
   value. Any other value makes the part an engineering sample: it is physically marked as one and never closed
   (proposed, pending owner question 97).
@@ -243,6 +242,17 @@ This custody does not rely on a blob being useless on another device.
   never a part of it: on a revision with the wider hash, a check over half the words passes on half a hash.
 - The station holds the board on a power supply it controls through the SRK hash writes and the life-cycle close.
   This is because what an interruption of either step leaves is not given by any held document.
+
+### Development board readings
+
+Read-only readings of the development board.
+
+| Value | Read from | Result |
+|---|---|---|
+| Silicon revision | SoC bus (`/sys/devices/soc0`) of the running stock Linux | i.MX95 revision 2.0 (`B0`), so the board takes the 512-bit SRK hash |
+| Life cycle | Needs the boot loader's prompt | Not read |
+| Enclave's stored events | Needs the boot loader's prompt | Not read |
+| Enclave firmware version | The stock kernel does not log it | Not read |
 
 ### Key import
 

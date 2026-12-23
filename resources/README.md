@@ -1,6 +1,6 @@
 # Resources
 
-> **Status: REFERENCE**
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > Scope: CompuLab downloads for another i.MX 95 board. No build in this repository uses them.
 
 These are the CompuLab UCM-iMX95 and SB-UCMIMX95 carrier artifacts, reference material for another i.MX 95 board.

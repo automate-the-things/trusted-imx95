@@ -1,8 +1,10 @@
 # Station record format
 
-> **Status: proposed, pending owner approval** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-23
-> A station-side proposal. The record schema and the registry belong to go-trusted-platform
-> ([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
+> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page is a station-side proposal. The record schema and the registry belong to go-trusted-platform
+([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
 
 The provisioning station leaves one record per device. This page proposes the fields of that record
 and what it must never hold. Until the owner answers, the checker uses these defaults for the record's open choices: the

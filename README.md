@@ -8,16 +8,7 @@ its secure world, its secure key handling and its Linux image.
 
 You can build and test the repository without a board. Start with the [quick start](#quick-start).
 
-## What belongs here
-
-- **This repository** builds the System Manager configuration, the secure world (TF-A and OP-TEE), the signed boot
-  container and the Linux image.
-- **go-xkms** defines the device's wire protocol. Its server, `xkmsd`, runs on the board's Linux side.
-- **go-trusted-platform** is to provision, enroll and attest the device and run its zero-trust operations. Nothing
-  attests the board until the planned features `ftpm` and `device-lifecycle` ship.
-- **trusted-firmware**, or a `trusted-firmware-xxx` variant, holds the other HSM devices.
-
-## What works today
+## Status
 
 | Area | Works | Does not work yet |
 |---|---|---|
@@ -31,6 +22,15 @@ You can build and test the repository without a board. Start with the [quick sta
 | Self-defence | The Cortex-A55 tamper detector and the measurement-only IMA log are built | The parts that face the Cortex-M7 are blocked |
 
 [ROADMAP.md](ROADMAP.md) has the detail for each feature.
+
+## What belongs here
+
+- **This repository** builds the System Manager configuration, the secure world (TF-A and OP-TEE), the signed boot
+  container and the Linux image.
+- **go-xkms** defines the device's wire protocol. Its server, `xkmsd`, runs on the board's Linux side.
+- **go-trusted-platform** is to provision, enroll and attest the device and run its zero-trust operations. Nothing
+  attests the board until the planned features `ftpm` and `device-lifecycle` ship.
+- **trusted-firmware**, or a `trusted-firmware-xxx` variant, holds the other HSM devices.
 
 ## Safety
 
@@ -53,14 +53,40 @@ Some commands do change things you own:
 
 Read the linked guide before you run a command that takes a device or an SSH destination.
 
-## Prerequisites
+## Features
+
+[docs/SPEC.md](docs/SPEC.md) defines each feature, its status and its acceptance.
+
+| Feature | Documentation |
+|---|---|
+| `boot-container` | [architecture](docs/boot-container/architecture.md) |
+| `system-manager-config` | [architecture](docs/system-manager-config/architecture.md), [build](docs/system-manager-config/build.md) |
+| `hsm-self-defence` | [overview](docs/hsm-self-defence/README.md) |
+| `xkms-board` | [overview](docs/xkms-board/README.md) |
+| `platform-image` | [architecture](docs/platform-image/architecture.md), [build](docs/platform-image/build.md) |
+| `secure-world` | [architecture](docs/secure-world/architecture.md), [build](docs/secure-world/build.md) |
+| `ftpm` | [overview](docs/ftpm/README.md), [build](docs/ftpm/build.md) |
+| `measured-boot-chain` | [overview](docs/measured-boot-chain/README.md) |
+| `secure-key-handling` | [architecture](docs/secure-key-handling/architecture.md) |
+| `oem-key-provisioning` | [architecture](docs/oem-key-provisioning/architecture.md) |
+| `hsm-device-protocol` | [xkmsd node](docs/hsm-device-protocol/xkmsd-node.md), [board validation](docs/hsm-device-protocol/board-validation.md) |
+| `device-lifecycle` | [overview](docs/device-lifecycle/README.md) |
+| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md) |
+| `pq-ahab` | [overview](docs/pq-ahab/README.md) |
+| `enclave-key-parameters` | [overview](docs/enclave-key-parameters/README.md) |
+| `public-surface-stability` | [overview](docs/public-surface-stability/README.md) |
+| `docs-match-main` | [SPEC](docs/SPEC.md) |
+| `sbom` | [SBOM check](docs/platform-image/sbom-check.md) |
+| `maintenance` | [dependency updates](docs/maintenance/dependency-updates.md) |
+
+## Install
 
 For the quick start you need:
 
 - an x86_64 Linux host
 - `git`, `bash`, GNU `make` and `sha256sum`
 - Docker with BuildKit, and a user that can run `docker`
-- network access, for the first image build and for the signing step
+- network access, for the first image build
 
 You do not need a board, an NXP account or a signing key. The other tools are in the toolchain image.
 
@@ -109,7 +135,7 @@ You do not need a board, an NXP account or a signing key. The other tools are in
    make docker-run CMD='make ahab-sign-test'
    ```
 
-   This downloads the pinned SPSDK, NXP's signing tool, on each run. It uses no real key, no HSM and no
+   The toolchain image holds the pinned SPSDK, NXP's signing tool. The test uses no real key, no HSM and no
    board. Success ends with `ahab-sign-test: OK`. The SRK hash it prints belongs to the throwaway keys and is never a
    value for a device. See the [signing pipeline](docs/boot-container/signing-pipeline.md).
 
@@ -129,7 +155,53 @@ first. It needs an x86_64 Linux host, the network, and Go at the version pinned 
 [scripts/tool-pins.sh](scripts/tool-pins.sh). You can then run `make build` and `make lint` on the host. Targets
 that sign containers also need `python3` with `pip` and `venv`.
 
-## Make targets for the whole repository
+## Build the firmware and the image
+
+These builds need the network and an x86_64 Linux host. None of them touches a board.
+
+| Command | Extra needs | Output |
+|---|---|---|
+| `make docker-run CMD='make system-manager'` | Downloads an Arm toolchain the first time | `out/system-manager/` |
+| `make secure-world` | A glibc host with CPython 3.13 and `uv`; it does not run in the toolchain image. See the [build guide](docs/secure-world/build.md) | `.secure-world/out/` |
+| `make ele-lib` | A glibc host. See the [enclave client](docs/secure-key-handling/client.md) | `.ele-lib/out/` |
+| `make platform-image` | A non-root user, about 75 GB of disk and several hours. See the [build guide](docs/platform-image/build.md) | `.platform-image/out/` |
+
+Before a first image build, run `make platform-image-hosttools` and source the `env.sh` it names. Then run
+`make platform-image ARGS=--check`. It lists missing host tools and builds nothing. The build configuration accepts
+NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
+
+## Operator guides
+
+| Task | Guide | Command reference |
+|---|---|---|
+| Build, write and boot the Linux image | [docs/platform-image/user.md](docs/platform-image/user.md) | [docs/platform-image/cli.md](docs/platform-image/cli.md) |
+| Deploy and run xkmsd on the board | [docs/xkms-board/user.md](docs/xkms-board/user.md) | [docs/xkms-board/cli.md](docs/xkms-board/cli.md) |
+
+## Configuration
+
+| Variable | Default | Use |
+|---|---|---|
+| `CMD` | none, required | The command `make docker-run` runs |
+| `COVERAGE_THRESHOLD` | `100` | The percentage `make coverage` requires |
+| `SHARD` | none | The part `make coverage-shard` runs, as `<i>/<N>` |
+| `SHARD_COUNT`, `SHARD_LOGS` | none | The number of parts and their logs, for `make coverage-fan-in` |
+| `IT_IMAGE_ID` | empty | Runs `make integration-test` in this image, given as `sha256:` and 64 hex digits, without a build |
+| `SPSDK_VENV` | under the user cache directory; `/opt/spsdk` in the toolchain image | Where the signing targets install SPSDK; it must be outside the clone |
+| `GO_BUILD_PROXY` | empty | Go module proxy for the image build |
+| `APT_PROXY` | empty | Package proxy for the secure-world image build |
+| `CST_PATH` | unset | Your own copy of NXP's Code Signing Tool; only `make cst-check` and `make docker-run` read it |
+| `SW_OUT` | `.secure-world/out` | Output directory of `make secure-world` |
+| `ELE_OUT` | `.ele-lib/out` | Output directory of `make ele-lib` |
+
+## Documentation
+
+- [docs/SPEC.md](docs/SPEC.md): what the repository must deliver
+- [ROADMAP.md](ROADMAP.md): progress of each feature
+- [docs/threat-model.md](docs/threat-model.md): what the device defends against
+- [docs/references/README.md](docs/references/README.md): the vendor documents and where to get them. Every hardware
+  design and change cites them. The documents themselves are not in this repository.
+
+## Development
 
 `make help` lists every target, the feature targets included. Run these through `make docker-run CMD='make <target>'`
 unless the table says otherwise.
@@ -159,75 +231,3 @@ unless the table says otherwise.
 | `docker-build-toolchain`, `docker-build-it`, `docker-build-sw` | Build the toolchain, integration or secure-world image alone; call them on the host |
 | `toolchain-image`, `it-image`, `sw-image` | Print the name and tag of an image |
 | `docker-run` | Runs `CMD` in the toolchain image; call it on the host |
-
-### Variables
-
-| Variable | Default | Use |
-|---|---|---|
-| `CMD` | none, required | The command `make docker-run` runs |
-| `COVERAGE_THRESHOLD` | `100` | The percentage `make coverage` requires |
-| `SHARD` | none | The part `make coverage-shard` runs, as `<i>/<N>` |
-| `SHARD_COUNT`, `SHARD_LOGS` | none | The number of parts and their logs, for `make coverage-fan-in` |
-| `IT_IMAGE_ID` | empty | Runs `make integration-test` in this image, given as `sha256:` and 64 hex digits, without a build |
-| `SPSDK_VENV` | under the user cache directory | Where the signing targets install SPSDK; it must be outside the clone |
-| `GO_BUILD_PROXY` | empty | Go module proxy for the image build |
-| `APT_PROXY` | empty | Package proxy for the secure-world image build |
-| `CST_PATH` | unset | Your own copy of NXP's Code Signing Tool; only `make cst-check` and `make docker-run` read it |
-| `SW_OUT` | `.secure-world/out` | Output directory of `make secure-world` |
-| `ELE_OUT` | `.ele-lib/out` | Output directory of `make ele-lib` |
-
-## Build the firmware and the image
-
-These builds need the network and an x86_64 Linux host. None of them touches a board.
-
-| Command | Extra needs | Output |
-|---|---|---|
-| `make docker-run CMD='make system-manager'` | Downloads an Arm toolchain the first time | `out/system-manager/` |
-| `make secure-world` | A glibc host with CPython 3.13 and `uv`; it does not run in the toolchain image. See the [build guide](docs/secure-world/build.md) | `.secure-world/out/` |
-| `make ele-lib` | A glibc host. See the [enclave client](docs/secure-key-handling/client.md) | `.ele-lib/out/` |
-| `make platform-image` | A non-root user, about 75 GB of disk and several hours. See the [build guide](docs/platform-image/build.md) | `.platform-image/out/` |
-
-Before a first image build, run `make platform-image-hosttools` and source the `env.sh` it names. Then run
-`make platform-image ARGS=--check`. It lists missing host tools and builds nothing. The build configuration accepts
-NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
-
-## Operator guides
-
-| Task | Guide | Command reference |
-|---|---|---|
-| Build, write and boot the Linux image | [docs/platform-image/user.md](docs/platform-image/user.md) | [docs/platform-image/cli.md](docs/platform-image/cli.md) |
-| Deploy and run xkmsd on the board | [docs/xkms-board/user.md](docs/xkms-board/user.md) | [docs/xkms-board/cli.md](docs/xkms-board/cli.md) |
-
-## Features
-
-[docs/SPEC.md](docs/SPEC.md) defines each feature, its status and its acceptance.
-
-| Feature | Documentation |
-|---|---|
-| `boot-container` | [architecture](docs/boot-container/architecture.md) |
-| `system-manager-config` | [architecture](docs/system-manager-config/architecture.md), [build](docs/system-manager-config/build.md) |
-| `hsm-self-defence` | [overview](docs/hsm-self-defence/README.md) |
-| `xkms-board` | [overview](docs/xkms-board/README.md) |
-| `platform-image` | [architecture](docs/platform-image/architecture.md), [build](docs/platform-image/build.md) |
-| `secure-world` | [architecture](docs/secure-world/architecture.md), [build](docs/secure-world/build.md) |
-| `ftpm` | [overview](docs/ftpm/README.md), [build](docs/ftpm/build.md) |
-| `measured-boot-chain` | [overview](docs/measured-boot-chain/README.md) |
-| `secure-key-handling` | [architecture](docs/secure-key-handling/architecture.md) |
-| `oem-key-provisioning` | [architecture](docs/oem-key-provisioning/architecture.md) |
-| `hsm-device-protocol` | [xkmsd node](docs/hsm-device-protocol/xkmsd-node.md), [board validation](docs/hsm-device-protocol/board-validation.md) |
-| `device-lifecycle` | [overview](docs/device-lifecycle/README.md) |
-| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md) |
-| `pq-ahab` | [overview](docs/pq-ahab/README.md) |
-| `enclave-key-parameters` | [overview](docs/enclave-key-parameters/README.md) |
-| `public-surface-stability` | [overview](docs/public-surface-stability/README.md) |
-| `docs-match-main` | [SPEC](docs/SPEC.md) |
-| `sbom` | [SBOM check](docs/platform-image/sbom-check.md) |
-| `maintenance` | [dependency updates](docs/maintenance/dependency-updates.md) |
-
-## More documentation
-
-- [docs/SPEC.md](docs/SPEC.md): what the repository must deliver
-- [ROADMAP.md](ROADMAP.md): progress of each feature
-- [docs/threat-model.md](docs/threat-model.md): what the device defends against
-- [docs/references/README.md](docs/references/README.md): the vendor documents and where to get them. Every hardware
-  design and change cites them. The documents themselves are not in this repository.
