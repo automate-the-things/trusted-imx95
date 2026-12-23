@@ -1,6 +1,6 @@
 # secure-world — the pinned, reproducible build
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-11-20
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 How BL31 and OP-TEE are built here. The design is [architecture.md](architecture.md) and
@@ -76,7 +76,7 @@ every value below from the new release's manifest and recipes and editing the lo
 | Pin | Value | Read from |
 |---|---|---|
 | NXP Linux BSP release | `lf-6.18.37-2.1.0`; `imx-manifest` commit `0c44ab18abe471b4326037b61893f4e69b6fc182` | The tag, peeled |
-| meta-imx | `rel_imx_6.18.37_2.1.0`, commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b` | `imx-6.18.37-2.1.0.xml` in that manifest |
+| meta-imx | commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b`, which the public repository tags `rel_imx_6.18.37_2.1.0_v1` | `imx-6.18.37-2.1.0.xml` in that manifest names the tag `rel_imx_6.18.37_2.1.0`. That tag is at commit `840f8da0f3350bf389067f84922c7436efde0653`, two commits before the pin; the two change only CA certificate and `python3-certifi` files, so every recipe named here is the same at both |
 | TF-A BL31 | `nxp-imx/imx-atf`, commit `af9eb2c1748ee3abc0ead7dc76e462f50c573036` (branch `lf_v2.14`; the pin is the commit) | `meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb` in meta-imx: its `SRCREV`. The release manifest itself lists no imx-atf entry. Its tree has `plat/imx/imx9/imx95`. The lock pins the release tag too (`TFA_TAG`, `lf-6.18.37-2.1.0`), and the build fetches it and fails unless it peels to the commit; it then prints `imx-atf: tag <TFA_TAG> peels to <TFA_COMMIT>`. After the fetch the build also reads the lines the docs cite in the fetched tree, `plat/imx/imx9/imx95/platform.mk:63-64` (`BL32_BASE ?= 0x8C000000`, `BL32_SIZE ?= 0x02000000`) and `plat/imx/imx9/imx95/include/platform_def.h:33-34` (`BL31_BASE U(<BL31_BASE>)`, `BL31_LIMIT U(<BL31_BASE + BL31_SIZE>)`), blanks squeezed, prints `imx-atf cites: OK` and fails naming the first line that differs. The public repository's tag is annotated and peels to `af9eb2c` (`git ls-remote`). The lock check takes only this repository and requires `TFA_TAG` to equal `LF_RELEASE` |
 | OP-TEE OS 4.10 | `nxp-imx/imx-optee-os`, branch `lf-6.18.37_2.1.0`, commit `99f40897dd1fc28b4c792773b167e3db629db2ff` | `optee-os_4.10.0.imx.bb` in meta-imx |
 | `SM_SECURE_BASE` `0x8A000000`, `SM_SECURE_END` `0x8DFFFFFF` (inclusive; the A55 secure window) | The vendor defaults and the System Manager window's end | TF-A assumes the SM made the window secure-only and does not check it. The script refuses a `BL32_BASE`/`BL32_SIZE` window that is not inside this one, so a BL32 move outside it is an offline error, and refuses a pair that differs from the `DDR EXEC` grant in `system-manager/ap-s-grants.txt`, also offline. Against the real SM configuration, every `make system-manager` build (`scripts/sm-build.sh`, after the patches apply and before `make`) checks two things: the `AP-S` agent's grants equal that allowlist (`scripts/sm-grants-check.sh --ap-s`), and no other DDR grant, of `AP-NS`, of any other agent or LM, of a `DOMn` domain (`ELE`, `V2X`), or before the first LM, overlaps `SM_SECURE_BASE` to `SM_SECURE_END` (`scripts/sm-grants-check.sh --secure-window`, which also fails on any DDR line whose range it cannot read). Either failure stops the build. The pinned file grants the `ELE` and `V2X` domains DDR over the window, so the third System Manager patch splits those grants around it ([SM build.md section 7b](../system-manager-config/build.md#7b-this-repositorys-third-delta-no-ddr-grant-over-the-secure-window)) |
@@ -177,8 +177,8 @@ objects of a `CFG_INSECURE=n` build (their symbol tables, and the disassembly of
   i.MX 95 links the ELE driver's own instead (`core/drivers/crypto/ele/ele.c`: `plat_rng_init`,
   `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id`, `plat_get_aslr_seed`), and a platform without them would fail to
   link rather than fall back;
-- stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:169`,
-  `:173`), and the REE FS then reads and raises a rollback counter (`nv_counter_get_ree_fs`,
+- stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:170`,
+  `:174`), and the REE FS then reads and raises a rollback counter (`nv_counter_get_ree_fs`,
   `nv_counter_incr_ree_fs_to`) when it opens its directory file and commits a write. This tree defines both only as
   weak stubs returning `TEE_ERROR_NOT_IMPLEMENTED` (`core/kernel/nv_counter.c:8-16`); `core/tee/tee_ree_fs.c:626-632`
   and `:665-675` carry on past that error only with `CFG_INSECURE=y`. With `n` every REE FS object open and commit
@@ -244,8 +244,8 @@ reads both lines from the inc and stops if either lacks `CFG_ENABLE_EMBEDDED_TES
 `CFG_TA_MBEDTLS_SELF_TEST=n` (the gate also `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`) or carries `CFG_INSECURE`. The inc's gate also checks the selection's
 `TRUSTED_IMX95_FTPM_NV_CONF` set, and the script stops if that set's `CFG_INSECURE` differs from its flag set's. `test/secure_world_build_test.sh` builds from a repository copy whose inc
 is edited; `test/platform_image_ftpm_test.sh` and `test/platform_image_optee_flags_test.sh` run the inc's check on `conf.mk`
-fixtures. The image was never parsed or built
-with the `rpmb` selection.
+fixtures. The image was parsed with the `rpmb` selection
+([ftpm/rpmb-parse.md](../ftpm/rpmb-parse.md)), never built with it.
 
 ## Reproducibility
 
@@ -302,7 +302,8 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, and the `TRUSTED_IMX95_TFA_RELEASE` line of
 `platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries.
-The `rpmb` build is described in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
+[ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built) describes an earlier `rpmb` build of another
+configuration: its hashes are not those of the table above, and the storage flags it lists lack `CFG_INSECURE`.
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
