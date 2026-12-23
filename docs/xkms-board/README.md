@@ -6,11 +6,18 @@ ssh target is always an argument; no address is kept in the repository.
 Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress;
 the owner approved it. It is not done.
 
+To run xkmsd, start with [user.md](user.md). Every option, variable and exit
+code is in [cli.md](cli.md). This page says how the scripts work.
+
+The deploy updates an xkmsd that is already installed in `/usr/local/bin`. It
+does no first installation, and it refuses the platform image, which keeps
+xkmsd in `/usr/bin` and mounts a partition at `/var/lib/xkms`.
+
 | Step | Command | Result |
 | --- | --- | --- |
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
 | Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
-| Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
+| Roll back (**erases** every key and setting made since that backup) | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored; xkmsd sealed; no new backup taken |
 | Unseal only | `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> <ssh target>` | the running xkmsd unsealed; no stop, install or backup; exit 0 only when unsealed (`--barrier-status` just reports it) |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
 | Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
@@ -62,8 +69,10 @@ shared `GOPATH` and `GOCACHE` above.
 Preflight, upload and hash check, stop, back up `/usr/local/bin/xkmsd`,
 `/etc/xkms` and `/var/lib/xkms` with a SHA256SUMS list, install, start, then a
 health check: unit active, a listener owned by the daemon, the version names
-the build's commit, the unit stays up. Any failure restores the backup and
-exits nonzero. A restore first stops the unit and proves it stopped (the
+the build's commit, the unit stays up. Any failure exits nonzero. A failure
+from the install on restores the backup. One before the stop leaves the old
+xkmsd running, and a failed backup starts it again; neither installs
+anything. A restore first stops the unit and proves it stopped (the
 stop succeeded, the unit is inactive with no MainPID, no xkmsd process is
 left); otherwise it refuses and leaves the live tree untouched. A restore
 renames each live item aside before its restored copy takes its place and
@@ -71,8 +80,8 @@ deletes nothing live until the restored tree matches the backup's hashes; a
 failed rename puts back what was already swapped and stops, naming the
 backup. Because a restore replaces `/usr/local/bin/xkmsd`, `/etc/xkms` and
 `/var/lib/xkms` whole, preflight (and `--rollback`) refuses, before stopping
-xkmsd, when any of them is or holds a mount point (`findmnt`, else
-`/proc/self/mountinfo`). Preflight
+xkmsd, when any of them is a symlink, or is or holds a mount point (`findmnt`,
+else `/proc/self/mountinfo`). Preflight
 reserves room on each filesystem for the backup, the staged binary and the
 copies a rollback makes beside the live trees. The newest 5 backups are kept. `--dry-run` contacts nothing.
 xkmsd has no config validate mode, so a bad config shows as a failed start.
@@ -120,7 +129,7 @@ A wildcard listener is probed on a board address it accepts, taken from
 
 - the IPv4 wildcard: the first IPv4 address, even when IPv6 is listed first;
 - `ss`'s IPv6-only wildcard `[::]`: the first IPv6 address, else IPv6 loopback;
-- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6;
+- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6, then IPv6 loopback;
 - `::` from `netstat` or `/proc/net/tcp6`, which cannot tell the two apart:
   IPv6 first (both kinds accept it), then IPv4, then IPv6 loopback.
 
@@ -200,7 +209,8 @@ the way the deploy's health check does. It prints one line:
 | `current <commit>` | 0 |
 | `behind: board <reported>, latest <commit>` | 10 (without `--apply`) |
 | `unknown: <reason>` (no commit in the answer, or ssh failed) | 1 |
-| any other error (the ref does not resolve, the build failed) | 1 |
+| the ref does not resolve, or the build directory is missing or names another commit | 1 |
+| the build or the deploy failed (`--apply`) | that script's own status |
 | usage | 2 |
 
 With `--apply` and behind, it runs the build for that commit, then the deploy
@@ -222,6 +232,9 @@ The upgrade test uses a local bare repository, a stub ssh and stub build and
 deploy scripts. The burn-in run on the board is a separate step.
 
 ## Rescue
+
+A full restore overwrites the whole eMMC, both boot partitions included. It
+erases xkmsd, its keys and its backups, and it needs the owner's approval.
 
 To put the whole eMMC back to a stock backup,
 `scripts/board-rescue/restore.sh` kexecs the board, over its ssh session,
@@ -266,5 +279,5 @@ stops applying, so a dropped client can reconnect with `--no-kexec` until
 `restore.sh` refuses a `--deadline` below its estimate of the restore's
 time. `restore.sh` refuses the kexec unless the running kernel has a `watchdog0`
 whose driver is built into its kernel, naming what is missing. Details and
-the open question of what the System Manager does on a watchdog timeout are
+what the System Manager is configured to do on a watchdog timeout are
 in [the rescue README](../../scripts/board-rescue/README.md#hardware-watchdog).
