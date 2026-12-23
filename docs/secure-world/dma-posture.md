@@ -1,8 +1,11 @@
 # DMA posture: the SMMUv3 in front of the PCIe, Ethernet and USB masters
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> Conflicts with this document are defects. Fix them here first.
+
 `scripts/dma-posture-check.py` answers one question offline: does the SoC's Arm SMMUv3 still sit between
 the board's DMA masters and DRAM? It reads what a platform-image build produces, and what a booted image
-exposes, and needs no board. Issue #328; the `secure-world` row.
+exposes, and needs no board. Every flag is in [cli.md](cli.md).
 
 ## 1. Why it matters
 
@@ -26,8 +29,8 @@ undo the SMMU, which is why the checker exists.
 Each line the script prints is `PASS|FAIL|INFO <check>: <detail>`, naming the node path, argument or
 symbol; the last line is `SUMMARY dma-posture: PASS|FAIL`. Exit 0 on pass, 1 on any FAIL, 2 on a usage
 error or an input it cannot read (a missing file, a property whose length is not a whole number of
-cells, a dangling `iommus` phandle, a target without `#iommu-cells`, a malformed `iommu-map` or a kernel
-config line it cannot parse).
+cells, a dangling `iommus` phandle, a target without `#iommu-cells`, a malformed `iommu-map`, a kernel
+config line it cannot parse, or a command line with an unterminated double quote).
 
 ### 2.1 Device tree (`--dt-dir` or `--dtb`)
 
@@ -45,9 +48,15 @@ The master classes are one table in the script (`--list-masters` prints it): PCI
 functions (`pci1131,e10x`, `pci1131,ef00` and the LS1028A IDs) and USB controllers (`snps,dwc3`,
 `fsl,imx*-usb`, `chipidea,usb2`). A node is enabled only when it and every parent are.
 
+`--open-function PATH` (repeatable, with `--dt-dir` or `--dtb`) names one PCI function whose unmapped requester ID is
+a known open finding. That one fault prints as `INFO open dt-master` in place of `FAIL` and does not count in the exit
+code. Every other fault of the function still FAILs: no `iommu-map` on its host, no `reg`, or a map entry to no node or
+to a disabled SMMU. A path that names no node in the tree is a FAIL; a path that is not absolute exits 2.
+
 ### 2.2 Kernel command line (`--cmdline FILE`, `--cmdline-string S`)
 
-Without either, the script reads `/chosen/bootargs` from `--dt-dir` and says which source it used.
+Without either, the script reads `/chosen/bootargs` from the tree or the blob. The `INFO cmdline-source` line says
+which source it used, or that the command line was not checked.
 Arguments are split as the kernel splits them (double quotes group, arguments after a bare `--` go to
 init and are not checked). Names are matched as the kernel's `parameq` matches them: `-` and `_` are the
 same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothing (it is listed as INFO).
@@ -68,7 +77,7 @@ same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothin
 | `CONFIG_ARM_SMMU_V3` not `y` (unset or `m`) | FAIL: the driver is not there from boot |
 | `CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y` | FAIL |
 | `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY`, `CONFIG_DMA_RESTRICTED_POOL` | INFO |
-| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y`. Under `CONFIG_CMDLINE_EXTEND=y` the kernel appends it to the boot loader's line in a 2048-byte buffer, and the check reads the joined line: a `--` in the boot loader's line hands the built-in arguments to init, and a boot loader's line that fills the buffer cuts them off. With no boot loader's line checked, a built-in true value is not counted (fail closed). Otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed) |
+| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y`. Under `CONFIG_CMDLINE_EXTEND=y` the kernel appends it to the boot loader's line in a 2048-byte buffer, and the check reads the joined line: a `--` in the boot loader's line hands the built-in arguments to init, and a boot loader's line that fills the buffer cuts them off. With no boot loader's line checked, a built-in true value is not counted (fail closed). An `INFO cmdline-extend` line says so when a built-in `iommu.strict=` does not count. Otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed) |
 | Effective invalidation (`dma-strict`): the last `iommu.strict=` the kernel accepts on the checked command line, or, with none, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` (the kernel's `iommu_dma_strict` starts from that symbol) | FAIL when lazy: `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y` (or neither choice set) with no `iommu.strict=1` overriding it, also when no command line was checked |
 
 The input is a full `.config` (as the kernel build writes it). A defconfig leaves out symbols at their
@@ -87,7 +96,7 @@ On a live tree captured from a booted image: `scripts/secure-world-board-capture
 on the host ([board-check.md](board-check.md#the-capture-read-only)).
 
 `/proc/cmdline` is the command line the kernel used; `/chosen/bootargs` in the captured tree is the same
-string as the boot loader passed it. No board step runs in this slice.
+string as the boot loader passed it.
 
 A flattened `.dtb` (FDT version 17) is read with `--dtb FILE` in place of `--dt-dir`, through the FDT parser of
 `scripts/dtb-secure-window-check.py`. A blob carries `/chosen/bootargs` only when the device tree source sets it;
@@ -139,9 +148,9 @@ stream `0xd` at 3266) are outside the master classes.
   `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device
   tree has no SMMU translation for any master: the checker FAILs `dt-smmu` and every master on it. The
   image does not build it: `platform-image/conf/distro/trusted-imx95.conf` sets `KERNEL_DEVICETREE` to
-  `freescale/imx95-19x19-frdm-pro-trusted.dtb` alone (row 377 slice 6), which replaces this machine list and with it
-  `-root` and every other variant. A boot loader that still loads a BSP blob is caught by the live checks of
-  slice 8, not by the build.
+  `freescale/imx95-19x19-frdm-pro-trusted.dtb` alone, which replaces this machine list and with it
+  `-root` and every other variant. A boot loader that still loads a BSP blob is caught by the live checks
+  ([board-check.md](board-check.md)), not by the build.
 - No other `imx95*` overlay in the directory sets `smmu`, `iommu-map` or `iommus`, except
   `imx95-19x19-evk-pcie1-ep.dtso`, which only EVK device trees use (`Makefile:1023-1024`).
 
@@ -189,8 +198,8 @@ controllers PASS, as read from the sources above. One FAIL, `dt-master` on the N
 `rcec@1,0` is in no `iommu-map` entry. The node is a root complex event collector (`reg = <0x800 ...>`, no
 `compatible`, one interrupt) that the SoC file lists under `netc_bus0`; the map's eight entries cover device 0, 2, 4, 8,
 16, 18, 20 and 24, function 0, and not device 1. The checker's rule fails any enabled listed function outside the
-master classes whose requester ID the map misses; the rule is not relaxed here. Whether an event collector issues
-any DMA is not read, so the FAIL is an open finding for the SoC's device tree, not a confirmed gap.
+master classes whose requester ID the map misses. Whether an event collector issues any DMA is not read, so this is an
+open finding for the SoC's device tree, not a confirmed gap.
 
 | Blob | SHA-256 | `dma-posture-check.py` |
 |---|---|---|
@@ -211,23 +220,29 @@ any DMA is not read, so the FAIL is an open finding for the SoC's device tree, n
 | `-waveshare-7inch-c-panel` | `94cd1741e8958f80ae2f683b9884a6112524ae848f0c530db7694de35af62a8c` | same one FAIL |
 
 The `-root` result confirms the overlay read above: `imx95-jailhouse-root.dtso` disables the SMMU in the built
-blob. Which blob the board boots is still to be confirmed on a captured live tree.
+blob. Which blob a board boots is read from a capture (section 5).
 
 ### 4.2 Image gate verdict on the recorded inputs
 
 `scripts/platform-image-dt-check.sh` (`make platform-image-dt-check DEPLOY=<dir> [KCONFIG=<file>]`) is the image
 gate. On every `*.dtb` at the top of a deploy directory it runs `scripts/dtb-secure-window-check.py --dtb <blob>
---require-coverage` and `scripts/dma-posture-check.py --dtb <blob>`, and with `--kconfig` it runs
+--require-coverage` and `scripts/dma-posture-check.py --dtb <blob>` with the named open findings below, and with `--kconfig` it runs
 `scripts/dma-posture-check.py --kconfig <file>`. It prints each checker's lines indented under an `INFO file:` line
 naming the file and the checker, one `PASS gate:`/`FAIL gate:` line per run, and ends in one
-`SUMMARY platform-image-dt:` line. It adds no rule and relaxes none: a checker's FAIL is the gate's FAIL (exit 1),
+`SUMMARY platform-image-dt:` line. A checker's FAIL is the gate's FAIL (exit 1),
 a checker's exit 2 (a blob or configuration it cannot read) or any exit other than 0, 1 or 2 is the gate's exit 2,
 and a directory with no `*.dtb` is a FAIL. Every checker runs on every file even after a failure.
+
+**Named open findings.** `platform-image/dt-open-findings.txt` lists one finding per line: an absolute node path,
+whitespace, then the reason. The variable `PLATFORM_IMAGE_DT_OPEN_FINDINGS` names another file. The gate prints each as
+`INFO open-finding` and passes its path as `--open-function` to every `dma-posture-check.py --dtb` run (section 2.1), so
+that one fault no longer fails the gate. A line without a reason, a malformed path or an unreadable list exits 2.
+
 `scripts/platform-image-kernel-config.sh` runs the kernel-configuration half (`--kconfig-only`) after its own
 symbol check. `scripts/platform-image-build.sh` runs the whole gate on its deploy directory (below).
 
 The verdict below is computed from the lines recorded in 4.1 and in
-[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs), not from a new build:
+[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs), without the named open findings:
 
 | Input | Gate verdict |
 |---|---|
@@ -237,29 +252,21 @@ The verdict below is computed from the lines recorded in 4.1 and in
 | the resolved `.config` | PASS |
 
 Every blob fails, so the gate on these inputs ends in `SUMMARY platform-image-dt: FAIL` with exit 1; no recorded
-input is one a checker cannot load. The device tree of row 377 slice 6,
-`platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts` (the window reservation and the CMA
-`alloc-ranges` above the window), is now the one blob the image builds and deploys. It is expected to pass both reservation checks. Its one
-`dt-master` finding, `rcec@1,0` in no `iommu-map` entry, is a named open finding of the gate
-(`platform-image/dt-open-findings.txt`), printed as `INFO open` in place of FAIL: accepted (owner decision 1873,
-queue item 456: every recommendation of the board-row plans accepted as written), the plan's answer being a named
-open finding in the gate until a B1 or B2 capture shows whether the collector is bound and issues DMA, with no
-guessed stream ID. `scripts/platform-image-build.sh` runs the gate on its deploy directory after bitbake and before
-it publishes anything; on a FAIL it publishes nothing.
+input is one a checker cannot load. The image builds and deploys one other blob,
+`platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`, which has the window reservation and the
+CMA `alloc-ranges` above the window. Its one `dt-master` finding, `rcec@1,0` in no `iommu-map` entry, is the one entry of
+`platform-image/dt-open-findings.txt`. It stays a named open finding until a capture shows whether the collector issues
+DMA; no stream ID is guessed. `scripts/platform-image-build.sh` runs the gate on its deploy directory after bitbake and
+before it publishes anything; on a FAIL it publishes nothing.
 
 #### The gate on a real deploy directory
 
 A Yocto build of `trusted-imx95-image` and `trusted-imx95-image-debug` (NXP manifest commit
 `0c44ab18abe471b4326037b61893f4e69b6fc182`, tag `lf-6.18.37-2.1.0`, of `platform-image/manifest.lock`) from a clean
-checkout of row 377's branch published its output: `build-info.txt` records that manifest commit and
-`platform_image_dirty=no`, and `sha256sum -c SHA256SUMS` passes on every published file. An earlier build of the
-same tree stopped in `trusted-imx95-image:do_rootfs` on eight setuid or setgid files of shadow, and its deploy
-directory held ten BSP device trees beside the trusted one, so its gate run ended
-`SUMMARY platform-image-dt: FAIL (33 dtb, 67 checker runs, 36 failed, 0 unreadable)`. The image now clears those
-eight files' bits ([rootfs-audit.md](../platform-image/rootfs-audit.md)) and the distro removes the BSP's blobs from
-`KERNEL_DEVICETREE` ([build.md](../platform-image/build.md)).
-
-The deploy directory now holds one device tree, `imx95-19x19-frdm-pro-trusted.dtb`, under its own name and its two
+checkout published its output: `build-info.txt` records that manifest commit and `platform_image_dirty=no`, and
+`sha256sum -c SHA256SUMS` passes on every published file. The distro keeps the BSP's blobs out of `KERNEL_DEVICETREE`
+([build.md](../platform-image/build.md)), so the deploy directory holds one device tree,
+`imx95-19x19-frdm-pro-trusted.dtb`, under its own name and its two
 link names (the kernel-version one and the machine-suffixed one); each name gives the same lines.
 `make platform-image-dt-check DEPLOY=<deploy directory> KCONFIG=<the kernel's built .config>` ran on it:
 
@@ -286,16 +293,15 @@ The build's own gate run, on the same directory without the kernel configuration
 ## 5. Not covered here
 
 - The board step itself. `scripts/secure-world-board-capture.sh` captures it
-  ([board-check.md](board-check.md#the-capture-read-only)), and that capture answers the two things #440 left to a
-  live tree: which blob the board boots (`/sys/firmware/fdt`), and the command line the boot loader passes
-  (`/proc/cmdline`, checked against the blob's `/chosen/bootargs`).
-  Plan 377's step B1 read both on the development board's stock image on 2026-12-09
-  ([board-check.md](board-check.md#observed-on-the-stock-image-step-b1-2026-12-09)): the booted blob is the
+  ([board-check.md](board-check.md#the-capture-read-only)). A capture answers two things a build cannot: which blob the
+  board boots (`/sys/firmware/fdt`), and the command line the boot loader passes (`/proc/cmdline`, checked against the
+  blob's `/chosen/bootargs`). On the board's stock image, 2026-12-09
+  ([board-check.md](board-check.md#observed-on-the-stock-image-2026-12-09)): the booted blob is the
   `NXP FRDM-IMX95-PRO` tree (compatible `fsl,frdm-imx95-pro`, U-Boot `2026.04-lf_v2026.04`, Linux `6.18.20-2.0.0`),
   and its command line is `console=ttyLP0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw`, equal to the blob's
   `/chosen/bootargs`; `cmdline` PASSes on both. `dt-master` FAILs on `rcec@1,0` in the live tree and in the blob, as
   in 4.2. Both root complex event collectors (class 0x080700, the `rcec@1,0` functions at PCI 0002:00:01.0 and
   0003:01:01.0) are bound to the generic `pcieport` driver; no endpoint driver binds them. The capture shows the
-  binding, not whether a collector issues DMA, so the `rcec@1,0` finding stays open. Steps B2 and B3 (this
-  repository's build in RAM) are not run yet.
+  binding, not whether a collector issues DMA, so the `rcec@1,0` finding stays open. This repository's
+  build has not run on the board.
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.
