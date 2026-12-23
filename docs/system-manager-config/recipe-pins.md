@@ -1,5 +1,8 @@
 # System Manager recipe pins check
 
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
 `scripts/sm-recipe-pins-check.py` checks, offline, that the platform image's System Manager recipe
 builds the firmware `system-manager/sm.lock` pins, and reports which of
 `system-manager/patches/` the image route does not carry. It reads recipe, conf and lock files as
@@ -74,7 +77,8 @@ The parser covers the part of BitBake syntax these files use:
 
 Conf files go in this order: every `conf/layer.conf` of the given trees and of `platform-image/`,
 read as if all were in `BBLAYERS` (BitBake reads them before the machine and distro confs, so a
-plain `=` there beats a recipe's `?=` or `??=` default); then the machine conf (`meta-imx-bsp/conf/machine/<machine>.conf`) and
+plain `=` there beats a recipe's `?=` or `??=` default); then the machine conf
+(`meta-imx-bsp/conf/machine/<machine>.conf`) and
 the files it requires, then the image's distro conf `platform-image/conf/distro/trusted-imx95.conf`.
 The recipe store is a copy of that, then the recipe, then every bbappend whose name matches the
 recipe's version, in the given trees and under `platform-image/`, and that BitBake reads.
@@ -123,7 +127,8 @@ In-tree checks (always run):
     item (an `:append` or `.=` whose value does not start with a space, a `:prepend` or `=.`
     whose value does not end with one); a `SRC_URI` addition carrying anything other than local
     files (the `file` fetcher), or an item holding a `${...}` the check does not expand there
-    (a `file` item whose path is `${X}` can expand to several items); an `unset` of any of these variables; the old override syntax
+    (a `file` item whose path is `${X}` can expand to several items); an `unset` of any of these variables; the old
+    override syntax
     (`SRC_URI_append`, `SRCREV_append`) on any of them; an anonymous python function.
 
   The same rules hold for the files the layer's `imx-system-manager` files include or inherit,
@@ -154,7 +159,8 @@ In-tree checks (always run):
   established either when an include in the bbappend cannot be read, when a class it inherits
   sets `FILESEXTRAPATHS`, when any file the recipe store reads sets `FILESPATH` or unsets either
   variable, or when a deferred class sets `FILESEXTRAPATHS` after every bbappend. The bbappends
-  that count include those in every given tree, meta-imx's among them, not only the layer's. A file that is in no directory the bbappends name, nor in `files/` or
+  that count include those in every given tree, meta-imx's among them, not only the layer's. A file that is in no
+  directory the bbappends name, nor in `files/` or
   `imx-system-manager/` beside the bbappend, is exit 2. Only a bbappend that BitBake reads (`BBFILES`,
   `BBFILES_DYNAMIC`, `BBMASK`, above) and that applies to the recipe the image builds counts:
   `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
@@ -221,7 +227,8 @@ Recipe checks (with `--meta-imx`):
   or `oe_runmake`, or any `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` or exported `M` or `CONFIG`, makes
   both verdicts UNKNOWN, and fails layer-override in this layer's System Manager files.
 - **parse**: FAIL, naming file:line, for each anonymous python function, event handler, `:=`
-  inline python or other python that runs at parse time (listed above) in the recipe, the files it requires, the classes it, its bbappends or the
+  inline python or other python that runs at parse time (listed above) in the recipe, the files it requires, the
+  classes it, its bbappends or the
   configuration inherit, or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
@@ -277,8 +284,6 @@ meta-freescale at `layer_meta_freescale_commit` `ca31f33c5b5e433939c5f8442d2de56
   - line 21: `require`
   - line 23: monitor mode through `PACKAGECONFIG`, not `SYSTEM_MANAGER_MONITOR_MODE`
 
-An earlier read took meta-freescale at branch `wrynose` (`2d08c05`). The image pins `ca31f33`, so the citations above are from `ca31f33`.
-
 In this repository:
 
 - `system-manager/sm.lock`: the pins.
@@ -292,21 +297,26 @@ In this repository:
 
 ## Findings
 
-Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
+Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the pins agree:
 
 - `SRCREV` is `sm_commit` (`eec2328`).
 - `SYSTEM_MANAGER_CONFIG` resolves to `mx95frdm-pro` from the machine conf.
-- `SYSTEM_MANAGER_MONITOR_MODE` was 2 then, from the include's weak default. Since slice H1 of
-  [docs/plans/379.md](../plans/379.md) it is 0, from the distro conf's one plain assignment,
-  equal to `sm_monitor_mode=0`.
+- `SYSTEM_MANAGER_MONITOR_MODE` is 0, equal to `sm_monitor_mode=0`: the image's distro conf assigns it once, over the
+  weak default of 2 in the recipe's include.
 - The platform-image layer overrides none of the others.
 
-That read predates five rules: the layer confs read first, the anonymous python FAIL, the
-bbappend version match, the `BBFILES`/`BBMASK` gate on recipes and bbappends, and
-`SRC_URI:remove`. It has not been repeated with them, nor with inherited classes and UNKNOWN.
-A run with these trees now reports UNKNOWN, not PASS. Files outside them are not read: poky's
-distro conf, which the image's distro conf requires, and oe-core's files that the machine conf
-requires. `--tree-only` on this repository gives UNKNOWN for the poky distro conf.
+The run as a whole ends in `SUMMARY sm-recipe-pins: FAIL`, exit 1, because the check does not evaluate python:
+
+- Three `FAIL parse` lines name python in meta-freescale classes that runs at parse time:
+  `classes/machine-overrides-extender.bbclass` lines 60 and 82 (event handlers) and
+  `classes/fsl-dynamic-packagearch.bbclass` line 32.
+- `srcrev`, and the `EXTRA_OEMAKE` part of `config` and `monitor-mode`, are UNKNOWN. So are the files outside the two
+  trees: poky's distro conf, and oe-core's tune file and `deploy` class.
+- `image-delta` counts no patch as carried, since that python could set `SRC_URI`. So `--strict-delta` fails with
+  these trees.
+
+`--tree-only` on this repository exits 0 with UNKNOWN, for poky's distro conf alone, and finds all four patches
+carried.
 
 **Recipe selection.** BitBake selects meta-imx's `imx-system-manager_2026q3.bb`:
 

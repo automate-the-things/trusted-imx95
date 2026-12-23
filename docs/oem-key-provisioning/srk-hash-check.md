@@ -1,16 +1,18 @@
 # SRK hash check of a public SRK set
 
-> **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #163
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page belongs to the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). [cli.md](cli.md) lists the commands.
 
 A host-side check. It computes the SRK table hash of four public SRK keys or certificates and compares it with an
 expected value kept in a file. It touches no board, no fuse and no life-cycle state; `test/okp_host_only_test.sh` reads its scripts and fails on any device-transport tool or path in them.
 
 **Programming the SRK hash into a device is the owner's decision alone. It is not scripted here and this file gives
 no command for it.** The same holds for the life-cycle close
-([architecture.md](architecture.md#life-cycle-close)). The write needs the owner's recorded approval. On a development
-board it is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
-written; plan 381, question 3): no. At the station only, after B1, plan 381's read-only read of the silicon revision,
-gives the revision and with it the hash width. The check prints no fuse word layout; where the hash goes on
+([architecture.md](architecture.md#life-cycle-close)). The SRK hash fuses are never written on a
+development board. They are written at the station only, with the owner's recorded approval, after a read-only read of
+the silicon revision has given the hash width. The check prints no fuse word layout; where the hash goes on
 the i.MX 95 is the fuse map's question.
 
 ## Use
@@ -19,16 +21,21 @@ the i.MX 95 is the fuse map's question.
 make srk-hash-check SRK_EXPECTED=<expected-hash-file> SRK_FILES="<srk0> <srk1> <srk2> <srk3>"
 ```
 
-- `<expected-hash-file>` holds the expected hash as one hex string of 128 digits, any case.
+- `<expected-hash-file>` holds the expected hash as one hex string of 128 digits, any case. Whitespace is ignored.
 - The four SRK files are PEM certificates (`BEGIN CERTIFICATE`) or PEM public keys in SubjectPublicKeyInfo form
   (`BEGIN PUBLIC KEY`), in SRK index order. Other labels are refused, including the PKCS#1 `BEGIN RSA PUBLIC KEY`.
   Convert such a key first, for example `openssl rsa -RSAPublicKey_in -pubin -in old.pem -pubout -out spki.pem`
   (the form `nxpcrypto key generate` writes as `.pub` is already SubjectPublicKeyInfo).
-- Output: `SRK table hash: <hex>`, then `srk-hash-check: match` or `srk-hash-check: mismatch`.
+- Output: `SRK table hash: <hex>`, then `srk-hash-check: match` or `srk-hash-check: mismatch (expected <hex>)`,
+  all on standard output. A refusal is one line on standard error.
+- `AHAB_TEST_CURVE` is the curve of the throwaway signer: `secp384r1` (the default) or `secp256r1`. Any other value is
+  refused. It does not change the hash.
+- `SPSDK_VENV` and `TMPDIR` choose where the SPSDK environment and the work directory go; both must be outside the clone
+  ([cli.md](cli.md#environment)).
 
-The script's exit codes are 0 for a match, 1 for a mismatch and 2 for a refused input or usage error. `make` returns
-2 for any failed recipe, so through `make` a mismatch and a refused input look alike. A caller that must tell them
-apart runs the script directly:
+The script's exit codes are 0 for a match, 1 for a mismatch or a failure to set up the SPSDK environment, and 2 for a
+refused input or usage error. Only the line `srk-hash-check: mismatch` proves a mismatch. `make` returns 2 for any
+failed recipe, so through `make` the causes look alike. A caller that must tell them apart runs the script directly:
 
 ```text
 scripts/ahab/srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>
@@ -40,6 +47,10 @@ scripts/ahab/srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>
 - Any file that is not a PEM public key or PEM certificate (DER, empty, anything else).
 - Any count of files other than four.
 - An expected-hash file that is not 128 hex digits.
+- A work directory inside the clone.
+
+It does not consult the list of public test SRKs. `scripts/ahab/srk-denylist.py` does
+([cli.md](cli.md#public-test-srk-list)).
 
 ## How the hash is computed
 
@@ -54,8 +65,8 @@ its own work directory (outside the clone, deleted on exit) and never uses it to
 side is in [boot-container/signing-pipeline.md](../boot-container/signing-pipeline.md).
 
 `test/srk_hash_check_test.sh` covers match, mismatch, wrong SRK count and a refused private key, on a test PKI
-generated per run. Its expected value comes from `nxpimage ahab export` of a container signed with that PKI, not from
-the script under test.
+generated per run. Its expected value is the SRK hash that `nxpimage ahab verify` reports for a container exported
+and signed with that PKI, not a value from the script under test.
 
 ## Provisional defaults
 
