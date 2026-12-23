@@ -108,10 +108,9 @@ These are the owner's to answer. They are questions 1, 3 and 10 of [the row's pl
    the boot-container row.
 
 On a development board, a test image boots from a removable microSD or by serial download to RAM, for observation
-only; nothing in that boot writes the eMMC boot partitions or any fuse (owner decision 1873, queue item 457). The
-row's scripts write none of the regions above to an eMMC. The one tool here that writes an eMMC is
-[board rescue](../../scripts/board-rescue/README.md): it restores a stock backup of the user area and both boot
-partitions, and never writes this image's layout.
+only: in such a boot nothing writes the eMMC boot partitions or any fuse. The row's scripts write none of the regions
+above to an eMMC. The one tool here that writes an eMMC is [board rescue](../../scripts/board-rescue/README.md): it
+restores a stock backup of the user area and both boot partitions, and never writes this image's layout.
 
 ## Board steps
 
