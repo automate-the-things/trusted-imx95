@@ -297,7 +297,7 @@ The build's own gate run, on the same directory without the kernel configuration
 - The board step itself. `scripts/secure-world-board-capture.sh` captures it
   ([board-check.md](board-check.md#the-capture-read-only)). A capture answers two things a build cannot: which blob the
   board boots (`/sys/firmware/fdt`), and the command line the boot loader passes (`/proc/cmdline`, checked against the
-  blob's `/chosen/bootargs`). On the board's stock image, 2026-12-09
+  blob's `/chosen/bootargs`). On the board's stock image
   ([board-check.md](board-check.md#observed-on-the-stock-image-2026-12-09)): the booted blob is the
   `NXP FRDM-IMX95-PRO` tree (compatible `fsl,frdm-imx95-pro`, U-Boot `2026.04-lf_v2026.04`, Linux `6.18.20-2.0.0`),
   and its command line is `console=ttyLP0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw`, equal to the blob's
