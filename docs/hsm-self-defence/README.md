@@ -1,6 +1,6 @@
 # hsm-self-defence
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This repository builds two parts of the feature: the Cortex-A55 tamper detector and the measurement-only IMA log. The
@@ -46,13 +46,16 @@ measurement-only IMA log be built. It fails on:
 
 These are this project's design constraints for the folder, not vendor statements.
 
-- No permanent hardware change without the owner's explicit approval: no fuse write (including the sensor-disable
-  fuses, which can be set only while OEM open; IMX95RM §13.5, §16.6), no life-cycle move (OEM closed is
-  irreversible; AN14579 Rev. 1.0 §3), no board rework and no arming of active tamper, which zeroises secrets and can
-  lose keys. A tamper response never uses a life-cycle or fuse action.
-- The J6 header does not reach the tamper pads as the board ships. The rework that connects it must remove the I2C
-  links before fitting the tamper links; fitting both would tie a 3.3 V bus to the 1.8 V tamper pads. The rework waits
-  on the i.MX 95 Security Reference Manual and on the owner's explicit approval.
+- No permanent hardware change without the owner's explicit approval: no fuse write (including the fuses that disable
+  the voltage and glitch sensors, which can be set only while OEM open; IMX95RM §16.6, p. 364), no life-cycle move (OEM
+  closed is irreversible; AN14579 Rev. 1.0 §3.3, p. 4), no board rework and no arming of active tamper, which can lose
+  keys. On a violation the BBSM security monitor erases its own secret data (IMX95RM Ch. 16, p. 363); what the enclave
+  erases is not in that manual. A tamper response never uses a life-cycle or fuse action.
+- The J6 header does not reach the tamper pads as the board ships. The rework that connects it must take off the I2C
+  links R625 and R626 before fitting the tamper links R623 and R624 (UM12527 Rev. 1.0 §2.20, Table 16, p. 23). The I2C
+  side is pulled up from 3.3 V and the tamper pads from 1.8 V (design files 95794 rev B1, netlist), so fitting both
+  pairs would tie a 3.3 V bus to the 1.8 V tamper pads. The rework waits on the i.MX 95 Security Reference Manual and
+  on the owner's explicit approval.
 - The Cortex-A55 is the side under attack, so it is a witness only: it never decides or issues a key deletion
   ([a55-tamper-response-design.md](a55-tamper-response-design.md)).
 - A production image is to disable debugfs ([a55-self-defence-design.md](a55-self-defence-design.md)). The image does not
@@ -61,3 +64,9 @@ These are this project's design constraints for the folder, not vendor statement
   monotonic-counter flag, and it is not counted as irreversible until hardware shows a restored pre-deletion blob is rejected after a reset.
 - The board's long-term keys stay in the enclave; the fTPM's identity keys in OP-TEE are not board keys. Software
   cryptography on the A55 makes no claim against power, electromagnetic or fault attacks.
+
+Not read on a board:
+
+- the voltages on J6 and which links are fitted: they come from the board manual and the design files, not from a
+  measurement;
+- the rejection of a restored pre-deletion blob after a reset, so no key deletion counts as irreversible yet.
