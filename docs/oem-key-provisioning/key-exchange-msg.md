@@ -1,14 +1,25 @@
 # Key-exchange signed message on a test SRK set
 
-> **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #163
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page belongs to the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). [cli.md](cli.md) lists the commands.
 
 A host-side exercise of the message format. `make okp-keyexchange-test` builds a `key_exchange_req` signed message for
 `mimx9596` (revision `b0`) with the pinned SPSDK, signed by a throwaway test SRK set, and verifies it with
 `nxpimage signed-msg verify`.
 
 **This exercises the message format only. It sends nothing to a device, proves nothing about a real enclave, and this
-file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning station ([architecture.md](architecture.md#provisioning-flow)). On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused. The message holds no ECDH key: the template's
-optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the digests and key IDs are zero test values.
+file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts
+and fails on any device-transport tool or path in them.
+
+Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning
+station ([architecture.md](architecture.md#provisioning-flow)). No key exchange or import runs on a development board,
+not even a volatile one on throwaway keys, until the condition in
+[architecture.md](architecture.md#order-of-the-steps) is met.
+
+The message holds no ECDH key: the template's optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out,
+and the digests and key IDs are zero test values.
 
 ## What the test does
 
@@ -35,14 +46,15 @@ of `test/fixtures/okp-msg` with the pinned SPSDK and fails when a pin or configu
 
 ## Findings with the pinned SPSDK 3.15.0
 
-Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.15.0).
+These hold for the version pinned in `scripts/ahab/requirements.txt` (SPSDK 3.15.0).
 
 - **SPSDK `verify` does not check the signature at the pinned version.** `nxpimage signed-msg verify` took a flipped
   byte at every probed offset of the signature's r and s values (every eighth byte after the 8-byte signature header)
   without complaint, and a flipped byte in the message body (the command fields). It rejected flips in the header, in
   the first byte of the signature header (a pre-parse check, not a signature check) and in the SRK table. A message whose signature
   was altered therefore passes `verify`. The test asserts the signature with the independent check of step 4, and
-  records that SPSDK `verify` accepts a flipped body byte. A caller must not rely on `verify` for authenticity.
+  prints whether SPSDK `verify` accepts a flipped body byte without requiring either answer. A caller must not rely on
+  `verify` for authenticity.
 - `nxpimage signed-msg export` accepted a signer key that is not in the SRK table. The test therefore stands in for
   "signed by a different SRK" with a message built under another SRK set (step 6) and the SRK table hash comparison.
 
