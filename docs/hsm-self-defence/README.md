@@ -47,9 +47,9 @@ measurement-only IMA log be built. It fails on:
 These are this project's design constraints for the folder, not vendor statements.
 
 - No permanent hardware change without the owner's explicit approval: no fuse write (including the fuses that disable
-  the voltage and glitch sensors, which can be set only while OEM open; IMX95RM §16.6, p. 364), no life-cycle move (OEM
+  the voltage and glitch sensors, which can be set only while OEM open; IMX95RM Rev. 7 §16.6, p. 364), no life-cycle move (OEM
   closed is irreversible; AN14579 Rev. 1.0 §3.3, p. 4), no board rework and no arming of active tamper, which can lose
-  keys. On a violation the BBSM security monitor erases its own secret data (IMX95RM Ch. 16, p. 363); what the enclave
+  keys. On a violation the BBSM security monitor erases its own secret data (IMX95RM Rev. 7 Ch. 16, p. 363); what the enclave
   erases is not in that manual. A tamper response never uses a life-cycle or fuse action.
 - The J6 header does not reach the tamper pads as the board ships. The rework that connects it must take off the I2C
   links R625 and R626 before fitting the tamper links R623 and R624 (UM12527 Rev. 1.0 §2.20, Table 16, p. 23). The I2C
