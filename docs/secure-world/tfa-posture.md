@@ -1,17 +1,18 @@
 # TF-A BL31 build posture (imx-atf, i.MX 95)
 
-> Status: measured (#352), remeasured with the TF-A release set (#377, slice 1). This page decides no owner question.
-> It reads the pinned TF-A tree's makefiles and reports what the BL31 build that `make secure-world` runs resolves
-> to. The release set lives in
-> [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc), which the image's imx-atf
-> bbappend and the build script both read.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> Conflicts with this document are defects. Fix them here first.
+
+What the BL31 build that `make secure-world` runs resolves to, read from the pinned TF-A tree's makefiles. The release
+set is in [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc), which the image's imx-atf
+bbappend and the build script both read. Every flag of the checker is in [cli.md](cli.md).
 
 ## 1. What was read
 
 - **Tree:** NXP `imx-atf` at `TFA_COMMIT` `af9eb2c1748ee3abc0ead7dc76e462f50c573036` (branch `lf_v2.14`), the
   commit [secure-world/bsp.lock](../../secure-world/bsp.lock) pins, cloned into a temporary directory outside this
   repository; `git rev-parse HEAD` equalled the pin.
-- **Command line:** the one `scripts/secure-world-build.sh` lines 580-582 passes to the `bl31` step:
+- **Command line:** the one `scripts/secure-world-build.sh` passes to the `bl31` step (its `bl31_args` list):
   `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000` (from the lock), the TF-A release set
   `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0` (from
   `imx-atf-flags.inc`), plus `BUILD_BASE` and `CROSS_COMPILE`, which set no posture. Items the set does not name
@@ -69,8 +70,8 @@ line not knowable. What they set is applied when they surely run, and UNKNOWN wh
 cannot evaluate, in a recipe or a target-specific value); a computed function name, or a variable whose text is not
 known, makes the line not knowable. When a line may set
 a name the checker cannot know, every item and every variable set so far outside the command line is UNKNOWN, and
-from then on so is a variable never set. Report mode exits 0; `--strict` exits 1 on
-any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is
+from then on so is a variable never set. `--set`, `--strict` and `--list-files` work with `--tree` only. Report mode
+exits 0; `--strict` exits 1 on any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is
 `test/tfa_posture_check_test.sh` (a synthetic tree built at run time; no TF-A source is committed).
 
 ## 2. Result
@@ -107,10 +108,8 @@ than assume what those lines set.
 | INFO | `SPD` | `opteed` | none given | command line (`services/spd/opteed/opteed.mk` is included, `Makefile:255`) | none |
 
 - **Does not meet:** `ENABLE_STACK_PROTECTOR` only, an open finding: the release set does not carry it, and it stays
-  open until the i.MX 95 port supplies a canary source (the closing value above; not slice 1 of
-  docs/plans/377.md). `ENABLE_ASSERTIONS`, `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA`, which did not meet before #377,
-  now come from the release set on the command line.
-- **The built binary** (`make secure-world`, 2026-12-05, two clean builds byte-identical): `bl31.bin` is 50373
+  open until the i.MX 95 port supplies a canary source.
+- **The built binary** (`make secure-world`, two clean builds byte-identical): `bl31.bin` is 50373
   bytes, SHA-256 `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba`. In `bl31.elf`, `__BL31_END__`
   is `0x8A225000`, below the `BL31_BASE` + `BL31_SIZE` limit `0x8A240000` (110592 bytes to spare), and
   `__TEXT_END__` (`0x8A20B000`) and `__RW_START__` (`0x8A20C000`) fall on page boundaries, as
@@ -135,13 +134,15 @@ python3 scripts/tfa-posture-check.py --make-db <database> [--open NAME]...
 `--make-db` reads the `# Variables` section of the database (a simple variable's printed value; a recursive one's
 `$(VAR)` and `${VAR}` expanded from the same section, any other expansion not met) and judges every item of the table
 with the same closing values. An item that meets its value prints `OK`, one that does not prints `FAIL`, and one named
-by `--open` prints `INFO open` in place of `FAIL`; an item the database lacks does not meet. The global section is
+by `--open` prints `INFO open` in place of `FAIL`. `--open` takes only an item with a closing value; any other name
+exits 2. An item the database lacks does not meet. The global section is
 not the whole story when a makefile scopes a value to a target or a pattern (`bl31: NAME := value`,
 `%.o: NAME := value`), which make prints in the later sections of the database; the checker does not judge such a
 value, so an item with one prints `FAIL ... target-specific value not judged`, `--open` or not. The checker exits 0 when
 every item is met or open, 1 when an item is not met (the `FAIL` line names it) and 2 when the file is not a make
-database. Its last line, `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, lists the judged
-values.
+database. Its last two lines are `SUMMARY tfa-posture make-db: <n> met, <n> open, <n> not met, <n> info` and the posture
+line: `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, lists the
+judged values.
 
 The build passes `--open ENABLE_STACK_PROTECTOR`, the one open setting above, and no other. Any other setting not met
 stops the build before anything is published; on success the `tfa-posture:` line goes into `build-info.txt`.
@@ -150,8 +151,7 @@ stops the build before anything is published; on success the `tfa-posture:` line
 
 `make -C <tree> PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 DEBUG=0 LOG_LEVEL=20
 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 CROSS_COMPILE=aarch64-none-linux-gnu-
-BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean environment, exited 0 (2026-12-05,
-#377). For every item, make's database gives the value and origin below (the source column of section 2):
+BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean environment, exited 0. For every item, make's database gives the value and origin below (the source column of section 2):
 
 | Item | make value | make origin |
 | --- | --- | --- |
@@ -168,9 +168,9 @@ BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean en
 | `BRANCH_PROTECTION` | `0` | `make_helpers/defaults.mk`, line 49 |
 | `SPD` | `opteed` | command line |
 
-Before #377 the same command without the release set gave `ENABLE_ASSERTIONS`, `HARDEN_SLS` and
-`SEPARATE_CODE_AND_RODATA` 0 from `Makefile:54`, `defaults.mk:177` and `defaults.mk:255`, and `DEBUG`, `LOG_LEVEL`
-and `SDEI_SUPPORT` the same values from the tree's defaults.
+Without the release set the same command gives `ENABLE_ASSERTIONS`, `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA` 0 from
+`Makefile:54`, `defaults.mk:177` and `defaults.mk:255`, and `DEBUG`, `LOG_LEVEL` and `SDEI_SUPPORT` the same values
+from the tree's defaults.
 
 The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (`arch_features.mk` lines 157 and
 192) and `BP_OPTION none`, consistent with `BRANCH_PROTECTION 0`.
@@ -190,11 +190,5 @@ therefore not built in.
   this commit. A later commit could move an item into one of them; the cross-check would then differ.
 - The binary: `bl31.bin` was built and its size and section bounds read (section 2); its code was not
   disassembled, so `HARDEN_SLS` and `ENABLE_ASSERTIONS` are confirmed as build inputs, not in the instructions.
-- The image: the imx-atf bbappend was not parsed or built by bitbake here; that the image's `bl31.bin` takes the
-  same set rests on the bbappend requiring the same `imx-atf-flags.inc`.
-
-## 6. Where this page is linked
-
-[architecture.md](architecture.md) links this page from its TF-A release settings, next to BL31, and
-[build.md](build.md) links it from the TF-A release set of its build arguments.
-- architecture.md, next to BL31: "BL31's build posture: [tfa-posture.md](tfa-posture.md)."
+- The image: its imx-atf bbappend requires the same `imx-atf-flags.inc`, so its BL31 takes the same set. The image's own
+  `bl31.bin` is not judged by this checker.

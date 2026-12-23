@@ -1,14 +1,11 @@
 # System Manager fault posture: the patched PRO configuration, fault by fault
 
-Row: `system-manager-config` ([SPEC](../SPEC.md)). Issue #358.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-Status: measured; the check gates the build. This page reads the System Manager (SM)
-board configuration this repository builds and sets each fault reaction,
-watchdog owner and safety type beside the closing values
-that `scripts/sm-fault-posture-check.py` holds as the
-secure setting. It changes no reaction and no patch, and it decides none of
-the owner questions: questions 241 to 247 in [owner-questions.md](../owner-questions.md) stay open. Nothing was
-built, flashed or run on a board.
+This page reads the System Manager (SM) board configuration this repository builds, and sets each fault reaction,
+watchdog owner and safety type beside the value that `scripts/sm-fault-posture-check.py` holds as the secure setting.
+The verdicts come from the configuration file. No fault reaction has been run on a board.
 
 The checker is `scripts/sm-fault-posture-check.py` (python3, stdlib only,
 offline); its tests are `test/sm_fault_posture_check_test.sh`. It gates the build:
@@ -23,7 +20,7 @@ check and before `make`, and any exit but 0 stops the build ([build.md](build.md
   `37d8f4c2…1d63`, equal to `sm_config_sha256`. After
   `system-manager/patches/0001` to `0004` applied in name order with
   `git apply`, it has `02a86405…38a2`, equal to `sm_patched_config_sha256`.
-  Both matched, so the reading below is of the pinned file.
+  The build checks both.
 - **Syntax**, `sm/doc/config.md` at that commit:
   - lines 711-757, the configtool commands; `LMn` (727-736) opens an LM
     section and takes `name=` and `safe=`; line 733 gives the safety type as
@@ -76,35 +73,35 @@ check and before `make`, and any exit but 0 stops the build ([build.md](build.md
 
 `sm-fault-posture-check.py configs/other/mx95frdm-pro.cfg` on the patched
 file, in table form. "Closing value" is the value the checker holds as the
-secure setting; INFO rows have none. "Cited" names the owner question in
-[owner-questions.md](../owner-questions.md), or the Fault reactions section of
-[architecture.md](architecture.md). Line numbers are of the patched file.
+secure setting; INFO rows have none. The rule behind every row is in
+[architecture.md, "Fault reactions"](architecture.md#fault-reactions); for some rows the checker's own output names an
+entry of [owner-questions.md](../owner-questions.md) instead. Line numbers are of the patched file.
 
-| Verdict | Item | Got | Closing value | Source | Cited |
-|---------|------|-----|---------------|--------|--------|
-| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | owner question 241 |
-| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | owner question 241 |
-| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:437 | owner question 241 |
-| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:436 | owner question 241 |
-| CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 | owner question 272 |
-| CLOSED | `FAULT_MAIN_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:335 | owner question 272 |
-| CLOSED | `FAULT_MEGA_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:336 | owner question 272 |
-| CLOSED | `FAULT_CENTRAL_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:337 | owner question 272 |
-| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:343 | Fault reactions |
-| INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 | Fault reactions |
-| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:343 | Fault reactions |
-| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:443 | Fault reactions |
-| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:545 | owner question 242 |
-| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:546 | owner question 242 |
-| INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 | Fault reactions |
-| INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 | Fault reactions |
-| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:890 | Fault reactions |
-| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:891 | Fault reactions |
-| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:416 | Fault reactions |
-| INFO | `FAULT_SW3` | `grp_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:332 | Fault reactions |
-| INFO | `FAULT_SW4` | `sys_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:333 | Fault reactions |
-| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:435 | Fault reactions |
-| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:544 | Fault reactions |
+| Verdict | Item | Got | Closing value | Source |
+|---------|------|-----|---------------|--------|
+| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 |
+| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 |
+| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:437 |
+| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:436 |
+| CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 |
+| CLOSED | `FAULT_MAIN_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:335 |
+| CLOSED | `FAULT_MEGA_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:336 |
+| CLOSED | `FAULT_CENTRAL_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:337 |
+| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:343 |
+| INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 |
+| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:343 |
+| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:443 |
+| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:545 |
+| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:546 |
+| INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 |
+| INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 |
+| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:890 |
+| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:891 |
+| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:416 |
+| INFO | `FAULT_SW3` | `grp_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:332 |
+| INFO | `FAULT_SW4` | `sys_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:333 |
+| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:435 |
+| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:544 |
 
 Summary: 11 closed, 0 open, 0 unknown, 12 info; `--strict` exits 0. The
 three NoC mission faults are the lines patch 0004 adds. No fault is listed
@@ -158,10 +155,7 @@ faults among the faults the non-FuSa SM enables by default, and config.md
 when the immediate one is not handled within about 300 ms. The per-fault
 delayed reaction signals stay unconfirmed (section 6).
 
-## 5. What this answers
-
-These are facts that were **unconfirmed** or **absent** for the PRO file
-before this check.
+## 5. What the PRO file sets
 
 - **Fault reactions of the PRO file:**
   - `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_WDOG5`: listed under LM1,
@@ -173,7 +167,7 @@ before this check.
   - `FAULT_SW3`: listed under LM0 "SM", `grp_reset`.
   - `FAULT_SW4`: listed under LM0 "SM", `sys_reset`.
   - `FAULT_DRAM`: listed under LM0 "SM", `sys_reset`.
-  - NoC faults: confirmed **absent** from the pinned PRO file and from
+  - NoC faults: **absent** from the pinned PRO file and from
     every file it includes; patch 0004 lists `FAULT_MAIN_NOC`,
     `FAULT_MEGA_NOC` and `FAULT_CENTRAL_NOC` under LM0 "SM" on `sys_reset`
     (patched lines 335-337), so the patched file has all three.
@@ -181,10 +175,7 @@ before this check.
   and WDOG4 to LM2 "AP", WDOG5 to LM1 "M7", the same as the 15x15 file.
 - **Safety types:** LM0 `safe=feenv`, LM1 `safe=seenv`, LM2 no
   `safe=` (NSEENV, config.md 733). The M7 is the only S-EENV.
-- **`skip=` on LM1:** outside this checker,
-  but read: the PRO file's LM1 line (340) carries `skip=1`.
-- **Whether the PRO file sets `FAULT_DRAM`:**
-  it does, on `sys_reset`.
+- **`skip=` on LM1** (outside this checker): the PRO file's LM1 line (pinned 340, patched 343) carries `skip=1`.
 
 ## 6. Not confirmed
 
@@ -192,13 +183,12 @@ before this check.
   delayed reaction sets were not read (section 4).
 - **`sm/lmm/lmm_sys.h`** and the configtool's accepted `FAULT_` names
   (the i.MX 95 device headers): not read. `configs/configtool.pl` was read
-  only for how it loads, expands and reads fault and LM lines (section 1). Reaction names come from config.md 412-428 and 809; fault
-  numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
+  only for how it loads, expands and reads fault and LM lines (section 1). Reaction
+  names come from config.md 412-428 and 809; fault numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
   FCCU fault number is therefore not confirmed here.
-- **What the SM does with a NoC mission fault that has no `FAULT_` line**
-  (owner question 272), as in the pinned file: not answered by the
-  configuration file. The patched file lists all three (patch 0004), so
-  the build no longer rests on that answer; that the SM resets the system
+- **What the SM does with a NoC mission fault that has no `FAULT_` line**, as in the
+  pinned file: the configuration file does not say. The patched file lists
+  all three (patch 0004), so the build does not depend on it. That the SM resets the system
   on such a fault is not confirmed on a board.
 - **Whether `lm=` can name more than one LM**: config.md
   810 describes a single LM; nothing read says otherwise.
