@@ -23,6 +23,8 @@ A bump is done when `make pins-check` passes and `make deps-check` no longer lis
 - A Python pin whose newer release another package of the closure excludes prints `CAPPED` and does not fail.
 - A GitHub release lookup that gets HTTP 403, 429, 5xx or no reply is tried 3 times, with less than a minute of waiting in all. If it still cannot be read, the pin "could not be checked": a warning on a `pull_request`, `pull_request_target` or `merge_group` run, a failure on every other run.
 - `scripts/deps-check.sh --fetch <dir>` writes the latest release of each tool and action to files. A run with `DEPS_RELEASES_DIR=<dir>` reads them instead of GitHub and fails when one is missing. The Alpine and Python lookups stay live.
+- `GITHUB_TOKEN`, or `GH_TOKEN` when the first is empty, is optional. The GitHub lookups use it for a higher rate limit. When GitHub refuses the token, the lookup is tried again without it.
+- `DEPS_REQUIREMENTS` names the requirements file and `DEPS_WORKFLOWS` the workflow directory. `make deps-check` sets both. When you run `scripts/deps-check.sh` yourself without them, the Python packages and the workflow actions are not compared. `--fetch` reads `.github/workflows` when `DEPS_WORKFLOWS` is unset.
 
 ## A tool in `scripts/tool-pins.sh`
 

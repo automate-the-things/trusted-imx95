@@ -85,6 +85,9 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 
 ### Host tests
 
+The whole test plan, with the board steps and what no test covers, is in
+[secure-boot-test-plan.md](secure-boot-test-plan.md).
+
 No host test touches a board, a fuse, the life cycle or RPMB, and none keeps a key:
 
 - the trust anchor, the contents against the manifest, revocation and both version floors:

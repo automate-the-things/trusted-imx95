@@ -156,7 +156,9 @@ step that breaks one stops; none of them is waived for a test.
   signing.
 - A production image ships no System Manager monitor: its build sets the monitor off explicitly rather than relying on
   a default. The development build's monitor setting ([system-manager-config/build.md](../system-manager-config/build.md))
-  is not a production setting (proposed, pending owner questions 260, 270, 281 and 296).
+  is not a production setting: a build with the monitor is never signed with the production key (accepted, owner
+  questions 260, 270 and 296, answered in [plan 379](../plans/379.md#open-questions), Q2). The debug domain of the
+  shipped System Manager is still open (owner question 281).
 - Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed,
   pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
@@ -199,7 +201,9 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 
 - No RPMB key is programmed before the life-cycle close, and nothing a production device must keep in the field is
   written to OP-TEE secure storage before it; programming the RPMB key is a provisioning-station step
-  ([ftpm/README.md](../ftpm/README.md#nv-storage)) (proposed, pending owner questions 229 and 230). This does not forbid the fTPM's persistent NV on development
+  ([ftpm/README.md](../ftpm/README.md#nv-storage)). The order, after the close and at the station, is settled (owner
+  question 230; [SPEC.md](../SPEC.md), row `ftpm`). Who writes the key, and how, is open (owner question 229), and the
+  rule on what may be stored before the close is proposed. This does not forbid the fTPM's persistent NV on development
   boards, which stay OEM open: [SPEC.md](../SPEC.md) (row `ftpm`) keeps it in OP-TEE secure storage on the REE file
   system, with no rollback protection, and a full-image flash erases it.
 - `CFG_RPMB_WRITE_KEY` and `CFG_RPMB_TESTKEY` are development settings only.

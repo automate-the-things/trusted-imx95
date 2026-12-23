@@ -342,8 +342,10 @@ The wdog3 driver rounds a timeout to the nearest value the hardware allows,
 so the timeout in effect may differ from the configured one; only the board
 shows it. Not verified: a watchdog timeout and reset on a board.
 
-Open: what the System Manager does on an A55 watchdog timeout (owner
-question 242 of [owner-questions.md](../owner-questions.md)).
+On a timeout of `WDOG3` or `WDOG4` the System Manager resets the A55 machine
+(`lm_reset`): owner question 242 of [owner-questions.md](../owner-questions.md),
+answered in [plan 379](../plans/379.md#open-questions), Q3. The setting is
+recorded in [fault-posture.md](../system-manager-config/fault-posture.md#2-the-patched-pro-file).
 
 ## Verified and not verified
 

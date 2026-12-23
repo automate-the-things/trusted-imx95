@@ -14,6 +14,7 @@ This page is the detail of that row of [SPEC.md](../SPEC.md); where the two diff
 - the host-side checkers ([Checking a capture](#checking-a-capture)) and an offline integration test on a TPM double.
 
 The make targets, scripts, variables and exit codes are in [cli.md](cli.md).
+What is tested, and what is not, is in [test-plan.md](test-plan.md).
 
 Nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
 fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the

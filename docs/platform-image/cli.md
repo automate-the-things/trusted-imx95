@@ -573,6 +573,7 @@ Do not set these in a real run. The tests use them to replace an input.
 | Variable | Used by |
 |---|---|
 | `PLATFORM_IMAGE_FETCH` | `platform-image`, `platform-image-parse` |
+| `HOSTTOOLS_CURL`, `HOSTTOOLS_APT_GET`, `HOSTTOOLS_DPKG`, `HOSTTOOLS_BUILDTOOLS_URL`, `HOSTTOOLS_BUILDTOOLS_SHA256` | `platform-image-hosttools` |
 | `PLATFORM_IMAGE_BBLAYERS_TEMPLATE`, `PLATFORM_IMAGE_REPO_DIR` | `platform-image-layer-check` |
 | `PLATFORM_IMAGE_AUDIT_WKS` | `platform-image-audit` |
 | `PI_SD_FIXTURE_ROOT`, `PI_SD_FIXTURE_BUSY` | `platform-image-write-sd` |

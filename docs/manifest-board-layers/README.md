@@ -10,6 +10,9 @@ IMA list and the endorsement-key certificate into one capture. The firmware and 
 [measured-boot-chain](../measured-boot-chain/README.md): its host check of a captured event log is built, and no boot
 stage measures anything yet.
 
+The host check of such a capture is built: `make manifest-evidence-capture-check` judges a directory of twelve named
+files and verifies no signature. [cli.md](cli.md) lists the files and the checks.
+
 When built, the row gives the verifier, for one nonce, enough hardware evidence to write
 every layer of an attestation manifest for the board. The board
 collects and forwards; verifying and writing the manifest are go-xkms's

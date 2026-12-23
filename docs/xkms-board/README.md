@@ -10,7 +10,8 @@ Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress. It
 is not done.
 
 To run xkmsd, start with [user.md](user.md). Every option, variable and exit
-code is in [cli.md](cli.md). This page says how the scripts work.
+code is in [cli.md](cli.md). What is tested, and what is not, is in
+[test-plan.md](test-plan.md). This page says how the scripts work.
 
 The deploy updates an xkmsd that is already installed in `/usr/local/bin`. It
 does no first installation, and it refuses the platform image, which keeps

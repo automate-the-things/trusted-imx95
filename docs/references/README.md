@@ -94,7 +94,9 @@ No build or signing step runs the CST. Containers are signed with NXP's SPSDK, a
 
 Two targets read `CST_PATH`:
 
-- `make cst-check` checks that it names an extracted CST. It exits with an error when the variable is unset or wrong.
+- `make cst-check` checks that it names an extracted CST. The script behind it,
+  [cst-check.sh](../../scripts/cst-check.sh), exits 0 when the tree is valid, 1 when the path is not a directory, not a
+  CST tree or inside this repository, and 2 when the variable is unset. `make` returns 2 for either failure.
 - `make docker-run` mounts the directory read-only in the container. It refuses a directory inside the checkout.
 
 `CST_PATH` is the directory that contains the extracted `release/` directory, not `release/` itself:

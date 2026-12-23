@@ -333,6 +333,9 @@ openssl on this host, and `flood` needs python3. With `board-ctl.sh` as the
 | `--settle-secs <n>` | `30` | 0 to 3600 |
 | `--max-fd-growth <n>` | `16` | 0 to 100000 |
 
+The variable `NF_CURL_TIMEOUT` sets how many seconds one REST request may take.
+The default is `10`.
+
     scripts/xkms/burnin/netface.sh --phases inventory,rest --tls-ca <ca.pem> \
         --ctl-args "<transport and TLS>" <board>
 
