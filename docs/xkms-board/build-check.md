@@ -15,7 +15,11 @@ is [`test/xkmsd_build_check_test.sh`](../../test/xkmsd_build_check_test.sh).
 
 ```sh
 python3 scripts/xkmsd-build-check.py build/xkms/<commit>
+python3 scripts/xkmsd-build-check.py --repro <output root>
 ```
+
+The first form checks one build. The second compares the two builds of
+`xkmsd-build.sh --repro` (under "Not confirmed" below).
 
 The `GOARM64` the board requires is the value its build environment sets in
 `scripts/xkms/xkmsd-build.sh` of the checker's repository, read as text
@@ -180,9 +184,9 @@ version the manifest names.
 
 It does not prove:
 
-- reproducibility: it reads one build directory. Comparing two builds of
-  one commit byte for byte is `xkmsd-build.sh --repro` (under "Not
-  confirmed" below);
+- reproducibility: without `--repro` it reads one build directory.
+  Comparing two builds of one commit byte for byte is `xkmsd-build.sh
+  --repro`, then this checker's `--repro` (under "Not confirmed" below);
 - that the source was the commit: the build information carries no VCS
   data (`-buildvcs=false`), and the stamp is whatever `-X` was given;
 - the `-ldflags` of a `-trimpath` build: Go does not record them, so only
@@ -254,6 +258,9 @@ checker parses and does not report.
   the module download cache (verified against `go.sum`). The script now gives
   each build its own empty `GOCACHE`, `GOPATH` and Go home, and the checker
   requires two distinct `GOPATH` values (`repro-gopath`).
+- A real binary without section headers: only the fixture exercises the
+  segment search.
+- Build information written by a Go release other than `go1.27.4`.
 
 `scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
 commit twice, each time in its own fresh checkout (a different directory)
@@ -331,6 +338,3 @@ The plain check on each of the two build directories exited 0 and printed
 `19 ok, 0 failed, 10 info, 0 unbound`; both stamps bound through
 `symtab:` to the commit and version above, and each binary lists 110 `dep`
 lines. Nothing was deployed or run.
-- A real binary without section headers: only the fixture exercises the
-  segment search.
-- Build information written by a Go release other than `go1.27.4`.
