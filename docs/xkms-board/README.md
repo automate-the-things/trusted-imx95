@@ -75,7 +75,12 @@ health check: unit active, a listener owned by the daemon, the version names
 the build's commit, the unit stays up. Any failure exits nonzero. A failure
 from the install on restores the backup. One before the stop leaves the old
 xkmsd running, and a failed backup starts it again; neither installs
-anything. A restore first stops the unit and proves it stopped (the
+anything. An interruption (Ctrl-C, a lost terminal, a TERM signal) from the
+upload on follows the same rule, once the step running on the board has ended.
+After the last check has passed it changes nothing and the deploy finishes. A
+restore, once begun, is not interrupted, with `--rollback` either. The script
+cannot catch KILL, a lost network or a power cut: the board stays as it was,
+and `--rollback <stamp>` is the way back. A restore first stops the unit and proves it stopped (the
 stop succeeded, the unit is inactive with no MainPID, no xkmsd process is
 left); otherwise it refuses and leaves the live tree untouched. A restore
 renames each live item aside before its restored copy takes its place and
