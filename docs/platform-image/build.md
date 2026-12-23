@@ -383,7 +383,7 @@ pool's `alloc-ranges` moved above it. What it reserves and why is in
   `imx95-19x19-frdm-pro.dtb` and nine variants with an `:append` under the `use-nxp-bsp` override, and bitbake
   applies an `:append` after every assignment, so a real build deployed all eleven blobs. The distro
   configuration therefore also removes the ten by name with one `KERNEL_DEVICETREE:remove` line, the only
-  operation bitbake applies after an `:append`. The image no longer builds or deploys `imx95-19x19-frdm-pro.dtb`,
+  operation bitbake applies after an `:append`. The image does not build or deploy `imx95-19x19-frdm-pro.dtb`,
   its `-root` variant (SMMU disabled) or any other variant; each of them fails the secure-window check
   ([dma-posture.md](../secure-world/dma-posture.md)). A variant a later BSP adds is deployed, and the image
   build's device-tree gate refuses it until it is added to the removal. A use that needs a variant's overlay gets
