@@ -225,8 +225,11 @@ firmware-split rule). This repository does not build one. `boot-image-inputs.sh`
 stand-in. Nothing from an NXP-licensed repository is in this repository.
 
 The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
-the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The TCM size split and
-whether the TCM needs ECC initialisation before it is written are left open (IMX95RM §3.2, IMX95RM §32.5).
+the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The M7's view
+is in IMX95RM §3.2 and the Cortex-M33's in IMX95RM §3.3. The load address departs from the manual: see
+`m7-load-m7-view` in [Known deviations](#known-deviations-of-the-test-image). The TCM is split 256 KB / 256 KB by
+default, which fuses may override (IMX95RM §32.5.1.42). An OEI must initialise the M7 TCM (IMX95RM §13.5);
+whether the OEI given to this build does so is not checked here.
 
 ## What the test checks
 
@@ -308,15 +311,16 @@ bytes are never read as a header (the test image puts every header in its own 16
 - **Container header** (IMX95RM §13.5): `header-tag`, `header-version`, `header-length`; in the flags
   word `flags-srk-set`, `flags-reserved`, `flags-vdet` and `fast-boot` (IMX95RM §13.12.3);
   `header-reserved` and `image-array` (the image array ends before the signature block).
-- **Image entries** (IMX95RM §13.5): `entry-type`, `entry-core`, `entry-hash-type`, `entry-reserved`;
+- **Image entries** (IMX95RM §13.5, IMX95RM §13.5.2): `entry-type`, `entry-core`, `entry-hash-type`, `entry-reserved`;
   `entry-bounds` (the payload lies inside the file and after its container's header and signature block);
-  `image-hash` (recomputed with `hashlib`; a SHAKE hash fails closed, as its output length is not
-  confirmed); `image-iv` (zero); `entry-overlap` (no payload overlaps a header or another payload).
-- **Signature block** (IMX95RM §13.5): `sigblk-tag`, `sigblk-version`, `sigblk-length` (the signature
+  `image-hash` (recomputed with `hashlib`; a SHAKE hash fails closed, because the checker
+  does not implement it; the manual gives the output length, 256 bits for SHAKE128 and 512 for SHAKE256);
+  `image-iv` (zero); `entry-overlap` (no payload overlaps a header or another payload).
+- **Signature block** (IMX95RM §13.6; the signature, IMX95RM §13.7): `sigblk-tag`, `sigblk-version`, `sigblk-length` (the signature
   block's offset plus its length is the container length), `sigblk-parts`, `sigblk-order`, `sigblk-align`
   (8-byte boundaries), `sigblk-overlap` (each part starts at or after the previous part's end),
   `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (for the selected SRK's curve).
-- **SRK** (IMX95RM §13.5): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
+- **SRK** (IMX95RM §13.6.1 and its subsections; the hash, IMX95RM §13.6.1.5): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
   `srk-record-curve`, `srk-record-flags`, `srk-table-length`, `srk-data-tag`, `srk-data` (the SRK data
   names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the SRK table alone,
   compared with the value passed in.
@@ -325,9 +329,15 @@ bytes are never read as a header (the test image puts every header in its own 16
   (a container whose entries are all ELE firmware is the ELE container, all V2X dummy the V2X container,
   any other the OEM container); `header-size` and `oem-align` (on every container; `loader-set` is the one
   second OEM container, the A55 set SPL loads); `m7-tcm` (the M7 entry point in the M33-view ITCM, its
-  load range in the M33-view ITCM or DTCM; IMX95RM §3.2); `profile`, `deviation` and `deviation-unused`.
+  load range in the M33-view ITCM or DTCM, as below); `profile`, `deviation` and `deviation-unused`.
 - **Arguments**: `nxp-srk-hash` (the vendor SRK hash must be a SHA-512 in hex and differ from the OEM one), `image` and
   `reference` (the file cannot be read as a boot image).
+
+For `m7-tcm` the checker uses two windows of 256 KB, the ITCM from `0x303C0000` and the DTCM from `0x30400000`.
+In the manual the M33 sees the ITCM from `0x20380000` and the DTCM from `0x20400000`, each with a secure alias
+`0x10000000` higher (IMX95RM §3.3). The DTCM window starts where the manual's does; the ITCM window starts
+`0x40000` above the manual's ITCM base, so an entry point between the two
+fails the check.
 
 ### Against the unsigned reference
 
@@ -355,9 +365,9 @@ departs from the reference manual rules cited here; a board run or the Security 
 
 | Deviation | Class | What the test image does | Cite |
 |---|---|---|---|
-| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values confirmed in the reference manual are the M33, A55 and M7 ones. | IMX95RM §13.5 |
-| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not confirmed. | IMX95RM §3.2, IMX95RM §13.5 |
-| `sig-align-4` | unconfirmed | SPSDK 3.15.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the layout check wants each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM §13.5 |
+| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the manual lists the M33, A55 and M7 values and reserves the others. No board run has confirmed that the enclave accepts it. | IMX95RM §13.5 |
+| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. The manual says otherwise: the load address is a system-map address. No board run has confirmed that the enclave accepts `0x0`. | IMX95RM §3.2, IMX95RM §3.3, IMX95RM §13.5 |
+| `sig-align-4` | unconfirmed | SPSDK 3.15.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block. The manual says otherwise: each part starts on an 8-byte boundary, with zero padding, which is what the layout check wants. `nxpimage ahab verify` accepts the 4-byte form; no board run has confirmed that the enclave does. | IMX95RM §13.6 |
 
 Not deviations: the image carries no DDR firmware, which the layout
 check does not require (IMX95RM §13.5); the order, the vendor container V1 first and then the OEM container O1, is the
@@ -380,10 +390,10 @@ per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this re
 ## Left open
 
 - The container order, the grouping and the M7 addresses against the ROM's rules: answered by the
-  [Layout check](#layout-check) (IMX95RM §13.5, IMX95RM §3.2). The order and the grouping are the ROM's, with O2 as the A55 set SPL
+  [Layout check](#layout-check) (IMX95RM §13.5, IMX95RM §3.3). The order and the grouping are the ROM's, with O2 as the A55 set SPL
   loads and V1 on its own vendor test SRK set; the M7 entry point is in the
   M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
-- trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
+- trusted-firmware's Cortex-M7 image in place of the stand-in, and whether the OEI given initialises the M7 TCM.
 - `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open;
   this test decides neither.
