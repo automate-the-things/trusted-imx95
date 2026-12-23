@@ -3,14 +3,22 @@
 When the U-Boot console is not reachable, the board's running Linux can kexec
 its own kernel (`/boot/Image`) with a rescue initramfs. The rescue system runs
 from RAM, takes the image over the network and writes the eMMC. Scope: the
-`xkms-board` row of [SPEC.md](../../docs/SPEC.md#features), proposed.
+`xkms-board` row of [SPEC.md](../../docs/SPEC.md#features), in progress.
+Every option and exit code is in
+[the command reference](../../docs/xkms-board/cli.md#rescue).
+
+**A restore overwrites the whole eMMC, both boot partitions included.** It
+erases everything written since the backup, and an interrupted boot-partition
+write can leave a board that does not start from its eMMC. It needs the owner's
+approval. `--verify-only` and `--rehearse` write nothing to the eMMC. Every mode
+stops xkmsd and reboots the board.
 
 | Step | Command |
 | --- | --- |
 | Build | `scripts/board-rescue/build-initramfs.sh` gives `build/board-rescue/rescue.cpio.gz` |
 | Verify the board against a backup | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --verify-only` |
-| Restore | `scripts/board-rescue/restore.sh <ssh target> <backup dir>` |
-| Retry from the rescue system | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
+| Restore | not a step to run without the owner's approval: `restore.sh` with neither `--verify-only` nor `--rehearse` |
+| Retry from the rescue system | part of an approved restore: the same arguments with `--no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
 | Rehearse in RAM | `scripts/board-rescue/mk-rehearsal-backup.sh <dir>`, then `scripts/board-rescue/restore.sh <ssh target> <dir> --rehearse` |
 
 The board's target and addresses are always arguments.
@@ -167,8 +175,8 @@ never ends) cannot keep the board from its own system, the init arms the
 board's hardware watchdog before it loads modules or waits for the network:
 it starts `init --wdog-feed`, which opens `/dev/watchdog` once and writes a
 byte other than `V` every quarter of the timeout in
-`/sys/class/watchdog/watchdog0/timeout` (at least once a second, and once a
-second when the timeout cannot be read). It never writes `V` and never closes
+`/sys/class/watchdog/watchdog0/timeout` (never more often than once a second,
+and once a second when the timeout cannot be read). It never writes `V` and never closes
 the device on purpose, so the watchdog stays armed for as long as the rescue
 system runs. The busybox `watchdog` applet is not used: it disarms the
 watchdog when it is stopped.
@@ -220,9 +228,11 @@ what is missing (no `watchdog0`, no driver, a loadable module) and changes
 nothing on the board. The watchdog stays software-enabled: the rescue sets
 no lock that would keep it from being stopped.
 
-What the System Manager does when an A55 watchdog expires is still open
-(see the hsm-self-defence row's A55 self-defence design, `a55-self-defence-design.md`
-in that row's docs folder); the rescue does not change its configuration. The kernel's
+This repository's System Manager configuration resets the A55 partition when an
+A55 watchdog (`WDOG3` or `WDOG4`) expires; see
+[the fault table](../../docs/system-manager-config/fault-posture.md). No
+record shows that reset on the board, and a board may run another
+configuration. The rescue does not change it. The kernel's
 `watchdog.open_timeout=` parameter is not set.
 
 ## Rehearsal
