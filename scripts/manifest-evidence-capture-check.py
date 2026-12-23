@@ -80,6 +80,9 @@ HASHES = {  # TPM_ALG_ID: hashlib name
     0x0028: "sha3_384",
     0x0029: "sha3_512",
 }
+# Of a PCR selection: 16 is TPM2_NUM_PCR_BANKS of tpm2-tss, and 4 the bitmap bytes of its
+# structures. 3 is TPM2_PT_PCR_SELECT_MIN of a TPM of 24 registers, which refuses a shorter one.
+MAX_BANKS, BITMAP_MIN, BITMAP_MAX = 16, 3, 4
 SIGNATURES = {0x0014: 1, 0x0016: 1, 0x0018: 2}  # RSASSA, RSAPSS, ECDSA: sized fields after the hash
 
 
@@ -114,8 +117,26 @@ def read_file(capture, name):
         return f.read(CAPS[name])
 
 
+class Capture:
+    """A capture directory whose files are each opened at most once, so all checks judge the same bytes."""
+
+    def __init__(self, path):
+        self.path, self.seen = path, {}
+
+    def read(self, name):
+        if name not in self.seen:
+            try:
+                self.seen[name] = read_file(self.path, name), None
+            except Failed as err:
+                self.seen[name] = None, str(err)
+        data, wrong = self.seen[name]
+        if wrong:
+            raise Failed(wrong)
+        return data
+
+
 def read_nonce(capture):
-    match = re.fullmatch(rb"([0-9a-f]{32})\n?", read_file(capture, "nonce.hex"))
+    match = re.fullmatch(rb"([0-9a-f]{32})\n?", capture.read("nonce.hex"))
     if not match:
         raise Failed("nonce.hex: not 32 lowercase hex digits")
     return bytes.fromhex(match[1].decode("ascii"))
@@ -145,6 +166,18 @@ class Reader:
             raise Failed(f"{self.name}: {len(self.data) - self.at} bytes after its end")
 
 
+def bank_count(name, count):
+    if count > MAX_BANKS:
+        raise Failed(f"{name}: {count} banks, more than {MAX_BANKS}")
+    return count
+
+
+def bitmap_size(name, size):
+    if not BITMAP_MIN <= size <= BITMAP_MAX:
+        raise Failed(f"{name}: a selection of {size} bytes, not {BITMAP_MIN} to {BITMAP_MAX}")
+    return size
+
+
 def selected(name, bank, bitmap):
     """The (bank, register) pairs of one TPMS_PCR_SELECTION, in the order they are hashed."""
     if bank not in HASHES:
@@ -168,9 +201,10 @@ def parse_quote(data):
         raise Failed("quote.msg: clockInfo.safe is not 0 or 1")
     r.take(8, "firmwareVersion")
     registers = []
-    for _ in range(r.uint(4, "pcrSelect")):
+    for _ in range(bank_count("quote.msg", r.uint(4, "pcrSelect"))):
         bank = r.uint(2, "pcrSelect")
-        registers += selected("quote.msg", bank, r.take(r.uint(1, "pcrSelect"), "pcrSelect"))
+        size = bitmap_size("quote.msg", r.uint(1, "pcrSelect"))
+        registers += selected("quote.msg", bank, r.take(size, "pcrSelect"))
     digest = r.sized("pcrDigest")
     r.end()
     return extra, registers, digest
@@ -202,22 +236,18 @@ def parse_pcrs(data):
         the values      u32 number of lists, then each list: u32 count, then
                         8 entries of 66 bytes: u16 size, 64 value bytes
 
-    Entries past a count are not judged. tpm2_checkquote of tpm2-tools 5.7 reads
-    a synthetic file of this layout and accepts its values. No file written by
-    tpm2_quote itself has been compared, so the writer's side is unconfirmed.
+    Entries past a count are not judged. Files that tpm2_quote of tpm2-tools 5.7
+    wrote with a software TPM are stored in test/testdata/manifest-evidence-quote/
+    and pass the check.
     """
     r = Reader("quote.pcrs", data)
-    count = r.uint(4, "the selection", "little")
-    if count > 16:
-        raise Failed(f"quote.pcrs: {count} banks, more than 16")
+    count = bank_count("quote.pcrs", r.uint(4, "the selection", "little"))
     registers = []
-    for i in range(16):
+    for i in range(MAX_BANKS):
         bank, size, bitmap = struct.unpack("<HB4sx", r.take(8, "the selection"))
         if i >= count:
             continue
-        if size > 4:
-            raise Failed(f"quote.pcrs: a selection of {size} bytes, more than 4")
-        registers += selected("quote.pcrs", bank, bitmap[:size])
+        registers += selected("quote.pcrs", bank, bitmap[:bitmap_size("quote.pcrs", size)])
     values = []
     for _ in range(r.uint(4, "the number of lists", "little")):
         used = r.uint(4, "a list of values", "little")
@@ -235,7 +265,7 @@ def parse_pcrs(data):
 
 
 def check_files(capture):
-    entries = sorted(os.listdir(capture))
+    entries = sorted(os.listdir(capture.path))
     parts = []
     # ascii(): a file name must not be able to write a line of its own.
     unnamed = [ascii(e) for e in entries if e not in CAPS]
@@ -245,7 +275,7 @@ def check_files(capture):
     if missing:
         parts.append("missing: " + ", ".join(missing))
     for name in CAPS:
-        wrong = name in entries and problem(os.lstat(capture / name), name)
+        wrong = name in entries and problem(os.lstat(capture.path / name), name)
         if wrong:
             parts.append(f"{name}: {wrong}")
     if parts:
@@ -267,29 +297,28 @@ def load_rules():
 
 
 def check_hardware_nonce(capture):
-    read_nonce(capture)
-    read_file(capture, "bundle.json")  # the rules read it again, without a cap of their own
+    nonce, data = read_nonce(capture), capture.read("bundle.json")
     rules = load_rules()
     try:
-        bundle = rules.check_bundle(capture, "bundle.json", compare_args=False)
-        nonce = rules.check_nonce(capture, "nonce.hex", "bundle.json")
+        bundle = rules.judge_bundle(data, "bundle.json")
+        carried = rules.judge_nonce(nonce, "nonce.hex", data, "bundle.json")
     except rules.Failed as err:
         raise Failed(str(err)) from err
-    return f"{nonce}; {bundle}"
+    return f"{carried}; {bundle}"
 
 
 def check_quote_nonce(capture):
     nonce = read_nonce(capture)
-    extra, _, _ = parse_quote(read_file(capture, "quote.msg"))
+    extra, _, _ = parse_quote(capture.read("quote.msg"))
     if extra != nonce:
         raise Failed("the extraData of quote.msg is not the nonce of nonce.hex")
     return "quote.msg is one TPM quote over the nonce of nonce.hex (signature not verified here)"
 
 
 def check_quote_registers(capture):
-    _, registers, digest = parse_quote(read_file(capture, "quote.msg"))
-    alg = signature_hash(read_file(capture, "quote.sig"))
-    named, values = parse_pcrs(read_file(capture, "quote.pcrs"))
+    _, registers, digest = parse_quote(capture.read("quote.msg"))
+    alg = signature_hash(capture.read("quote.sig"))
+    named, values = parse_pcrs(capture.read("quote.pcrs"))
     if not registers:
         raise Failed("quote.msg: the quote selects no register")
     if named != registers:
@@ -306,7 +335,7 @@ def check_quote_registers(capture):
 
 def check_fuses(capture):
     """Byte-equal. No fuse layout is parsed and no value printed."""
-    before, after = (read_file(capture, name) for name in FUSES)
+    before, after = (capture.read(name) for name in FUSES)
     if before != after:
         raise Failed(f"{FUSES[1]} differs from {FUSES[0]}")
     return f"{FUSES[0]} and {FUSES[1]} are equal (not parsed)"
@@ -335,6 +364,7 @@ def main(argv):
     if not os.path.isdir(capture):
         print(f"{PROG}: {capture} is not a directory", file=sys.stderr)
         return 2
+    capture = Capture(capture)
     ok = True
     for name, fn in CHECKS:
         try:

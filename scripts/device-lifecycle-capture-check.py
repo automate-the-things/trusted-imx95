@@ -99,13 +99,12 @@ def b64(value, field):
     return data
 
 
-# load_bundle, check_bundle and check_nonce take the file names as parameters:
+# load_bundle, judge_bundle and judge_nonce take bytes and the name to report them by:
 # scripts/manifest-evidence-capture-check.py loads this file and applies the same
-# rules to the bundle of its own capture.
-def load_bundle(capture, bundle_file=BUNDLE_FILE):
+# rules to the bundle of its own capture, which it reads itself.
+def load_bundle(data, bundle_file=BUNDLE_FILE):
     try:
-        bundle = json.loads(read_bytes(capture, bundle_file).decode("utf-8"),
-                            object_pairs_hook=unique_keys)
+        bundle = json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys)
     except (UnicodeDecodeError, ValueError) as err:
         raise Failed(f"{bundle_file} is not a JSON object: {err}") from err
     if not isinstance(bundle, dict):
@@ -154,9 +153,9 @@ def check_files(capture):
     return "the files of D3 and the two fuse readings, no other"
 
 
-def check_bundle(capture, bundle_file=BUNDLE_FILE, compare_args=True):
-    """The bundle's own rules; compare_args=False leaves out the comparison with d3-args.txt."""
-    bundle = load_bundle(capture, bundle_file)
+def judge_bundle(data, bundle_file, passed_version=None):
+    """The bundle's own rules. passed_version, if given, returns the version d3-args.txt passed."""
+    bundle = load_bundle(data, bundle_file)
     if set(bundle) != TOP_KEYS:
         raise Failed(f"keys {sorted(bundle)}, expected {sorted(TOP_KEYS)}")
     if bundle["format"] != FORMAT:
@@ -170,8 +169,8 @@ def check_bundle(capture, bundle_file=BUNDLE_FILE, compare_args=True):
     version = ele["response_version"]
     if type(version) is not int or version not in RESPONSE_VERSIONS:
         raise Failed(f"response version {json.dumps(version)}, expected the integer 2 or 3")
-    if compare_args:
-        passed = load_args(capture)["response_version"]
+    if passed_version:
+        passed = passed_version()
         if passed != str(version):
             raise Failed(f"response version {version}, d3-args.txt passed {passed!r}")
     sig = b64(ele["signature"], "ele_attestation.signature")
@@ -184,14 +183,14 @@ def check_bundle(capture, bundle_file=BUNDLE_FILE, compare_args=True):
             f"a {len(signed)}-byte signed region, a {SIG_LEN}-byte signature (not verified here)")
 
 
-def check_nonce(capture, nonce_file=NONCE_FILE, bundle_file=BUNDLE_FILE):
-    lines = text_lines(capture, nonce_file)
-    if len(lines) != 1 or not re.fullmatch(r"[0-9a-fA-F]+", lines[0]) or len(lines[0]) % 2:
-        raise Failed(f"{nonce_file}: not one line of hex")
-    nonce = bytes.fromhex(lines[0])
-    if len(nonce) != NONCE_LEN:
-        raise Failed(f"{nonce_file}: {len(nonce)} bytes, not {NONCE_LEN}")
-    ele = load_bundle(capture, bundle_file).get("ele_attestation")
+def check_bundle(capture):
+    return judge_bundle(read_bytes(capture, BUNDLE_FILE), BUNDLE_FILE,
+                        lambda: load_args(capture)["response_version"])
+
+
+def judge_nonce(nonce, nonce_file, data, bundle_file):
+    """The bundle in data carries the nonce, and its signed region holds it once."""
+    ele = load_bundle(data, bundle_file).get("ele_attestation")
     if not isinstance(ele, dict):
         raise Failed("the bundle has no ele_attestation object")
     carried = b64(ele.get("verifier_nonce"), "ele_attestation.verifier_nonce")
@@ -206,11 +205,21 @@ def check_nonce(capture, nonce_file=NONCE_FILE, bundle_file=BUNDLE_FILE):
         count, start = count + 1, at + 1
     if count != 1:
         raise Failed(f"the nonce occurs {count} times in the signed region, not once")
-    return f"{NONCE_LEN} bytes, the nonce of {nonce_file}, once in the signed region"
+    return f"{len(nonce)} bytes, the nonce of {nonce_file}, once in the signed region"
+
+
+def check_nonce(capture):
+    lines = text_lines(capture, NONCE_FILE)
+    if len(lines) != 1 or not re.fullmatch(r"[0-9a-fA-F]+", lines[0]) or len(lines[0]) % 2:
+        raise Failed(f"{NONCE_FILE}: not one line of hex")
+    nonce = bytes.fromhex(lines[0])
+    if len(nonce) != NONCE_LEN:
+        raise Failed(f"{NONCE_FILE}: {len(nonce)} bytes, not {NONCE_LEN}")
+    return judge_nonce(nonce, NONCE_FILE, read_bytes(capture, BUNDLE_FILE), BUNDLE_FILE)
 
 
 def check_ek(capture):
-    ek = load_bundle(capture).get("ftpm_ek")
+    ek = load_bundle(read_bytes(capture, BUNDLE_FILE)).get("ftpm_ek")
     if not isinstance(ek, dict):
         raise Failed("the bundle has no ftpm_ek object")
     public = b64(ek.get("public"), "ftpm_ek.public")
