@@ -54,7 +54,7 @@ scripts/sm-build.sh [--check] [<lock>]
 
 | Argument | Type | Default | Meaning |
 |---|---|---|---|
-| `--check` | flag, must come first | off | Check the lock and the patches' digest, then stop. Downloads nothing |
+| `--check` | flag, must come first | off | Check the lock, then stop. Does not check the patches. Downloads nothing |
 | `<lock>` | path | `system-manager/sm.lock` | The pins. The patches and grant lists are read from the lock's directory |
 
 | Variable | Default | Meaning |
@@ -82,7 +82,7 @@ Exit codes: 0 when both builds pass every gate and are byte-identical; 1 when a 
 fails, the script exits with that tool's code.
 
 ```sh
-scripts/sm-build.sh --check                       # offline: are the lock and the patches consistent?
+scripts/sm-build.sh --check                       # offline: is the lock well-formed?
 SM_OUT=/tmp/sm SM_JOBS=4 scripts/sm-build.sh      # build into another directory with four jobs
 ```
 
