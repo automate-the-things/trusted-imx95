@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # okp-msg-config.sh: sourced by key-exchange-test.sh, key-import-test.sh and
 # okp-fixed-vectors-regen.sh, so the exercises and the fixed vectors of
-# test/fixtures/okp-msg are built from one configuration of each message.
+# test/fixtures/okp-msg are built from one configuration of each message, and
+# by key-chain-test.sh for its key_import configuration (its key_exchange_req
+# is another one).
 # Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config()
 # and okp_key_import_config(); runs nothing. Test values only.
 
