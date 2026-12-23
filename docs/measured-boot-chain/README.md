@@ -1,11 +1,24 @@
 # measured-boot-chain — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, planned · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, in progress · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-**Not built.** This page is the target of the `measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in
-[plan 761](../plans/761.md). Today no boot stage writes an event log, OP-TEE does not forward one, the firmware TPM does
-not replay one, and there is no capture check and no fixture. The "Today" column below gives the state of each stage.
+**Built: the host check of a captured event log. Not built: the measuring.** This page is the target of the
+`measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). Today no boot stage
+measures the next or writes an event log, OP-TEE does not forward one, the firmware TPM does not replay one, and no
+capture of the board is stored as a fixture. The "Today" column below gives the state of each stage.
+
+`make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
+TPM. `<dir>` holds two files: `eventlog.bin`, the kernel's `binary_bios_measurements` byte for byte, and
+`pcr-values.txt`, the text `tpm2_pcrread` prints. The check prints one line for each of two checks, starting `PASS`,
+`FAIL` or `UNKNOWN`:
+
+- `log-format`: the log is a crypto-agile log, and every event carries one digest for each algorithm its header lists;
+- `log-replay`: the log replays to the captured value of every register it names, in every bank of its header.
+
+A missing, empty or truncated file makes a check `UNKNOWN`, never `PASS`. The script exits 0 when both lines are
+`PASS`, 1 when one is not, and 2 on a usage error; `make` turns either failure into its own exit status 2. The check
+reads no quote and does not compare the log with the stage table.
 
 When built, the row makes the board's boot measured end to end: each stage after the boot
 ROM measures the next before running it, records a TCG event, and the events

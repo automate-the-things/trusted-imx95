@@ -36,14 +36,14 @@ None yet: a milestone opens once the owner approves this file and docs/SPEC.md.
 - **device-lifecycle** — the device side of go-trusted-platform's provisioning, enrollment and attestation — issue #25 — blocked: the attestation root, the EK binding and the wire format, open for go-xkms and go-trusted-platform
 - **enclave-key-parameters** — enclave device key curve, size and algorithm from the request — issue #764 — open
 - **public-surface-stability** — every public surface listed with its version and guarded against an incompatible change — issue #759 — open
+- **measured-boot-chain** — every boot stage after the boot ROM measured into the firmware TPM, with an event log the kernel reads — issue #761 — blocked: needs `ftpm`, `secure-world` and `platform-image`; the parts that do not need them continue
+- **manifest-board-layers** — the board's evidence for every attestation-manifest layer, for one nonce — issue #762 — blocked: needs `measured-boot-chain`, `device-lifecycle` and go-xkms's `hardware-root-endorsement`; the parts that do not need them continue
+- **docs-match-main** — the SPEC statuses, the feature folders, the README, the reference and the operator guides describe what main does today — issue #894 — open
 
 ## Later
 
-- **measured-boot-chain** — every boot stage after the boot ROM measured into the firmware TPM, with an event log the kernel reads — issue #761 — blocked: needs `ftpm`, `secure-world` and `platform-image`
-- **manifest-board-layers** — the board's evidence for every attestation-manifest layer, for one nonce — issue #762 — blocked: needs `measured-boot-chain`, `device-lifecycle` and go-xkms's `hardware-root-endorsement`
 - **pq-ahab** — hybrid SRK signing of AHAB containers — issue #763 — blocked: the PQC SRK hash fuse, deferred to the v1 release candidate
 - **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` — issue #885 — open
-- **docs-match-main** — the SPEC statuses, the feature folders, the README, the reference and the operator guides describe what main does today — issue #894 — open
 
 ## Future
 

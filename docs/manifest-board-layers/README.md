@@ -1,13 +1,14 @@
 # manifest-board-layers — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, planned · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, in progress · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-**Not built.** This page is the target of the `manifest-board-layers` row of [SPEC.md](../SPEC.md); the slices are in
-[plan 762](../plans/762.md). Today the board can compose only the enclave attestation and the TPM's endorsement key
+**Not complete.** This page is the target of the `manifest-board-layers` row of [SPEC.md](../SPEC.md); the slices are in
+[plan 762](../plans/762.md). No slice has built the collector on the board, and there is no capture of the board. Today the board can compose only the enclave attestation and the TPM's endorsement key
 ([collect-evidence.sh](../device-lifecycle/cli.md#collect-evidencesh)). Nothing collects the quote, the event log, the
-IMA list and the endorsement-key certificate into one capture, and there is no capture check and no fixture. The
-firmware and boot layers also wait on [measured-boot-chain](../measured-boot-chain/README.md), which is not built.
+IMA list and the endorsement-key certificate into one capture. The firmware and boot layers also wait on
+[measured-boot-chain](../measured-boot-chain/README.md): its host check of a captured event log is built, and no boot
+stage measures anything yet.
 
 When built, the row gives the verifier, for one nonce, enough hardware evidence to write
 every layer of an attestation manifest for the board. The board
