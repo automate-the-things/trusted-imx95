@@ -7,8 +7,8 @@ This note answers one question for each input of the A55 detector's reader: whic
 file on the running image carries it, and how sure the answer is. The facts come from
 the public kernel source at tag `lf-6.18.37-2.1.0` (nxp-imx/linux-imx, commit
 `6e694eda40aabd6671fca82b5416dbd76beeebb9`, the same commit as the SRCREV in the
-meta-imx `linux-imx_6.18.bb` recipe at tag `rel_imx_6.18.37_2.1.0`). Line ranges are
-at that tag. No source text is copied; only identifiers are named.
+`linux-imx_6.18.bb` recipe of the meta-imx commit that `platform-image/manifest.lock`
+pins, `2eb758f42cfb96042344815b7dd7755b06ba1e3b`). Line ranges are at that tag. No source text is copied; only identifiers are named.
 
 The image kernel config is `imx_v8_defconfig` plus the five fragments in
 `platform-image/recipes-kernel/linux/files/` (hardening, ftpm, ima, xkmsd-node, watchdog).
@@ -40,8 +40,9 @@ Facts:
   prints a word, `open` or `closed`, not a number.
 - The driver creates one such directory per message unit (six in `imx95_info`, lines
   178 onward), so up to six `ele_stats` directories exist. The ELE one is expected
-  under the node name `secure-enclave-0`; that name is derived from the device tree
-  and was not seen on a board.
+  under the node name `secure-enclave-0`: the node sits at the root of the device tree
+  and has no `reg`, so the kernel uses the bare node name (`drivers/of/device.c` lines
+  284-314). It was not seen on a board.
 - Config: `CONFIG_IMX_SEC_ENCLAVE=y` (`imx_v8_defconfig` line 221; Kconfig
   `drivers/firmware/imx/Kconfig` lines 59-71). State: on.
 
@@ -84,7 +85,7 @@ Path: `/sys/kernel/security/lockdown`
 
 Source (tag `lf-6.18.37-2.1.0`): `security/lockdown/lockdown.c` lines 96 (read), 159 (file created), 169-171
 (LSM registration); `security/lockdown/Kconfig` lines 1-45; `security/inode.c` lines
-336-351 (securityfs setup); `security/Kconfig` line 93.
+332-351 (securityfs setup); `security/Kconfig` line 93.
 
 Facts:
 
@@ -95,8 +96,8 @@ Facts:
   the file is absent.
 - securityfs itself is present because `CONFIG_IMA=y` selects `SECURITYFS`
   (`security/integrity/ima/Kconfig` lines 4-6), so `/sys/kernel/security` can exist
-  without a lockdown file in it. Mounting it is userspace's job; the init unit was
-  not read.
+  without a lockdown file in it. systemd mounts it early in PID 1 (systemd v259.5
+  `src/shared/mount-setup.c` lines 136-138).
 - Making the file exist needs a kernel config change in `platform-image/`.
 
 Board check (read-only): list `/sys/kernel/security/` and read `/proc/config.gz` if
@@ -147,7 +148,7 @@ Options, with config needs and costs:
   config change plus a boot-time export, and global pin numbering.
 - Character device `/dev/gpiochipN`. Already built (`CONFIG_GPIO_CDEV` defaults on).
   It is not a plain file; reading it needs a helper, for example the libgpiod tools,
-  whose presence in the image was not confirmed. Cost: a helper that writes the value
+  which the opt-in recipe `trusted-imx95-hsd-a55` pulls in. Cost: a helper that writes the value
   to a file the reader can open.
 - `gpio-keys` switch event. Needs a device tree node with compatible `gpio-keys`,
   an `EV_SW` input type, a key code and optional debounce. `CONFIG_KEYBOARD_GPIO=y`
@@ -167,7 +168,8 @@ the read only, and printed as the raw level `0` or `1`; the collector writes tha
 
 Board check (read-only): read `/proc/bus/input/devices` and `/sys/kernel/debug/gpio`
 if debugfs is mounted, to see which lines are already claimed; `gpioinfo` to see the
-line `case-open` once the overlay is applied, and whether the image has `gpioget`.
+line `case-open` once the overlay is applied. The default image does not install the
+detector's recipe, so it has no `gpioget` from it.
 
 Status: **not confirmed**
 
@@ -186,9 +188,10 @@ lines 30 and 488-546 (protocol call); `imx95.dtsi` lines 419-421 (protocol node)
 
 Facts:
 
-- The reason is printed once at probe, in a line that names the scope (system or
-  logical machine), the kind (boot or shutdown), the reason name, the origin and the
-  error id. The boot kind starts with a capital letter and the shutdown kind does
+- The reasons are printed once, at probe, in up to four lines. Each names the scope
+  (`SYS` for the system, `LM` for the logical machine), the kind (boot or shutdown), the
+  reason name, the origin and the error id; the last two are `-1` when the System
+  Manager gives none. A reason that is not valid prints no line. The boot kind starts with a capital letter and the shutdown kind does
   not, so a reader that matches kinds needs to ignore case.
 - No sysfs, nvmem or procfs file carries the reason. The debugfs file is a hex dump
   of the System Manager log and needs `CONFIG_DEBUG_FS=y` (defconfig line 1128) and
