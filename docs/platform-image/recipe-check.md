@@ -1,6 +1,6 @@
 # The layer's recipe check (offline)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/platform-image-recipe-check.py` reads the text of the layer's own
@@ -40,8 +40,8 @@ printed. No make target runs the script on its own.
   `conf/layer.conf` select. The globs are read from the file, not written
   into the script. A `require`, `include` or `include_all` that resolves
   inside the layer is read as part of the recipe that names it, where the
-  line stands, as bitbake does: a file required twice is read twice, and its second
-  reading overrides what came between.
+  line stands, as bitbake does: a file required twice is read twice, and its
+  second reading overrides what came between.
 - **Syntax.** Backslash continuations are joined and comment lines dropped.
   The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
   assignments, `:append` and `:prepend`, and `VAR[flag]` flags. It skips
@@ -63,9 +63,8 @@ printed. No make target runs the script on its own.
   1.0. A bbappend's `%` leaves PV unknown. A variable that the recipe sets
   without an override (or with a plain `:append` or `:prepend`) is expanded
   to its value; one that also carries any other override exits 2 (below).
-  Any other `${...}` that a rule
-  reads stays as it is and gets an INFO line (`INFO expand`). A rule fails
-  only when it needs that value.
+  Any other `${...}` that a rule reads stays as it is and gets an INFO line
+  (`INFO expand`). A rule fails only when it needs that value.
 - **What exits 2.** These constructs exit 2 and name the file:line; the check
   never guesses past them:
   - inline python (`${@...}`) in SRC_URI, a SRCREV, LICENSE,
