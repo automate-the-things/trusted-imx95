@@ -15,14 +15,14 @@ revision and section.
 
 The platform image's boot container must be signed, and AHAB secure boot must verify the Cortex-M7 image of
 trusted-firmware's `imx95` row as a signed container before it runs ([SPEC.md](../SPEC.md), `boot-container`
-row). AN14471 is NXP's application note on signing AHAB containers with keys held in a hardware security module,
-and it is the model for the custody of the signing keys (AN14471 §3.1, §3.6). This file states the design of the
-boot flow, the container, its signing and the anti-rollback floor, and names what is not yet settled.
+row). AN14471 is NXP's application note on code signing with keys held in a hardware security module (HSM). It is the
+model for the custody of the signing keys only (AN14471 §3.1, §3.6): it does not cover AHAB. This file states the
+design of the boot flow, the container, its signing and the anti-rollback floor, and names what is not yet settled.
 
 ## Boot flow
 
 - The FRDM-IMX95-PRO boots on the Cortex-M33 (UM12527 §2.3). The i.MX 95 on the board has Cortex-A55 cores, a
-  Cortex-M33, a Cortex-M7, the EdgeLock secure enclave and an NPU (UM12527 §1.2, §2.1).
+  Cortex-M33, a Cortex-M7 and an NPU (UM12527 §1.2, §2.1), and the EdgeLock secure enclave (IMX95RM §2.3.3).
 - The signed boot container sits on the board's default boot device, the eMMC; the boot media the board can
   select are in UM12527 §1.2, §2.3, §2.6, §2.9 and §2.10.
 - The board's serial downloader mode and debug UARTs are described in UM12527 §2.3 and §2.19.
@@ -37,10 +37,10 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 
 ## AHAB container
 
-- The boot container is an AHAB container; AN14471 describes signing AHAB containers with keys held in an HSM
-  (AN14471 §3.1, §3.6).
+- The boot container is an AHAB container (IMX95RM §13.5, §13.6, §13.7).
 - The container layout, its image types and cores, its offsets on each boot device, its fuse and software
-  version fields and the SRK table digests follow IMX95RM §13.5. The values the build uses are in the
+  version fields follow IMX95RM §13.5; the SRK table and its SHA-512 hash, which the OEM fuses hold, follow
+  IMX95RM §13.6.1.1 and §13.6.1.5. The values the build uses are in the
   code and configuration under `scripts/ahab/` ([boot-image.md](boot-image.md)).
 - The boot image is three containers, in this order, each with a role. `scripts/ahab/boot-image-manifest.yaml` is
   the one manifest that names the role of each position and the image entries each role requires, for the build
@@ -107,9 +107,10 @@ No host test touches a board, a fuse, the life cycle or RPMB, and none keeps a k
 - The monotonic counter fuses are configured once (RM00284 §3.24); configuring them belongs to the
   `oem-key-provisioning` row of [SPEC.md](../SPEC.md).
 - A key update and a key deletion each count as rollback-protected only when the enclave acknowledges both the
-  strict-operation flag and the monotonic-counter flag for that operation. The two are independent requirements:
+  strict-operation flag (RM00284 §2.4.2) and the monotonic-counter flag, which is used together with the sync flag
+  (RM00284 §3.2.3.1, §3.2.3.10), for that operation. The two are independent requirements:
   an acknowledgement of one does not imply the other, and an operation acknowledged with only one of them is not
-  rollback-protected (RM00284 §2.4.2; [SPEC.md](../SPEC.md), `secure-key-handling` row).
+  rollback-protected ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23). What closing
   the life cycle changes for the verification of a container is not settled here (see [Missing](#missing)).
 - Every path that sends the ELE commit, and whether any runs without an operator:
@@ -184,9 +185,10 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
   ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
-  open and a signed image must boot with an empty enclave event log (IMX95RM §13.17) (proposed, not decided). Any board run is the
-  owner's call. The enclave event expected from a board run before the fuses are written is recorded from that board,
-  never assumed.
+  open and a signed image must boot with an empty enclave event log (proposed, not decided). An open part ignores
+  authentication errors (IMX95RM §13.17), so a boot alone does not show that the signature was accepted; the get-event
+  call is in RM00284 §3.30. Any board run is the owner's call. The enclave event expected from a board run before the
+  fuses are written is recorded from that board, never assumed.
 - An event-log decoder reports an unknown event code raw, never drops it, and a pass/fail verdict fails on any unknown
   code (proposed, not decided). The decoder uses the i.MX 95 life-cycle decode, not another chip's.
 - Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
