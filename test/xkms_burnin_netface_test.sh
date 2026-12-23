@@ -727,6 +727,18 @@ ok "proxy variables: exit 0" [ "$RC" = 0 ]
 ok "proxy variables: the key route's own refusal" has "$out" "PASS rest GET /api/v1/keys (no certificate): refused with 401"
 ok "proxy variables: the public route answered" has "$out" "INFO rest GET /health (no certificate): public route answered 200"
 ok "proxy variables: plain HTTP reached the TLS port" has "$out" "PASS rest: plain HTTP to the TLS port $REST got no 2xx (status 400"
+# xkmsctl's calls go straight to the node too
+http_proxy=$px https_proxy=$px HTTPS_PROXY=$px all_proxy=$px ALL_PROXY=$px no_proxy='' NO_PROXY='' \
+	run_nf --phases grpc,flood
+ok "proxy variables, xkmsctl: exit 0" [ "$RC" = 0 ]
+ok "proxy variables, xkmsctl: gRPC refused by the server" has "$out" "PASS grpc key list (CA only, no certificate): refused"
+ok "proxy variables, xkmsctl: the authenticated key list answered" has "$out" "PASS flood: authenticated key list before the flood"
+# ... and those for another --addr through the relay, whatever the caller exempts
+https_proxy=$px HTTPS_PROXY=$px ALL_PROXY=$px no_proxy='*' NO_PROXY='*' \
+	run_nf --phases grpc,flood --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1
+ok "proxy variables, --addr: exit 0" [ "$RC" = 0 ]
+ok "proxy variables, --addr: the relay carried the gRPC calls" has "$W/netface/relay.log" "CONNECT xkms-netface.invalid:$GRPC -> 127.0.0.1:$GRPC"
+ok "proxy variables, --addr: the relay carried the key lists" has "$W/netface/relay.log" "CONNECT xkms-netface.invalid:$REST -> 127.0.0.1:$REST"
 stop_fake
 
 # the flood's authenticated key list (before, during, after the settle) goes
