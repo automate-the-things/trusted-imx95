@@ -6,7 +6,8 @@
 This guide takes you from a fresh checkout to an image on a microSD card and a checked boot log. The board is the
 NXP FRDM-IMX95-PRO. Every target, option and exit code is in [cli.md](cli.md).
 
-No boot of an image built from `main` is recorded.
+No boot of an image built from `main` is recorded. **The first boot is held back**: steps 1 to 5 can be done now, and
+[step 6](#6-boot-the-board) says what it waits for.
 
 ## Before you start
 
@@ -126,6 +127,12 @@ during the write, do not boot the card.
 This command does not repeat the checks of step 4. It checks only the hashes.
 
 ### 6. Boot the board
+
+> **Do not start this step yet.** The card holds an unsigned `imx-boot`. The step waits until the boot-container
+> documentation states that starting it on a board in its open life cycle changes no fuse word (open). The fuse words
+> are also read before the first boot command and after the last one, read-only, and compared. The reads do not replace
+> the statement. See [board-boot.md](board-boot.md#the-microsd-card-and-board-step-b3) and the
+> [firmware TPM page](../ftpm/README.md#board-run).
 
 1. Switch the board off and insert the card.
 2. Set the boot switch SW4 to microSD (UM12527 Rev. 1.0, §2.3, Table 7). Note the old setting, so you can go back.
