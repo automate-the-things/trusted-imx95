@@ -96,8 +96,12 @@ do a first installation and does not work on the platform image; see
     scripts/xkms/xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <board> <build dir>
 
 Checks the build and the board, stops xkmsd, takes a backup, installs the
-program, starts it and checks its health. A failure after the installation
-begins restores the backup. An earlier failure installs nothing.
+program, starts it and checks its health. A failure or an interruption
+(Ctrl-C, a lost terminal, a TERM signal) after the installation begins restores
+the backup. An earlier one installs nothing, and starts xkmsd again if it was
+stopped. The step running on the board ends first. Once every check has passed,
+an interruption no longer stops the deploy. KILL, a lost network or a power cut
+cannot be caught; use `--rollback <stamp>` then.
 
 | Argument | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -173,6 +177,7 @@ you. Its first line is the barrier passphrase and must not be empty.
 | 0 | done; for `--barrier-status`, xkmsd answered, sealed or not |
 | 1 | any refusal or failure, a deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
 | 2 | the wrong number of arguments for a deploy or a rollback |
+| 129, 130, 143 | a deploy interrupted by HUP, INT (Ctrl-C) or TERM, whether or not the restore worked: read the last lines |
 
 ## Upgrade
 

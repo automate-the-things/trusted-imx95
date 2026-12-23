@@ -42,6 +42,21 @@ if [ -n "${FAKE_SSH_TAIL:-}" ] && [ "$*" = "bash -s" ]; then
 	{ cat; printf '%s\n' "$FAKE_SSH_TAIL"; } | sh -c "$*"
 	exit $?
 fi
+# FAKE_SIG (see fakesig): find the step, the r_<action> of the deploy's last
+# line, and pass it on; a step with no verb named gets its signal here
+if [ -n "${FAKE_SIG:-}" ]; then
+	FAKE_STEP=upload
+	export FAKE_STEP
+	if [ "$*" = "bash -s" ]; then
+		cat >"$FAKE_SIG_DIR/stdin.$$"
+		while IFS= read -r l; do
+			case $l in r_*'; exit $?') l=${l#r_} FAKE_STEP=${l%% *} ;; esac
+		done <"$FAKE_SIG_DIR/stdin.$$"
+		echo "$FAKE_STEP" >>"$FAKE_SIG_DIR/steps"
+		exec <"$FAKE_SIG_DIR/stdin.$$"
+	fi
+	fakesig
+fi
 # FAKE_REBOOT: a "b" written to the fake root's sysrq-trigger reboots the fake
 # board after the command: a new boot_id, xkmsd started again (so sealed)
 [ -n "${FAKE_REBOOT:-}" ] || exec sh -c "$*"
@@ -53,6 +68,32 @@ if [ "$(cat "$XKMS_FAKE_ROOT/proc/sysrq-trigger" 2>/dev/null)" = b ]; then
 	systemctl start
 fi
 exit $rc
+EOF
+# fakesig [<systemctl verb>]: send the signals FAKE_SIG asks for, each once.
+# FAKE_SIG is a list of <signal>:<step>[:<verb>]: the signal is sent while the
+# deploy's step r_<step> (or "upload") runs, right after systemctl <verb> when
+# a verb is named, else as the step begins. FAKE_SIG_DIR holds pid, the
+# deploy's process id, and gets a fired.<item> file for each signal sent.
+# FAKE_SIG_GROUP=1 signals the deploy's whole process group. FAKE_SIG_TOUCH
+# is a file made just before the signal. When FAKE_SIG_DIR/reader exists, the
+# process it names, the reader of the deploy's output, is ended first.
+cat >"$fakebin/fakesig" <<'EOF'
+#!/bin/sh
+for i in ${FAKE_SIG:-}; do
+	want=${i#*:}
+	[ "$want" = "${FAKE_STEP:-}${1:+:$1}" ] || continue
+	[ ! -e "$FAKE_SIG_DIR/fired.$i" ] || continue
+	[ -z "${FAKE_SIG_TOUCH:-}" ] || : >"$FAKE_SIG_TOUCH"
+	if [ -s "$FAKE_SIG_DIR/reader" ]; then
+		p=$(cat "$FAKE_SIG_DIR/reader")
+		kill -KILL "$p" 2>/dev/null
+		n=0
+		while kill -0 "$p" 2>/dev/null && [ "$n" -lt 10 ]; do n=$((n + 1)); sleep 1; done
+	fi
+	: >"$FAKE_SIG_DIR/fired.$i"
+	kill -"${i%%:*}" "${FAKE_SIG_GROUP:+-}$(cat "$FAKE_SIG_DIR/pid")"
+done
+exit 0
 EOF
 # Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
 # board's first address. The host's own hostname may lack -I (BusyBox in the
@@ -78,6 +119,7 @@ echo "$*" >>"$R/run/systemctl.log"
 st=$R/run/state
 bin=$R/usr/local/bin/xkmsd
 body=$(cat "$bin")
+[ -z "${FAKE_SIG:-}" ] || trap 'fakesig "$1"' EXIT # keeps the verb's status
 # run/pid, when present, is the MainPID, and each start or restart changes it
 # unless run/samepid exists; run/restartfail and run/killfail fail those verbs
 bump() {

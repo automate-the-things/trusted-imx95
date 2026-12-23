@@ -62,7 +62,15 @@ Install build/xkms/<commit>/xkmsd on the board:
      without it is reported with /ui/ checked through the bootstrap pin.
      With neither file
      nothing is sent and the deploy rolls back
-  6. on any failure restore the backup, restart, and exit nonzero
+  6. a failure or an interruption (Ctrl-C, a lost terminal, a TERM signal)
+     from the install on restores the backup and restarts xkmsd; an earlier
+     one installs nothing, and starts xkmsd again if it was stopped. The
+     step running on the board ends first, which can take a while. Once step
+     5 has passed, an interruption changes nothing: the deploy finishes
+Exit status: 0 done, 1 a failure, 2 usage; after an interruption 129 (HUP),
+130 (INT, Ctrl-C) or 143 (TERM), whether or not the restore worked: read the
+last lines. KILL, a lost network or a power cut cannot be caught: the board
+stays as it was at that moment, and --rollback <stamp> is then the way back.
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
 is checked by the start itself, and a bad one fails step 5.
 
@@ -77,8 +85,9 @@ is checked by the start itself, and a bad one fails step 5.
                       on an answer, 1 on none; sends nothing else
   --dry-run           print the plan; contact nothing
 
-XKMS_UI_HOST overrides the address the probes use when the daemon listens on
-a wildcard address.
+XKMS_UI_HOST replaces the address the probes use, whatever address the daemon
+listens on. An address literal of a family the listener does not accept (IPv6
+for an IPv4-only listener, or the reverse) is refused, and that check fails.
 EOF
 }
 
@@ -858,8 +867,37 @@ fi
 # shellcheck disable=SC2206 # word splitting of the option string is intended
 ssh_opts=(${XKMS_SSH_OPTS:--o BatchMode=yes -o ConnectTimeout=10})
 
-# board <action> [arg...]: run r_<action> on the board with the shared header.
+# board <action> [arg...]: run r_<action> on the board. With shield=1 the whole
+# pipeline ignores INT, TERM and HUP: Ctrl-C reaches every process of the
+# group, and a step cut off here could still be running on the board while the
+# trap acts. bash runs the trap when the step has ended. The keepalive ends a
+# step whose connection is dead; ssh keeps the first value it is given, so the
+# user's own options win.
+shield=0
+keepalive=()
 board() {
+	if [ "$shield" = 0 ]; then
+		board_send "$@"
+		return
+	fi
+	keepalive=(-o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+	(
+		trap '' INT TERM HUP
+		board_send "$@"
+	)
+}
+
+# board_held <action> [arg...]: board, its output printed only once the step
+# has ended, so a closed output cannot stop the step half-way.
+board_held() {
+	local out rc=0
+	out=$(board "$@" 2>&1) || rc=$?
+	[ -z "$out" ] || printf '%s\n' "$out"
+	return "$rc"
+}
+
+# board_send <action> [arg...]: send r_<action> and the shared header over ssh.
+board_send() {
 	local action=$1 args=""
 	shift
 	[ $# -eq 0 ] || args=$(printf '%q ' "$@")
@@ -872,7 +910,7 @@ board() {
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
 		# r_unseal reads its request body as the line after its own command
 		case $action in unseal | unseal_only) unseal_body ;; esac
-	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
+	} | ssh "${ssh_opts[@]}" "${keepalive[@]}" "$target" "bash -s"
 }
 
 # unseal_body: the first line of the unseal file (the passphrase), on stdout
@@ -893,9 +931,12 @@ esac
 
 if [ -n "$rollback" ]; then
 	echo "xkmsd-deploy: rolling back to $stamp"
-	board restore "$stamp" || die "rollback to $stamp failed; the backup is in /var/backups/xkms/$stamp"
+	# a restore, once begun, is finished: nothing interrupts it
+	trap '' INT TERM HUP PIPE
+	shield=1
+	board_held restore "$stamp" || die "rollback to $stamp failed; the backup is in /var/backups/xkms/$stamp"
 	want=$(board backup_commit "$stamp")
-	board health "$want" || die "rolled back to $stamp but the health check failed"
+	board_held health "$want" || die "rolled back to $stamp but the health check failed"
 	echo "xkmsd-deploy: rolled back to $stamp, healthy"
 	exit 0
 fi
@@ -917,29 +958,71 @@ echo "xkmsd-deploy: go-xkms $commit, xkmsd sha256 $have_sha"
 
 board preflight "$kib" || die "preflight failed"
 
-if ! ssh "${ssh_opts[@]}" "$target" "umask 077; cat > '$fake/usr/local/bin/.xkmsd.new'" <"$builddir/xkmsd"; then
-	board unstage
-	die "upload failed"
-fi
-board stage "$have_sha" "$commit" || die "staging failed; the board still runs the old binary"
+# not_installed: undo a deploy that stopped before the install. The backup may
+# be missing or incomplete, so it is never restored from here.
+not_installed() {
+	shield=1
+	board unstage >/dev/null 2>&1 || echo "xkmsd-deploy: could not remove the staged binary /usr/local/bin/.xkmsd.new" >&2
+	[ "$phase" = backup ] || return 0
+	board start >/dev/null 2>&1 ||
+		echo "xkmsd-deploy: START FAILED: xkmsd may be stopped; the old binary and data are in place; backup $stamp, if it was made, is in /var/backups/xkms/$stamp" >&2
+}
 
-# From here the daemon is stopped: every failure restores.
+# rollback_now <why> [<exit status>]: restore the backup and exit. Nothing
+# interrupts it, and a closed output does not stop it.
 rollback_now() {
+	trap '' INT TERM HUP PIPE
 	echo "xkmsd-deploy: FAILED: $1; restoring backup $stamp" >&2
 	board unstage >/dev/null 2>&1 || echo "xkmsd-deploy: could not remove the staged binary; restoring anyway" >&2
-	if board restore "$stamp"; then
-		board health "$(board backup_commit "$stamp")" || echo "xkmsd-deploy: restored, but the old build is unhealthy too" >&2
+	if board_held restore "$stamp"; then
+		board_held health "$(board backup_commit "$stamp")" || echo "xkmsd-deploy: restored, but the old build is unhealthy too" >&2
 		echo "xkmsd-deploy: restored the previous state from $stamp" >&2
 	else
 		echo "xkmsd-deploy: RESTORE FAILED: the backup is in /var/backups/xkms/$stamp; do not delete it" >&2
 	fi
-	exit 1
+	exit "${2:-1}"
 }
 
+# on_signal <name> <exit status>: what an interruption undoes depends on how
+# far the deploy got.
+on_signal() {
+	trap '' INT TERM HUP PIPE
+	case $phase in
+	upload)
+		echo "xkmsd-deploy: interrupted by $1 before backup $stamp; the old xkmsd was never stopped" >&2
+		not_installed
+		;;
+	backup)
+		echo "xkmsd-deploy: interrupted by $1 during backup $stamp; nothing was installed; starting the old xkmsd" >&2
+		not_installed
+		;;
+	*) rollback_now "interrupted by $1" "$2" ;;
+	esac
+	exit "$2"
+}
+
+phase=upload
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+
+# The upload is not shielded: Ctrl-C ends it at once.
+if ! ssh "${ssh_opts[@]}" "$target" "umask 077; cat > '$fake/usr/local/bin/.xkmsd.new'" <"$builddir/xkmsd"; then
+	not_installed
+	die "upload failed"
+fi
+shield=1
+board stage "$have_sha" "$commit" || die "staging failed; the board still runs the old binary"
+
+# From here the daemon may be stopped. With `| tee log`, Ctrl-C kills tee
+# first: a closed output must not end this script before it has cleaned up.
+phase=backup
+trap '' PIPE
 board backup "$stamp" || {
-	board start >/dev/null 2>&1
+	not_installed
 	die "backup failed; nothing was installed"
 }
+phase=install
 board install || rollback_now "install failed"
 board start || rollback_now "start failed"
 board health "$commit" || rollback_now "health check failed"
@@ -952,5 +1035,8 @@ if [ -n "$unseal_file" ]; then
 	unsealed=1
 fi
 board probe "$unsealed" || rollback_now "health check failed"
+# The new build is good: a signal from here on does not undo it.
+trap '' INT TERM HUP
 board prune
-echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp"
+# a closed output does not make a good deploy a failed one
+echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp" || true
