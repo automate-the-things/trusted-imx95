@@ -18,7 +18,7 @@ writing the device. Board steps are named only to say what they do; nothing here
 | ID | Source | Used for |
 |----|--------|----------|
 | M | `imx-mkimage` branch `lf-6.18.37_2.1.0`: `Readme.imx95`, `iMX95/soc.mak` | `flash.bin` contents |
-| B | `meta-imx` tag `rel_imx_6.18.37_2.1.0`, machine `imx95-19x19-lpddr5-frdm-pro.conf`, and `meta-freescale` `conf/machine/include/imx95-evk.inc` | The boot container the image deploys |
+| B | `meta-imx` commit `2eb758f` (upstream tag `rel_imx_6.18.37_2.1.0_v1`), machine `imx95-19x19-lpddr5-frdm-pro.conf`, and `meta-freescale` `conf/machine/include/imx95-evk.inc` | The boot container the image deploys |
 | U | `uboot-imx` tag `lf-6.18.37-2.1.0`: `configs/imx95_19x19_frdm_pro_defconfig`, `drivers/fastboot/fb_fsl/fb_fsl_partitions.c`; U-Boot `doc/board/nxp/imx95_frdm.rst` (tag `v2027.01-rc1`) | The U-Boot environment, the `flash.bin` offset written by fastboot |
 | D | `mfgtools` (`uuu`) commit `450ef66`: `uuu/emmc_burn_loader.lst`, `uuu/emmc_burn_all.lst` | How `uuu` writes the boot partition and sets the boot-partition configuration |
 | F | [docs/ftpm/README.md](../ftpm/README.md) | RPMB and the REE file system as the fTPM's NV |
