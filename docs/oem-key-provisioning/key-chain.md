@@ -1,6 +1,9 @@
 # Key chain from key exchange to import, against an enclave double
 
-> **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #381
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page belongs to the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). [cli.md](cli.md) lists the commands.
 
 A host-side exercise of the whole chain: `make okp-chain-test` builds a `key_exchange_req` signed message and a
 `key_import` blob for `mimx9596` (revision `b0`) with the pinned SPSDK 3.15.0 on throwaway keys, and a host-only enclave
@@ -65,11 +68,8 @@ Each is the owner's to change.
 - Master key type `OEM_IMPORT_MK_SK`, volatile; the imported key as in [key-import-tlv.md](key-import-tlv.md).
 - The imported key's lifetime in this exercise is `ELE_KEY_IMPORT_PERSISTENT`. On a device, a persistent import
   updates the enclave's key store, which is tied to the monotonic counter fuses (RM00284 Rev. 4.5 §2.4, §2.4.2). No
-  device run is made with this template: a device run would use a volatile import. On whether a development board may
-  run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item
-  456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after
-  a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key
-  store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused.
+  device run is made with this template. No key exchange or import runs on a development board, not even a volatile one
+  on throwaway keys, until the condition in [architecture.md](architecture.md#order-of-the-steps) is met.
 
 ## Open
 
