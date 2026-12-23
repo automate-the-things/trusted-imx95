@@ -1,6 +1,6 @@
 # Linux reservations over the A55 secure window
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/dtb-secure-window-check.py` is an offline check that a device tree keeps Linux off the A55 secure
@@ -64,7 +64,8 @@ offline checks can reuse them.
 ## Built vs live
 
 `--stage built` (the default) checks the tree the build produces. Firmware can add the window reservation later
-(OP-TEE can add a `reserved-memory` node to the tree it is handed, and TF-A has an FDT overlay hook), so an uncovered
+(OP-TEE can add a `reserved-memory` node to the tree it is handed, `core/arch/arm/kernel/boot.c:812` in the pinned tree,
+and the pinned TF-A passes the next stages an address for an FDT overlay, `plat/imx/imx9/common/imx9_bl31_setup.c:82-84`), so an uncovered
 window is only a WARN at this stage. Pools, mapped static reservations and device regions in the window are already a
 FAIL, because firmware will not remove them.
 
@@ -107,7 +108,7 @@ booted with) with `--dtb` as well.
     `linux,cma-default`;
   - `vdev0vring0`/`vdev0vring1`/`vdev1vring0`/`vdev1vring1` at `0x88000000`-`0x8801FFFF`, `no-map` (`:78-96`);
   - `vdevbuffer@88020000`, 1 MiB `shared-dma-pool`, `no-map` (`:103-107`);
-  - `rsc-table@88220000`, 4 KiB (`:98-101`);
+  - `rsc-table@88220000`, 4 KiB, `no-map` (`:98-101`);
   - `vpu_boot@a0000000`, 1 MiB, `no-map` (`:73-76`);
   - `ele-reserved@a4120000`, 1 MiB, `no-map` (`:109-113`), used by `&ele_if0` (`:24-26`).
   - The M7 remoteproc's `memory-region` list is at `:304-305`.
