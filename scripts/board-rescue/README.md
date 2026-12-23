@@ -1,5 +1,8 @@
 # Board rescue: restore the stock eMMC image from RAM
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 When the U-Boot console is not reachable, the board's running Linux can kexec
 its own kernel (`/boot/Image`) with a rescue initramfs. The rescue system runs
 from RAM, takes the image over the network and writes the eMMC. Scope: the
@@ -17,8 +20,8 @@ stops xkmsd and reboots the board.
 | --- | --- |
 | Build | `scripts/board-rescue/build-initramfs.sh` gives `build/board-rescue/rescue.cpio.gz` |
 | Verify the board against a backup | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --verify-only` |
-| Restore | not a step to run without the owner's approval: `restore.sh` with neither `--verify-only` nor `--rehearse` |
-| Retry from the rescue system | part of an approved restore: the same arguments with `--no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
+| Restore, only with the owner's approval | `scripts/board-rescue/restore.sh <ssh target> <backup dir>` |
+| Retry from the rescue system, only with the owner's approval | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
 | Rehearse in RAM | `scripts/board-rescue/mk-rehearsal-backup.sh <dir>`, then `scripts/board-rescue/restore.sh <ssh target> <dir> --rehearse` |
 
 The board's target and addresses are always arguments.
@@ -94,6 +97,9 @@ completes; the attacker cannot make the board write a byte the key holder
 did not send, or make `restore.sh` report a write or a digest the board did
 not.
 
+A connection must send its `auth` line within 30 s, and an authenticated one is
+dropped after 21600 s (6 h), so one client cannot hold the only listener.
+
 The device is one of `mmcblk0`, `mmcblk0boot0`, `mmcblk0boot1`;
 anything else is refused.
 
@@ -103,6 +109,10 @@ anything else is refused.
 | `write <dev> <bytes> <sha256>`, then that many bytes in authenticated chunks after the auth line | `OK`, or `MISMATCH <sha256 read back>` after the last chunk and a re-read, or `ERR write aborted: ...` at the first bad chunk |
 | `reboot` | `OK`, then sync and `reboot -f` |
 | `mode` | `emmc`, or `rehearsal` (see Rehearsal) |
+
+Any command may instead answer `ERR <why>`: a refused device, a byte count that
+is bad or larger than the device, wrong arguments, an unknown command, or a hash,
+unlock or read-back that failed.
 
 In a rehearsal every `hash` and `write` line ends in the token `rehearsal`
 (`hash <dev> <bytes> rehearsal`, `write <dev> <bytes> <sha256> rehearsal`).
@@ -145,7 +155,8 @@ each driver that is a loaded module. An interface without a `phydev` link
 (no PHY attached on the running system) is refused.
 
 Then each driver of [`net-drivers.txt`](net-drivers.txt) (one line per
-Kconfig symbol and its module name; the symbols are those of the xkmsd node
+Kconfig symbol and its module name, or `-` for a symbol that is not a network
+driver, which this step skips; the symbols are those of the xkmsd node
 section of `platform-image/kernel-required.txt`, and
 `test/board_rescue_test.sh` fails when the two differ) must be in the
 running kernel: `=y` in its config (`/proc/config.gz`, else
@@ -261,7 +272,7 @@ plain files in RAM instead of the eMMC:
    A command line the init cannot read (missing, not a regular file, or a
    read that fails, even after part of it) is refused the same way, never
    taken for one without `rescue.rehearse`, and each refused command's
-   handler exits with status 3 (owner decision 1876).
+   handler exits with status 3.
 4. `restore.sh --rehearse` then requires `mode` = `rehearsal` before each
    device's command and sends the token on every `hash` and `write`.
 5. At the end `reboot` does what it does in eMMC mode: `OK`, then sync and
