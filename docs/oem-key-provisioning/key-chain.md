@@ -69,7 +69,9 @@ Each is the owner's to change.
 - The imported key's lifetime in this exercise is `ELE_KEY_IMPORT_PERSISTENT`. On a device, a persistent import
   updates the enclave's key store, which is tied to the monotonic counter fuses (RM00284 Rev. 4.5 §2.4, §2.4.2). No
   device run is made with this template. No key exchange or import runs on a development board, not even a volatile one
-  on throwaway keys, until the condition in [architecture.md](architecture.md#order-of-the-steps) is met.
+  on throwaway keys, until a reader who holds RM00284 Rev. 4.5 confirms that such a run writes neither the key store's
+  non-volatile storage nor a counter bit, and that it does not need the SRK hash fused
+  ([architecture.md](architecture.md#order-of-the-steps)).
 
 ## Open
 
