@@ -1,12 +1,55 @@
 # enclave-key-parameters
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-## Scope
+This page says where a curve, a key size or an algorithm is chosen in the code today, and what is not built. The requirement and its acceptance are the `enclave-key-parameters` row of [SPEC.md](../SPEC.md); the slices and board steps are in [plan 764](../plans/764.md). The row is not complete.
 
-Enclave device key curve, size and algorithm from the request.
+## Where each parameter is chosen
 
-## Acceptance
+### Enclave device keys
 
-Enclave device keys take curve, size and algorithm from the request (P-256, P-384; ML-DSA where the ELE firmware lists it), the EK algorithm check accepts the configured EK (rsa2048 or ecc256), and the AHAB hash and SRK type come from the key set. Acceptance: an ELE key generated as P-384 signs and verifies through xkmsd; an ML-DSA request is refused with the typed unsupported error on firmware without it.
+The caller names the key type on the `ele_client` command line, in `gen <key-params>` and `sign <key-params> <key-id> <msg-fd>` ([client.md](../secure-key-handling/client.md)).
+
+| Name | Key size | Signature | Result |
+|---|---|---|---|
+| `ecdsa-p256` | 256 bits | 64 bytes, ECDSA with SHA-256 | accepted |
+| `ecdsa-p384` | 384 bits | 96 bytes, ECDSA with SHA-384 | accepted |
+| `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | none | none | refused: `ele_client: unsupported <name>`, exit 4 |
+| any other name | | | usage error, exit 2 |
+
+- The table of names is `secure-key-handling/client/ele_client.c:67-73`.
+- The refusal is `secure-key-handling/client/ele_client_cli.c:359-360`. It comes before any call to the enclave.
+- The mapping to the enclave library's size, permitted algorithm and signature scheme is `gen_key_params` and `sign_key_params`, `secure-key-handling/client/ele_hsm_backend.c:437` and `:454`.
+
+`gen` also needs `--split-confirmed`; without it the client refuses to generate any key.
+
+### EK of the firmware TPM
+
+| Where | Accepts | Default |
+|---|---|---|
+| EK recipe, `TRUSTED_IMX95_FTPM_EK_ALG` (`platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb:13`) | `rsa2048` or `ecc256` | `rsa2048` |
+| Production image (`platform-image/recipes-core/images/trusted-imx95-image.bb:85`) | `rsa2048` only; any other value stops the build of that image | |
+
+### AHAB signing keys
+
+`scripts/ahab/key-set.py` reads the four SRK public keys and derives the SRK type, the curve and the hash from them (`scripts/ahab/key-set.py:45-48`):
+
+| Curve of the key set | Hash |
+|---|---|
+| P-256 (`secp256r1`) | SHA-256 |
+| P-384 (`secp384r1`) | SHA-384 |
+| P-521 (`secp521r1`) | SHA-512 |
+
+A set with mixed curves is refused. `scripts/ahab/boot-image-sign.sh:229` runs the script on `BI_SRK_PUBKEYS` before it signs anything, writes the hash into each image entry (`:312`) and records the type, curve and hash (`:364-365`).
+
+The test key sets take their curve from `AHAB_TEST_CURVE`, `secp256r1` or `secp384r1`, default `secp384r1` (`scripts/ahab/boot-image.sh:61`, `sign-test.sh:23`, `hsm-sign-test.sh:44` and `srk-hash-check.sh:18` in the same folder).
+
+## What is not built
+
+| Missing | What blocks it |
+|---|---|
+| An `ecc256` EK in the production image | A decision by the owner: the image is fixed to `rsa2048` |
+| ML-DSA where the enclave firmware offers it. No code reads the firmware's version or its algorithm list, so ML-DSA is refused on every firmware | A confirmed list of the firmware versions that offer it |
+| Key generation and signing through xkmsd, on any curve | go-xkms at the pinned tag has no enclave key-custody backend (`platform-image/recipes-security/xkmsd/files/xkmsd.yaml:10-12`), so xkmsd's key operations are unavailable. The shipped client also reports every persistent generate as failed until the counter split is shown on the board |
+| Board evidence: steps K1, K2 and K3 of [plan 764](../plans/764.md) | No run is recorded. K3 also needs a fuse write, which is irreversible, needs the owner's approval and is not scripted |
