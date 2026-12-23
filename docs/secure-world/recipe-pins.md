@@ -1,6 +1,6 @@
 # secure-world — the lock pins against the meta-imx recipes
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-01
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 How `scripts/bsp-recipe-pins-check.py` shows that the standalone pins and the platform image's recipes name the same
@@ -63,8 +63,9 @@ In those same files, this check fails closed on what it does not read:
 It also fails on another recipe put in a family recipe's place: a `PREFERRED_PROVIDER_<recipe>` or
 `PREFERRED_PROVIDER_virtual/*` line whose value is not one of those recipes, a `PROVIDES` or `RPROVIDES` naming one, or a
 layer `.bb` with one of their names. Every other line of a family bbappend, and of the files it requires, is listed as
-`INFO`, so a reader sees what the layer does change (the fTPM early-TA flags today) without the check judging it. Shell
-task code is not read: a task that edits the fetched tree is listed as `INFO` only.
+`INFO`, so a reader sees what the layer does change (today the TF-A release set, and the storage,
+hardening and early-TA flags of OP-TEE) without the check judging it. Shell task code is not read: a task that edits the
+fetched tree is listed as `INFO` only.
 
 `ftpm-srcrev` and `mstpm-srcrev` count, in an optee-ftpm bbappend (wildcards included) or a configuration file or class,
 Python code, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from `${...}` as
@@ -144,6 +145,6 @@ no network.
 
 The script ran against a blobless clone of `https://github.com/nxp-imx/meta-imx.git` at
 `2eb758f42cfb96042344815b7dd7755b06ba1e3b`, with `--meta-imx-commit` set to that commit: every check passed and it
-printed `SUMMARY bsp-recipe-pins: PASS` (exit 0). The `INFO` lines listed the fTPM flags this layer's `optee-os` and
-`optee-os-tadevkit` bbappends add, and the two `SRCBRANCH` values (`lf_v2.14` for imx-atf, `lf-6.18.37_2.1.0` for
-OP-TEE).
+printed `SUMMARY bsp-recipe-pins: PASS` (exit 0). The `INFO` lines listed the release set this layer's `imx-atf` bbappend
+adds, the storage, hardening and early-TA flags its `optee-os` and `optee-os-tadevkit` bbappends add, and the two
+`SRCBRANCH` values (`lf_v2.14` for imx-atf, `lf-6.18.37_2.1.0` for OP-TEE).
