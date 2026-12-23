@@ -23,53 +23,16 @@ next U-Boot prompt. Other U-Boot commands also print a `Lifecycle:` line, and
 bare `0x%08x` lines from other output would read as event words, so a capture
 that runs past the prompt, or starts after the command line, can be misread.
 
-## Use
+## Output
 
-```
-scripts/ele-event-decode.py --log <console capture> [--expect-none] [--strict]
-scripts/ele-event-decode.py --lifecycle <value> [<word> ...] [--expect-none] [--strict]
-scripts/ele-event-decode.py --lifecycle <value> - [--expect-none] [--strict] < words
-scripts/ele-event-decode.py --lifecycle - [--expect-none] [--strict] < value-and-words
-scripts/ele-event-decode.py --check-source <path> [--lock <file>]
-scripts/ele-event-decode.py --lock-value <key> [--lock <file>]
-```
-
-Values and words are hexadecimal, with or without `0x`, up to 32 bits. A
-word decodes the same in every form: only the input differs. Given directly,
-the words form one run; with no words, the log is empty.
-
-Example, a container header event on an OEM Open part:
+The options and exit codes are in [cli.md](cli.md#ele-event-decodepy). A word decodes the same
+from a log, an argument or standard input. A container header event on an OEM Open part:
 
 ```sh
 scripts/ele-event-decode.py --lifecycle 0x10 0x0187F029
 ```
 
-| Option | Effect |
-|---|---|
-| `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
-| `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
-| `--check-source` | compare the code tables with U-Boot's `ele_ahab.c` instead of decoding (see below) |
-| `--expect-none` | fail when the last run holds an event |
-| `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
-| `--lock-value <key>` | print the value of this key of the lock and stop; it takes no other option but `--lock` |
-| `--strict` | fail on any event in the last run, on a code or life cycle the tables do not know in any run, and on a lock that pins another U-Boot commit than the tables |
-
-One of `--log`, `--lifecycle`, `--check-source` and `--lock-value` is required.
-
-Exit status when decoding:
-
-- `0`: decoded, and the checks asked for passed.
-- `1`: a check failed, or U-Boot reported a get-events error in the last run.
-- `2`: the log is missing or empty, holds no `ahab_status` output, or its last run has no events section
-  (`SUMMARY ele-event-decode: INCOMPLETE`); `--log` and `--lifecycle` are both or neither given; words are
-  given with `--log`; a value or word is not a 32-bit hexadecimal number; the table file cannot be read.
-
-`--lock-value` exits `2` when the key is missing or empty, the lock cannot be read, or another option is
-given with it.
-
-## Output
-
-One line per item, then a summary:
+The decoder prints one line per item, then a summary:
 
 ```
 LIFECYCLE run 1: raw=0x00000010 value=0x010 OEM Open
