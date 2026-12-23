@@ -215,8 +215,9 @@ could hold `ahab_commit` once `CONFIG_AHAB_BOOT` is set. This repository
 installs no such script, but the environment cannot show what a boot
 partition holds.
 
-Setting `CONFIG_AHAB_BOOT` therefore adds the commit command to U-Boot. How and when the commit is
-sent is not decided; it is not scripted here, and it needs the owner's approval.
+Recommendation (a) in question 2, a manual and owner-authorised commit, is
+what this read found. The decision stays the owner's. The commit is not scripted here, and it needs the
+owner's approval.
 
 ## 6. Not confirmed
 
