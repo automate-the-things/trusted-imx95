@@ -8,7 +8,7 @@ The commands of the `device-lifecycle` row. One runs on the board and only reads
 | Command | Runs on | Purpose |
 |---|---|---|
 | [`collect-evidence.sh`](#collect-evidencesh) | board (Cortex-A55 Linux) | Compose the endorse-01 evidence bundle |
-| [`make device-lifecycle-capture-check`](#make-device-lifecycle-capture-check) | host | Check a capture of board step D3 |
+| [`make device-lifecycle-capture-check DL_CAPTURE=<dir>`](#make-device-lifecycle-capture-check) | host | Check a capture of board step D3 |
 | [`device-lifecycle-capture-check.py`](#device-lifecycle-capture-checkpy) | host | The script behind that target |
 | [`make integration-test-device-lifecycle`](#make-integration-test-device-lifecycle) | host | Run the row end to end on test doubles |
 
@@ -19,7 +19,7 @@ The `make` targets run from the repository root. There is no command that verifi
 `scripts/device-lifecycle/collect-evidence.sh` runs the enclave attestation, reads the firmware TPM's endorsement key (EK) and writes one JSON bundle. It verifies no signature. The bundle's fields are in [evidence-bundle.md](evidence-bundle.md#fields).
 
 ```text
-ELE_ATTEST_CMD="<command>" collect-evidence.sh --nonce HEX --response-version N \
+ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --nonce HEX --response-version N \
     --ek-handle 0xHHHHHHHH --ek-template NAME -o OUT
 ```
 
@@ -49,12 +49,11 @@ When the attestation fails, or its output has the wrong shape, the TPM is not re
 
 **Needs.** `bash`, coreutils and `tpm2_readpublic` (tpm2-tools). No image installs the collector by default; [evidence-bundle.md](evidence-bundle.md#packaging) gives the opt-in recipe.
 
-**Example.** From a tmpfs on the board:
+**Example.** `<tmpfs>` is the directory on the board that holds the collector and the client:
 
 ```bash
-ELE_ATTEST_CMD="/tmp/dl/ele_client attest" /tmp/dl/collect-evidence.sh \
-    --nonce 00112233445566778899aabbccddeeff --response-version 2 \
-    --ek-handle 0x81010001 --ek-template rsa2048 -o /tmp/dl/d3-bundle.json
+ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --nonce 00112233445566778899aabbccddeeff \
+    --response-version 2 --ek-handle 0x81010001 --ek-template rsa2048 -o <tmpfs>/d3-bundle.json
 ```
 
 In use, the nonce is a fresh one the verifier chose, never a fixed value.
@@ -67,7 +66,7 @@ Checks a capture directory of board step D3 ([board-validation.md](board-validat
 |---|---|---|---|
 | `DL_CAPTURE` | the capture directory, from the environment or the `make` command line | none | yes |
 
-The target runs `python3 -I scripts/device-lifecycle-capture-check.py "$DL_CAPTURE"`.
+The target runs `scripts/device-lifecycle-capture-check.py` with `python3 -I` on that directory.
 
 | Exit code | Meaning |
 |---|---|
@@ -75,12 +74,12 @@ The target runs `python3 -I scripts/device-lifecycle-capture-check.py "$DL_CAPTU
 | 2 | `DL_CAPTURE` is unset or empty, a check failed, or the directory is not usable. `make` returns 2 for any failed recipe; run the script itself to tell them apart |
 
 ```bash
-make device-lifecycle-capture-check DL_CAPTURE=/tmp/capture-d3
+make device-lifecycle-capture-check DL_CAPTURE=<dir>
 ```
 
 ## device-lifecycle-capture-check.py
 
-`scripts/device-lifecycle-capture-check.py CAPTURE_DIR` takes one positional argument, the capture directory, and no flag and no variable.
+Run `scripts/device-lifecycle-capture-check.py` with `python3 -I` from the repository root. It takes one positional argument, the capture directory, and no flag and no variable.
 
 The directory holds exactly these files:
 
@@ -92,17 +91,13 @@ The directory holds exactly these files:
 | `d3-ek.tss` | the EK public area, read a second time at the same handle |
 | `fuses-before.txt`, `fuses-after.txt` | the read-only fuse readings before the first step and after the last |
 
-**Output.** One `PASS <check>: <detail>` or `FAIL <check>: <detail>` line for each of `files`, `bundle`, `nonce`, `ek` and `fuses-unchanged`, then `SUMMARY device-lifecycle-capture-check: PASS` or `FAIL`. One failed check does not stop the others. What each check refuses is in [board-validation.md](board-validation.md#the-check).
+**Output.** One `PASS <check>: <detail>` or `FAIL <check>: <detail>` line for each of `files`, `bundle`, `nonce`, `ek` and `fuses-unchanged`, then a `SUMMARY` line that names the check and ends in `PASS` or `FAIL`. One failed check does not stop the others. What each check refuses is in [board-validation.md](board-validation.md#the-check).
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Every check passed |
 | 1 | One or more checks failed |
 | 2 | Usage: not exactly one argument, an argument that starts with `-`, or a path that is not a directory |
-
-```bash
-python3 -I scripts/device-lifecycle-capture-check.py /tmp/capture-d3
-```
 
 ## make integration-test-device-lifecycle
 
