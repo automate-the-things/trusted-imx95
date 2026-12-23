@@ -1,9 +1,9 @@
 # ftpm — the image parse under `rpmb`
 
-> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-17
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-23
 > How the image parse takes the NV selector. The configuration is [build.md](build.md); the design is
-> [README.md](README.md). Issue #378. Nothing here builds an image, programs a key, a fuse, a life-cycle state or the
-> RPMB key.
+> [README.md](README.md). The variables are in [cli.md](cli.md#build-variables). Nothing here builds an
+> image, programs a key, a fuse, a life-cycle state or the RPMB key.
 
 ## What the parse does with the selector
 
@@ -16,9 +16,15 @@ and passes it through to BitBake (`BB_ENV_PASSTHROUGH_ADDITIONS`), as `scripts/p
 2. resolves the selection the standalone secure-world build would use (`scripts/ftpm-nv-select.sh`: the environment, the
    templates, the build's `conf/*.conf`) and stops if the two differ;
 3. prints `fTPM NV backend <value> (TRUSTED_IMX95_FTPM_NV, <where it came from>)`;
-4. runs the effective-value checks (`MACHINE`, `DISTRO`, `INIT_MANAGER`, `IMAGE_FEATURES`) for each image. Under `rpmb`
+4. checks that `optee-os` uses the same selection as the TA, and prints the protection level line the image will carry,
+   `fTPM NV protection level '<line>' (optee-ftpm)`;
+5. stops unless the endorsement key's handle and algorithm are the defaults, 0x81010001 and `rsa2048`
+   ([EK lifecycle](README.md#ek-lifecycle)), and prints them;
+6. runs the effective-value checks (`MACHINE`, `DISTRO`, `INIT_MANAGER`, `IMAGE_FEATURES`) for each image. Under `rpmb`
    the debug image skips itself (`bb.parse.SkipRecipe`, [build.md](build.md#the-defaults-each-provisional)), so the parse
-   checks the production image only and prints `trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb`.
+   checks the production image only. The skip is proved: `bitbake -e trusted-imx95-image-debug` must fail with the
+   recipe's own reason, and any other outcome stops the parse. It then prints
+   `trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb`.
 
 | Selection | Images checked | Result |
 |---|---|---|
@@ -38,13 +44,12 @@ document. Both run offline.
 
 ## The parses on a build host
 
-Two runs for #378, on branch `row/378-nv-report-build-check` at `383c6154` (the parse script as plan 378 slice 10
-leaves it, with the debug-recipe skip probe of #462 and the fTPM NV protection level check), clone clean, the fetched
-tree and the build directory outside the clone, the build host's own host tools. The host had no `en_US.UTF-8` locale
-installed, so BitBake was given one through `LOCPATH` (passed through to BitBake), a copy of the host's C.UTF-8 locale
-under that name. The debug image needs `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` ([build.md](../platform-image/build.md)): both
-runs passed it through to BitBake from the environment, added to the passthrough list beside `LOCPATH`, naming a throwaway public key outside the clone, since the
-parse refuses a `conf/local.conf` that differs from the template. Then, in the same build directory:
+Both selections were parsed from a clean clone, with the fetched tree and the build directory outside it and the host's
+own tools. The host had no `en_US.UTF-8` locale, so BitBake was given a copy of the host's C.UTF-8 locale under that
+name through `LOCPATH`. The debug image needs `TRUSTED_IMX95_DEBUG_SSH_PUBKEY`
+([build.md](../platform-image/build.md)). It named a throwaway public key outside the clone and came from the
+environment, because the parse refuses a `conf/local.conf` that differs from the template. Both variables were added to
+`BB_ENV_PASSTHROUGH_ADDITIONS`. In one build directory:
 
 ```
 make platform-image-parse
@@ -88,8 +93,8 @@ platform-image-parse: OK
 ```
 
 Under `rpmb` the script prints the skip line only after `bitbake -e trusted-imx95-image-debug` failed with the recipe's
-own reason (on the run at `7718320e`, by hand in the same build directory and environment, it exits nonzero with
-`Nothing PROVIDES 'trusted-imx95-image-debug'` and that reason):
+own reason. Run by hand in the same build directory and environment, that command exits nonzero with
+`Nothing PROVIDES 'trusted-imx95-image-debug'` and:
 
 ```
 trusted-imx95-image-debug was skipped: the debug image is for development boards only: TRUSTED_IMX95_FTPM_NV = "rpmb" (production) is refused

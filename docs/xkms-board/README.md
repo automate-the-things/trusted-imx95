@@ -1,16 +1,26 @@
 # xkmsd on the board
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
 ssh target is always an argument; no address is kept in the repository.
 
-Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress;
-the owner approved it. It is not done.
+Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress. It
+is not done.
+
+To run xkmsd, start with [user.md](user.md). Every option, variable and exit
+code is in [cli.md](cli.md). This page says how the scripts work.
+
+The deploy updates an xkmsd that is already installed in `/usr/local/bin`. It
+does no first installation, and it refuses the platform image, which keeps
+xkmsd in `/usr/bin` and mounts a partition at `/var/lib/xkms`.
 
 | Step | Command | Result |
 | --- | --- | --- |
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
 | Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
-| Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
+| Roll back (**erases** every key and setting made since that backup) | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored; xkmsd sealed; no new backup taken |
 | Unseal only | `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> <ssh target>` | the running xkmsd unsealed; no stop, install or backup; exit 0 only when unsealed (`--barrier-status` just reports it) |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
 | Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
@@ -62,8 +72,10 @@ shared `GOPATH` and `GOCACHE` above.
 Preflight, upload and hash check, stop, back up `/usr/local/bin/xkmsd`,
 `/etc/xkms` and `/var/lib/xkms` with a SHA256SUMS list, install, start, then a
 health check: unit active, a listener owned by the daemon, the version names
-the build's commit, the unit stays up. Any failure restores the backup and
-exits nonzero. A restore first stops the unit and proves it stopped (the
+the build's commit, the unit stays up. Any failure exits nonzero. A failure
+from the install on restores the backup. One before the stop leaves the old
+xkmsd running, and a failed backup starts it again; neither installs
+anything. A restore first stops the unit and proves it stopped (the
 stop succeeded, the unit is inactive with no MainPID, no xkmsd process is
 left); otherwise it refuses and leaves the live tree untouched. A restore
 renames each live item aside before its restored copy takes its place and
@@ -71,10 +83,14 @@ deletes nothing live until the restored tree matches the backup's hashes; a
 failed rename puts back what was already swapped and stops, naming the
 backup. Because a restore replaces `/usr/local/bin/xkmsd`, `/etc/xkms` and
 `/var/lib/xkms` whole, preflight (and `--rollback`) refuses, before stopping
-xkmsd, when any of them is or holds a mount point (`findmnt`, else
-`/proc/self/mountinfo`). Preflight
+xkmsd, when any of them is, holds or lies under a symlink, or is or holds a
+mount point (`findmnt`, else `/proc/self/mountinfo`). Preflight
 reserves room on each filesystem for the backup, the staged binary and the
-copies a rollback makes beside the live trees. The newest 5 backups are kept. `--dry-run` contacts nothing.
+copies a rollback makes beside the live trees. After a successful deploy only the
+newest 5 backups are kept. `--rollback` checks the unit, its listener, its
+version and that it stays up; it makes none of the HTTPS probes below. A unit
+that was stopped when the backup was taken is left stopped, and the rollback
+then exits 1. `--dry-run` contacts nothing.
 xkmsd has no config validate mode, so a bad config shows as a failed start.
 The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` and
 `/proc/net/tcp6` (tried in that order) to find the listener; `XKMS_PORT` is
@@ -84,7 +100,8 @@ never take its gRPC listener (9443).
 After those checks the deploy probes the daemon over HTTPS on the address its
 listener binds; xkmsd does not answer on loopback. If it listens on every
 address, the board's first address of the listener's family is used (see
-below), and `XKMS_UI_HOST` overrides it.
+below). `XKMS_UI_HOST` replaces the listener's address in either case, and with
+`XKMS_PORT` it names the listener when no address is found.
 `GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
 restores the backup. `GET /v1/barrier/status` is called with the board's admin
 client certificate from `/var/lib/xkms/storage/` and must answer 200. A
@@ -120,18 +137,17 @@ A wildcard listener is probed on a board address it accepts, taken from
 
 - the IPv4 wildcard: the first IPv4 address, even when IPv6 is listed first;
 - `ss`'s IPv6-only wildcard `[::]`: the first IPv6 address, else IPv6 loopback;
-- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6;
+- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6, then IPv6 loopback;
 - `::` from `netstat` or `/proc/net/tcp6`, which cannot tell the two apart:
   IPv6 first (both kinds accept it), then IPv4, then IPv6 loopback.
 
-`XKMS_UI_HOST` applies to every listener found this way, IPv6 literals
-included; an address literal of the other family than an IPv4-only or
+`XKMS_UI_HOST` applies to every listener, also one on a specific address, IPv6
+literals included; an address literal of the other family than an IPv4-only or
 IPv6-only listener is refused, and the deploy restores the backup.
 
 ### Live check
 
-What the real board answered to the deploy's own curl calls
-(go-xkms e9c1ae3, real curl):
+What the board answered to the deploy's own curl calls (go-xkms e9c1ae3):
 
 - xkmsd serves a leaf `O=go-xkms, OU=system, CN=<board>` issued by
   `O=go-xkms, CN=xkms Root CA (imx95)` and sends the root in its chain. The
@@ -176,7 +192,7 @@ check like any other: the deploy restores the backup and exits nonzero.
 
 The console is served over HTTPS on port 8443 of the board's address, at the
 path `/ui/`. You log in with mTLS: import the
-admin client certificate (the owner's admin `.p12`) into the browser. A sealed
+admin client certificate and its key into the browser. A sealed
 daemon can also be unsealed from the UI.
 
 `bash test/xkms_board_tools_deploy_test.sh` (and the other `test/xkms_board_tools_*_test.sh` files) runs the deploy against a fake board
@@ -188,7 +204,7 @@ It does not touch a real board.
 
 ## Upgrade
 
-The board runs the latest go-xkms (the owner's directive).
+The board must run the latest go-xkms.
 `scripts/xkms/xkmsd-upgrade.sh [--apply] [--ref <go-xkms ref>] <ssh target>`
 resolves the ref (default `refs/heads/main` of `XKMS_REPO`, the same default as
 the build script; an annotated tag is peeled) to exactly one commit, runs
@@ -200,7 +216,8 @@ the way the deploy's health check does. It prints one line:
 | `current <commit>` | 0 |
 | `behind: board <reported>, latest <commit>` | 10 (without `--apply`) |
 | `unknown: <reason>` (no commit in the answer, or ssh failed) | 1 |
-| any other error (the ref does not resolve, the build failed) | 1 |
+| the ref does not resolve, or the build directory is missing or names another commit | 1 |
+| the build or the deploy failed (`--apply`) | that script's own status |
 | usage | 2 |
 
 With `--apply` and behind, it runs the build for that commit, then the deploy
@@ -222,6 +239,9 @@ The upgrade test uses a local bare repository, a stub ssh and stub build and
 deploy scripts. The burn-in run on the board is a separate step.
 
 ## Rescue
+
+A full restore overwrites the whole eMMC, both boot partitions included. It
+erases xkmsd, its keys and its backups, and it needs the owner's approval.
 
 To put the whole eMMC back to a stock backup,
 `scripts/board-rescue/restore.sh` kexecs the board, over its ssh session,
@@ -266,5 +286,5 @@ stops applying, so a dropped client can reconnect with `--no-kexec` until
 `restore.sh` refuses a `--deadline` below its estimate of the restore's
 time. `restore.sh` refuses the kexec unless the running kernel has a `watchdog0`
 whose driver is built into its kernel, naming what is missing. Details and
-the open question of what the System Manager does on a watchdog timeout are
+what the System Manager is configured to do on a watchdog timeout are
 in [the rescue README](../../scripts/board-rescue/README.md#hardware-watchdog).
