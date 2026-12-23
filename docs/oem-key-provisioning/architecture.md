@@ -1,14 +1,19 @@
 # oem-key-provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-01
-> The detail of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice the owner has not made is under
-[Open questions](#open-questions). No key, fuse address or fuse value appears here.
+This file is the detail of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). Where it conflicts with SPEC.md,
+SPEC.md holds.
 
-This row is blocked on the owner's approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row). This file is
-documentation only: it describes the flow and runs nothing against a device.
+Every vendor fact below cites a document and section listed in [references/README.md](../references/README.md).
+The station rules and the host-side checks are this project's own. A fact the documents do not give is under
+[Missing](#missing); a choice that is not made is under [Open questions](#open-questions). No key, fuse address or
+fuse value appears here.
+
+This row is blocked on the owner's approval of its irreversible steps; until then it is planned work
+([SPEC.md](../SPEC.md), `oem-key-provisioning` row). This file describes the flow and runs nothing against a device.
+The commands that exist today are host-side; [cli.md](cli.md) lists them.
 
 ## Problem
 
@@ -46,10 +51,11 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23).
 - **Irreversible. Needs the owner's explicit approval before it is run on any device.** Closing the life cycle is a
   one-way step; this project treats it as irreversible.
-- **Station only (the owner's decision):** the life cycle is closed only at the provisioning station, never on a development board.
+- **Station only:** the life cycle is closed only at the provisioning station, never on a development board.
   Provisioning runs at that station. RPMB key programming for the [ftpm](../ftpm/README.md) row follows OEM close
-  at that station; it is the owner's decision alone and nothing in this repository performs it.
-  No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
+  at that station, never on a development board; it is the owner's decision alone and nothing in this repository performs it.
+- No step of this row writes the eMMC boot partitions.
+- No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
   script, make target or workflow in this repository runs a life-cycle change or a fuse write.
 - What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, is cited at IMX95RM §16.2.2 and
   IMX95RM §13.17 and is in the i.MX 95 Security Reference Manual (see [Missing](#missing)). The boot-side effect on
@@ -67,15 +73,15 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 ## Host-side SRK hash check
 
 A host-side check compares the SRK table hash of a public SRK set with an expected value; it programs nothing
-([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is the owner's decision alone. The write
-needs the owner's recorded approval; on a development board it is accepted (owner decision 1873, queue item 456: every
-recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1,
-plan 381's read-only read of the silicon revision, gives the revision and with it the hash width.
+([srk-hash-check.md](srk-hash-check.md)). Programming the hash is the owner's decision alone. The SRK hash fuses are
+never written on a development board. They are written at the station only, with the owner's recorded approval, after
+a read-only read of the silicon revision has given the hash width.
 
 A host-side test builds and verifies a key-exchange signed message on a test SRK set; it sends nothing to a device
-([key-exchange-msg.md](key-exchange-msg.md); wrapped-key blob format on test keys: [key-import-tlv.md](key-import-tlv.md), provisional).
+([key-exchange-msg.md](key-exchange-msg.md)). Another builds and checks the wrapped-key blob on test keys
+([key-import-tlv.md](key-import-tlv.md)).
 A host-side test runs the chain from key exchange to import against a host-only enclave double on test keys
-([key-chain.md](key-chain.md), provisional); it proves nothing about a device.
+([key-chain.md](key-chain.md)); it proves nothing about a device.
 
 A host-side checker reads one station record file and refuses a missing field or a secret
 ([record-format.md](record-format.md), proposed, pending owner approval); it touches no device.
@@ -83,12 +89,13 @@ A host-side checker reads one station record file and refuses a missing field or
 ## Host-side policy check of a provisioning run
 
 `scripts/okp-policy-check.py` is a host-side test and audit tool for provisioning traces. It is not part of the
-provisioning interface: nothing in the provisioning flow calls it. It is the row's accepted audit tool (see
-[Open questions](#open-questions), plan 381, question 1). It reads one
+provisioning interface: nothing in the provisioning flow calls it. It is the row's audit tool. It reads one
 JSONL trace of one provisioning run, one JSON record per step in the order the steps ran, named by `OKP_TRACE`
 (`make okp-policy-check OKP_TRACE=<file.jsonl>`) or passed as the script's argument. It performs no device step: it
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
-kept this row, and refuses (exit 1) when it did not; a trace it cannot read or parse stops it with exit 2:
+kept this row, and refuses (exit 1) when it did not. A trace it cannot read or parse, a trace with no record, and an
+SRK deny list it cannot load stop it with exit 2. It prints `ok N` or `FAIL N` for record N, `FAIL end of trace` for
+an incomplete run, then a summary. The rules:
 
 - every device step (`key_exchange`, `key_import`, `counter_fuse_config`, `lifecycle_close`) carries `warnings`,
   the list of warnings the enclave returned with it, and the list must be empty: the enclave can accept a step and
@@ -101,8 +108,8 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   and no warning, the vendor's order (AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.2.6.3), and only of a wrapped key;
 - the import is committed only with the outcome `"status": "ok"` (an absent, null, error or other status is not
   committed) and when the enclave acknowledged both the strict-operation flag and the
-  monotonic-counter flag, returned no warning and the counter split is configured (RM00284 §2.4.2; owner
-  decision 241); the
+  monotonic-counter flag, returned no warning and the counter split is configured (RM00284 §2.4.2). The
+  trace shows this with both flags in `request_flags` and in `ack_flags`, and with `counter_split` true; the
   `warnings` field must be present and a list (empty means none), so an absent, null or non-list `warnings` is
   not committed;
 - `counter_fuse_config` (RM00284 §3.24) and `lifecycle_close` from OEM open to OEM closed through the enclave
@@ -113,7 +120,8 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   `already_configured` is present and the JSON boolean false, so fuses already configured, or a prior state that
   is absent, null or not a boolean, are not written;
 - a `counter_fuse_evidence` record (`configured: true` and a non-empty `evidence` reference) is read-only and
-  shows fuses configured before the run; it is refused after a fuse write in the same run;
+  shows fuses configured before the run; it is refused after a fuse write in the same run, and a fuse write after it
+  is refused too;
 - the run must be complete: at the end of the trace the check requires a committed import, the counter fuses
   configured (written in the run, or shown by `counter_fuse_evidence`) and the life-cycle close, so a trace that
   stops after the key exchange fails;
@@ -129,7 +137,10 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   same three, with nothing in between; a field that is missing or differs fails and is named.
   A failed gate stops the close; it is not a fault of the run by itself when a later gate passes on a fresh boot
   (a boot that failed no gate), and the close then follows that gate;
-- no record carries a key in the clear, and a step the flow does not have fails.
+- a `key_import` carries `wrapped` true, no record carries a `plaintext_key` field, and a step the flow does not have
+  fails;
+- a record of any step may carry `srk_hash`. It is refused when it is not a string of exactly 128 hex digits (an `0x`
+  prefix is allowed) or when it is on the list of public test SRKs, `scripts/ahab/srk-denylist.txt`.
 
 The relative order of the fuse write, the import and the close is not checked: the row's citations do not give it
 (see [Missing](#missing)). `make integration-test-oem-key-provisioning` drives the check through make on runs that
@@ -148,15 +159,21 @@ approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3
 | Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, owner's explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
 
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
-SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC row's order, not as a decision.
-The station order is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
-accepted as written; plan 381, questions 4 to 6): the import runs before the close, in OEM open, with every warning a
-failure; the counter fuse configuration runs at the station only, once, with the owner's approval recorded in the
-trace as `okp-policy-check` requires, never on a development board; and the close runs in the same session as the
-import, as the last step, after a read-only pre-close gate on the same boot
-([Pre-close gate and the close](#pre-close-gate-and-the-close)). These answers fix no place of the counter fuse
-configuration relative to the import. The order is to be revisited when the i.MX 95 Security Reference Manual is
-held; until then `okp-policy-check` keeps not checking the order.
+SPEC row's citations (see [Missing](#missing)). The table lists them in the SPEC row's order. This project sets the
+station order:
+
+- The import runs before the close, in OEM open, with every warning a failure.
+- The counter fuse configuration runs at the station only, once, with the owner's approval recorded in the trace as
+  `okp-policy-check` requires, never on a development board. Its place relative to the import is not set.
+- The close runs in the same session as the import, as the last step, after a read-only pre-close gate on the same
+  boot ([Pre-close gate and the close](#pre-close-gate-and-the-close)).
+
+The order is to be revisited when the i.MX 95 Security Reference Manual is held. Until then `okp-policy-check` does
+not check it.
+
+No key exchange or import runs on a development board, not even a volatile one on throwaway keys. That changes only
+after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the
+key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused.
 
 ## Station safety rules
 
@@ -290,8 +307,10 @@ a tool whose location variable is unset.
   ([SPEC.md](../SPEC.md), Boundaries); the device side of attestation is the `device-lifecycle` row.
 - The use of the provisioned keys by the HSM API (signing, data storage, attestation) is the
   `secure-key-handling` row (RM00284 §3.4, §3.8, §3.12).
-- The NXP SE051 secure element on the board is not part of this flow; its role is an open question under the
-  `secure-key-handling` row ([SPEC.md](../SPEC.md)).
+- The NXP SE051 secure element on the board is not part of this flow. It stays unused
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md)).
+- The enclave's HSM API is called from Linux on the Cortex-A55
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md)).
 - The CompuLab UCM-iMX95 material is reference only and is not cited for this device
   ([references/README.md](../references/README.md), "The device").
 
@@ -305,48 +324,13 @@ a tool whose location variable is unset.
   i.MX 95 differences.
 - Whether the key exchange and the key import can be repeated or undone, and in which order the fuse write, the
   key import and the life-cycle close must run: no held document gives it, and the i.MX 95 Security Reference
-  Manual is not held. The accepted station order stands beside this gap (owner decision 1873, queue item 456: every
-  recommendation of the board-row plans accepted as written; plan 381, question 6): the import before the close, in
-  OEM open, with every warning a failure, to be revisited when that manual is held
+  Manual is not held. The station order is this project's own rule, not a vendor statement
   ([Order of the steps](#order-of-the-steps)).
 
 ## Open questions
 
-- Answered by the owner, 2026-11-23: provisioning at the station uses SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`. The 3.13.0 floor and the uuu/`libuuu` sub-choice are proposed, pending owner approval.
-- Answered by the owner: `make okp-policy-check` as the row's audit tool is accepted (owner decision 1873, queue
-  item 456: every recommendation of the board-row plans accepted as written; plan 381, question 1): yes, once slice 2
-  is on main. Slice 2 is on main, so it is the row's accepted audit tool
-  ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)).
-- Answered by the owner: on whether a development board may run a volatile key exchange and import on throwaway keys
-  (B3 of plan 381), the answer is accepted (owner decision 1873, queue item 456: every recommendation of the
-  board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284
-  Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile
-  storage nor a counter bit, and that it does not need the SRK hash fused.
-- Answered by the owner: SRK hash fuses on a development board, accepted (owner decision 1873, queue item 456: every
-  recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1,
-  plan 381's read-only read of the silicon revision, gives the revision and with it the hash width; the write needs
-  the owner's recorded approval.
-- Answered by the owner: the counter fuse configuration, accepted (owner decision 1873, queue item 456: every
-  recommendation of the board-row plans accepted as written; plan 381, question 4): at the station only, once, with
-  the owner's approval recorded in the trace as `okp-policy-check` requires; never on a development board.
-- Answered by the owner: the life-cycle close, accepted (owner decision 1873, queue item 456: every recommendation of
-  the board-row plans accepted as written; plan 381, question 5): the same session as the import, as the last step,
-  after a read-only pre-close gate on the same boot.
-- Answered by the owner: the import before or after the close, accepted (owner decision 1873, queue item 456: every
-  recommendation of the board-row plans accepted as written; plan 381, question 6): before, in OEM open, with every
-  warning a failure. To be revisited when the i.MX 95 Security Reference Manual is held; until then
-  `okp-policy-check` keeps not checking the order.
-- Answered by the owner: RPMB key programming and eMMC boot-partition writes, accepted (owner decision 1873, queue
-  item 456: every recommendation of the board-row plans accepted as written; plan 381, question 7): RPMB key
-  programming stays where the SPEC row puts it, after the close at the station, never on a development board. No
-  step of this row writes the boot partitions.
-- Answered by the owner: whether a passed pre-close gate is a record the audit requires before the close, accepted
-  (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381,
-  question 8): yes, after the owner adopts or amends the checklist of key-ceremony-survey.md §6. The owner adopted
-  that checklist (owner decision 1881, queue item IM-2), so the answer is yes: the station runs the
-  [pre-close gate](#pre-close-gate-and-the-close), and the policy check requires a passing gate record right before
-  the close ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)).
-- Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: the owner's, under `secure-key-handling` ([SPEC.md](../SPEC.md)).
+- Whether the SPSDK version floor of 3.13.0 and the choice of `libuuu` over the standalone uuu tool stand: both are
+  proposed, pending owner approval. The lock file pins the versions under [Station tooling](#station-tooling).
 - Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
   pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable
   there, and the pre-close check then cannot exercise it.
