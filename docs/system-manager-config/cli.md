@@ -1,0 +1,273 @@
+# System Manager commands: make targets and scripts
+
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page lists every command that builds or checks NXP's System Manager (SM) configuration: arguments, flags,
+environment variables, defaults, output and exit codes. What the build does step by step, and why, is in
+[build.md](build.md). Run every command from the repository root. No command here writes to a board or signs an image.
+
+| Command | Purpose | Network |
+|---|---|---|
+| [`make system-manager`](#make-system-manager) | Build the image twice and run every gate | yes |
+| [`make sm-toolchain-check`](#make-sm-toolchain-check) | The same build in the devcontainer image, plus toolchain checks | yes |
+| [`make integration-test-system-manager-config`](#make-integration-test-system-manager-config) | Test the row end to end on a fake source tree | no |
+| [`scripts/sm-build.sh`](#scriptssm-buildsh) | The script behind `make system-manager` | yes, except `--check` |
+| [`scripts/sm-toolchain-check.sh`](#scriptssm-toolchain-checksh) | The script behind `make sm-toolchain-check` | yes |
+| [`scripts/sm-grants-check.sh`](#scriptssm-grants-checksh) | Compare an agent's grants with its allowlist; check the secure window | no |
+| [`scripts/sm-pd-map-check.sh`](#scriptssm-pd-map-checksh) | Check the power-domain map | no |
+| [`scripts/sm-fault-posture-check.py`](#scriptssm-fault-posture-checkpy) | Report which fault reactions are closed | no |
+| [`scripts/sm-perf-check.sh`](#scriptssm-perf-checksh) | Check the M7's `PERF_M7` permission | no |
+| [`scripts/sm-perf-placement-check.sh`](#scriptssm-perf-placement-checksh) | Test where a `PERF_M7` line takes effect | no |
+| [`scripts/sm-scmi-check.sh`](#scriptssm-scmi-checksh) | Compare the M7's SCMI permissions with the manifest | no |
+| [`scripts/sm-monitor-check.py`](#scriptssm-monitor-checkpy) | Prove which monitor mode a build carries | no |
+| [`scripts/sm-recipe-pins-check.py`](#scriptssm-recipe-pins-checkpy) | Compare the image recipe with the lock | no |
+
+`make` exits 2 when a recipe fails, whatever code the script returned. The codes below are the scripts' own.
+
+## Make targets
+
+### `make system-manager`
+
+Runs `scripts/sm-build.sh system-manager/sm.lock`. It takes the variables of that script. It needs an x86_64 Linux
+host with a glibc loader. To run it in the devcontainer image, which has all the tools:
+
+```sh
+make docker-run CMD='make system-manager'
+```
+
+### `make sm-toolchain-check`
+
+Runs `scripts/sm-toolchain-check.sh` in the devcontainer image through `make docker-run`. It needs Docker.
+
+### `make integration-test-system-manager-config`
+
+Runs `test/integration/system_manager_config_test.sh`, offline. It takes no variables of its own.
+
+## The build
+
+### `scripts/sm-build.sh`
+
+```sh
+scripts/sm-build.sh [--check] [<lock>]
+```
+
+| Argument | Type | Default | Meaning |
+|---|---|---|---|
+| `--check` | flag, must come first | off | Check the lock and the patches' digest, then stop. Downloads nothing |
+| `<lock>` | path | `system-manager/sm.lock` | The pins. The patches and grant lists are read from the lock's directory |
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SM_OUT` | `out/system-manager` in the repository | Output directory |
+| `SM_JOBS` | `nproc` | Parallel `make` jobs |
+| `SM_SECURE_LOCK` | `secure-world/bsp.lock` | File that holds `SM_SECURE_BASE` and `SM_SECURE_END`, the A55 secure window, in `0x` hexadecimal with the base below the end |
+
+The lock holds each of these keys exactly once: `sm_repo`, `sm_tag`, `sm_commit`, `sm_config`, `sm_config_file`,
+`sm_config_sha256`, `sm_patch_sha256`, `sm_patched_config_sha256`, `sm_monitor_mode` (0, 1 or 2), `toolchain_version`,
+`toolchain_url` and `toolchain_sha256`. An unknown, missing or repeated key stops the script.
+
+Files written to `SM_OUT`:
+
+| Name | Content |
+|---|---|
+| `m33_image.bin` | The image of the first build |
+| `SHA256SUMS` | Its SHA-256 |
+| `sm-manifest.txt` | Every pin, the digests of both builds and the results of the checks |
+| `build-1.log`, `build-2.log` | The compiler logs |
+| `tree-1/`, `tree-2/` | The two build trees |
+| `cache/`, `toolchain/`, `shim/` | Downloads, the extracted toolchain and the fixed `date` command |
+
+Exit codes: 0 when both builds pass every gate and are byte-identical; 1 when a check fails. When git, curl or tar
+fails, the script exits with that tool's code.
+
+```sh
+scripts/sm-build.sh --check                       # offline: are the lock and the patches consistent?
+SM_OUT=/tmp/sm SM_JOBS=4 scripts/sm-build.sh      # build into another directory with four jobs
+```
+
+### `scripts/sm-toolchain-check.sh`
+
+Takes no arguments. It runs `make system-manager`, starts the pinned compiler, checks that the image, the manifest and
+an ARM ELF exist, and runs `scripts/sm-perf-placement-check.sh` on `tree-1`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SM_OUT` | `out/system-manager` | Output directory, passed on to the build |
+
+Exit codes: 0 pass; 1 when a check fails; `make`'s code when the build fails.
+
+## Checks of the configuration file
+
+`<patched cfg>` is NXP's board file with this repository's patches applied. After a build it is
+`out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg`. The examples use `cfg` for that path.
+
+### `scripts/sm-grants-check.sh`
+
+```sh
+scripts/sm-grants-check.sh [--ap-s] <patched cfg> <allowlist>
+scripts/sm-grants-check.sh [--ap-s] --print <cfg>
+scripts/sm-grants-check.sh --secure-window <cfg> <base> <end>
+```
+
+| Flag | Meaning |
+|---|---|
+| none | Compare the M7's grants with the allowlist, line for line |
+| `--ap-s`, must come first | Use the secure A55 agent's section instead of the M7's |
+| `--print` | Print the grants in the form of the allowlist, and compare nothing |
+| `--secure-window` | Fail on any DDR grant, other than the `AP-S` agent's, that overlaps `<base>` to `<end>`. The end is inclusive. Each is hexadecimal with `0x`, or decimal with an optional `K`, `M` or `G` |
+
+A grant the list lacks prints `UNLISTED`; a listed line the file lacks prints `STALE`.
+
+Exit codes: 0 pass; 1 for a difference, an overlap, a file with no such grants, an unreadable file or wrong usage.
+
+```sh
+scripts/sm-grants-check.sh "$cfg" system-manager/m7-grants.txt
+scripts/sm-grants-check.sh --ap-s "$cfg" system-manager/ap-s-grants.txt
+scripts/sm-grants-check.sh --secure-window "$cfg" 0x8A000000 0x8DFFFFFF
+```
+
+### `scripts/sm-pd-map-check.sh`
+
+```sh
+scripts/sm-pd-map-check.sh <map> <patched cfg>
+scripts/sm-pd-map-check.sh --print <map>
+```
+
+The first form checks the map, `system-manager/power-domains.txt`, against the configuration and against every
+`*-grants.txt` file beside the map; at least one must exist. `--print` prints the map as a table. The rules are in
+[power-domain-map.md](power-domain-map.md).
+
+Exit codes: 0 pass; 1 for a failed rule, an unreadable file or wrong usage.
+
+```sh
+scripts/sm-pd-map-check.sh system-manager/power-domains.txt "$cfg"
+```
+
+### `scripts/sm-fault-posture-check.py`
+
+```sh
+scripts/sm-fault-posture-check.py [--lock FILE] [--strict] CONFIG
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `CONFIG` | required | The configuration file to read |
+| `--lock FILE` | `system-manager/sm.lock` | Lock whose commit and configuration name label the report. It changes no result. A missing default lock is not an error; a missing `--lock` file is |
+| `--strict` | off | Fail when an item is OPEN or UNKNOWN |
+
+The output has a title line, one line for each item and a `SUMMARY` line. The items are in
+[fault-posture.md](fault-posture.md).
+
+Exit codes: 0 without `--strict`, whatever the items say, or with `--strict` when every item is closed; 1 with
+`--strict` when an item is OPEN or UNKNOWN; 2 for wrong usage, an unreadable file or a file with no `LM` line.
+
+```sh
+scripts/sm-fault-posture-check.py --strict "$cfg"
+```
+
+## Checks of the build output
+
+`tree` is a built source tree, for example `out/system-manager/tree-1`.
+
+### `scripts/sm-perf-check.sh`
+
+```sh
+scripts/sm-perf-check.sh [--want <permission>] <config_scmi.h>
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--want <permission>` | `ALL` | The permission the M7 must hold on `PERF_M7`, in capital letters, as in `SM_SCMI_PERM_<permission>` |
+
+It also fails when another agent holds `PERF_M7`. Exit codes: 0 pass; 1 for any other result, including wrong usage.
+
+```sh
+scripts/sm-perf-check.sh "$tree/configs/mx95frdm-pro/config_scmi.h"
+```
+
+### `scripts/sm-perf-placement-check.sh`
+
+```sh
+scripts/sm-perf-placement-check.sh <built tree>
+```
+
+It works in a scratch copy beside the tree and removes the copy. The tree itself does not change.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SM_LOCK` | `system-manager/sm.lock` | Lock that names the configuration |
+
+Exit codes: 0 pass; 1 for a failed check or wrong usage.
+
+### `scripts/sm-scmi-check.sh`
+
+```sh
+scripts/sm-scmi-check.sh <imx-sm tree> <config> <manifest>
+scripts/sm-scmi-check.sh --print <imx-sm tree> <config>
+scripts/sm-scmi-check.sh --sources <imx-sm tree> <config>
+```
+
+The first form compares the M7's generated permissions with the manifest. `--print` writes the manifest. `--sources`
+names the definition behind each number. The tree must hold the generated `configs/<config>/config_scmi.h`.
+
+Exit codes: 0 pass; 1 for a difference, an unreadable file or wrong usage.
+
+```sh
+scripts/sm-scmi-check.sh "$tree" mx95frdm-pro system-manager/m7-scmi.txt
+```
+
+### `scripts/sm-monitor-check.py`
+
+```sh
+scripts/sm-monitor-check.py [--tree DIR | [--map FILE] [--elf FILE] [--bin FILE]] [--log FILE]
+                            [--config NAME] [--mode 0|1|2] [--lock FILE]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--tree DIR` | none | A built tree. Reads its map, ELF and image. Not allowed with `--map`, `--elf` or `--bin` |
+| `--map FILE` | none | The linker map, `m33_image.map` |
+| `--elf FILE` | none | The linked image, `m33_image.elf` |
+| `--bin FILE` | none | The raw image, `m33_image.bin` |
+| `--log FILE` | none | The log of a build run with `V=1` |
+| `--config NAME` | `sm_config` of the lock | The board configuration |
+| `--mode 0\|1\|2` | `sm_monitor_mode` of the lock | The monitor mode the build must carry |
+| `--lock FILE` | `system-manager/sm.lock` | Where the two defaults above come from |
+
+Give at least one input. What each input proves is in [monitor-check.md](monitor-check.md).
+
+An input the tree or the command line lacks is reported and its check is skipped.
+
+Exit codes: 0 pass; 1 when a check fails; 2 for wrong usage or an unreadable input.
+
+```sh
+scripts/sm-monitor-check.py --tree out/system-manager/tree-1 --log out/system-manager/build-1.log
+```
+
+## Check of the image recipe
+
+### `scripts/sm-recipe-pins-check.py`
+
+```sh
+scripts/sm-recipe-pins-check.py --tree-only [--root DIR] [--strict-delta] [--strict]
+scripts/sm-recipe-pins-check.py --meta-imx DIR [--meta-freescale DIR] [--root DIR] [--strict-delta] [--strict]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--tree-only` | off | Check only this repository. Give this or `--meta-imx`, not both |
+| `--meta-imx DIR` | none | A meta-imx checkout at the pinned commit |
+| `--meta-freescale DIR` | none | A meta-freescale checkout at the pinned commit. Needs `--meta-imx` |
+| `--root DIR` | this repository | The repository to check |
+| `--strict-delta` | off | Fail, not only report, when the image lacks one of the patches in `system-manager/patches/` |
+| `--strict` | off | Fail when a result is UNKNOWN |
+
+The rules are in [recipe-pins.md](recipe-pins.md).
+
+Exit codes: 0 pass, or UNKNOWN without `--strict`; 1 for FAIL, or UNKNOWN with `--strict`; 2 for wrong usage or a file
+the check cannot parse.
+
+```sh
+scripts/sm-recipe-pins-check.py --tree-only --strict-delta
+```

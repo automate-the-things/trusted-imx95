@@ -1,9 +1,12 @@
 # secure-key-handling: architecture
 
-> **Status: DRAFT, awaiting the owner's approval** · Scope: trusted-imx95 · Last verified: 2026-12-01
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The detail behind the `secure-key-handling` row of [SPEC.md](../SPEC.md): where the board's keys live, what protects
-the key store, which enclave services the board uses, and what each open choice needs from the references. It decides nothing the owner has not decided; the open choices are under [Open questions](#open-questions).
+the key store, which enclave services the board uses, and what each open choice needs from the references. A rule marked
+"proposed, pending owner approval" is not in force yet. The commands are in [cli.md](cli.md) and the C functions in
+[api.md](api.md).
 
 ## Sources
 
@@ -51,26 +54,25 @@ row (RM00284 Rev. 4.5 §3.24, as cited by that row in [SPEC.md](../SPEC.md)).
 | Store data under the enclave's protection | Data storage | RM00284 Rev. 4.5 §3.8 |
 | Prove the device's state to a verifier | Attestation | RM00284 Rev. 4.5 §3.12 |
 | Key store and key management | Key store, key management | RM00284 Rev. 4.5 §3.2 |
+| Read the public half of a key held in the enclave | Public key recovery | RM00284 Rev. 4.5 §3.21 |
 
 The Generic Crypto APIs are not available on the i.MX 95; nothing in this feature may depend on them
 (RM00284 Rev. 4.5 §3.45).
 
 ## The calling side
 
-The owner decided that the Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The table below stays as the record of
-the alternatives. The i.MX 95 has Cortex-A55 cores, one Cortex-M33, one Cortex-M7 and the EdgeLock secure enclave
+The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The i.MX 95 has Cortex-A55 cores, one Cortex-M33, one Cortex-M7 and the EdgeLock secure enclave
 ([references/README.md](../references/README.md#the-device)). The Cortex-M33 runs NXP's System Manager, which stays
-NXP's code ([SPEC.md](../SPEC.md), row `system-manager-config`). The candidates were the Cortex-A55 Linux side and the
-Cortex-M7 ([SPEC.md](../SPEC.md), row `secure-key-handling`).
+NXP's code ([SPEC.md](../SPEC.md), row `system-manager-config`). The table gives what each side needs.
 
 | Choice | What it needs from the references | Where the references stand |
 |---|---|---|
 | Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284 Rev. 4.5. The A55 path to the enclave is below the table; the TrustZone configuration is under [Missing](#missing) and is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
 | Cortex-M7 | The same HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284 Rev. 4.5. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
 
-The chosen side's client (Linux, Cortex-A55) is in [client.md](client.md). Its Linux path is no longer missing: the
-library is NXP's public secure-enclave user library at the commit `secure-key-handling/ele-lib.lock` pins, which
-`make ele-lib-check` holds in agreement with the image's BSP layers; the driver is the BSP kernel's enclave driver
+The client on the Linux side is in [client.md](client.md). Its path to the enclave has these parts: the library is NXP's public secure-enclave user library at the commit `secure-key-handling/ele-lib.lock` pins, which
+`make ele-lib-check` compares with the layer pins inside this repository
+([ele-lib-pins.md](ele-lib-pins.md) gives the check against the layers themselves); the driver is the BSP kernel's enclave driver
 at the revision `platform-image/manifest.lock` pins; the opt-in recipe of [client.md](client.md#the-image-recipe)
 builds the client against that library; and the access rule of `platform-image/recipes-security/enclave-access/`
 names the device node. That the node exists under that name, and the daemon's state, are unconfirmed until board
@@ -81,11 +83,9 @@ The keys stay in the enclave's key store (RM00284 Rev. 4.5 §2.4, §3.2), and th
 
 ## The SE051 secure element
 
-The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key is owner
-question Q3 of the [plan](../plans/380.md#owner-questions), accepted (owner decision 1873, queue item 456: every
-recommendation of the board-row plans accepted as written): no: it stays unused, and is held disabled if UM12527 §2.5
-shows J4 can do that without rework. [Open questions](#open-questions), item 2, records it. A role for it needs the
-SE051's own documentation, which is under [Missing](#missing).
+The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). It holds no key: it stays
+unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework. A role for it needs the SE051's own
+documentation, which is under [Missing](#missing).
 
 ## What this feature does not do
 
@@ -109,13 +109,13 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - Each key carries one usage set and one permitted algorithm, the narrowest its role needs. A usage flag limits what a
   key does, not which process may ask for it: who may call is the job of the device-node access control
   ([hsm-device-protocol/xkmsd-node.md](../hsm-device-protocol/xkmsd-node.md), R6).
-- Production keys and development keys carry separate life-cycle masks (proposed, pending owner question 200). Which life-cycle states each mask allows is
-  open, owner question 200, and how a production key's mask meets the provisioning pre-close check is open, owner
-  question 303 (both in [owner-questions.md](../owner-questions.md)).
+- Production keys and development keys carry separate life-cycle masks (proposed, pending owner approval). Which life-cycle states
+  each mask allows is open, and so is how a production key's mask meets the provisioning pre-close check (both in
+  [owner-questions.md](../owner-questions.md)).
 - The permanent key attribute cannot be undone. It is set only on a key that must never be rotated or deleted.
 - Transient and persistent keys never share a key group. Updates are committed per group, and a group counts as
   committed only under [Key store rollback protection](#key-store-rollback-protection) (proposed, pending owner
-  question 201).
+  approval).
 - Running a private key in Linux memory, even one sealed at rest, does not meet the row and is refused unless a
   SPEC change approved by the owner allows it.
 - An attestation signature shows which device made the evidence, not when; freshness comes only from a nonce the
@@ -123,13 +123,13 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 ### Rollback and counters
 
-- The counter split is written once, with every word allocated, during OEM provisioning (proposed, pending owner question 214). A board without it has no
+- The counter split is written once, with every word allocated, during OEM provisioning (proposed, pending owner approval). A board without it has no
   rollback protection, and the caller treats every update on it as uncommitted.
 - The counter is backed by fuses and is finite: updates are batched and the cap is respected, and past the cap the
   caller fails closed on the `HSM_KEY_STORE_COUNTER` warning rather than carry on unprotected (batching proposed,
-  pending owner question 215).
+  pending owner approval).
 - The enclave counter protects the key store only. Other data, such as the audit trail, is not tied to it; it uses
-  OP-TEE storage or RPMB (proposed, pending owner question 217).
+  OP-TEE storage or RPMB (proposed, pending owner approval).
 - Replay protection for requests to the device uses a nonce or a sequence number held in RAM for the session, never a
   persistent counter.
 
@@ -138,26 +138,26 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - Until sealing of the key-store blob to this chip is confirmed on the board's firmware, every copy of the blob is
   treated as key material: access-controlled, encrypted at rest, and destroyed on zeroisation.
 - A stale key-store blob is never restored. A snapshot, if one is kept, is retaken after each committed update
-  (proposed, pending owner questions 204 and 210).
+  (proposed, pending owner approval).
 - Device identity keys cannot be recovered by design. A lost or replaced board gets new keys and is enrolled again,
   and its old identity is revoked ([device-lifecycle/architecture.md](../device-lifecycle/architecture.md))
-  (proposed, pending owner questions 207, 212 and 219).
+  (proposed, pending owner approval).
 - A wrapped re-import of a key is allowed only once an import service is confirmed on the i.MX 95 and an off-board
   wrapping key exists under custody. A replacement board is attested before any key is imported into it.
 - Zeroisation ends only the board's copy of an importable key; after a tamper event, custody revokes or rotates that
   key as well.
 - Data whose loss is not acceptable is never sealed only to a key bound to one device.
-- Reprovisioning a board is a wipe, not a migration (proposed, pending owner question 219).
+- Reprovisioning a board is a wipe, not a migration (proposed, pending owner approval).
 
 ### Randomness
 
 - The board's long-term keys are generated inside the enclave from its own randomness. None is imported from Linux or
   from the SE051. The fTPM's identity keys are not board keys and are generated in OP-TEE (row `ftpm` of
-  [SPEC.md](../SPEC.md)) (proposed, pending owner question 221).
+  [SPEC.md](../SPEC.md)) (proposed, pending owner approval).
 - Randomness on the Linux side comes only from blocking `getrandom(2)`, never from reading `/dev/hwrng` directly. The
-  enclave's TRNG driver is built into the kernel, not loaded as a module (proposed, pending owner question 222).
+  enclave's TRNG driver is built into the kernel, not loaded as a module (proposed, pending owner approval).
 - While Linux uses the enclave's RNG, OP-TEE keeps its own software generator, and its seeding is confirmed before
-  OP-TEE generates any key (proposed, pending owner question 224). **Unconfirmed** today.
+  OP-TEE generates any key (proposed, pending owner approval). **Unconfirmed** today.
 - No key operation assumes that the enclave's RNG was started: the boot loader carries on after a failed start, and
   whether the enclave's key generation then waits for the RNG or fails safely is **unconfirmed** until a vendor
   document or a board test shows it. Until then, the RNG's state is checked before the first key is generated, and a
@@ -167,11 +167,11 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - The RPMB key is written once per eMMC and cannot be undone. It is written only with the owner's approval, and only
   once the device is in its final security state: the platform hook that refuses key programming earlier stays in
-  place (proposed, pending owner questions 229 and 230).
+  place (proposed, pending owner approval).
 - The hardware unique key the RPMB key derives from must be secret and stable; nothing that feeds the derivation
-  changes after the key is written (proposed, pending owner question 231).
+  changes after the key is written (proposed, pending owner approval).
 - U-Boot never writes RPMB directly. RPMB is not shared between OP-TEE and any other writer, such as a boot-time
-  rollback index, until a shared layout is validated (proposed, pending owner questions 232 and 235).
+  rollback index, until a shared layout is validated (proposed, pending owner approval).
 - No RPMB key is written on a development board.
 - RPMB writes have a budget. The eMMC's RPMB write counter is 32 bits; once it is exhausted the device refuses
   every further authenticated write, and nothing in RPMB can be updated again. One update of an RPMB-backed object
@@ -189,7 +189,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - The audit trail is tamper-evident, not tamper-proof. With the logger running on Linux, the only claim is that
   history already committed to an independent verifier cannot be rewritten unnoticed.
-- The audit key is used for the audit trail only (proposed, pending owner question 187). The verifier accepts its public half only when it is authenticated
+- The audit key is used for the audit trail only (proposed, pending owner approval). The verifier accepts its public half only when it is authenticated
   independently of Linux, by enclave evidence that binds it; until key attestation is confirmed, an audit key
   enrolled from a compromised Linux side belongs to the attacker.
 - The enclave counter does not anchor the audit chain unless the chain head is committed atomically with the key-store
@@ -206,17 +206,16 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   only if its bytes are shorter than one maximum-size frame; it is logged, not reported as tampering. Every complete
   frame after the head must still pass its tag and chain checks. A tail longer than the configured batch size is
   tampering.
-- If the trail cannot be written, the device refuses to sign (proposed, pending owner question 186).
+- If the trail cannot be written, the device refuses to sign (proposed, pending owner approval).
 - IMA measurement is not attested on this board, and the trail makes no claim from it.
 
 ### SE051
 
 - The SE051 never holds a copy or backup of an enclave key.
-- If it is unused, it still has its default SCP03 keys, so it is confirmed disabled and holds no project key
-  (proposed, pending owner questions 236 and 238).
-- If it is used, Linux never holds its SCP03 keys: OP-TEE does, and SCP03 is on before OP-TEE leaves the secure world.
+- It is unused and still has its default SCP03 keys, so it is confirmed disabled and holds no project key (proposed, pending owner approval).
+- If it is ever given a role, Linux never holds its SCP03 keys: OP-TEE does, and SCP03 is on before OP-TEE leaves the secure world.
   Rotating the SCP03 keys is a one-time NVM change that needs the owner's approval, and more than one user reaches the part only
-  through NXP's middleware (proposed, pending owner questions 237 and 239).
+  through NXP's middleware (proposed, pending owner approval).
 
 ### Algorithms
 
@@ -224,10 +223,10 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   supported only once it is confirmed on the board's firmware and silicon revision; SM2 and ML-DSA are not assumed
   on revisions up to B0, and the opaque-key signature check is not assumed on A1.
 - The device offers no key agreement or KEM until an ML-KEM in the enclave is confirmed (proposed, pending owner
-  question 178).
+  approval).
 - OP-TEE's upstream ECC path works on keys in the clear and does not meet the row.
 - Fuse and life-cycle commands of the HSM API belong to the boot-time path; this feature never calls or scripts them.
-- No certification claim is made for the device (proposed, pending owner question 181).
+- No certification claim is made for the device (proposed, pending owner approval).
 
 ## Missing
 
@@ -246,21 +245,31 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 `scripts/skh-policy-check.py` states this row as a fail-closed check of a trace of enclave operations, one JSON
 object per line (`make skh-policy-check SKH_TRACE=<file>`). It does not talk to an enclave: it decides whether a
-recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 Rev. 4.5 §3.45),
-an operation other than the services in the table above, carries a key in the clear or generates a key outside the
-enclave (RM00284 Rev. 4.5 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
-and the counter split configured (RM00284 Rev. 4.5 §2.4.2; owner decision 241). A record with `claimed`, the commit
-state its caller reported, is judged on that claim: a generate, update or deletion that claims `rollback-protected` must
-pass that rule in full; `committed-not-rollback-protected`, `not-committed` and `outcome-unknown` are reported as
-`not rollback-protected (reported)`, not refused; any other value fails. A record without `claimed` is judged as above.
+recorded run of the caller kept the row. A record fails when:
+
+- it uses an API other than the HSM API (RM00284 Rev. 4.5 §3.45), or an operation other than `key_generate`,
+  `key_update`, `key_delete`, `sign`, `data_storage`, `attest` and `pub_key_recovery`;
+- it carries a key in the clear, or a key generation does not say that the key was generated in the enclave
+  (RM00284 Rev. 4.5 §2.4, §3.2);
+- it is an update or deletion with no `claimed` member, or a generation, update or deletion that claims
+  `rollback-protected`, and does not show both flags sent and acknowledged, no warning and the counter split configured
+  (RM00284 Rev. 4.5 §2.4.2; owner decision 241);
+- its `claimed` member, the commit state its caller reported, is not `rollback-protected`,
+  `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`, or stands on an operation that commits
+  nothing;
+- it is a `data_storage` record whose direction is neither `store` nor `retrieve`, a store with no claim, or a record
+  that claims `rollback-protected`;
+- it names key parameters (`key_params`) on an operation other than `key_generate`;
+- it reports exit status 4, unsupported key parameters, and also flags sent to the enclave.
+
+The three lesser claims on a key operation pass, and are reported as `not rollback-protected (reported)`.
 
 `ele_client --trace-fd <fd>`, the caller on the Cortex-A55, records the trace ([client.md](client.md), "The trace"): one line per
 run with the flags sent and acknowledged, the counter warning and split, the key identifier, `claimed` and the exit
 status, and never the nonce, a message, a signature or an attestation challenge. `ele_client put` and `get` record
 `data_storage` lines, with the direction (`store` or `retrieve`) and the data identifier, and a `put` carries its claim.
 Stored data is never rollback-protected (RM00284 Rev. 4.5 §3.8), so the check fails a `data_storage` record that claims
-`rollback-protected`, and a `put` reports the object as stored and not rollback-protected, and succeeds (accepted,
-owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
+`rollback-protected`, and a `put` reports the object as stored and not rollback-protected, and succeeds.
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the
 check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 Rev. 4.5 says, is
@@ -271,9 +280,6 @@ and [oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.
 
 ## Open questions
 
-These are the owner's.
-
 1. Closed: the Cortex-A55 Linux side calls the HSM API (the owner's decision).
-2. Does the SE051 hold any key, and what is its role beside the enclave? Accepted (owner decision 1873, queue item 456:
-   every recommendation of the board-row plans accepted as written; Q3 of the [plan](../plans/380.md#owner-questions)):
-   no: it stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework.
+2. Does the SE051 hold any key, and what is its role beside the enclave? Closed: it holds none and
+   has no role. It stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework.
