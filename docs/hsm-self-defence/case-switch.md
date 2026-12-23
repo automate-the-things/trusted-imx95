@@ -1,6 +1,6 @@
 # hsm-self-defence: the case-open switch
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Tamper stage 1 is a cover switch on a free SoC GPIO of the J15 expansion header, read by
@@ -33,7 +33,7 @@ names another pad, J15 pin or GPIO bit.
 ## Why this pin
 
 **J15.** J15 is the 2x20 2.54 mm expansion header (UM12527 Rev. 1.0, connector table,
-p. 7; design files 95794 rev B1, netlist). The SoC pads wired straight to it are
+p. 7, and §2.20, p. 22; design files 95794 rev B1, netlist). The SoC pads wired straight to it are
 `GPIO_IO02` (pin 3), `IO03` (5), `IO04` (7), `IO14` (8), `IO15` (10), `IO17` (11),
 `IO18` (12), `IO27` (13), `IO22` (15), `IO23` (16), `IO24` (18), `IO25` (22), `IO07`
 (26), `IO05` (29), `IO06` (31), `IO12` (32), `IO13` (33), `IO19` (35), `IO16` (36),
@@ -43,9 +43,11 @@ and 39.
 **Pads ruled out.**
 
 - J15 pins 19, 21, 23 and 24 go through an analog switch shared with SPI3 (design
-  files 95794 rev B1).
-- `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors,
-  and reset to a GPIO with a pull-down (IMX95RM §7.1.2).
+  files 95794 rev B1, netlist, U12).
+- `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors
+  (R13 and R14, both fitted; design files 95794 rev B1, netlist and BOM), not straight. Their
+  pull-down at reset (IMX95RM §7.1.2, Table 32, p. 212) does not count against them:
+  `GPIO_IO24` has the same one.
 - `GPIO_IO14`, `IO15`, `IO36` and `IO37` are granted to the M7 by the stock System
   Manager configuration (`configs/other/mx95frdm-pro.cfg` at the `imx-sm` commit in
   `system-manager/sm.lock`). The same file grants every other `GPIO_IO` pad, `GPIO_IO24`
@@ -103,23 +105,32 @@ contact that is stuck closed (welded, jammed or bridged) all hold the line at
 records the raw level only (`case_switch.level`); that `1` means "open" is this wiring's
 meaning, applied by whatever reads the record.
 
+## Electrical facts
+
+These come from documents and source files, not from a measurement.
+
+- **Pin config.** `0x31e` is the value the pinned board file gives the `GPIO_IO34` interrupt
+  input and the LPUART6 pads. It means pull-up on (bit 9), pull-down off (bit 10), X4 drive
+  strength and fast slew (IMX95RM §33.3.2.158, pp. 1413-1415).
+- **Pull-up strength.** At 3.3 V about 37 kOhm (18 to 72); at 1.8 V about 22 kOhm (12 to 49)
+  (IMX95CEC Rev. 8, Table 36, p. 37). These values are indicative: that data sheet covers the
+  commercial parts, and the board carries the automotive-grade MIMX9596AVZXNAC.
+- **I/O voltage.** 3.3 V: both `NVCC_GPIO` balls of the SoC are tied to `VDD_3V3` (design files
+  95794 rev B1, netlist).
+- **State at reset.** The pad comes up as GPIO2 bit 24 with a pull-down (IMX95RM §7.1.2,
+  Table 32, p. 216), and a GPIO's direction resets to input (§40.7, p. 1951). The pad's JTAG
+  output is alternate function 5, which is not the reset choice (§33.3.2.30, pp. 1218-1219).
+  So nothing drives the pad at reset, and a closed switch needs no series resistor for that.
+- **Who may set the pad.** The System Manager grants `PIN_GPIO_IO24` and `GPIO2` to the
+  non-secure A55 (lines 954 and 747 of `configs/other/mx95frdm-pro.cfg` at the pinned `imx-sm`
+  commit).
+
 ## Not confirmed
 
-- **The pull-up on the board.** `0x31e` is the pin config the pinned board file gives the
-  `GPIO_IO34` interrupt input and the LPUART6 pads. In it bit 9 (`0x200`), the pull-up
-  enable, is set and bit 10 (`0x400`), the pull-down enable, is clear
-  (`IOMUXC_PAD_PU_MASK` and `IOMUXC_PAD_PD_MASK` in
-  `devices/MIMX95/drivers/fsl_iomuxc.h` at the pinned `imx-sm` commit). That the open line
-  then reads `1` was **not confirmed** on a board.
-- **The pull-up strength:** **not confirmed.**
-- **The pad's I/O voltage** (the supply of the `GPIO_IO` pad group, 3.3 V or
-  1.8 V): **not confirmed.** The switch only ties the pad to GND, so either works.
-- **The reset function of `GPIO_IO24`.** One of its alternate functions is a JTAG
-  output. If the pad drives anything before the overlay's pin mux applies, a closed
-  switch would short that output to GND until then. **Not confirmed**: check
-  the reset column of IMX95RM §7.1.2 before wiring. A 1 kOhm resistor in
-  series with one jumper wire would limit the current and still read `0` against the
-  internal pull-up, but this is not needed unless the check finds a driven pad.
+- **The board reading.** That the line reads `0` with the lid closed and `1` with it open is
+  **not confirmed** on a board; [the board check](#the-board-check) would show it.
+- **Earlier boot software.** The reset state above does not cover what the software that runs
+  before Linux does with the pad: **not confirmed.**
 
 ## Building it
 
@@ -196,8 +207,10 @@ the overlay:
    `case-open` on the controller of GPIO2.
 2. Read it with `gpioget`, lid closed and then lid open: `0` then `1`. Pull one jumper
    wire: `1`.
-3. Before the overlay, the same `gpioget` read shows the pad's state with the stock
-   pin mux; nothing is written to the line in either case.
+3. A read before the overlay is applied says nothing about the lid. The pad then has its
+   reset pull-down (IMX95RM §7.1.2, Table 32, p. 216), so the line should read `0` even
+   with the lid open. Without the overlay the line also has no name, so `gpioget` has to be
+   given the controller and the bit. Nothing is written to the line in either case.
 
 ## What is not done
 
@@ -221,5 +234,5 @@ the overlay:
   are not available; a `gpioget` that is there and fails any other way (another exit
   status or message, or no clean `0` or `1`) is a failed read: the old file is removed,
   the collector says the read failed on stderr and exits 1.
-- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM §7.1.2) and stay out of scope: arming them, the J6 rework, and any fuse or
-  life-cycle step need the owner's approval and are not planned.
+- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM §7.1.2, Table 32, p. 212)
+  and stay out of scope: arming them, the J6 rework, and any fuse or life-cycle step need the owner's approval and are not planned.
