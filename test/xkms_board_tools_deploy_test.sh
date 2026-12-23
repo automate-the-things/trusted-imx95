@@ -307,9 +307,9 @@ tls_serve() { # tls_serve <cert> <key>: openssl s_server on a free 127.0.0.1 por
 tls_serve "$tmp/tls/boot.pem" "$tmp/tls/boot-key.pem"
 ok "real TLS: openssl s_server listens on 127.0.0.1" [ -n "$tlsport" ]
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
-ok "real TLS: a --cacert probe by a name the cert does not carry fails the name check (60)" bash -c '"$1/curl" -s -o /dev/null --max-time 5 --cacert "$2" --resolve "other-$4:$3:127.0.0.1" "https://other-$4:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport" "$bootname"
+ok "real TLS: a --cacert probe by a name the cert does not carry fails the name check (60)" bash -c 'https_proxy=http://127.0.0.1:1 "$1/curl" --noproxy "*" -s -o /dev/null --max-time 5 --cacert "$2" --resolve "other-$4:$3:127.0.0.1" "https://other-$4:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport" "$bootname"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
-ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools"
+ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; curl() { printf "%s " "$@" >"$R/args"; command curl "$@"; }; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ] && [[ $(<"$R/args") == *" --resolve $5:$3:127.0.0.1 "*" https://$5:$3/ "* ]]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools" "$bootname"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "real TLS: the CA-bundle path is unchanged (no bundle, no request)" bash -c 'eval "$1"; R=$2; r_init; r_curl --max-time 5 "https://127.0.0.1:$3/"; [ $? = 77 ]' _ "$fns" "$R" "$tlsport"
 [ -z "$sp" ] || { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || :; }
