@@ -1,10 +1,13 @@
 # Linux reservations over the A55 secure window
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> Conflicts with this document are defects. Fix them here first.
+
 `scripts/dtb-secure-window-check.py` is an offline check that a device tree keeps Linux off the A55 secure
 window. That window is `SM_SECURE_BASE`..`SM_SECURE_END` of [`secure-world/bsp.lock`](../../secure-world/bsp.lock)
 (`0x8A000000`-`0x8DFFFFFF`, inclusive). It holds BL31 and OP-TEE, and the System Manager closes it to the non-secure
 A55. The check reads a flattened device tree (FDT version 17) or a directory capture of a live tree. It uses only the
-Python standard library, and it changes nothing.
+Python standard library, and it changes nothing. Every flag is in [cli.md](cli.md).
 
 ## Why the Linux side has to agree
 
@@ -31,16 +34,16 @@ malformed input: Linux and the devicetree specification default them differently
 | Check | Rule |
 | --- | --- |
 | `window` | INFO: the window and where it came from: the lock's `SM_SECURE_BASE`-`SM_SECURE_END`, or `--window`. |
-| `memory` | INFO: every `/memory` range, read from `linux,usable-memory` in place of `reg` when a node has it, as Linux does. |
+| `memory` | INFO: every `/memory` range, read from `linux,usable-memory` in place of `reg` when a node has it, as Linux does. WARN: no `/memory` range at all; the boot loader fills it in. |
 | `usable` | INFO: `linux,usable-memory-range` in `/chosen`, if present. As in Linux, the first range caps memory (a zero size caps nothing), the second is added to memory even outside `/memory`, and later ranges are ignored. |
 | `reserved-memory` | FAIL: Linux rejects the `/reserved-memory` node (the first root child named `reserved-memory` or `reserved-memory@<unit>`) because it lacks `ranges`, lacks `#address-cells` or `#size-cells`, or has cells unlike the root's. Every child is then listed as INFO `ignored` and covers nothing. |
 | `disabled` | INFO: a reservation whose `status` is not `okay` or `ok` (an empty status included); Linux ignores it. |
 | `memreserve` | INFO: every `/memreserve/` entry. |
 | `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when any `/memory` range overlaps the window. PASS otherwise. |
-| `reservation` | FAIL: a static reservation in the window lacks `no-map`. PASS for one with `no-map`. |
-| `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. |
+| `reservation` | FAIL: a reservation without `no-map` that lies in the window, or a dynamic one that may be placed there. WARN: a dynamic `no-map` reservation that may be placed there; it covers nothing. PASS: a static `no-map` reservation in the window. |
+| `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. WARN: the target has no `reg`, or lies under a `/reserved-memory` node Linux rejects. PASS: the target is outside the window. |
 | `allocation` | INFO: the part of the window a `/memreserve/` entry holds. Linux keeps it from its allocator but still maps it, so it covers nothing. |
-| `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot. With `--stage live`, a gap is a FAIL. |
+| `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot; with `--require-coverage` it is a FAIL. With `--stage live`, a gap is a FAIL. A tree with no `/memory` range is a WARN, or a FAIL in the built stage with `--require-coverage`. |
 | `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the V2X range asked about in the bring-up checklist. |
 | `bl31`, `bl32` | INFO: whether the lock's BL31 and BL32 ranges are covered. |
 | `optee` | INFO: whether `/firmware/optee` is present. |
@@ -89,6 +92,10 @@ booted with) with `--dtb` as well.
 
 `--window BASE-END` replaces the lock's window (the lock is still read for BL31 and BL32), for example `--window 0x8A000000-0x8DFFFFFF`.
 
+`--board-fit BUILD_INFO` replaces the window check. It compares the tree's `/memory` size and console with the
+`optee-board:` line of a `build-info.txt` and exits 0 on a match, 1 on a difference, 2 on input it cannot read
+([board-check.md](board-check.md#the-host-script)).
+
 ## Real read of linux-imx `6e694eda`
 
 - Source: meta-imx `2eb758f4`, `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` pins linux-imx branch
@@ -116,8 +123,7 @@ Verdict:
   firmware region is on-chip RAM at `0x4AF80000`.
 - The checker's run on the built blobs is in the next section.
 - The image's own device tree makes both changes: a `no-map` window node, and the CMA `alloc-ranges` from
-  `0x8E000000` ([The image's device tree](#the-images-device-tree)). This read changed no lock and no System Manager
-  patch.
+  `0x8E000000` ([The image's device tree](#the-images-device-tree)).
 
 ## Real run on the built blobs
 
@@ -138,11 +144,9 @@ The check ran as `scripts/dtb-secure-window-check.py --dtb <blob>`, stage `built
 - `-root` gives the same two lines, with the CMA `alloc-ranges` ending at `0xEFFFFFFF`.
 - `-inmate` has no `/memory` node and no CMA pool; exit 0, with WARNs for the missing memory and the uncovered window.
 
-The checker needed no change to read these blobs.
-
 ## The image's device tree
 
-Row 377 slice 6 (`docs/plans/377.md`) gives the image one device tree of its own,
+The image has one device tree of its own,
 `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`. It is a board source, not an overlay:
 it includes the BSP's `imx95-19x19-frdm-pro.dts` and adds two things, nothing else.
 
@@ -161,9 +165,9 @@ the source differs from it, so a window move fails the test until the tree follo
 reserved-memory layout recorded above plus the two values, and requires this checker to print `PASS pool` and
 `PASS coverage` for it (with `--require-coverage`) and to FAIL the same blob without them.
 
-The tree does not change `rcec@1,0` (row 377 slice 7b) and keeps every bus and slot the BSP tree enables. The image
-builds and deploys this one blob ([build.md](../platform-image/build.md#device-tree)). The opt-in case-switch blob of
-row 26 is still built on the BSP tree, not on this one, so it carries neither change.
+The tree does not change `rcec@1,0` and keeps every bus and slot the BSP tree enables. The image
+builds and deploys this one blob ([build.md](../platform-image/build.md#device-tree)). The opt-in case-switch
+blob is built on the BSP tree, not on this one, so it carries neither change.
 
 ## Image gate verdict on the recorded run
 
@@ -173,7 +177,7 @@ tree with no `/memory` range to check. It changes nothing for `--stage live`. Th
 `*.dtb` of a deploy directory, beside `scripts/dma-posture-check.py`; its rules are in
 [dma-posture.md](dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs).
 
-Computed from the lines recorded above, not from a new build, the gate's secure-window verdict is:
+Computed from the lines recorded above, without the gate's named open findings, the secure-window verdict is:
 
 - `imx95-19x19-frdm-pro.dtb`, the 12 other blobs and `-root`: FAIL, `pool` on `/reserved-memory/linux,cma` and
   `coverage` on `0x8A000000`-`0x8DFFFFFF`.
@@ -181,9 +185,9 @@ Computed from the lines recorded above, not from a new build, the gate's secure-
 
 Every blob fails the gate. With the DMA posture lines of
 [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs), `-root` and `-inmate` also
-fail `dt-smmu`, every other blob fails `dt-master` on `rcec@1,0`, and the kernel configuration passes. The device
-tree of row 377 slice 6 ([The image's device tree](#the-images-device-tree)) is expected to pass both reservation checks (`pool`, `coverage`) and to keep the one
-`dt-master` FAIL on `rcec@1,0` until slice 7b.
+fail `dt-smmu`, every other blob fails `dt-master` on `rcec@1,0`, and the kernel configuration passes. The image's
+own device tree ([above](#the-images-device-tree)) passes `pool` and `coverage`. Its one `dt-master` finding, `rcec@1,0`,
+is a named open finding of the gate and prints as `INFO open`.
 
 The gate's run on a real deploy directory (a Yocto build at NXP manifest commit
 `0c44ab18abe471b4326037b61893f4e69b6fc182` that published, `platform_image_dirty=no`; the whole record is in
@@ -192,9 +196,7 @@ The gate's run on a real deploy directory (a Yocto build at NXP manifest commit
 - `imx95-19x19-frdm-pro-trusted.dtb`, the one device tree deployed: PASS, `PASS pool` on `/reserved-memory/linux,cma`
   `0x8E000000-0xFEFFFFFF`, `PASS reservation` on `/reserved-memory/sm-secure@8a000000` and `PASS coverage` on
   `0x8A000000-0x8DFFFFFF`. Its `dma-posture` passes too, with `rcec@1,0` printed as the gate's `INFO open dt-master`
-  line, not a FAIL (slice 7b).
-- An earlier build of the same tree deployed ten BSP blobs beside it, which failed `pool` or `coverage`; the distro
-  now removes them from `KERNEL_DEVICETREE`.
+  line, not a FAIL.
 - The kernel configuration passes, and the gate ends
   `SUMMARY platform-image-dt: PASS (3 dtb, 7 checker runs, 0 failed, 0 unreadable)` (exit 0): it counts the blob's two
   link names in the deploy directory as well.
