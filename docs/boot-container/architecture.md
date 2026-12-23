@@ -1,6 +1,6 @@
 # boot-container — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-11-12
 > Conflicts with this document are defects. Fix them here first.
 
 This page is the detail of the `boot-container` row of [SPEC.md](../SPEC.md).
