@@ -69,6 +69,20 @@ def reneg_asked(conn):
 ALERTS = {"alert-hf": 40, "alert-pv": 70}
 
 
+def drain(sock):
+    """End a connection after an alert: stop writing, then read (as plain TCP)
+    until the client closes, for 5 s at most. A close with unread data sends a
+    TCP reset; a client that is still writing its request then fails with
+    ECONNRESET and exits without reading the alert."""
+    # on an SSLSocket, shutdown also ends the TLS layer: recv is then plain
+    sock.shutdown(socket.SHUT_WR)
+    deadline = time.monotonic() + 5
+    while (left := deadline - time.monotonic()) > 0:
+        sock.settimeout(left)
+        if not sock.recv(4096):
+            return
+
+
 def hello_shape(raw):
     """(legacy version, number of suites) of a peeked ClientHello that has no
     supported_versions extension; None for anything else."""
@@ -158,10 +172,7 @@ def hello_then_hf(ctx, raw):
                 raw.sendall(sent)
                 if len(sent) >= 6 and sent[0] == 0x16 and sent[5] == 2:
                     ver = sent[1:3]
-        raw.shutdown(socket.SHUT_WR)
-        raw.settimeout(2)
-        while raw.recv(4096):
-            pass
+        drain(raw)
     except OSError:
         pass
 
@@ -178,10 +189,7 @@ def serve_one(ctx, raw, args):
                 try:
                     raw.recv(16384)
                     raw.sendall(bytes([0x15, 3, 3, 0, 2, 2, ALERTS[args.tls12_default]]))
-                    raw.shutdown(socket.SHUT_WR)
-                    raw.settimeout(2)
-                    while raw.recv(4096):
-                        pass
+                    drain(raw)
                 except OSError:
                     pass
             elif args.tls12_default == "stall":
@@ -191,7 +199,15 @@ def serve_one(ctx, raw, args):
                 # a TCP reset, never an alert
                 raw.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             return
-        with ctx.wrap_socket(raw, server_side=True) as conn:
+        with ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False) as conn:
+            try:
+                conn.do_handshake()
+            except ssl.SSLError:
+                # OpenSSL has sent its alert (a refused client certificate:
+                # unknown_ca or certificate_required). The rest of the
+                # client's flight, or its first request, may be unread
+                drain(conn)
+                return
             if args.on_reneg and reneg_asked(conn):
                 if args.on_reneg == "stall":
                     # never answer the renegotiation request

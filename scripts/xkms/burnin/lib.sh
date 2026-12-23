@@ -45,6 +45,10 @@ BI_CHECKS=0
 BI_FAILED=0
 BI_CRIT=0
 read -r -a BI_CTL_ARGS <<<"${XKMS_CTL_ARGS:-}"
+# env(1) arguments of every xkmsctl call: the caller's proxy variables never
+# send a call to another host (netface.sh appends its own local relay)
+BI_CTL_ENV=(-u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy
+	-u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy)
 
 bi_die() {
 	echo "$(basename "$0"): $*" >&2
@@ -98,7 +102,7 @@ bi_ctl() {
 	[ -z "$BI_SERVER" ] || a+=(--server "$BI_SERVER")
 	# --foreground keeps xkmsctl in the caller's process group, so stopping a
 	# writer's group (bi_stop_writers) reaches it.
-	timeout --foreground "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
+	env "${BI_CTL_ENV[@]}" timeout --foreground "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
 }
 
 # bi_key_absent <id>: succeed only when xkmsctl answers that the key does not
