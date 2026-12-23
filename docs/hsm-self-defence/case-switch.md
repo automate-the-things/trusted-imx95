@@ -47,7 +47,10 @@ and 39.
 - `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors,
   and reset to a GPIO with a pull-down (IMX95RM §7.1.2).
 - `GPIO_IO14`, `IO15`, `IO36` and `IO37` are granted to the M7 by the stock System
-  Manager configuration.
+  Manager configuration (`configs/other/mx95frdm-pro.cfg` at the `imx-sm` commit in
+  `system-manager/sm.lock`). The same file grants every other `GPIO_IO` pad, `GPIO_IO24`
+  included, and the GPIO2 controller to the non-secure A55, which sets the pin mux through
+  the System Manager (SCMI). This repository's patches to the file change neither grant.
 - Every pad the pinned board device tree uses (next list).
 
 **What the pinned device tree uses.** Read from the public NXP kernel fork at tag
@@ -96,16 +99,18 @@ Only an open circuit is guaranteed to read like an open lid: a cut or
 unplugged wire, or no switch fitted, never hides an opening. Other faults can:
 a short between the two wires, the signal shorted to ground anywhere, or a
 contact that is stuck closed (welded, jammed or bridged) all hold the line at
-`0`, and a lid opening is then not seen. This wiring does not detect them. The detector records the raw level only (`case_switch.level`); that `1` means
-"open" is this wiring's meaning, applied by whatever reads the record.
+`0`, and a lid opening is then not seen. This wiring does not detect them. The detector
+records the raw level only (`case_switch.level`); that `1` means "open" is this wiring's
+meaning, applied by whatever reads the record.
 
 ## Not confirmed
 
-- **The pull-up bit.** `0x31e` is the pin config the pinned board file gives the
-  `GPIO_IO34` interrupt input and the LPUART6 pads. That bit 9 (`0x200`) enables the
-  pull-up and bit 10 (`0x400`) the pull-down is our reading of the i.MX 9 pad-control
-  layout, **not confirmed**: no public source read for this note states it. Check it
-  against the pad-control register of `GPIO_IO24` (IMX95RM) before wiring.
+- **The pull-up on the board.** `0x31e` is the pin config the pinned board file gives the
+  `GPIO_IO34` interrupt input and the LPUART6 pads. In it bit 9 (`0x200`), the pull-up
+  enable, is set and bit 10 (`0x400`), the pull-down enable, is clear
+  (`IOMUXC_PAD_PU_MASK` and `IOMUXC_PAD_PD_MASK` in
+  `devices/MIMX95/drivers/fsl_iomuxc.h` at the pinned `imx-sm` commit). That the open line
+  then reads `1` was **not confirmed** on a board.
 - **The pull-up strength:** **not confirmed.**
 - **The pad's I/O voltage** (the supply of the `GPIO_IO` pad group, 3.3 V or
   1.8 V): **not confirmed.** The switch only ties the pad to GND, so either works.
@@ -115,9 +120,6 @@ contact that is stuck closed (welded, jammed or bridged) all hold the line at
   the reset column of IMX95RM §7.1.2 before wiring. A 1 kOhm resistor in
   series with one jumper wire would limit the current and still read `0` against the
   internal pull-up, but this is not needed unless the check finds a driven pad.
-- **The System Manager's pin grant.** On the i.MX 95 the A55 sets pin mux through the
-  System Manager (SCMI); whether the stock configuration lets the A55 set `GPIO_IO24`
-  is not confirmed.
 
 ## Building it
 
