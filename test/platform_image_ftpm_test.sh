@@ -309,7 +309,7 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 }
 reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
-gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
+gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n"
 # shellcheck disable=SC2086
 {
 	mkconf ok $reefs_conf $gate_ok
@@ -318,8 +318,8 @@ gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_
 	mkconf reefs-rpmb-integrity ${reefs_conf/INTEGRITY_RPMB=n/INTEGRITY_RPMB=y} $gate_ok
 	mkconf rpmb-insecure ${rpmb_conf/CFG_INSECURE=n/CFG_INSECURE=y} $gate_ok
 	mkconf rpmb-late $rpmb_conf $gate_ok CFG_INSECURE=y
-	mkconf tests $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
-	mkconf unset $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=n
+	mkconf tests $reefs_conf CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
+	mkconf unset $reefs_conf CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n
 }
 mkdir -p "$ck/none"
 conf_ok() { conf_check "$1" >/dev/null; }
