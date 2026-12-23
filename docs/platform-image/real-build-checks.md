@@ -261,10 +261,10 @@ device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps s
    checks it against the pinned revision. `scripts/platform-image-build.sh` and `scripts/platform-image-parse.sh` now
    remove, before the fetch, every file under a `__pycache__` directory of a layer checkout that git reports as ignored
    and untracked, and fail closed on any other.
-4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-repro-check` refused to run without `sfdisk`,
-   which `make platform-image-hosttools` does not provide (see [Reproducibility check](#reproducibility-check)). The
-   check now reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT
-   reader, and no longer needs `sfdisk`. No run of that step on a real build is recorded: both debug runs stopped
+4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-hosttools` does not provide it, and
+   `make platform-image-repro-check` does not need it (see [Reproducibility check](#reproducibility-check)): the
+   check reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT
+   reader. No run of that step on a real build is recorded: both debug runs stopped
    before it (finding 8).
 5. **Dated device-tree copies (fixed).** A deploy directory holds each device tree under two undated names that link
    to a dated copy whose name ends in the build's date stamp (OE-core `kernel-artifact-names.bbclass`,
