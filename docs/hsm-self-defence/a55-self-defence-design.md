@@ -164,7 +164,7 @@ Every item is to be validated on the board.
 
 1. **Which channel carries an A55 report to the M7 or go-xkms?**
    - (a) Decide with the trusted-firmware and go-xkms rows.
-   - (b) Use an existing SCMI notification path to the M7. Whether such a notification path works is **unconfirmed**.
+   - (b) Use an existing SCMI notification path to the M7, which is **unconfirmed**.
 
    Recommendation: (a). The [tamper-response note](a55-tamper-response-design.md) names the
    candidates for the other direction, the M7's tamper event.
