@@ -78,11 +78,11 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
 ```
 
 - **Event word.** Printed raw, then split into four fields: messaging
-  unit (bits 31..24), command (23..16), indication (15..8), status (7..0).
+  unit (bits 31..24), command (23..16), indication (15..8), status (7..0)
+  (RM00284 Rev. 4.5 §3.30).
 - **Command.** Named from the table; `0x02`, `0x87`, `0x88` and `0x89` also
   carry the stage (enclave firmware, container header, image, release). The
-  meaning of the ELE commands is in RM00284 Rev. 4.5 §3.30 and §3.23; the
-  names here are U-Boot's.
+  names are U-Boot's.
 - **Indication group.** `signature-key`, `content`, `rollback` or `policy`
   as the decoder's tables group them; `other` for a code U-Boot names outside
   those groups; `unknown` for a code it does not name.
