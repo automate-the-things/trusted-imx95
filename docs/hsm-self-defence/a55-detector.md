@@ -1,6 +1,6 @@
 # hsm-self-defence: the Cortex-A55 tamper detector
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The detector is tested on the host only; nothing here was run on a board. Its parts are:
@@ -120,8 +120,8 @@ The text after `errid` must end the line. This gives four slots: `sm.sys_boot`,
 
 **dm-verity status.** Each line is `[<name>: ]<start> <length> <type>[ <params>]`, with
 `<start>` and `<length>` 64-bit decimals and single spaces. For `<type>` `verity` the
-params are `V` (verified) or `C` (corruption seen), optionally followed by one decimal
-(a forward-error-correction count, not recorded). Other target types are listed and
+params are `V` (verified) or `C` (corruption seen). One more decimal after the letter is
+accepted and not recorded; the pinned kernel prints the letter only. Other target types are listed and
 skipped. `No devices found` as the only line means no targets. An empty input, an empty
 line or anything else is malformed. The record keeps the number of verity targets and how
 many of them show `C`.
@@ -369,23 +369,29 @@ record):
 
 ## What is confirmed and what is not
 
-Sources: S1 is the NXP
-kernel fork at tag `lf-6.18.37-2.1.0`
-(<https://github.com/nxp-imx/linux-imx/tree/lf-6.18.37-2.1.0>); S4 and S5 are upstream
-`security/lockdown/lockdown.c` and `drivers/md/dm-verity-target.c` at `v6.18`.
+Sources: S1 is the NXP kernel fork at tag `lf-6.18.37-2.1.0`
+(<https://github.com/nxp-imx/linux-imx/tree/lf-6.18.37-2.1.0>), the kernel the platform
+image builds. S2 is LVM2's `libdm/dm-tools/dmsetup.c` at the commit the pinned
+meta-openembedded `lvm2` recipe names.
 
 - **Confirmed from source (S1) that the inputs exist:** the `ele_stats` group with the
   three counters, the SM misc driver printing the boot and shutdown reasons with
   an origin and an error id at probe, and the `imx2_wdt` driver reporting a card reset
   through the watchdog boot status. That driver does not serve the i.MX 95: the board's
-  `wdog3` uses `imx7ulp_wdt`, which never sets the boot status, so the input reads 0. S1 also prints `circuit_breaker_state` as the word
-  `open` or `closed` and the two counts as unsigned decimals
+  `wdog3` uses `imx7ulp_wdt`, which never sets the boot status, so the input reads 0. S1
+  also prints `circuit_breaker_state` as the word `open` or `closed` and the two counts as
+  unsigned decimals
   ([a55-input-paths.md](a55-input-paths.md)).
-- **Not confirmed: the exact text.** The reset-reason line has the parts that S1 prints
-  (scope, kind, name, origin, error id), but no printed line, separator or reason name was
-  seen on a board. The lockdown and `dmsetup status` layouts are the detector's grammar,
-  written from general kernel knowledge; S4 and S5 were not read. If the board prints something else, the detector reports
-  `malformed`, which is the intended failure.
+- **Confirmed from source: the text matches the grammar above.** The reset-reason line, its
+  separators, the `-1` and every reason name for the i.MX 95 are in S1
+  (`drivers/firmware/imx/sm-misc.c`). S1 also prints the lockdown file as the three modes
+  with the current one in brackets (`security/lockdown/lockdown.c`), and the verity status
+  as `V` or `C` with no error-correction count (`drivers/md/dm-verity-target.c`). S2,
+  run as `dmsetup status` with no device named, prints each target as name, start, length,
+  type and params, and `No devices found` when there is no device.
+- **Not confirmed on a board: the exact text.** No printed line was seen on a board. If the
+  board prints something else, the detector reports `malformed`, which is the intended
+  failure.
 - **Not confirmed: the meaning.** The mapping from SM faults to reason names;
   whether the counters rise after a real ELE abort; dm-verity and
   lockdown behaviour on the board. IMA and audit are not inputs of
