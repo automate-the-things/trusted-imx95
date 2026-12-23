@@ -1,24 +1,27 @@
 # secure-world — the board check of a captured boot log
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (c), the capture and the host-side check · Last verified: 2026-12-09
-> How a captured boot of the board is checked against [bsp.lock](../../secure-world/bsp.lock). The build is
-> [build.md](build.md), the design [architecture.md](architecture.md); conflicts with them are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> Conflicts with this document are defects. Fix them here first.
 
-**Step B1 ran on the stock image on 2026-12-09; steps B2 and B3 are not run yet.** Plan 377's step B1 (the board as
-it runs, [plan 377](../plans/377.md#board-steps)) ran the capture script without `--ta` on the development board's
-stock image and this host script on the capture; its verdicts are in
-[Observed on the stock image](#observed-on-the-stock-image-step-b1-2026-12-09). It shows the stock firmware's state,
-not this repository's build. B2 (this build in RAM over serial download) and B3 (step (c) on B2, with `--ta`) are not
-run yet: they wait for the `boot-container` row's (#376) document stating that starting the unsigned `imx-boot`
-changes no fuse word (open). Beyond B1 the checker, the capture script and the host script are proven only against
-fixtures that `test/secure_world_bootlog_test.sh` and `test/secure_world_board_check_test.sh` write at run time from
-the lock's tokens.
+How a captured boot of the board is checked against [bsp.lock](../../secure-world/bsp.lock). The build is
+[build.md](build.md), the design [architecture.md](architecture.md), and every flag is in [cli.md](cli.md).
+
+**Only the vendor's stock image has been captured on the board.** Its verdicts are in
+[Observed on the stock image](#observed-on-the-stock-image-2026-12-09); they show the stock firmware's state, not this
+repository's build. Two board steps are open:
+
+- booting this build in RAM over serial download. It waits for a document stating that starting the unsigned
+  `imx-boot` changes no fuse word;
+- the check of that boot, with `--ta`.
+
+For this build the checker, the capture script and the host script are proven only against fixtures that
+`test/secure_world_bootlog_test.sh` and `test/secure_world_board_check_test.sh` write at run time from the lock's tokens.
 
 `scripts/secure-world-bootlog-check.py` reads one boot's console capture and, optionally, a runtime transcript, and
 checks them against `secure-world/bsp.lock`. It is offline and read only: it opens no connection and changes nothing.
 
 ```text
-python3 scripts/secure-world-bootlog-check.py [--lock secure-world/bsp.lock] --log boot.log [--runtime runtime.txt]
+python3 scripts/secure-world-bootlog-check.py [--lock secure-world/bsp.lock] --log boot.log [--runtime runtime.txt | --driver-only]
 ```
 
 Each check prints `PASS|FAIL|INFO|SKIP <check>: <detail>`; the last line is
@@ -32,13 +35,13 @@ The pinned trees are read at the lock's commits: `imx-atf` at `TFA_COMMIT`, `imx
 `meta-imx` at `META_IMX_COMMIT`, and `linux-imx` at `6e694eda40aabd6671fca82b5416dbd76beeebb9`, the `SRCREV` of
 `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22-24` at `META_IMX_COMMIT` (the commit
 `platform-image/manifest.lock`'s `meta-imx` layer carries). The public tags `lf-6.18.37-2.1.0` of `imx-atf` and of
-`imx-optee-os` peel to `TFA_COMMIT` and `OPTEE_COMMIT` (read with `git ls-remote` on 2026-12-01).
+`imx-optee-os` peel to `TFA_COMMIT` and `OPTEE_COMMIT`.
 
 | Check | Proves | Pattern and source |
 |---|---|---|
 | `bl31-version` | The running BL31 is the pinned one. FAIL when the banner is absent, names another tag or commit, or ends in `-dirty` | `BL31: v<version>(<build type>):<build string>`: `imx-atf` `bl31/bl31_main.c:133-134` prints the version string and the build message; `Makefile:147-150` sets the build string to `git describe --always --dirty --tags` and the version string to `v<VERSION>(<BUILD_TYPE>):<BUILD_STRING>`, and `Makefile:180` passes it in. PASS when the build string is `TFA_TAG` or ends in a prefix (7 or more hex digits) of `TFA_COMMIT`; `scripts/secure-world-build.sh` fetches the commit and the tag only as `FETCH_HEAD`, so its build string is likely the bare abbreviated commit |
 | `optee-version` | The running OP-TEE is the pinned one. FAIL when no line names `OPTEE_COMMIT`, or any line names another revision or commit | Two sources, either one enough. OP-TEE core's `I/TC: OP-TEE version: <describe>` line (`core_v_str`, built from `TEE_IMPL_VERSION`, OP-TEE's `git describe --always --dirty=-dev`): PASS on `LF_RELEASE` or a prefix of `OPTEE_COMMIT`, FAIL on a `-dev` suffix. The Linux driver's `optee: revision <major>.<minor> (<build id>)` line (`drivers/tee/optee/smc_abi.c`, from the OS revision call, whose build id is OP-TEE's `TEE_IMPL_GIT_SHA1`): the revision equals the one the script records for `OPTEE_COMMIT` (4.10, the `optee-os_4.10.0.imx.bb` recipe at `META_IMX_COMMIT`) and the build id, a zero-padded number, equals a prefix of `OPTEE_COMMIT`. A line without a build id names no commit |
-| `optee-insecure` | OP-TEE was built with `CFG_INSECURE=n`, the production `rpmb` NV selection. FAIL when the warning appears, as it does for the default `reefs` selection, which needs `CFG_INSECURE=y` for its REE FS storage ([build.md](build.md#production-configuration-306)) | The token `configuration might be insecure` of OP-TEE core's warning, printed at info level next to the version line when `CFG_INSECURE=y`. SKIP when OP-TEE core printed no info-level (`I/TC:`, `D/TC:`, `F/TC:`) line; TA lines (`/TA:`) do not count, since a TA's log level is set apart from the core's: the warning cannot print below core log level 2, so its absence proves nothing |
+| `optee-insecure` | OP-TEE was built with `CFG_INSECURE=n`, the production `rpmb` NV selection. FAIL when the warning appears, as it does for the default `reefs` selection, which needs `CFG_INSECURE=y` for its REE FS storage ([build.md](build.md#production-configuration)) | The token `configuration might be insecure` of OP-TEE core's warning, printed at info level next to the version line when `CFG_INSECURE=y`. SKIP when OP-TEE core printed no info-level (`I/TC:`, `D/TC:`, `F/TC:`) line; TA lines (`/TA:`) do not count, since a TA's log level is set apart from the core's: the warning cannot print below core log level 2, so its absence proves nothing |
 | `optee-debug-markers` | How verbose the running OP-TEE is (INFO, the count) | OP-TEE's trace prefixes `D/TC:`, `F/TC:`, `D/TA:`, `F/TA:` (debug and flow levels, `CFG_TEE_CORE_LOG_LEVEL` 3 and 4) |
 | `optee-driver` | Linux found OP-TEE and its driver probed. FAIL on a probe failure or no probe | `optee: initialized driver`, printed at the end of the probe in `drivers/tee/optee/smc_abi.c`; a FAIL on an `optee` line with `mismatch` (API UID, revision or capabilities) or a probe that `failed` |
 | `tee-devices` | The TEE device nodes exist. FAIL unless both are character devices | `ls -l` lines ending in `/dev/tee0` and `/dev/teepriv0` whose mode starts with `c` |
@@ -66,7 +69,8 @@ writes the runtime transcript (`runtime.txt`: each command after a `$ ` prompt l
 `exit status: <n>` line) into one working directory under `--work` (default `/run`). procfs files report no size,
 so they are copied, never archived in place. The script refuses to start unless that directory is on tmpfs, writes
 the directory as one tar stream to standard output, and removes it. `--root` (default `/`) prefixes every path it
-reads; the tests use it on a scratch root.
+reads; the tests use it on a scratch root. It refuses to write the stream to a terminal. The exit status is 0 on a
+capture, 1 when the final `tar` fails, 2 on a usage error or a refusal.
 
 - **Without `--ta`** (the default) the transcript is `ls -l /dev/tee0 /dev/teepriv0 /dev/tpmrm0` only. No session
   with a trusted application is opened, so `pkcs11-slot` and `ftpm-device` are SKIP.
@@ -122,18 +126,17 @@ on a scratch `--root` with stub commands.
 | 2, `/dev/tee0` and `/dev/teepriv0` | `tee-devices` |
 | 3, the PKCS#11 slot list | `pkcs11-slot` (`--ta`) |
 | 4, the fTPM answers | `ftpm-device` (`--ta`); needs the image's fTPM kernel driver, the `ftpm` row's |
-| 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row (#378) |
+| 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row |
 | 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes |
-| 7, `xtest` | accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. `xtest` stays SKIP until such a run is captured |
+| 7, `xtest` | only on a boot of this build in RAM, with tee-supplicant storage on tmpfs; never on the board's own storage. `xtest` stays SKIP until such a run is captured |
 
-## Expected result on today's board
+## Expected result on the board
 
 - **OP-TEE prints nothing on the console, so `optee-insecure` is SKIP.** NXP's release recipe sets
   `CFG_TEE_CORE_LOG_LEVEL=0` (`meta-imx-bsp/dynamic-layers/meta-arm/recipes-security/optee/optee-os-common-imx.inc:45-47`
   at `META_IMX_COMMIT`), and this repository's build keeps it ([build.md](build.md#the-flags)). At level 0
-  OP-TEE prints neither its version line nor the insecure warning. The stock BSP and a pre-#309 image (both
-  `CFG_INSECURE=y`) therefore do not FAIL this check as one might expect: they SKIP it, as do this repository's
-  default `reefs` build (`CFG_INSECURE=y`) and its `rpmb` build (`CFG_INSECURE=n`). The board log cannot show the setting at that level; the build's own record of its flags
+  OP-TEE prints neither its version line nor the insecure warning. The stock BSP (`CFG_INSECURE=y`) therefore
+  does not FAIL this check: it SKIPs it, as do this repository's default `reefs` build (`CFG_INSECURE=y`) and its `rpmb` build (`CFG_INSECURE=n`). The board log cannot show the setting at that level; the build's own record of its flags
   (`build-info.txt`) is the evidence until a build with core log level 2 or more boots.
 - `optee-version` rests on the driver's revision line and build id; `bl31-version` on the BL31 banner. Both PASS
   only when the running images come from this release's pinned commits; a stock image of another release FAILs.
@@ -141,7 +144,7 @@ on a scratch `--root` with stub commands.
   an image that ships `libckteec` and `pkcs11-tool`, and `ftpm-device` on one whose kernel has the fTPM driver; `xtest`
   is SKIP.
 
-### Observed on the stock image (step B1, 2026-12-09)
+### Observed on the stock image, 2026-12-09
 
 The board booted NXP's stock image, not this repository's build: U-Boot `2026.04-lf_v2026.04` (the live tree's
 `/chosen/u-boot,version`), Linux `6.18.20-2.0.0`, a release older than the lock's `lf-6.18.37-2.1.0`. The booted blob

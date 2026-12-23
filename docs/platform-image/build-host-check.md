@@ -1,10 +1,13 @@
 # Build-host check of the platform image metadata
 
-A real BitBake run of the metadata in `platform-image/`, recorded so it can be
-repeated. Provisional, pending the owner's answer on #14. No image was built:
-the run parses the metadata and configures the kernel.
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Provisional. Records one BitBake run of the metadata in `platform-image/`, and how to repeat it.
 
-- Date: 2026-11-22.
+The run parsed the metadata and configured the kernel; it built no image. Its
+results are those of the tree it ran on. The checks have grown since, as noted
+below. Later builds of both images are in
+[real-build-checks.md](real-build-checks.md).
+
 - Yocto release: 6.0.1 (wrynose), through its buildtools-extended SDK.
 - Machine: `imx95-19x19-lpddr5-frdm-pro` (the lock's).
 - Worker: a non-root user on Debian 13 (trixie), x86_64, with no apt lists of
@@ -70,25 +73,30 @@ reached through a wrapper that sets `LD_LIBRARY_PATH` and `MAGIC`; without it
 |---|---|
 | `make platform-image-hosttools` | 0 |
 | `make platform-image-parse` (after sourcing the generated `env.sh`) | 0: 3604 recipes parsed, 0 errors |
-| `make platform-image-kernel-config` (after sourcing the generated `env.sh`) | 0: 630 tasks, all succeeded; 31 required symbols checked |
+| `make platform-image-kernel-config` (after sourcing the generated `env.sh`) | 0: 630 tasks, all succeeded; 31 required symbols checked (`kernel-required.txt` lists 53 now) |
 
-The run found and fixed these metadata and script defects, each in its own
-commit: the distro's `DISTRO_FEATURES_BACKFILL_CONSIDERED` is
-`DISTRO_FEATURES_OPTED_OUT` on wrynose; NXP's `fsl-imx-fb-minimal.conf` at the
-lock's meta-imx commit sets the obsolete `DISTRO_FEATURES_DEFAULT`, so the
-distro requires `poky.conf` and carries over the settings it needs from
-`fsl-imx-base.inc`; meta-perl and meta-multimedia (for the `wireplumber` and
-`dvb-apps` bbappends of meta-imx) joined the layer set; the parse script
-checks the fetch directory first, then removes BitBake's generated
-`lib/bb/pysh/pyshtables.py` only when git reports it ignored and untracked
-(else it fails closed), so a repeat run passes the fetch's cleanliness check; both scripts stop the BitBake server they
-started on every exit.
+What the run showed the configuration and the scripts must do:
+
+- The distro uses `DISTRO_FEATURES_OPTED_OUT`, wrynose's name for
+  `DISTRO_FEATURES_BACKFILL_CONSIDERED`.
+- NXP's `fsl-imx-fb-minimal.conf` at the lock's meta-imx commit sets the
+  obsolete `DISTRO_FEATURES_DEFAULT`. So the distro requires `poky.conf` and
+  carries over the settings it needs from `fsl-imx-base.inc`.
+- The layer set includes meta-perl and meta-multimedia, for the `wireplumber`
+  and `dvb-apps` bbappends of meta-imx.
+- The parse script checks the fetch directory first. Then it removes BitBake's
+  generated `lib/bb/pysh/pyshtables.py` and the files under `__pycache__`
+  directories, only when git reports them ignored and untracked (else it fails
+  closed). So a repeat run passes the fetch's cleanliness check.
+- Both scripts stop the BitBake server they started on every exit.
 
 ## The checked values
 
 `make platform-image-parse` checks `MACHINE`, `DISTRO`, `INIT_MANAGER` and
 that `IMAGE_FEATURES` holds none of `debug-tweaks`, `empty-root-password`,
-`allow-empty-password` or `allow-root-login`. `bitbake -e` gave:
+`allow-empty-password` or `allow-root-login`. It now also checks
+`EXTRA_IMAGE_FEATURES`, the fTPM's NV backend and the fTPM's EK settings
+([build.md](build.md#what-is-in-the-tree)). In this run `bitbake -e` gave:
 
 | Image | `MACHINE` | `DISTRO` | `INIT_MANAGER` | `IMAGE_FEATURES` |
 |---|---|---|---|---|
@@ -97,8 +105,9 @@ that `IMAGE_FEATURES` holds none of `debug-tweaks`, `empty-root-password`,
 
 `make platform-image-kernel-config` ran `bitbake linux-imx -c configure`
 (linux-imx 6.18.37) and checked the generated `.config` against
-`platform-image/kernel-required.txt`. Every required symbol held its required
-state (a required `n` holds when the symbol is "is not set" or absent):
+`platform-image/kernel-required.txt` as it was then. Every required symbol held
+its required state (a required `n` holds when the symbol is "is not set" or
+absent):
 
 | Symbol | Required state | Result |
 |---|---|---|
@@ -110,13 +119,17 @@ state (a required `n` holds when the symbol is "is not set" or absent):
 
 ## Not covered
 
-No image was built; no kernel was compiled (only configured); the options were
-not checked against the BSP drivers. CI does not run these targets.
+This run built no image, compiled no kernel (it only configured one) and did
+not check the options against the BSP drivers. It did not cover the 22 symbols
+added to `kernel-required.txt` since. CI does not run these targets.
 
 ## Repeat this run
 
 On an x86_64 Linux host with the network, a non-root user and `curl`,
-`apt-get`, `dpkg` and `sha256sum`:
+`apt-get`, `dpkg` and `sha256sum`. The parse of the debug image also needs an
+SSH public key file, passed as `TRUSTED_IMX95_DEBUG_SSH_PUBKEY`
+([build.md](build.md#reaching-the-debug-image) has the command); without it
+`make platform-image-parse` stops at the debug image.
 
 ```sh
 make platform-image-hosttools        # buildtools + host tools into a cache directory (HOSTTOOLS_DIR overrides it)

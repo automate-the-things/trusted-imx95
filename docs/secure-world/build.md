@@ -1,12 +1,15 @@
 # secure-world — the pinned, reproducible build
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` steps (a) and (b), `ftpm` step (a) · Last verified: 2026-11-20
-> How BL31 and OP-TEE are built here. The design is [architecture.md](architecture.md) and [ftpm/README.md](../ftpm/README.md); conflicts with them are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+How BL31 and OP-TEE are built here. The design is [architecture.md](architecture.md) and
+[ftpm/README.md](../ftpm/README.md); every target, flag and exit code is in [cli.md](cli.md).
 
 `make secure-world` builds the Cortex-A secure world from public sources pinned in
 [secure-world/bsp.lock](../../secure-world/bsp.lock): TF-A BL31 for i.MX 95 with the OP-TEE dispatcher, and OP-TEE
 OS with the fTPM TA and the PKCS#11 TA linked in as early TAs. Nothing is flashed or signed for the board. No RPMB key
-is programmed and no fuse is touched. Issue #134; the board check is step (c), [below](#step-c-on-the-board).
+is programmed and no fuse is touched. The board check is [below](#step-c-on-the-board).
 
 ## The command
 
@@ -20,8 +23,20 @@ make secure-world SW_WORK=/path/to/work SW_OUT=/path/to/out SW_CACHE=/path/to/ca
 `$XDG_CACHE_HOME` (or `~/.cache`) for `work/` (sources and build trees, recreated on every run) and `cache/` (the
 toolchain tarball and the wheels, reused only after their SHA-256 matches again). It writes the artefacts to
 `.secure-world/out/` in the checkout, which git ignores. The sources stay outside the checkout because `make security`'s
-tree scan reads every file under it, ignored or not, and the fetched TF-A tree carries test private keys. `scripts/secure-world-build.sh --check-lock` checks the
-lock file offline and builds nothing; `test/secure_world_build_test.sh` runs it in `make test`.
+tree scan reads every file under it, ignored or not, and the fetched TF-A tree carries test private keys. A non-empty
+work directory that the script did not make (it has no `.secure-world-build-work` marker) is refused.
+
+`make secure-world-check-lock` runs the offline checks and builds nothing; `test/secure_world_build_test.sh` runs them
+in `make test`. They cover:
+
+- the lock file: names, value forms, allowed hosts and the allowed source repositories;
+- the windows: `BL32_BASE`, `BL32_SIZE`, `SM_SECURE_BASE` and `SM_SECURE_END + 1` are 2 MiB aligned; the BL32 and BL31
+  windows lie inside the secure window and do not overlap; the BL31 window is `0x8A200000`, size `0x00040000`, the
+  pinned TF-A's own constants;
+- the System Manager grant: the secure window equals the one `DDR EXEC` line of `system-manager/ap-s-grants.txt`;
+- the boot container (`scripts/ahab/boot-image.yaml`): `tee.bin` is loaded and entered at `BL32_BASE`, and `bl31.bin`
+  at `BL31_BASE`;
+- the fTPM NV selection, the OP-TEE hardening set and the TF-A release set read from `platform-image/`.
 
 The output directory holds:
 
@@ -30,13 +45,13 @@ The output directory holds:
 | `bl31.bin` | TF-A BL31, `PLAT=imx95 SPD=opteed`, release build |
 | `tee.bin` | OP-TEE OS, `core/tee-raw.bin` of the build, which the release's recipe also deploys as `tee.bin` |
 | `SHA256SUMS` | `sha256sum` of the two, checkable with `sha256sum -c SHA256SUMS` |
-| `build-info.txt` | The lock file's digest, the commits, the flags, the toolchain and `SOURCE_DATE_EPOCH` |
+| `build-info.txt` | One line each: `lock` (its digest), `release`, `tfa`, `tfa-posture`, `optee`, `ftpm`, `ftpm-nv`, `toolchain`, `ta-signing`, `optee-hardening`, `optee-board`, `optee-cves`, `vendor-make-env`, `SOURCE_DATE_EPOCH`, `reproducible`, and the SHA-256 of each artefact |
 
 **Host.** x86_64 Linux with glibc, with `git`, `curl`, `make`, `tar`, `xz`, `sha256sum`, CPython 3.13 and `uv` on
 `PATH`, and network access to the pinned URLs only: github.com, developer.arm.com and PyPI. The lock check refuses
 any `*_REPO` or `*_URL` pin whose host is not github.com or developer.arm.com (exact host names; a user, a port or a
 lookalike name is refused), before anything is fetched. The script checks the
-architecture and each tool and stops, naming any that is missing. The project's Alpine (musl) `toolchain` stage cannot
+architecture and each tool and stops at the first that is missing, naming it. The project's Alpine (musl) `toolchain` stage cannot
 run Arm's glibc-hosted toolchain or install the lock's glibc wheels, so `make docker-run` does not build this. CI uses
 the Dockerfile's `secure-world` stage instead (`make docker-build-sw`; below).
 
@@ -50,15 +65,21 @@ checks the variables every stubbed make starts with.
 ## The pins
 
 The release is **provisional**: the owner has not chosen the BSP baseline (#14). Changing the release means re-reading
-every value below from the new release's manifest and recipes and editing the lock file. No other file changes.
+every value below from the new release's manifest and recipes and editing the lock file. These follow the pins too:
+
+- the BL31 constants and the cited TF-A lines in `scripts/secure-world-build.sh`;
+- the load addresses in `scripts/ahab/boot-image.yaml` and the grant in `system-manager/ap-s-grants.txt`, if a window moves;
+- the OP-TEE revision table of `scripts/secure-world-bootlog-check.py`;
+- the configuration digest and the hashes under [Reproducibility](#reproducibility);
+- the recipe pins of the platform image ([recipe-pins.md](recipe-pins.md)).
 
 | Pin | Value | Read from |
 |---|---|---|
 | NXP Linux BSP release | `lf-6.18.37-2.1.0`; `imx-manifest` commit `0c44ab18abe471b4326037b61893f4e69b6fc182` | The tag, peeled |
-| meta-imx | `rel_imx_6.18.37_2.1.0`, commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b` | `imx-6.18.37-2.1.0.xml` in that manifest |
+| meta-imx | commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b`, which the public repository tags `rel_imx_6.18.37_2.1.0_v1` | `imx-6.18.37-2.1.0.xml` in that manifest names the tag `rel_imx_6.18.37_2.1.0`. That tag is at commit `840f8da0f3350bf389067f84922c7436efde0653`, two commits before the pin; the two change only CA certificate and `python3-certifi` files, so every recipe named here is the same at both |
 | TF-A BL31 | `nxp-imx/imx-atf`, commit `af9eb2c1748ee3abc0ead7dc76e462f50c573036` (branch `lf_v2.14`; the pin is the commit) | `meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb` in meta-imx: its `SRCREV`. The release manifest itself lists no imx-atf entry. Its tree has `plat/imx/imx9/imx95`. The lock pins the release tag too (`TFA_TAG`, `lf-6.18.37-2.1.0`), and the build fetches it and fails unless it peels to the commit; it then prints `imx-atf: tag <TFA_TAG> peels to <TFA_COMMIT>`. After the fetch the build also reads the lines the docs cite in the fetched tree, `plat/imx/imx9/imx95/platform.mk:63-64` (`BL32_BASE ?= 0x8C000000`, `BL32_SIZE ?= 0x02000000`) and `plat/imx/imx9/imx95/include/platform_def.h:33-34` (`BL31_BASE U(<BL31_BASE>)`, `BL31_LIMIT U(<BL31_BASE + BL31_SIZE>)`), blanks squeezed, prints `imx-atf cites: OK` and fails naming the first line that differs. The public repository's tag is annotated and peels to `af9eb2c` (`git ls-remote`). The lock check takes only this repository and requires `TFA_TAG` to equal `LF_RELEASE` |
 | OP-TEE OS 4.10 | `nxp-imx/imx-optee-os`, branch `lf-6.18.37_2.1.0`, commit `99f40897dd1fc28b4c792773b167e3db629db2ff` | `optee-os_4.10.0.imx.bb` in meta-imx |
-| `SM_SECURE_BASE` `0x8A000000`, `SM_SECURE_END` `0x8DFFFFFF` (inclusive; the A55 secure window) | Accepted (owner decision 1873, queue item 456): the vendor defaults and the System Manager window's end; unverified against the SM configuration | TF-A assumes the SM made the window secure-only and does not check it. The script refuses a `BL32_BASE`/`BL32_SIZE` window that is not inside this one, so a BL32 move outside it is an offline error, and refuses a pair that differs from the `DDR EXEC` grant in `system-manager/ap-s-grants.txt`, also offline. Against the real SM configuration, every `make system-manager` build (`scripts/sm-build.sh`, after the patches apply and before `make`) checks two things: the `AP-S` agent's grants equal that allowlist (`scripts/sm-grants-check.sh --ap-s`), and no other DDR grant, of `AP-NS`, of any other agent or LM, of a `DOMn` domain (`ELE`, `V2X`), or before the first LM, overlaps `SM_SECURE_BASE` to `SM_SECURE_END` (`scripts/sm-grants-check.sh --secure-window`, which also fails on any DDR line whose range it cannot read). Either failure stops the build. The pinned file grants the `ELE` and `V2X` domains DDR over the window, so patch 0003 splits those grants around it ([SM build.md section 7b](../system-manager-config/build.md#7b-this-repositorys-third-delta-no-ddr-grant-over-the-secure-window)) |
+| `SM_SECURE_BASE` `0x8A000000`, `SM_SECURE_END` `0x8DFFFFFF` (inclusive; the A55 secure window) | The vendor defaults and the System Manager window's end | TF-A assumes the SM made the window secure-only and does not check it. The script refuses a `BL32_BASE`/`BL32_SIZE` window that is not inside this one, so a BL32 move outside it is an offline error, and refuses a pair that differs from the `DDR EXEC` grant in `system-manager/ap-s-grants.txt`, also offline. Against the real SM configuration, every `make system-manager` build (`scripts/sm-build.sh`, after the patches apply and before `make`) checks two things: the `AP-S` agent's grants equal that allowlist (`scripts/sm-grants-check.sh --ap-s`), and no other DDR grant, of `AP-NS`, of any other agent or LM, of a `DOMn` domain (`ELE`, `V2X`), or before the first LM, overlaps `SM_SECURE_BASE` to `SM_SECURE_END` (`scripts/sm-grants-check.sh --secure-window`, which also fails on any DDR line whose range it cannot read). Either failure stops the build. The pinned file grants the `ELE` and `V2X` domains DDR over the window, so the third System Manager patch splits those grants around it ([SM build.md section 7b](../system-manager-config/build.md#7b-this-repositorys-third-delta-no-ddr-grant-over-the-secure-window)) |
 | fTPM TA | `OP-TEE/optee_ftpm`, tag `4.10.0`, commit `a09269b15de635e1816fe832e26adfbfb44c5455` | The tag, peeled |
 | TPM 2.0 reference | `microsoft/ms-tpm-20-ref`, commit `98b60a44aba79b15fcce1c0d1e46cf5918400f6a` | The commit `optee_ftpm`'s README names |
 | Toolchain | Arm GNU Toolchain 15.2.Rel1 (GCC 15.2.1), `aarch64-none-linux-gnu`, tarball SHA-256 `9a685b335bd709d683a8c782253c37e8c36c10e6924e59e39d4769b02132eb43` | Arm's published `.sha256asc`. GCC 15 matches the release's Yocto (`GCCVERSION 15.%`) |
@@ -66,12 +87,12 @@ every value below from the new release's manifest and recipes and editing the lo
 
 OP-TEE 4.10 has no fTPM TA in its own tree, so the TA is `optee_ftpm` at the tag matching that version, as
 [ftpm/README.md](../ftpm/README.md) question 2 asks. `optee_ftpm` uses OP-TEE's crypto and `libmbedtls`, so
-`ms-tpm-20-ref`'s `wolfssl` submodule is not fetched. `uv` itself is not pinned; it only installs the hash-checked
-wheels.
+`ms-tpm-20-ref`'s `wolfssl` submodule is not fetched. `uv` only installs the hash-checked wheels. It is pinned in the CI image
+(`scripts/tool-pins.sh`); on a host it is the one on `PATH`.
 
-Two choices here differ from the wording elsewhere:
+Two choices to know:
 
-- **BL31 is NXP's `imx-atf`** at the commit the BSP release's recipe names, with `PLAT=imx95 SPD=opteed`. By the owner's decision this repository counts `imx-atf` as upstream TF-A ([SPEC.md](../SPEC.md), `secure-world` row). `make secure-world` builds this BL31 with the pinned OP-TEE. That the BL31 boots and starts this
+- **BL31 is NXP's `imx-atf`** at the commit the BSP release's recipe names, with `PLAT=imx95 SPD=opteed`. This repository counts `imx-atf` as upstream TF-A ([SPEC.md](../SPEC.md), `secure-world` row). `make secure-world` builds this BL31 with the pinned OP-TEE. That the BL31 boots and starts this
   OP-TEE on the board is not checked. The pin is a commit on NXP's `lf_v2.14` branch; the tag `TFA_TAG` only names it, and the build checks that the tag peels to it.
 - **The OP-TEE platform is `imx-mx95evk`.** This OP-TEE tree has no FRDM-IMX95-PRO flavour: `mx95evk` is the only
   i.MX 95 flavour in `core/arch/arm/plat-imx/conf.mk`, and the release's OP-TEE recipe maps the `mx95` machines to
@@ -83,7 +104,7 @@ Two choices here differ from the wording elsewhere:
 
 What NXP's `imx-atf` carries that upstream `v2.15.0` lacks on the i.MX 95, from its public sources, each
 with its consumer. The pinned BL31 is `imx-atf`, so the
-first three are now **provided by the pin** (the tree has `imx95_m7.c` and `imx95_lmm.c`); that a consumer needs them
+first three are **provided by the pin** (the tree has `imx95_m7.c` and `imx95_lmm.c`); that a consumer needs them
 on the board is not checked:
 
 | Service | Consumer | State |
@@ -98,11 +119,11 @@ board.
 
 ## The flags
 
-TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses (the owner's decision). The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
+TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses. The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
 
-TF-A release set (#377), on the same `bl31` make line: `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0`, the `TRUSTED_IMX95_TFA_RELEASE` line of [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc). The image's `imx-atf` bbappend requires the same file, so both builds take one set. The script refuses a set that is not `NAME=value` words, repeats a name, lacks `DEBUG=0` or names `PLAT`, `SPD`, `BL32_BASE`, `BL32_SIZE`, `CROSS_COMPILE` or `BUILD_BASE`. The posture these arguments resolve to is measured in [tfa-posture.md](tfa-posture.md).
+TF-A release set, on the same `bl31` make line: `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0`, the `TRUSTED_IMX95_TFA_RELEASE` line of [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc). The image's `imx-atf` bbappend requires the same file, so both builds take one set. The script refuses a set that is not `NAME=value` words, repeats a name, lacks `DEBUG=0` or names `PLAT`, `SPD`, `BL32_BASE`, `BL32_SIZE`, `CROSS_COMPILE` or `BUILD_BASE`. The posture these arguments resolve to is measured in [tfa-posture.md](tfa-posture.md).
 
-BL31 posture gate (#377): each build also prints make's own database of the `bl31` line (`-p -n` in place of `-j`) and
+BL31 posture gate: each build also prints make's own database of the `bl31` line (`-p -n` in place of `-j`) and
 judges it with `tfa-posture-check.py --make-db`, the stack protector open by name; a setting not met stops the build
 before anything is published, and `build-info.txt` records the judged values on its `tfa-posture:` line.
 
@@ -112,23 +133,24 @@ OP-TEE, set on each OP-TEE make:
 |---|---|
 | `PLATFORM=imx-mx95evk CFG_ARM64_core=y` | The i.MX 95 flavour; a 64-bit core |
 | `CFG_TEE_CORE_LOG_LEVEL=0 CFG_TEE_TA_LOG_LEVEL=0` | The release recipe's log levels |
-| `CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y` | Secure storage on the REE file system by default. RPMB needs its key programmed, once and irreversibly: the owner's decision ([ftpm/README.md](../ftpm/README.md#nv-storage)). Without RPMB the REE FS has no rollback counter in this tree and opens no object unless `CFG_INSECURE=y`, so the default selection carries it ([Production configuration](#production-configuration-306)); the `rpmb` selection carries `CFG_INSECURE=n` |
+| `CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y` | Secure storage on the REE file system by default. RPMB needs its key programmed, once and irreversibly: the owner's decision ([ftpm/README.md](../ftpm/README.md#nv-storage)). Without RPMB the REE FS has no rollback counter in this tree and opens no object unless `CFG_INSECURE=y`, so the default selection carries it ([Production configuration](#production-configuration)); the `rpmb` selection carries `CFG_INSECURE=n` |
 | `CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n` | No TA is loaded from the file system. The PTA that installs TAs into REE FS storage needs REE FS TA support and would not link |
 | `CFG_PKCS11_TA=y` | The PKCS#11 TA (already the default; stated) |
-| `CFG_TZDRAM_START=0x8C000000 CFG_TZDRAM_SIZE=0x02000000` | OP-TEE's secure DRAM window, from the lock's `BL32_BASE` and `BL32_SIZE`, the same pair the BL31 make call gets as `BL32_BASE=` and `BL32_SIZE=`. Proposed, pending owner approval: NXP's vendor defaults, so no built byte changes. The two builds must agree, or OP-TEE would run in memory the normal world can reach; the unit test checks every make call carries the lock's pair. Offline, the window must lie inside `SM_SECURE_BASE` to `SM_SECURE_END`; that no non-secure DDR grant of the SM configuration reaches into that range is checked by every `make system-manager` build (the `SM_SECURE_BASE` row above), not offline |
+| `CFG_TZDRAM_START=0x8C000000 CFG_TZDRAM_SIZE=0x02000000` | OP-TEE's secure DRAM window, from the lock's `BL32_BASE` and `BL32_SIZE`, the same pair the BL31 make call gets as `BL32_BASE=` and `BL32_SIZE=`. The values are NXP's vendor defaults. The two builds must agree, or OP-TEE would run in memory the normal world can reach; the unit test checks every make call carries the lock's pair. Offline, the window must lie inside `SM_SECURE_BASE` to `SM_SECURE_END`; that no non-secure DDR grant of the SM configuration reaches into that range is checked by every `make system-manager` build (the `SM_SECURE_BASE` row above), not offline |
 | `CFG_TEE_CORE_DEBUG=n` | The core's debug code off; the pinned tree's `mk/config.mk:69` defaults it to `y` |
 | `CFG_CORE_ASLR=y` | Core address-space layout randomisation (`mk/config.mk:346`, default `y`; stated so no platform default drops it). Where the seed comes from on the board is checked in step (c) |
 | `CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y` | `-fstack-protector-strong` for the core and the TAs (`mk/config.mk:363`, `:369`); the fTPM TA gets the TA setting through the dev kit. `plat-imx/conf.mk` sets none of these four. `build-info.txt` records them (`optee-hardening:`) and the unit test checks every OP-TEE make call carries them |
-| `CFG_INSECURE`, from the NV selection | `n` for `rpmb`, a production configuration, not a developer one (#306); `y` for the default `reefs`, whose REE FS needs it. Not in the shared hardening set. Defaulted `y` twice in the pinned tree: `core/arch/arm/plat-imx/conf.mk:8` and `mk/config.mk:1026` (comment at `:1007-1016`: products override it once the stubs are replaced). What it changes is in [Production configuration](#production-configuration-306) |
-| `CFG_ENABLE_EMBEDDED_TESTS=n` | No test code in the core (#306). `core/arch/arm/plat-imx/conf.mk:743-744` sets it `y` for every i.MX ("Enable embedded tests by default"); upstream's default is `n` (`mk/config.mk:586`). It drives `CFG_TEE_CORE_EMBED_INTERNAL_TESTS` (`mk/config.mk:589`: the core's test PTAs, `core/sub.mk:7`, `core/pta/sub.mk:1`) and `CFG_TA_BGET_TEST` (`mk/config.mk:595`) |
-| `CFG_TA_MBEDTLS_SELF_TEST=n` | No mbedTLS self-test functions in the TA library (#315). `mk/config.mk:774` defaults it to `y`, and `CFG_ENABLE_EMBEDDED_TESTS` does not turn it off |
-| `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated (#306): the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration-306) |
+| `CFG_INSECURE`, from the NV selection | `n` for `rpmb`, a production configuration, not a developer one; `y` for the default `reefs`, whose REE FS needs it. Not in the shared hardening set. Defaulted `y` twice in the pinned tree: `core/arch/arm/plat-imx/conf.mk:8` and `mk/config.mk:1026` (comment at `:1007-1016`: products override it once the stubs are replaced). What it changes is in [Production configuration](#production-configuration) |
+| `CFG_ENABLE_EMBEDDED_TESTS=n` | No test code in the core. `core/arch/arm/plat-imx/conf.mk:743-744` sets it `y` for every i.MX ("Enable embedded tests by default"); upstream's default is `n` (`mk/config.mk:586`). It drives `CFG_TEE_CORE_EMBED_INTERNAL_TESTS` (`mk/config.mk:589`: the core's test PTAs, `core/sub.mk:7`, `core/pta/sub.mk:1`) and `CFG_TA_BGET_TEST` (`mk/config.mk:595`) |
+| `CFG_TA_MBEDTLS_SELF_TEST=n` | No mbedTLS self-test functions in the TA library. `mk/config.mk:774` defaults it to `y`, and `CFG_ENABLE_EMBEDDED_TESTS` does not turn it off |
+| `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated: the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration) |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA |
 | `CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee` | The PKCS#11 TA as an early TA too, so `tee.bin` carries both and neither depends on the root file system |
 
-The fTPM TA is built against the TA dev kit of a first OP-TEE build with the same flags. It uses
-`CFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_REE`, so its NV is in REE FS storage explicitly.
+The fTPM TA is built against the TA dev kit of a first OP-TEE build with the same flags. The NV
+selection sets its `CFG_FTPM_TA_TEE_STORAGE_ID`: `TEE_STORAGE_PRIVATE_REE` for `reefs`, `TEE_STORAGE_PRIVATE_RPMB` for
+`rpmb`.
 `CFG_TA_MEASURED_BOOT` stays off, the TA's default ([ftpm/README.md](../ftpm/README.md#measured-boot)).
 
 The release's BSP installs the PKCS#11 TA as a file under `/lib/optee_armtz` on the root file system. Here it is
@@ -140,10 +162,10 @@ and is not loaded through the signature check. The build sets `CFG_REE_FS_TA=n`,
 loaded from the file system and the public key is trusted for nothing. No key is in this repository and the build writes none to it. Replacing the key belongs to the
 `secure-key-handling` and `boot-container` rows.
 
-### Production configuration (#306)
+### Production configuration
 
-The generated `conf.mk` of both builds carried `CFG_INSECURE=y`, `CFG_ENABLE_EMBEDDED_TESTS=y` and
-`CFG_WITH_SOFTWARE_PRNG=y`: platform and upstream defaults the make line did not override. The citations below are
+The platform and upstream defaults are `CFG_INSECURE=y`, `CFG_ENABLE_EMBEDDED_TESTS=y` and
+`CFG_WITH_SOFTWARE_PRNG=y`. The make line states all three. The citations below are
 `nxp-imx/imx-optee-os` at `OPTEE_COMMIT` (`99f40897`). Where a C file is named, what it does was checked on the built
 objects of a `CFG_INSECURE=n` build (their symbol tables, and the disassembly of `plat_rng_init`), not by quoting it.
 
@@ -155,8 +177,8 @@ objects of a `CFG_INSECURE=n` build (their symbol tables, and the disassembly of
   i.MX 95 links the ELE driver's own instead (`core/drivers/crypto/ele/ele.c`: `plat_rng_init`,
   `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id`, `plat_get_aslr_seed`), and a platform without them would fail to
   link rather than fall back;
-- stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:169`,
-  `:173`), and the REE FS then reads and raises a rollback counter (`nv_counter_get_ree_fs`,
+- stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:170`,
+  `:174`), and the REE FS then reads and raises a rollback counter (`nv_counter_get_ree_fs`,
   `nv_counter_incr_ree_fs_to`) when it opens its directory file and commits a write. This tree defines both only as
   weak stubs returning `TEE_ERROR_NOT_IMPLEMENTED` (`core/kernel/nv_counter.c:8-16`); `core/tee/tee_ree_fs.c:626-632`
   and `:665-675` carry on past that error only with `CFG_INSECURE=y`. With `n` every REE FS object open and commit
@@ -175,18 +197,16 @@ symbols, and the two rollback-counter functions are the weak stubs.
 it and not `CFG_INSECURE=y`.
 
 It does not refuse the upstream default TA signing key: the `n` build signs the PKCS#11 TA with `keys/default_ta.pem`
-as before (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner key is needed for this
-change. The ELE derives the hardware unique key on the board; that it does so is part of step (c).
+too (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner key is needed. The ELE derives the hardware unique key on the board; that it does so is part of step (c).
 
 **`CFG_ENABLE_EMBEDDED_TESTS=n`.** Removes the core's internal test PTAs and the TA heap allocator test (the table
-above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) compiled mbedTLS's
-self-test functions into the TA library, though nothing called them at run time. It is set to `n` with the hardening
-flags (#315), and the generated `conf.mk` shows `CFG_TA_MBEDTLS_SELF_TEST=n`.
+above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) compiles mbedTLS's
+self-test functions into the TA library, though nothing calls them at run time. The hardening set turns it off, and the generated `conf.mk` shows `CFG_TA_MBEDTLS_SELF_TEST=n`.
 
 **`CFG_WITH_SOFTWARE_PRNG=y`, an open item.** The pinned tree has a hardware RNG driver for the i.MX 95: the ELE
 driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is not used, for two reasons:
 
-1. It does not build with `CFG_INSECURE=n` at this pin. With the software PRNG off, the ELE driver no longer defines
+1. It does not build with `CFG_INSECURE=n` at this pin. With the software PRNG off, the ELE driver does not define
    `plat_rng_init`, and `tee_cryp_init` (`core/tee/tee_cryp_utl.c:220`) still calls it. Only the insecure weak default
    (`:208`) would satisfy the link: `undefined reference to 'plat_rng_init'`.
 2. NXP's makefile (`core/drivers/crypto/ele/crypto.mk:21-26`) says defects in the ELE firmware stop OP-TEE and the
@@ -195,20 +215,25 @@ driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is 
 
 With `y` the RNG is OP-TEE's software PRNG (`core/crypto.mk:80`), seeded once at boot by the ELE driver's
 `plat_rng_init`: it reads the seed from the ELE TRNG (`imx_ele_rng_get_random`), panics if that fails, and passes it
-to `crypto_rng_init`. That answers the RNG seed-source question for this build: hardware entropy,
-fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runtime RNG needs both a `plat_rng_init`
+to `crypto_rng_init`. So the seed is hardware entropy,
+fail-closed, with no reseeding from the ELE afterwards. Switching to the ELE runtime RNG needs both a `plat_rng_init`
 for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
 
 **The gate.** After the dev kit and the OP-TEE image are built, `scripts/secure-world-build.sh` reads each generated
 `conf.mk` and publishes nothing unless it shows `CFG_ENABLE_EMBEDDED_TESTS=n`,
 `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n` and `CFG_TA_MBEDTLS_SELF_TEST=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
 `CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
-`CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. A pin or platform default that
-changes one stops the build. For `reefs` it prints
+`CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. `CFG_TZDRAM_START` and
+`CFG_TZDRAM_SIZE` must equal the lock's `BL32_BASE` and `BL32_SIZE`. A pin or platform default that changes one stops
+the build. For `reefs` it prints
 `secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
 `build-info.txt` lists the hardening flags on its `optee-hardening:` line and the selection's flags on its `ftpm-nv:`
 line. `test/secure_world_build_test.sh` covers a passing `conf.mk` fixture per selection and fixtures with a test flag
 set to `y`, `CFG_INSECURE` or `CFG_REE_FS_INTEGRITY_RPMB` of the other selection, or `CFG_INSECURE` empty.
+
+**OP-TEE advisories.** Before OP-TEE is built, `scripts/optee-cve-check.py` reads the fetched tree against
+`secure-world/optee-cves.txt`. An open CVE is recorded on the `optee-cves:` line and does not stop the build; a check
+that cannot run does ([optee-cves.md](optee-cves.md)).
 
 **The platform image takes the same set.** The hardening flags (`CFG_TEE_CORE_DEBUG=n` to `CFG_WITH_SOFTWARE_PRNG=y` in
 the table above) and the gate's three flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
@@ -219,19 +244,19 @@ reads both lines from the inc and stops if either lacks `CFG_ENABLE_EMBEDDED_TES
 `CFG_TA_MBEDTLS_SELF_TEST=n` (the gate also `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`) or carries `CFG_INSECURE`. The inc's gate also checks the selection's
 `TRUSTED_IMX95_FTPM_NV_CONF` set, and the script stops if that set's `CFG_INSECURE` differs from its flag set's. `test/secure_world_build_test.sh` builds from a repository copy whose inc
 is edited; `test/platform_image_ftpm_test.sh` and `test/platform_image_optee_flags_test.sh` run the inc's check on `conf.mk`
-fixtures. No bitbake parse or build
-has run with the inc.
+fixtures. The image was parsed with the `rpmb` selection
+([ftpm/rpmb-parse.md](../ftpm/rpmb-parse.md)), never built with it.
 
 ## Reproducibility
 
 `SOURCE_DATE_EPOCH` defaults to the pinned OP-TEE commit's committer time (`1788777083`).
 
-The hashes below are of the final configuration: both OP-TEE builds set `CFG_REE_FS_TA=n` and
+Both OP-TEE builds set `CFG_REE_FS_TA=n` and
 `CFG_SECSTOR_TA_MGMT_PTA=n`. The second flag is needed because `core/pta/secstor_ta_mgmt.c` (`install_ta`) references
-`ree_fs_check_update_ta_version`, which `CFG_REE_FS_TA=n` leaves out, so the image did not link without it. The secure
+`ree_fs_check_update_ta_version`, which `CFG_REE_FS_TA=n` leaves out, so the image does not link without it. The secure
 storage TA management PTA installs TAs into REE FS storage, which this build does not load from.
 
-`make secure-world` checks this itself (#166). It runs the build twice, each in its own clean directory
+`make secure-world` checks this itself. It runs the build twice, each in its own clean directory
 (`work/build-1`, `work/build-2`; the work directory is recreated on each run, the pinned source and toolchain cache is
 shared and hash-checked), and compares `bl31.bin` and `tee.bin` by SHA-256. Only when both are byte-identical does it
 publish them, with `SHA256SUMS` (the agreed hashes) and `build-info.txt` (which ends with the `reproducible: yes` line
@@ -254,16 +279,12 @@ secure-world-build: reproducible, two clean builds identical, <out>:
 ```
 
 `test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The table
-below comes from two `make secure-world` runs on 2026-12-03, one per fTPM NV selection
-(`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work and output directories outside the checkout. Each run printed
-`reproducible, two clean builds identical`, so builds 1 and 2 of a run share the hashes below. The generated
-`conf.mk` of both OP-TEE builds (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads
-`CFG_ENABLE_EMBEDDED_TESTS=n`, `CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
-`CFG_REE_FS_INTEGRITY_RPMB=n` for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
-([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
-`lf-6.18.37-2.1.0`). The `bl31.bin` hash is from a `reefs` run on 2026-12-05, after the TF-A release set (#377) joined
-the `bl31` make line; that run printed `reproducible, two clean builds identical` and the same `reefs` `tee.bin`
-hash as 2026-12-03. The `rpmb` `tee.bin` hash is from 2026-12-03: the release set changes no OP-TEE input.
+has one row per fTPM NV selection (`TRUSTED_IMX95_FTPM_NV=reefs`, the default, and `=rpmb`). Each hash is from a run
+that printed `reproducible, two clean builds identical`. The generated `conf.mk` of both OP-TEE builds
+(`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads `CFG_ENABLE_EMBEDDED_TESTS=n`,
+`CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with `CFG_REE_FS_INTEGRITY_RPMB=n`
+for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
+([Production configuration](#production-configuration)).
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
@@ -280,15 +301,9 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, and the `TRUSTED_IMX95_TFA_RELEASE` line of
-`platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries (#377). The
-table has
-one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
-joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
-carries mbedTLS's self-test functions, and `bl31.bin` did not. It was recomputed again when the TF-A release set
-joined (#377): `bl31.bin` changed and `tee.bin` did not. It was recomputed once more when the `bl31` step's
-arguments moved into the one `bl31_args` list its posture gate also uses (#377); the make line is the same word for
-word, so no hash changed. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
-production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
+`platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries.
+[ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built) describes an earlier `rpmb` build of another
+configuration: its hashes are not those of the table above, and the storage flags it lists lack `CFG_INSECURE`.
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
@@ -308,13 +323,13 @@ trees and output under the container's `$TMPDIR`.
 
 *Scope.* `preflight` selects the inputs: its `secure_world` output is `false` only on a pull request whose changed files
 all miss `SECURE_WORLD_PATTERN` (`secure-world/`, the script, the pin file, the Dockerfile, `in-toolchain-image.sh`,
-`image-tag.sh`, the unit test, the fTPM NV selector in `optee-ftpm-flags.inc` and `optee-ftpm_4.10.0.bb`, the
-`Makefile`, `ci.yml`). The job's own `if:` ends in
+`image-tag.sh`, the unit test, `ftpm-nv-select.sh`, `optee-ftpm-flags.inc`, `optee-ftpm_4.10.0.bb`,
+`imx-atf-flags.inc`, `platform-image/conf/local.conf.template`, the `Makefile`, `ci.yml`). The job's own `if:` ends in
 `needs.preflight.outputs.secure_world != 'false'`, so a README-only PR skips the whole job (image build, setup and
 build) and the CI Gate counts it passed (mode `sw`). A push, schedule, manual run or the full tier always builds.
 `make test` runs only the offline lock check and the script's unit tests.
 
-*The owner's BL31 and OP-TEE source decisions in the script.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
+*The allowed BL31 and OP-TEE sources.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
 (`github.com/nxp-imx/imx-atf.git`; upstream Arm TF-A, from `git.trustedfirmware.org` or its
 `ARM-software` GitHub mirror, is refused); a `TFA_TAG` other than `LF_RELEASE`; and an `OPTEE_REPO` other than NXP's
 `github.com/nxp-imx/imx-optee-os.git`. `make secure-world-check-lock` (`SW_LOCK=<file>`) runs that check alone, offline,
@@ -365,24 +380,12 @@ lab's board host, and any boot-media change is announced first. It will check:
    with their commits and the `SOURCE_DATE_EPOCH` date.
 2. `/dev/tee0` and `/dev/teepriv0` are present.
 3. The PKCS#11 TA answers: `pkcs11-tool --module <OP-TEE's libckteec> --list-slots` lists OP-TEE's slots.
-4. The fTPM TA answers once the kernel has `CONFIG_TCG_FTPM_TEE` (`ftpm` row): `/dev/tpmrm0` appears after
+4. The fTPM TA answers (the image's kernel sets `CONFIG_TCG_FTPM_TEE`): `/dev/tpmrm0` appears after
    `tee-supplicant` starts, and a TPM2 `GetRandom` or `GetCapability` succeeds.
 5. The TPM's NV and the PKCS#11 tokens survive a reboot in REE FS storage, which is the supplicant's storage
-   directory on the root file system.
+   directory `/data/tee` on the `tee-data` partition.
 6. The live tree against the `optee-board:` line ([Board fit](#board-fit-of-the-mx95evk-flavour)): the `/memory`
    size and the `stdout-path` console, and the two open rows there, the shared memory range and the second DDR bank.
 7. `xtest`, if the image ships it.
 
 The capture and the host check are in [board-check.md](board-check.md).
-
-## ROADMAP state
-
-The `secure-world` (a) and (b) and `ftpm` (a) states below belong in [ROADMAP.md](../../ROADMAP.md), which this
-document does not edit.
-
-- `secure-world` (a): pinned in `secure-world/bsp.lock`, release `lf-6.18.37-2.1.0` provisional.
-- `secure-world` (b): `make secure-world` builds both artefacts with a SHA-256 manifest; builds twice in clean directories and fails unless both
-  artefacts are byte-identical ([Reproducibility](#reproducibility)). The `secure-world-build` CI job runs `make secure-world` in the devcontainer Dockerfile's digest-pinned glibc `secure-world` stage, when secure-world inputs change, and is in the CI Gate. Nothing has run on the board.
-- `ftpm` (a): OP-TEE side built: `optee_ftpm` 4.10.0 on the pinned `ms-tpm-20-ref`, an early TA, NV in REE FS by default; the
-  production `rpmb` selection (NV in RPMB, no RPMB key programming) builds reproducibly too, unrun on a board. The
-  kernel's `CONFIG_TCG_FTPM_TEE` remains, with the image build.
