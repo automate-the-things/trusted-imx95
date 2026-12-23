@@ -15,7 +15,7 @@ was used.
 | --- | --- |
 | U-Boot | `nxp-imx/uboot-imx` commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d` (branch `lf_v2026.04`), `boot-container/inputs.lock` `uboot_commit` |
 | U-Boot archive SHA-256 | `9d060f32c84b15c1ae2e9903c300d51b3088898b3ad80b95bca74c67ef6a4a52`, checked against `inputs.lock` `uboot_archive_sha256` before use |
-| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (tag `rel_imx_6.18.37_2.1.0`), `inputs.lock` `meta_imx_commit` |
+| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (upstream tag `rel_imx_6.18.37_2.1.0_v1`; the lock's comment names `rel_imx_6.18.37_2.1.0`, which is now at another commit, see [build.md](../secure-world/build.md)), `inputs.lock` `meta_imx_commit` |
 | meta-freescale | `ca31f33c5b5e433939c5f8442d2de56925d638bd`, `platform-image/manifest.lock` `layer_meta_freescale_commit` |
 | Machine | `imx95-19x19-lpddr5-frdm-pro` |
 | Defconfig | `imx95_19x19_frdm_pro_defconfig` (SHA-256 `26e4a635ef379d948db827cf725be0773ad2df2cb7629ab66a66ff8d867842ab`) |
