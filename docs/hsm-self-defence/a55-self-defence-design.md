@@ -64,8 +64,8 @@ built, no dm-verity target is configured, no audit rules are loaded and the lock
   forged by a compromised kernel.
 - **Know about the SM's own fault path.** Debug-activation, temperature and watchdog
   faults go to the SM; the A55 may only see the result as a reset reason. The SM
-  source records a fault with the reason `FCCU` and its fault number, and that mapping is
-  **not confirmed** on the board.
+  source records a fault with the reason `FCCU` and its fault
+  number, and that mapping is **not confirmed** on the board.
 
 ## What the SM and M7 carry
 
