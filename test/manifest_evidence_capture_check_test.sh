@@ -16,7 +16,7 @@ FIXTURE="$ROOT/test/manifest_board_layers/capture_fixture.py"
 STORED="$ROOT/test/fixtures/manifest-evidence"
 W="$TMP_ROOT/w"
 mkdir -p "$W"
-ALL="files nonce hardware-nonce quote-nonce quote-registers fuses-unchanged"
+ALL="files nonce hardware-nonce quote-nonce quote-registers quote-key event-log ima-list ek-certificate fuses-unchanged"
 
 # judged <name> <failing checks>: the last run printed one line for each check, in
 # order, FAIL for exactly the named ones, then the summary, and exited to match.
@@ -56,6 +56,10 @@ quote-truncated quote-nonce quote-registers
 file-missing files
 file-extra files
 fuses-differ fuses-unchanged
+log-truncated event-log
+list-trailing ima-list
+certificate-other-key ek-certificate
+quote-key-not-signing quote-key
 EOF
 dirs=("$STORED"/*)
 expect "every stored capture is judged above" test "${#dirs[@]}" -eq "$stored"
@@ -80,7 +84,8 @@ check "no capture directory is a usage error" 2 "one capture directory expected"
 run python3 -I "$CHECK" "$STORED/good/nonce.hex"
 check "a file is not a capture directory" 2 "is not a directory"
 run python3 -I "$CHECK" --help
-check "the help says what is not judged" 0 "no signature is verified" "args.txt is not compared"
+check "the help says what is not judged" 0 "no signature is verified" "args.txt is not compared" \
+	"no issuer is judged" "nothing ties the certificate to the" "neither is replayed"
 
 # The helper: the stored captures are its output, and an edited byte shows.
 run python3 -I "$FIXTURE" check "$STORED"
@@ -111,9 +116,13 @@ run python3 -I "$FIXTURE" quote f0f1
 check "quote: a short nonce is refused" 2 "usage:"
 
 cat >"$W/mutate.py" <<'EOF'
-import base64, hashlib, json, os, sys
+import base64, hashlib, importlib.util, json, os, struct, sys
 
 d, case = sys.argv[1], sys.argv[2]
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("capture_fixture", sys.argv[3])
+fx = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fx)
 path = lambda n: os.path.join(d, n)
 raw = lambda n: open(path(n), "rb").read()
 put = lambda n, data: open(path(n), "wb").write(data)
@@ -131,6 +140,35 @@ def signed(data):
     put("bundle.json", json.dumps(doc).encode())
 
 
+def ek_public(area):
+    doc = json.loads(raw("bundle.json"))
+    doc["ftpm_ek"]["public"] = fx.b64(area)
+    put("bundle.json", json.dumps(doc).encode())
+
+
+MODULUS = b"\xc3" * 256
+
+
+def rsa_public(exponent, modulus=MODULUS):
+    """A TPM2B_PUBLIC of a restricted RSA-2048 decryption key."""
+    return fx.tpm2b(struct.pack(">HHIHHHHHHI", 1, 11, 0x00030072, 0, 6, 128, 0x43, 0x10, 2048, exponent)
+                    + fx.tpm2b(modulus))
+
+
+def rsa_certificate(exponent, modulus=MODULUS):
+    key = fx.der(0x30, fx.der(2, b"\0", modulus), fx.der(2, exponent))
+    algorithm = fx.der(0x30, bytes.fromhex("06092a864886f70d0101010500"))
+    put("ek-cert.der", fx.certificate(fx.der(0x30, algorithm, fx.der(3, b"\0", key))))
+
+
+def rewrap(edit):
+    """The certificate with the content of its outer sequence edited and its length made right."""
+    data = raw("ek-cert.der")
+    assert data[:2] == b"\x30\x82"
+    put("ek-cert.der", fx.der(0x30, edit(data[4:])))
+
+
+HEADER = 32 + 16 + 8 + 12 + 1  # the header event of the helper's log
 nonce = bytes.fromhex(raw("nonce.hex").decode())
 digest = hashlib.sha256(b"".join(bytes([0x40 + n]) * 32 for n in range(11))).digest()
 selection = b"\x00\x00\x00\x01\x00\x0b\x03\xff\x07\x00"
@@ -210,6 +248,108 @@ elif case == "pcrs-short":
     put("quote.pcrs", raw("quote.pcrs")[:-1])
 elif case == "pcrs-many-lists":
     put("quote.pcrs", raw("quote.pcrs")[:132] + b"\xff" * 4 + raw("quote.pcrs")[136:])
+elif case == "ak-truncated":
+    put("ak.pub", raw("ak.pub")[:-1])
+elif case == "ak-trailing":
+    put("ak.pub", raw("ak.pub") + b"\0")
+elif case == "ak-inner-trailing":
+    put("ak.pub", fx.tpm2b(raw("ak.pub")[2:] + b"\0"))
+elif case == "ak-sign-and-decrypt":
+    sub("ak.pub", b"\x00\x05\x00\x72", b"\x00\x07\x00\x72")
+elif case == "ak-neither":
+    sub("ak.pub", b"\x00\x05\x00\x72", b"\x00\x01\x00\x72")
+elif case == "ak-symmetric-type":
+    put("ak.pub", raw("ak.pub")[:2] + b"\x00\x25" + raw("ak.pub")[4:])
+elif case == "ak-rsa":
+    put("ak.pub", rsa_public(0).replace(b"\x00\x03\x00\x72", b"\x00\x04\x00\x72"))
+elif case == "log-header-only":
+    put("event-log.raw", raw("event-log.raw")[:HEADER])
+elif case == "log-header-cut":
+    put("event-log.raw", raw("event-log.raw")[:HEADER - 1])
+elif case == "log-no-header":
+    put("event-log.raw", raw("event-log.raw")[HEADER:])
+elif case == "log-signature":
+    sub("event-log.raw", b"Spec ID Event03", b"Spec ID Event02")
+elif case == "log-header-type":
+    put("event-log.raw", raw("event-log.raw")[:4] + b"\x04" + raw("event-log.raw")[5:])
+elif case == "log-header-digest-size":
+    sub("event-log.raw", b"\x0b\x00\x20\x00", b"\x0b\x00\x1f\x00")
+elif case == "log-header-many-algorithms":
+    sub("event-log.raw", b"\x02\0\0\0\x04\0\x14\0", b"\xff\xff\xff\xff\x04\0\x14\0")
+elif case == "log-digest-short":
+    value = hashlib.sha256(b"synthetic stage").digest()
+    sub("event-log.raw", value, value[:-1])
+elif case == "log-one-digest-missing":
+    value = hashlib.sha256(bytes(4)).digest()
+    sub("event-log.raw", b"\x0b\x00" + value, b"")
+elif case == "log-digest-repeated":
+    value = hashlib.sha1(bytes(4)).digest()
+    sub("event-log.raw", b"\x0b\x00" + hashlib.sha256(bytes(4)).digest(), b"\x04\x00" + value)
+elif case == "log-event-size":
+    sub("event-log.raw", b"\x0f\0\0\0synthetic stage", b"\xff\xff\xff\xffsynthetic stage")
+elif case == "log-trailing":
+    put("event-log.raw", raw("event-log.raw") + b"\0")
+elif case == "list-empty":
+    put("ima-list.raw", b"")
+elif case == "list-truncated":
+    put("ima-list.raw", raw("ima-list.raw")[:-1])
+elif case == "list-register":
+    put("ima-list.raw", b"\x0b" + raw("ima-list.raw")[1:])
+elif case == "list-template":
+    sub("ima-list.raw", b"ima-sig", b"ima-buf")
+elif case == "list-long-algorithm":
+    put("ima-list.raw", fx.ima_entry(b"ima-ng", b"\xffZ" * 5000 + b":\0" + bytes(32), b"/x\0"))
+elif case == "certificate-trailing":
+    put("ek-cert.der", raw("ek-cert.der") + b"\0")
+elif case == "certificate-truncated":
+    put("ek-cert.der", raw("ek-cert.der")[:-1])
+elif case == "certificate-inner-trailing":
+    rewrap(lambda body: body + b"\x05\x00")
+elif case == "certificate-length-not-shortest":
+    data = raw("ek-cert.der")
+    put("ek-cert.der", b"\x30\x83\x00" + data[2:])
+elif case == "certificate-indefinite":
+    put("ek-cert.der", b"\x30\x80" + raw("ek-cert.der")[4:] + b"\0\0")
+elif case == "certificate-huge-length":
+    put("ek-cert.der", b"\x30\xfe" + b"\xff" * 126)
+elif case == "certificate-name-length":
+    # A length inside the issuer's name, which no check reads as a name.
+    sub("ek-cert.der", b"\x0c\x10synthetic issuer", b"\x0c\x11synthetic issuer")
+elif case == "certificate-integer-not-shortest":
+    ek_public(rsa_public(3))
+    rsa_certificate(b"\x00\x03")
+elif case == "certificate-algorithms-differ":
+    data = raw("ek-cert.der")
+    at = data.rindex(bytes.fromhex("2a8648ce3d040302"))
+    put("ek-cert.der", data[:at + 7] + b"\x03" + data[at + 8:])
+elif case == "certificate-version-1-with-extensions":
+    sub("ek-cert.der", b"\xa0\x03\x02\x01\x02", b"\xa0\x03\x02\x01\x01")
+elif case == "certificate-point-compressed":
+    sub("ek-cert.der", b"\x03\x42\x00\x04" + b"\x11" * 32, b"\x03\x42\x00\x02" + b"\x11" * 32)
+elif case == "certificate-curve":
+    sub("ek-cert.der", bytes.fromhex("06082a8648ce3d030107"), bytes.fromhex("06082a8648ce3d030101"))
+elif case == "certificate-pem":
+    put("ek-cert.der", b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(raw("ek-cert.der")))
+elif case == "certificate-rsa":
+    ek_public(rsa_public(0))
+    rsa_certificate(b"\x01\x00\x01")
+elif case == "certificate-rsa-exponent":
+    ek_public(rsa_public(0))
+    rsa_certificate(b"\x03")
+elif case == "certificate-rsa-exponent-3":
+    ek_public(rsa_public(3))
+    rsa_certificate(b"\x03")
+elif case == "certificate-rsa-modulus":
+    ek_public(rsa_public(0))
+    rsa_certificate(b"\x01\x00\x01", MODULUS[:-1] + b"\xc5")
+elif case == "certificate-rsa-for-ecc":
+    rsa_certificate(b"\x01\x00\x01")
+elif case == "bundle-ek-trailing":
+    ek_public(fx.EK_PUBLIC + b"\0")
+elif case == "bundle-other-ek":
+    ek_public(rsa_public(0))
+elif case == "bundle-ek-no-point":
+    ek_public(fx.public_area(0x00030072, struct.pack(">HHHH", 6, 128, 0x43, 0x10), (b"", b"")))
 else:
     sys.exit(f"unknown case {case}")
 EOF
@@ -220,7 +360,7 @@ broken() {
 	local case=$1 failing=${2#-} text=$3
 	rm -rf "$W/bad" "$W/bad.nonce"
 	cp -R "$STORED/good" "$W/bad"
-	python3 -I "$W/mutate.py" "$W/bad" "$case"
+	python3 -I "$W/mutate.py" "$W/bad" "$case" "$FIXTURE"
 	run timeout 60 python3 -I "$CHECK" "$W/bad"
 	judged "$case: fails exactly: ${failing:-none}" "$failing"
 	expect_out "$case: names the reason" "$text" || true
@@ -231,15 +371,15 @@ broken nonce-uppercase "$NONCES" "FAIL nonce: nonce.hex: not 32 lowercase hex di
 broken nonce-second-line "$NONCES" "FAIL nonce: nonce.hex: not 32 lowercase hex digits"
 broken nonce-symlink "files $NONCES" "FAIL files: nonce.hex: not a regular file"
 broken nonce-fifo "files $NONCES" "FAIL files: nonce.hex: not a regular file"
-broken ak-empty files "FAIL files: ak.pub: empty"
-broken certificate-over-cap files "FAIL files: ek-cert.der: over the cap of 65536 bytes"
-broken bundle-over-cap "files hardware-nonce" "FAIL hardware-nonce: bundle.json: over the cap of 65536 bytes"
+broken ak-empty "files quote-key" "FAIL files: ak.pub: empty"
+broken certificate-over-cap "files ek-certificate" "FAIL files: ek-cert.der: over the cap of 65536 bytes"
+broken bundle-over-cap "files hardware-nonce ek-certificate" "FAIL hardware-nonce: bundle.json: over the cap of 65536 bytes"
 broken name-with-newline files "FAIL files: not a file of the capture: 'x\\nPASS files'"
 broken args-other-version - "PASS hardware-nonce:"
 broken bundle-format hardware-nonce "format \"trusted-imx95/other\""
 broken bundle-nonce-twice hardware-nonce "the nonce occurs 2 times in the signed region, not once"
 broken bundle-nonce-absent hardware-nonce "the nonce occurs 0 times in the signed region, not once"
-broken bundle-deep hardware-nonce "FAIL hardware-nonce: unexpected RecursionError"
+broken bundle-deep "hardware-nonce ek-certificate" "FAIL hardware-nonce: unexpected RecursionError"
 broken quote-trailing "$QUOTES" "quote.msg: 1 bytes after its end"
 broken quote-magic "$QUOTES" "quote.msg: magic 0xff544348, not 0xff544347"
 broken quote-type "$QUOTES" "quote.msg: type 0x8017, not a quote (0x8018)"
@@ -262,6 +402,51 @@ broken pcrs-value-short quote-registers "quote.pcrs: register 10 of sha256 has 3
 broken pcrs-trailing quote-registers "quote.pcrs: 1 bytes after its end"
 broken pcrs-short quote-registers "quote.pcrs: ends inside a list of values"
 broken pcrs-many-lists quote-registers "quote.pcrs: ends inside a list of values"
+broken ak-truncated quote-key "ak.pub: ends inside the public area"
+broken ak-trailing quote-key "ak.pub: 1 bytes after its end"
+broken ak-inner-trailing quote-key "ak.pub: 1 bytes after its end"
+broken ak-sign-and-decrypt quote-key "ak.pub: not a signing key: objectAttributes 0x00070072"
+broken ak-neither quote-key "ak.pub: not a signing key: objectAttributes 0x00010072"
+broken ak-symmetric-type quote-key "ak.pub: type 0x0025, not RSA (0x0001) or ECC (0x0023)"
+broken ak-rsa - "PASS quote-key: ak.pub is one TPM2B_PUBLIC of an RSA-2048 signing key"
+broken log-header-only event-log "event-log.raw: no event after the header"
+broken log-header-cut event-log "event-log.raw: ends inside the header event"
+broken log-no-header event-log "event-log.raw: "
+broken log-signature event-log "the first event has no Spec ID Event03 signature"
+broken log-header-type event-log "the first event is not an EV_NO_ACTION event"
+broken log-header-digest-size event-log "the header gives sha256 digests of 31 bytes"
+broken log-header-many-algorithms event-log "event-log.raw"
+broken log-digest-short event-log "event-log.raw: "
+broken log-one-digest-missing event-log "event-log.raw: event 3: digest algorithm 0x0004 is repeated"
+broken log-digest-repeated event-log "event-log.raw: event 3: digest algorithm 0x0004 is repeated"
+broken log-event-size event-log "event-log.raw: ends inside event 2"
+broken log-trailing event-log "event-log.raw: ends inside event 4"
+broken list-empty "files ima-list" "FAIL ima-list: ima-list.raw: empty"
+broken list-truncated ima-list "ima-list.raw: entry 3: short record"
+broken list-register ima-list "ima-list.raw: entry 1: PCR 11, not 10"
+broken list-template ima-list "ima-list.raw: entry 3: template 'ima-buf'"
+broken list-long-algorithm ima-list "ima-list.raw: entry 1: d-ng field has no known"
+expect "list-long-algorithm: the line is short" test "${#OUT}" -lt 3000
+broken certificate-trailing ek-certificate "ek-cert.der: "
+broken certificate-truncated ek-certificate "ek-cert.der: ends inside"
+broken certificate-inner-trailing ek-certificate "ek-cert.der: 2 bytes after its end"
+broken certificate-length-not-shortest ek-certificate "a length that is not in its shortest form"
+broken certificate-indefinite ek-certificate "has an indefinite length"
+broken certificate-huge-length ek-certificate "ek-cert.der: ends inside"
+broken certificate-name-length ek-certificate "ek-cert.der: "
+broken certificate-integer-not-shortest ek-certificate "an integer that is not in its shortest form"
+broken certificate-algorithms-differ ek-certificate "the two signature algorithms differ"
+broken certificate-version-1-with-extensions ek-certificate "tag 0xa3 is not allowed"
+broken certificate-point-compressed ek-certificate "not an uncompressed point of P-256"
+broken certificate-curve ek-certificate "the curve is not P-256, P-384 or P-521"
+broken certificate-pem ek-certificate "ek-cert.der: "
+broken certificate-rsa - "one certificate for the RSA-2048 key"
+broken certificate-rsa-exponent ek-certificate "is not the key of ftpm_ek.public"
+broken certificate-rsa-exponent-3 - "one certificate for the RSA-2048 key"
+broken certificate-rsa-modulus ek-certificate "is not the key of ftpm_ek.public"
+broken certificate-rsa-for-ecc ek-certificate "is not the key of ftpm_ek.public"
+broken bundle-ek-trailing ek-certificate "ftpm_ek.public: 1 bytes after its end"
+broken bundle-ek-no-point ek-certificate "ftpm_ek.public: a coordinate is not 1 to 32 bytes"
 
 # Quotes written by tpm2_quote itself (tpm2-tools 5.7, swtpm 0.7.1), over the nonce of
 # good, with a throwaway key that was not kept. Registers 0 to 10 of both banks were
@@ -334,6 +519,9 @@ EOF
 run python3 -I "$CHECK" "$STORED/good"
 untouched=$OUT
 echo f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff >"$W/other-nonce"
+# A bundle whose EK is not the certificate's: judged alone, it fails ek-certificate.
+broken bundle-other-ek ek-certificate "is not the key of ftpm_ek.public"
+cp "$W/bad/bundle.json" "$W/other-ek-bundle.json"
 while read -r name other; do
 	rm -rf "$W/replaced" "$W/replaced.new" "$W/opened"
 	cp -R "$STORED/good" "$W/replaced"
@@ -354,6 +542,8 @@ nonce.hex fifo
 nonce.hex $W/other-nonce
 bundle.json fifo
 bundle.json $STORED/attestation-other-nonce/bundle.json
+bundle.json $W/other-ek-bundle.json
+ek-cert.der $STORED/certificate-other-key/ek-cert.der
 EOF
 
 after=$(cd "$ROOT" && git status --porcelain --ignored)
