@@ -82,6 +82,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
+	measured-boot-check integration-test-measured-boot \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
@@ -647,6 +648,22 @@ export FTPM_CAPTURE FTPM_NV
 ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
+
+# MB_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# (as HDP_TREE above): a command-line value holding a dollar sign is refused.
+ifeq ($(origin MB_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MB_CAPTURE)),)
+$(error measured-boot-check: a command-line MB_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MB_CAPTURE='<dir>' make measured-boot-check)
+endif
+endif
+export MB_CAPTURE
+
+measured-boot-check: ## Check a captured TCG event log against the captured PCR values (MB_CAPTURE=<dir> holding eventlog.bin and pcr-values.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header); host-side, no TPM
+	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/measured-boot-check.py "$$MB_CAPTURE"
+
+integration-test-measured-boot: ## Integration test of the measured-boot-chain row: make measured-boot-check end to end on captures written at run time
+	@bash test/integration/measured_boot_test.sh
 
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
