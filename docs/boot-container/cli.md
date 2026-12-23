@@ -53,7 +53,7 @@ exit code 0 and fails with 2.
 | `ahab-hsm-test` | [`hsm-sign-test.sh`](#hsm-sign-testsh): the key stays in a test HSM | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
 | `ahab-policy-test` | `test/ahab_policy_test.sh`: [`policy-check.sh`](#policy-checksh) on a test container | |
 | `ahab-tamper-test` | `test/ahab_tamper_test.sh`: altered containers must fail `nxpimage ahab verify` | |
-| `ahab-accept-test` | `test/ahab_accept_test.sh`: [`accept.sh`](#acceptsh) on fixtures N1 to N13 and P1 | |
+| `ahab-accept-test` | `test/ahab_accept_test.sh`: [`accept.sh`](#acceptsh) on the [negative fixtures](architecture.md#negative-fixtures) N1 to N13 and P1 | |
 | `ahab-wic-place-test` | `test/ahab_wic_place_test.sh`: [`wic-place.sh`](#wic-placesh) on a small image file | |
 | `boot-image-test` | `boot-image-inputs`, then [`boot-image.sh`](#boot-imagesh): the whole image on a test PKI | `BI_OUT` and the input variables below |
 | `boot-image-sign-test` | `test/boot_image_sign_test.sh`: [`boot-image-sign.sh`](#boot-image-signsh) against a test HSM on the loopback address | |
