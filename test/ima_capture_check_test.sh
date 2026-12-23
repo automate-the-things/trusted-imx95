@@ -56,6 +56,9 @@ EOF
 ENTRIES=(boot_aggregate "/usr/bin/xkmsd=$R/usr/bin/xkmsd" "/etc/xkms/xkmsd.yaml=$R/etc/xkms/xkmsd.yaml" "$EDIT=$T/edited")
 gen() { python3 "$T/gen.py" "$@"; }
 
+# PID 1's policy-load line, as the kernel log holds it.
+LOADED='[    2.500000] systemd[1]: Successfully loaded the IMA custom policy /etc/ima/ima-policy.'
+
 # The good capture.
 G=$T/good
 mkdir -p "$G"
@@ -67,11 +70,12 @@ while IFS= read -r line; do
 done <platform-image/kernel-required.txt >"$G/config"
 printf '# CONFIG_EVM is not set\nCONFIG_INTEGRITY=y\n' >>"$G/config"
 printf '[    0.900000] tpm_tis: no device\n[    1.000000] ima: %s\n' 'No TPM chip found, activating TPM-bypass!' >"$G/dmesg"
+printf '%s\n' "$LOADED" >>"$G/dmesg"
 while IFS= read -r line; do
 	line=${line%%#*}
-	[ -n "${line// /}" ] && printf '%s\n' "$line"
+	# The kernel prints the FILE_MMAP hook as MMAP_CHECK.
+	[ -n "${line// /}" ] && printf '%s\n' "${line/func=FILE_MMAP/func=MMAP_CHECK}"
 done <platform-image/recipes-security/ima/files/ima-policy >"$G/policy"
-printf 'systemd[1]: Successfully loaded the IMA custom policy /etc/ima/ima-policy.\n' >"$G/journal"
 gen "$G/ascii_runtime_measurements" "$G/binary_runtime_measurements" "${ENTRIES[@]}"
 zeros 40 >"$G/pcr10-sha1"
 zeros 64 >"$G/pcr10-sha256"
@@ -151,6 +155,12 @@ d=$(variant spaces)
 while IFS= read -r line; do printf '  %s \n' "${line// /   }"; done <"$G/policy" >"$d/policy"
 run cap "$d"
 check "the policy read back with other white space passes" 0 "PASS 3 policy"
+expect "the good capture reads back func=MMAP_CHECK" grep -q 'func=MMAP_CHECK' "$G/policy"
+expect "the good capture has no func=FILE_MMAP" [ "$(grep -c FILE_MMAP "$G/policy")" = 0 ]
+d=$(variant policy-filemmap)
+while IFS= read -r line; do printf '%s\n' "${line/func=MMAP_CHECK/func=FILE_MMAP}"; done <"$G/policy" >"$d/policy"
+run cap "$d"
+check "the policy read back with func=FILE_MMAP passes" 0 "PASS 3 policy"
 d=$(variant hexprefix)
 printf '0x%s\n' "$(zeros 64)" >"$d/pcr10-sha256"
 run cap "$d"
@@ -170,7 +180,7 @@ d=$(variant cfg-missing-ima)
 printf 'CONFIG_INTEGRITY=y\n' >"$d/config"
 judge cfg-missing-ima "IMA=n, want y" F1
 d=$(variant dmesg)
-printf '[    1.000000] ima: Allocated hash algorithm: sha256\n[    0.5] tpm_tis: 2.0 TPM\n[    2.0] usb 1-1: new device\n' >"$d/dmesg"
+printf '[    1.000000] ima: Allocated hash algorithm: sha256\n[    0.5] tpm_tis: 2.0 TPM\n[    2.0] usb 1-1: new device\n%s\n' "$LOADED" >"$d/dmesg"
 judge dmesg "no 'No TPM chip found" F2
 expect "dmesg: the IMA and TPM lines are printed" has "  [    0.5] tpm_tis: 2.0 TPM"
 expect "dmesg: other lines are not" lacks "usb 1-1"
@@ -181,9 +191,28 @@ judge policy-short "rules read back, not the" F3
 d=$(variant policy-extra)
 printf 'appraise func=BPRM_CHECK\n' >>"$d/policy"
 judge policy-extra "want: measure func=BPRM_CHECK" F3
-d=$(variant journal)
-printf 'systemd[1]: Started something.\n' >"$d/journal"
-judge journal "journal has no 'loaded the IMA custom policy" U3
+# Only FILE_MMAP and MMAP_CHECK are one hook: any other name in that rule fails,
+# PATH_CHECK for FILE_CHECK (an alias in the kernel too) included.
+for hook in MMAP_CHECK:MMAP_CHECK_REQPROT MMAP_CHECK:MODULE_CHECK MMAP_CHECK:FILE_CHECK \
+	FILE_CHECK:PATH_CHECK BPRM_CHECK:MMAP_CHECK; do
+	name=policy-hook-${hook#*:}-for-${hook%%:*}
+	d=$(variant "$name")
+	while IFS= read -r line; do
+		printf '%s\n' "${line/func=${hook%%:*} /func=${hook#*:} }"
+	done <"$G/policy" >"$d/policy"
+	judge "$name" "rules read back, not the" F3
+done
+d=$(variant policy-mmap-mask)
+while IFS= read -r line; do printf '%s\n' "${line/MMAP_CHECK mask=MAY_EXEC/MMAP_CHECK mask=MAY_READ}"; done \
+	<"$G/policy" >"$d/policy"
+judge policy-mmap-mask "got:  measure func=MMAP_CHECK mask=MAY_READ" F3
+d=$(variant no-load-line)
+printf '[    1.000000] ima: %s\n[    2.0] systemd[1]: Started something.\n' \
+	'No TPM chip found, activating TPM-bypass!' >"$d/dmesg"
+judge no-load-line "dmesg has no 'loaded the IMA custom policy" U3
+# A journal file is not part of the capture: the line there does not count.
+printf '%s\n' "$LOADED" >"$d/journal"
+judge no-load-line "dmesg has no 'loaded the IMA custom policy" U3
 d=$(variant list-digest)
 gen "$d/ascii.tmp" "$d/binary_runtime_measurements" --bad-digest 2 "${ENTRIES[@]}"
 rm "$d/ascii.tmp"
@@ -229,7 +258,7 @@ printf 'not a config\n' >"$d/config"
 judge cfg-none "no CONFIG_ line" U1
 d=$(variant truncated)
 printf 'ima: No TPM chip' >"$d/dmesg"
-judge truncated "does not end with a newline" U2
+judge truncated "does not end with a newline" U2 U3
 d=$(variant ascii-garbage)
 printf 'garbage line\n' >"$d/ascii_runtime_measurements"
 judge ascii-garbage "ascii: ima-log-check exited 1 without a verdict" U4 U7
@@ -275,7 +304,7 @@ for plant in 'raise SystemExit(0)|SystemExit: 0' 'import sys; sys.exit(3)|System
 done
 
 # --- every file missing, then empty: UNKNOWN, never PASS ---
-for spec in config:U1 dmesg:U2 policy:U3 journal:U3 ascii_runtime_measurements:U4:U7 \
+for spec in config:U1 dmesg:U2:U3 policy:U3 ascii_runtime_measurements:U4:U7 \
 	binary_runtime_measurements:U4 pcr10-sha256:U5 count:U4:U6 violations:U6 uptime:U6 \
 	boot-time:U6 edited-run:U7; do
 	f=${spec%%:*}
