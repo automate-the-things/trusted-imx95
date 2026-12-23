@@ -5,7 +5,8 @@
 
 This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `planned`. A fact
 that no cited document gives is under [Missing](#missing). A choice that is not made yet is under
-[Open questions](#open-questions).
+[Open questions](#open-questions). To build, write and check an image, read the operator guide, [user.md](user.md);
+every command is in [cli.md](cli.md).
 
 ## Sources
 
