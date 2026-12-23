@@ -40,16 +40,19 @@ EXTRA_OEMAKE += "CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n"
 # for the core, CFG_TA_MBEDTLS_SELF_TEST for the mbedTLS self-test functions
 # in the TA library, default y in mk/config.mk and tied to no other flag), no
 # core debug, ASLR and stack protection on, the ELE-seeded software PRNG
-# stated. CFG_INSECURE is not in it: the NV selection above sets it, and
+# stated. The enclave ECC and RSA drivers, CFG_IMX_ELE_ECC_DRV and
+# CFG_IMX_ELE_RSA_DRV, are off in both NV selections: OP-TEE's own ECC and RSA
+# code is used.
+# CFG_INSECURE is not in it: the NV selection above sets it, and
 # nothing here may. scripts/secure-world-build.sh reads both lines below from
 # here, so the boot container's tee.bin and the image's OP-TEE take one set.
-TRUSTED_IMX95_OPTEE_HARDENING = "CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
+TRUSTED_IMX95_OPTEE_HARDENING = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
 EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_HARDENING}"
 # The production gate: the conf.mk OP-TEE generated in ${B}, after its platform
 # and upstream defaults, must show each of these and each word of the NV
 # selection's TRUSTED_IMX95_OPTEE_NV_CONF, or the build stops. A pin or
 # platform default that turns one back on cannot reach the image.
-TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
+TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 trusted_imx95_optee_conf_check() {
 	conf="${B}/conf.mk"
 	[ -f "$conf" ] || bbfatal "$conf: OP-TEE wrote no conf.mk"
