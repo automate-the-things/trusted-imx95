@@ -4,8 +4,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-FAMILY=mimx9596
-REVISION=b0
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
+FAMILY=$OKP_FAMILY
+REVISION=$OKP_REVISION
 
 die() {
 	echo "key-import-test: $*" >&2
@@ -39,27 +41,8 @@ if cmp -s "$work/mksk.hex" "$work/mksk-device.hex"; then ok "both sides derive t
 tool derive "$work/other.pem" "$work/device.pub" >"$work/mksk-other.hex" || die "derive (other) failed"
 
 mksk=$(<"$work/mksk.hex")
-cat >"$work/tlv.yaml" <<EOF
-family: $FAMILY
-revision: $REVISION
-output: tlv.bin
-command:
-  KEY_IMPORT:
-    key_id: 0
-    permitted_algorithm: CMAC
-    key_usage:
-      - Cache
-      - Sign message
-    key_type: AES
-    key_size_bits: 256
-    key_lifetime: ELE_KEY_IMPORT_PERSISTENT
-    key_lifecycle: CURRENT
-    oem_mk_sk_key_id: 0
-    key_wrapping_algorithm: RFC3394
-    signing_algorithm: CMAC
-    import_key: raw.bin
-    oem_import_mk_sk_key: '0x$mksk'
-EOF
+# The key_import configuration of scripts/ahab/okp-msg-config.sh.
+okp_key_import_config tlv.bin "$mksk" >"$work/tlv.yaml"
 
 (cd "$work" && "$nxpimage" signed-msg tlv export -c tlv.yaml) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage signed-msg tlv export failed"; }
