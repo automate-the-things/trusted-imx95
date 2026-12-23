@@ -280,7 +280,8 @@ This custody does not rely on a blob being useless on another device.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
-  in the same boot as a passing gate, with nothing in between.
+  in the same boot as a passing gate, with nothing in between. The policy check (`okp-policy-check`) requires a
+  passing gate record right before the close, and refuses a trace without one.
 - After any negative test, for example a downgrade test after a version commit, no irreversible step follows until
   the release image is selected again on every boot slot and a boot with zero enclave events is checked.
 - After the close, the station power-cycles the board, reads OEM closed and requires zero enclave events on the
