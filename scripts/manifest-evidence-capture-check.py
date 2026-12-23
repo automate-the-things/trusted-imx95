@@ -603,7 +603,7 @@ def check_event_log(capture):
 
 
 def check_ima_list(capture):
-    """The kernel's legacy binary list, whose template digests are SHA-1 (docs/hsm-self-defence/ima.md)."""
+    """The kernel's legacy binary list, whose template digests are SHA-1 (the IMA page of the documentation)."""
     data = capture.read("ima-list.raw")
     parser = load_script("ima-log-check")
     try:
