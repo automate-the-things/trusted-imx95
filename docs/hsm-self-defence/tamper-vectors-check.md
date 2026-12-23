@@ -1,6 +1,6 @@
 # hsm-self-defence: an independent check of the tamper-event test vectors
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The check runs on the host. It reads the design note and, when given their paths, the
@@ -97,4 +97,5 @@ No vector covers these rules of the note:
 - check 1's first clause: a record of fewer than 8 bytes (R1 is 27 bytes);
 - "an unknown version of any size is `bad-version`, never `short` or `long`": R3 is version
   2 at 28 bytes, so no vector has an unknown version at another size;
-- a sequence gap (a value above last plus one) is accepted and logged.
+- a sequence gap (a value above last plus one) is logged. That it is accepted is covered:
+  V5 has sequence 5 and is delivered after last sequence 0.
