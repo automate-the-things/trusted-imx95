@@ -1,6 +1,10 @@
 # xkmsd burn-in and data-loss tests
 
-Scripts in `scripts/xkms/burnin/`. Each takes the board's ssh target (root,
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Scripts in `scripts/xkms/burnin/`. Every option, default and exit code is in
+[cli.md](cli.md#burn-in). Each test script takes the board's ssh target (root,
 key auth) and drives xkmsd through `xkmsctl`; each has `--help` and
 `--dry-run` (prints the plan, touches nothing). They share these options:
 `--server <url>`, `--ctl <path>`, `--ctl-args "<..>"` (transport and TLS
@@ -11,15 +15,20 @@ restart may take before xkmsd must answer again.
 
 Needs: `xkmsctl` (from the build dir; the linux/arm64 one is for the board, run
 a host build of go-xkms's `xkmsctl` on the machine that runs the scripts),
-`ssh` to the board as root, and a reachable xkmsd.
+`ssh` to the board as root, and a reachable xkmsd. `netface.sh` also needs
+`curl`, `openssl` and `python3`; `tlsposture.sh` needs only `curl` and
+`openssl`.
 
 Output is one line per check (`PASS` or `FAIL`), `CRITICAL:` for each
 acknowledged write that is lost or changed, and a final
-`SUMMARY <name>: PASS|FAIL`. Exit status 0 PASS, 1 FAIL or any CRITICAL, 2 usage.
+`SUMMARY <name>: PASS|FAIL checks=<n> failed=<n> critical=<n>`. Exit status 0
+PASS, 1 FAIL or any CRITICAL, 2 usage, 130 when a script with background writers
+is interrupted.
 `powerloss.sh` without `--hard-reboot` prints `SUMMARY powerloss: SKIP (not
 armed)` and exits 0.
-Test keys have ids `bi-*` and stay on the server, except that `functional.sh`
-deletes its own. The work directory holds ledgers (ids, hashes, ciphertexts,
+Test keys have ids `bi-*` and stay on the server, except those the tests delete:
+the keys of `functional.sh`, the throwaway keys of `soak.sh` and the shared ids
+of `concurrency.sh`. The work directory holds ledgers (ids, hashes, ciphertexts,
 signatures) and also **private test keys**: the scripts make throwaway CA and
 certificate keys there, and `functional.sh` leaves an exported key. Keep the
 directory private and delete it after the run. It never holds xkmsd's own
@@ -64,7 +73,7 @@ count as unknown, never lost.
 
 | Script | Proves | Fails when |
 | --- | --- | --- |
-| `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, rotate, delete, certificates) | an operation errors, or a refused-by-policy operation is accepted |
+| `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, rotate, delete, certificates). An optional feature the daemon does not offer (algorithms, backend list, status, CA bundle, CRL) and an RSA decryption its padding policy refuses are skipped and counted as PASS | an operation errors, or a refused-by-policy operation is accepted |
 | `soak.sh` | a steady mixed load for hours: latency p50/p95/p99, error rate, daemon RSS and descriptor growth | error rate over `--max-error-pct`, RSS growth over `--max-rss-growth-pct`, descriptor growth over `--max-fd-growth`, a daemon restart, or a lost key |
 | `durability.sh` | acknowledged writes survive a graceful restart and two `kill -9` | any ledger entry lost or changed (CRITICAL) |
 | `powerloss.sh` | acknowledged writes survive `echo b > /proc/sysrq-trigger` (no sync). Off unless `--hard-reboot`. Does not test the eMMC's own write cache | any acknowledged write lost (CRITICAL) |
@@ -72,7 +81,7 @@ count as unknown, never lost.
 | `concurrency.sh` | parallel clients racing on one key id: at most one create wins, concurrent signatures verify, delete leaves the key gone, unique-id writes all survive | two creates acknowledged, a failed or bad signature (each client needs one verified signature), a lost write |
 | `restart-load.sh` | restarts and `kill -9` while writers run: xkmsd comes back each time and no acknowledged write is lost | a restart that does not recover, or any loss (CRITICAL) |
 | `netface.sh` | what the network reaches, read-only: xkmsd's listeners (ss, netstat or `/proc`; other daemons and bind addresses are INFO), every REST route with no client certificate and with one from a throwaway CA made at run time, plain HTTP, gRPC `key list` the same two ways, then a bounded flood (`--flood-conns`, at most 1024, held half-open plus a no-certificate handshake loop) and a settle | xkmsd owns a listener beyond TCP `--rest-port`/`--grpc-port`; an authenticated route or plain HTTP answers 2xx without a valid certificate; gRPC succeeds without one; nothing is proven (an authenticated route answers other than 2xx or 401/403, gRPC fails without an authentication refusal, the flood held no connection); after the settle MainPID changed (CRITICAL), the unit is not active, the authenticated probe fails, descriptors grew over `--max-fd-growth`, or any unauthenticated request succeeded. With `board-ctl.sh` the gRPC part is `SKIP` (needs a host `xkmsctl`), never a PASS. With `--addr` every probe connects to that address and keeps the `--server` name for SNI and verification; the flood's authenticated `key list` goes through a local CONNECT relay to `--addr`, and a call the relay did not carry (or any with `board-ctl.sh`, unless `--server` is a URL of the `--addr` host) FAILs |
-| `tlsposture.sh` | how the REST (8443) and gRPC (9443) ports set up TLS, from this host with `openssl s_client` and `curl` only (no ssh, needs no `xkmsctl`): TLS 1.0 and 1.1 refused; TLS 1.2 suites from a fixed list; the server certificate chains to `--tls-ca`, has an EC ≥ 256 key on P-256, P-384 or P-521 or an RSA ≥ 2048 key, is signed with a known strong algorithm (RSA-PSS judged by its hash and MGF1 hash, not its name; so is every intermediate the server sends), more than `--min-days` (30) left and a SAN covering `--addr`; compression off. TLS 1.2/1.3, the accepted suites, ALPN `h2` on gRPC and the UI's security headers (HSTS, nosniff, frame restriction, a versioned `Server`) are INFO only. A check the host's openssl cannot make (it cannot offer TLS 1.0/1.1, or a listed suite) is a `SKIP`, named in the SUMMARY, never a PASS. Complements `netface.sh` (#302), which covers client certificates and unauthenticated routes | no TLS handshake on a port, TLS 1.0 or 1.1 accepted, a CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT or anonymous suite accepted under TLS 1.2, a certificate that does not chain, has a weak key or an EC key on another or no named curve, a leaf or intermediate signed with SHA-1/MD5 (an RSA-PSS hash or MGF1 hash included) or an algorithm or PSS parameters that cannot be read, expires within `--min-days` or whose SAN misses the address, compression on, or a client-initiated renegotiation that succeeds |
+| `tlsposture.sh` | how the REST (8443) and gRPC (9443) ports set up TLS, from this host with `openssl s_client` and `curl` only (no ssh, needs no `xkmsctl`): TLS 1.0 and 1.1 refused; TLS 1.2 suites from a fixed list; the server certificate chains to `--tls-ca`, has an EC ≥ 256 key on P-256, P-384 or P-521 or an RSA ≥ 2048 key, is signed with a known strong algorithm (RSA-PSS judged by its hash and MGF1 hash, not its name; so is every intermediate the server sends), more than `--min-days` (30) left and a SAN covering `--addr`; compression off. TLS 1.2/1.3, the accepted suites, ALPN `h2` on gRPC and the UI's security headers (HSTS, nosniff, frame restriction, a versioned `Server`) are INFO only. A check the host's openssl cannot make (it cannot offer TLS 1.0/1.1, or a listed suite) is a `SKIP`, named in the SUMMARY, never a PASS. Complements `netface.sh`, which covers client certificates and unauthenticated routes | no TLS handshake on a port, TLS 1.0 or 1.1 accepted, a CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT or anonymous suite accepted under TLS 1.2, a certificate that does not chain, has a weak key or an EC key on another or no named curve, a leaf or intermediate signed with SHA-1/MD5 (an RSA-PSS hash or MGF1 hash included) or an algorithm or PSS parameters that cannot be read, expires within `--min-days` or whose SAN misses the address, compression on, or a client-initiated renegotiation that succeeds |
 
 ## Running
 
@@ -88,8 +97,7 @@ data on the board can be lost.
         --tls-cert <client cert> --tls-key <client key>
 
 `netface.sh` reads its routes from `--routes <file>` (`METHOD PATH auth|public`
-per line) or from the list in the script, taken from go-xkms `faf449e` (the
-board's build) plus `/v1/barrier/*` from the deploy script. If that list falls
+per line) or from the list in the script, taken from go-xkms `faf449e` plus `/v1/barrier/*` from the deploy script. If that list falls
 behind go-xkms, `--routes` with `GET /v1/barrier/status`, `GET /api/v1/keys` and
 `POST /api/v1/keys/{id}/sign` (all `auth`) is the minimum to probe.
 
@@ -111,7 +119,8 @@ unseal file included, and its own work directory `<work>/<script>`; its output
 is kept in `<work>/<script>.log`. The suite stops after the first script that
 prints a CRITICAL line and carries on after a plain FAIL. It prints
 `SUMMARY suite: PASS|FAIL|CRITICAL` and exits 0 only on PASS. `--dry-run`
-prints the plan and contacts nothing.
+prints the plan and contacts nothing. The suite does not run `netface.sh` or
+`tlsposture.sh`; run them on their own.
 
 The run record `<work>/suite-record.txt` has one `name: value` line each:
 
@@ -134,6 +143,13 @@ When a script's log cannot be saved, the suite stops, and the record ends with
 
 It never holds the board's address or ssh target, key material, the
 passphrase or the unseal file's path.
+
+Check a record on this host with `scripts/xkms/burnin/record-check.sh`, or:
+
+    make xkms-board-record-check XB_RECORD=<work>/suite-record.txt XB_SOAK_HOURS=8
+
+Only the record of a `--destructive` run can pass; see
+[cli.md](cli.md#record-checksh).
 
 The board run:
 
@@ -180,12 +196,14 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 ## Status
 
-Written and linted; the scripts' own `--help` and `--dry-run` are tested.
-The unseal after each restart, `suite.sh` and its record are tested against a
+The scripts' `--help` and `--dry-run` are tested. The unseal after each restart, `suite.sh` and its record are tested against a
 fake board that re-seals on every start (`test/xkms_board_tools_unseal_test.sh`).
-Only `functional.sh` has run, against a local embedded keystore; the suite run
-on the board is still to be done.
-`netface.sh` is tested against a local fake xkmsd
-(`test/xkms_burnin_netface_test.sh`) and has not run on the board.
-`tlsposture.sh` has not run on the board yet; it is tested
-against local TLS fakes and mutants (`test/xkms_burnin_tls_test.sh`).
+`functional.sh` has run against a local embedded keystore. `netface.sh` is
+tested against a local fake xkmsd (`test/xkms_burnin_netface_test.sh`) and
+`tlsposture.sh` against local TLS fakes and mutants
+(`test/xkms_burnin_tls_test.sh`). `make platform-image-xkmsd-netface` runs both
+against the xkmsd the platform image pins, on the build host's loopback
+address.
+
+Not confirmed on the board: the suite, `netface.sh` and `tlsposture.sh` have not
+run there.
