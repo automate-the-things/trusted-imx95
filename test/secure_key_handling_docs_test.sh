@@ -2,9 +2,9 @@
 # The secure-key-handling row's text and its detail agree: docs/SPEC.md keeps
 # every requirement the row states, and docs/secure-key-handling/
 # architecture.md states the two-flag rule as a rule, not as a pending
-# proposal, names the policy check, records that the Cortex-A55 Linux side
-# calls the HSM API, keeps the SE051 question as asked, and, once the client
-# traces data storage, says so in "The policy check".
+# proposal, names the policy check, says that the Cortex-A55 Linux side calls
+# the HSM API and what the SE051 holds, and, once the client traces data
+# storage, says so in "The policy check".
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -20,27 +20,47 @@ expect "SPEC.md has the secure-key-handling row" test -n "$row"
 
 for want in \
 	"never leave it in the clear" "(RM00284 §2.4, §3.2)" \
-	"both the strict-operation flag and the monotonic-counter flag" \
-	"acknowledged with only one of them is not rollback-protected (RM00284 §2.4.2; owner decision 241)" \
 	"RM00284 §3.4, §3.8, §3.12" "Generic Crypto APIs are not available on the i.MX 95 (RM00284 §3.45)" \
-	"The Cortex-A55 Linux side calls the HSM API (owner" "the Cortex-M7 does not." \
+	"The Cortex-A55 Linux side calls the HSM API" "the Cortex-M7 does not." \
 	"The board also carries an NXP SE051 secure element" "UM12527 §1.1" "Whether it holds any key, and its role beside the enclave, is an open question" \
 	"(secure-key-handling/architecture.md)"; do
 	expect "SPEC row states: $want" test "${row/"$want"/}" != "$row"
 done
 
-arch=$(<"$ARCH")
-arch=${arch//$'\n'/ } # the file wraps its lines; a phrase may span two
-for want in \
-	"acknowledges both the strict-operation flag and the monotonic-counter flag for that operation" \
-	"only one of them is not rollback-protected (RM00284 Rev. 4.5 §2.4.2; owner decision 241)" \
-	"scripts/skh-policy-check.py" "make integration-test-secure-key-handling" \
-	"1. Closed: the Cortex-A55 Linux side calls the HSM API (the owner's decision)." \
-	"2. Does the SE051 hold any key, and what is its role beside the enclave?" \
-	"(RM00284 Rev. 4.5 §3.45)"; do
-	expect "architecture.md states: $want" test "${arch/"$want"/}" != "$arch"
+# states NAME TEXT REVERSED REGEX: TEXT matches REGEX, and its negative case: a
+# copy of TEXT with REVERSED, the opposite, in place of every match does not.
+states() {
+	local name=$1 copy=$2 reversed=$3 re=$4 i
+	if [[ $reversed =~ $re ]]; then
+		fail "$name" "the pattern accepts its opposite: $reversed"
+		return
+	fi
+	expect "$name" test -n "$([[ $copy =~ $re ]] && echo yes)"
+	for ((i = 0; i < 20; i++)); do
+		[[ $copy =~ $re ]] || break
+		copy=${copy/"${BASH_REMATCH[0]}"/"$reversed"}
+	done
+	expect "negative: $name, reversed, is refused" test -z "$([[ $copy =~ $re ]] && echo yes)"
+}
+arch=$(tr -s '[:space:]' ' ' <"$ARCH") # the file wraps its lines; a phrase may span two
+for want in "scripts/skh-policy-check.py" "make integration-test-secure-key-handling" "(RM00284 Rev. 4.5 §3.45)"; do
+	expect "architecture.md names: $want" test "${arch/"$want"/}" != "$arch"
 done
-expect "architecture.md no longer proposes decision 241 as pending" \
+for page in "SPEC row|$row" "architecture.md|$arch"; do
+	name=${page%%|*}
+	text=${page#*|}
+	states "$name asks for both flags acknowledged" "$text" \
+		"acknowledges the strict-operation flag or the monotonic-counter flag" \
+		"acknowledges both[^.]*strict-operation[^.]*monotonic-counter"
+	states "$name says one flag alone is not rollback protection" "$text" \
+		"only one of them is rollback-protected" \
+		"only one [^.]*not rollback-protected"
+done
+states "architecture.md has the Linux side call the HSM API" "$arch" \
+	"the Cortex-M7 calls the HSM API" "(A55|Linux)[^.]*calls the HSM API"
+states "architecture.md says what the SE051 holds" "$arch" \
+	"The SE051 is on the board." "SE051[^.]*(holds?|stores?|unused)[^.]*key|SE051[^.]*unused"
+expect "architecture.md does not hold the two-flag rule as a pending proposal" \
 	test "${arch/"Proposed SPEC change"/}" == "$arch"
 
 # policy_section <architecture.md>: the text of its "The policy check" section,

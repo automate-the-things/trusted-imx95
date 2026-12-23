@@ -340,23 +340,21 @@ for b in shellcheck-v9.9.9/shellcheck trivy; do printf '#!/bin/sh\n' >"$src/$b";
 fpins="$TMP_ROOT/fetch-pins.sh"
 : >"$fpins"
 printf 'SHELLCHECK_VERSION=9.9.9\n' >>"$fpins"
-for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck TRIVY:trivy; do
-	name=${t%%:*} path=${t#*:}
-	tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
-	url="https://downloads.example/$name.tgz"
-	cp "$TMP_ROOT/$name.tgz" "$STUB_DIR/$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')"
-	sum=$(sha256sum "$TMP_ROOT/$name.tgz")
-	printf '%s_URL=%s\n%s_SHA256=%s\n' "$name" "$url" "$name" "${sum%% *}" >>"$fpins"
-done
+name=SHELLCHECK path=shellcheck-v9.9.9/shellcheck
+tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
+url="https://downloads.example/$name.tgz"
+cp "$TMP_ROOT/$name.tgz" "$STUB_DIR/$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')"
+sum=$(sha256sum "$TMP_ROOT/$name.tgz")
+printf '%s_URL=%s\n%s_SHA256=%s\n' "$name" "$url" "$name" "${sum%% *}" >>"$fpins"
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin"
 check "fetch-tools: every pinned archive is checked and installed" 0
-for b in shellcheck trivy; do
-	[ -x "$TMP_ROOT/bin/$b" ] || fail "fetch-tools: $b installed"
-done
+expect "fetch-tools: shellcheck installed" [ -x "$TMP_ROOT/bin/shellcheck" ]
+# trivy is built from source (go-tools-build.sh): no release archive is fetched.
+expect "fetch-tools: no trivy release binary" [ ! -e "$TMP_ROOT/bin/trivy" ]
 
-printf 'TRIVY_SHA256=%064d\n' 0 >>"$fpins"
+printf 'SHELLCHECK_SHA256=%064d\n' 0 >>"$fpins"
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin2"
-check "fetch-tools: a digest mismatch fails naming the tool" 1 "TRIVY: SHA-256 mismatch"
+check "fetch-tools: a digest mismatch fails naming the tool" 1 "SHELLCHECK: SHA-256 mismatch"
 
 # --- scripts/image-tag.sh --------------------------------------------------
 
