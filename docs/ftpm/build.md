@@ -281,5 +281,6 @@ Read from shallow fetches of the pinned commits (not copied; cited only).
   enumerated, which is the scan `tee-supplicant` triggers once it runs.
 - Meaning for `trusted-imx95-tpm.target`: no node, so nothing probes the fTPM before `tee-supplicant`; the ordering
   (`After=tee-supplicant@teepriv0.service`, `dev-tpmrm0.device`) holds as written.
-- Limit: only the kernel tree's DTS was read. U-Boot or the boot container may add or patch nodes at boot (the
-  absence of an OP-TEE node in the kernel DTS suggests the firmware node is added at runtime); that was not read.
+- At boot U-Boot adds an OP-TEE node (`linaro,optee-tz`) and reserved memory to this device tree, and no fTPM node
+  (`nxp-imx/uboot-imx` `bb41975`, `arch/arm/mach-imx/dt_optee.c:14`, called from
+  `arch/arm/mach-imx/imx9/scmi/soc.c:1960`). The device tree on a running board was not read.
