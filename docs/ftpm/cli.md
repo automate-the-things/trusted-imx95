@@ -61,32 +61,36 @@ Checks the files of one board capture. It talks to no TPM and no board. The file
 check are in [Checking a capture](README.md#checking-a-capture).
 
 ```
-make ftpm-capture-check FTPM_CAPTURE=<capture dir> [FTPM_NV=reefs|rpmb]
+make ftpm-capture-check FTPM_CAPTURE=<capture dir> [FTPM_NV=reefs|rpmb] [FTPM_MEASURED_BOOT=off|on]
 ```
 
 | Make variable | Required | Default | Meaning |
 |---|---|---|---|
 | `FTPM_CAPTURE` | yes | none | The capture directory |
 | `FTPM_NV` | no | `reefs` | The NV selection the image was built with; passed as `--nv` |
+| `FTPM_MEASURED_BOOT` | no | `off` | Whether the image measures its boot; passed as `--measured-boot` |
 
 The script takes one more flag:
 
 ```
-python3 -I scripts/ftpm-capture-check.py [--recipe FILE] [--nv reefs|rpmb] CAPTURE_DIR
+python3 -I scripts/ftpm-capture-check.py [--recipe FILE] [--nv reefs|rpmb] [--measured-boot off|on] CAPTURE_DIR
 ```
 
 | Argument | Required | Default | Meaning |
 |---|---|---|---|
 | `CAPTURE_DIR` | yes | none | The capture directory |
 | `--nv` | no | `reefs` | `reefs` or `rpmb`: the level `nv-level.txt` must state |
+| `--measured-boot` | no | `off` | `off` or `on`: what `measured-boot-level.txt` must state, and which PCR check runs |
 | `--recipe` | no | the one `platform-image/recipes-security/optee/optee-ftpm_*.bb` | The recipe the pinned version is read from. With no such file, or several, the pinned checks are `UNKNOWN` |
 
-Output: nine lines, `PASS|FAIL|UNKNOWN <check>: <detail>`, in this order: `tpm-identity`, `firmware-version`,
-`sha256-bank`, `ek-stable`, `device-node`, `tpm-target`, `pcr-unextended`, `fuses-unchanged`, `nv-protection`.
+Output: one line per check, `PASS|FAIL|UNKNOWN <check>: <detail>`, in this order: `tpm-identity`, `firmware-version`,
+`sha256-bank`, `ek-stable`, `device-node`, `tpm-target`, `pcr-unextended`, `fuses-unchanged`, `nv-protection`,
+`measured-boot-level`. With `--measured-boot on`, `pcr-measured` takes the place of `pcr-unextended`. With `off` and no
+`measured-boot-level.txt` in the capture, there is no `measured-boot-level` line.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | All nine checks are `PASS` |
+| 0 | Every line is `PASS` |
 | 1 | At least one check is `FAIL` or `UNKNOWN` |
 | 2 | Usage error, or `CAPTURE_DIR` is not a directory |
 
