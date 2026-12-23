@@ -21,21 +21,22 @@ You can build and test the repository without a board. Start with the [quick sta
 
 | Area | Works | Does not work yet |
 |---|---|---|
-| Boot container | Signing and verifying a container with throwaway test keys | Signing for a real, closed device |
-| System Manager | Reproducible build of the patched firmware image | Nothing is flashed or signed; the board steps are not done |
+| Boot container | Signing and verifying a container with throwaway test keys, and signing through an external signer, tested with test keys | No container has been signed for a real device or booted on a closed one |
+| System Manager | Reproducible build of the patched firmware image | Nothing is flashed or signed; the board steps have not been run |
 | Secure world | Reproducible build of TF-A and OP-TEE | Nothing from this build has run on the board |
-| Firmware TPM | The OP-TEE side is built | The default storage has no rollback protection |
-| Linux image | Production and debug images build, and two builds are identical | The checks on a booted board have not been run |
+| Firmware TPM | The OP-TEE trusted application and the kernel driver are built | Nothing has run on the board, and the default storage has no rollback protection |
+| Linux image | Production and debug images build, and two builds are identical | The image has not booted on a board, so the checks on a booted board have not been run |
 | xkmsd on the board | Build, deploy, rollback, rescue and the burn-in suite are in the tree | The burn-in run on the board |
 | Secure key handling | The enclave library build and the offline checks | The board steps have not been run |
-| Self-defence | The Cortex-A55 tamper detector and the IMA log are built | The parts that face the Cortex-M7 are blocked |
+| Self-defence | The Cortex-A55 tamper detector and the measurement-only IMA log are built | The parts that face the Cortex-M7 are blocked |
 
 [ROADMAP.md](ROADMAP.md) has the detail for each feature.
 
 ## Safety
 
 No make target, script or workflow in this repository writes a fuse or closes a device. The test
-[test/no_lifecycle_close_test.sh](test/no_lifecycle_close_test.sh) fails if one is added.
+[test/no_lifecycle_close_test.sh](test/no_lifecycle_close_test.sh) searches the tree for the known commands that do
+either, and fails if one is added.
 
 These steps cannot be undone, so they need the owner's approval and are not scripted here:
 
@@ -44,17 +45,22 @@ These steps cannot be undone, so they need the owner's approval and are not scri
 - programming the RPMB key
 - permanent rework of the board
 
-Some targets do change things you own. `make platform-image-write-sd` overwrites the card you name. Read the linked
-guide before you run a target that takes a device or an SSH destination.
+Some commands do change things you own:
+
+- `make platform-image-write-sd` overwrites the removable medium you name.
+- The deploy and burn-in scripts of [xkms-board](docs/xkms-board/README.md) change the board you name.
+- The [board rescue](scripts/board-rescue/README.md) script rewrites the board's eMMC.
+
+Read the linked guide before you run a command that takes a device or an SSH destination.
 
 ## Prerequisites
 
 For the quick start you need:
 
 - an x86_64 Linux host
-- `git`, `bash`, GNU `make`, `sha256sum` and `python3`
+- `git`, `bash`, GNU `make` and `sha256sum`
 - Docker with BuildKit, and a user that can run `docker`
-- network access for the first image build
+- network access, for the first image build and for the signing step
 
 You do not need a board, an NXP account or a signing key. The other tools are in the toolchain image.
 
@@ -103,8 +109,9 @@ You do not need a board, an NXP account or a signing key. The other tools are in
    make docker-run CMD='make ahab-sign-test'
    ```
 
-   This uses no real key, no HSM and no board. Success ends with `ahab-sign-test: OK`. The SRK hash it prints belongs
-   to the throwaway keys and is never a value for a device. See the [signing pipeline](docs/boot-container/signing-pipeline.md).
+   This downloads the pinned SPSDK, NXP's signing tool, on each run. It uses no real key, no HSM and no
+   board. Success ends with `ahab-sign-test: OK`. The SRK hash it prints belongs to the throwaway keys and is never a
+   value for a device. See the [signing pipeline](docs/boot-container/signing-pipeline.md).
 
 ### If a step fails
 
@@ -122,21 +129,36 @@ first. It needs an x86_64 Linux host, the network, and Go at the version pinned 
 [scripts/tool-pins.sh](scripts/tool-pins.sh). You can then run `make build` and `make lint` on the host. Targets
 that sign containers also need `python3` with `pip` and `venv`.
 
-## Everyday targets
+## Make targets for the whole repository
 
-Run these through `make docker-run CMD='make <target>'` unless the table says otherwise.
+`make help` lists every target, the feature targets included. Run these through `make docker-run CMD='make <target>'`
+unless the table says otherwise.
 
 | Target | What it does |
 |---|---|
-| `build` | Parses every script and checks the version pins |
+| `help` | Lists the targets; the default when you run `make` alone |
+| `build` | Parses every script, and checks the Dockerfile against the version pins |
 | `test` | Runs the unit tests |
-| `lint` | Runs shellcheck, the Python parse check, actionlint and the documentation checks |
-| `coverage` | Runs the unit tests and checks the share of project scripts they run |
-| `security` | Checks that no code-signing tool is tracked and scans the tree and history for secrets |
-| `docs-check` | Checks the documentation links and vendor references; needs only `python3` |
+| `coverage` | Runs the unit tests once and checks the share of project scripts they run |
+| `coverage-shard`, `coverage-fan-in` | Run one part of `coverage`, and combine the logs of all parts; CI uses them |
+| `integration-test` | Runs the integration tests; call it on the host, it starts its own container without a network |
+| `integration-test-local` | Runs the same tests in the current environment |
+| `security` | Checks that no Code Signing Tool file is tracked, and scans the tree and the history for secrets |
+| `gosec` | The same without the history scan |
+| `lint` | Runs `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` and `docs-check` |
+| `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` | Run one part of `lint` |
+| `references-check` | Checks that every vendor document cited in `docs/` is in the references list |
+| `check-tracked-cst` | Checks that no Code Signing Tool file is tracked |
+| `cst-check` | Checks that `CST_PATH` names an extracted Code Signing Tool |
+| `docs-check` | Checks the documentation's links, wording and vendor references; needs only `python3` |
+| `pins-check` | Checks that the version pins are well formed and agree; works offline |
 | `pins-report` | Prints every pinned version; works offline |
 | `deps-check` | Compares the pins with the latest releases; needs the network |
-| `integration-test` | Runs the integration tests; call it on the host, it starts its own container without a network |
+| `tools` | Installs the pinned tools on the host; see [Without Docker](#without-docker) |
+| `docker-build` | Builds the toolchain and integration images, each only if it is missing; call it on the host |
+| `docker-build-toolchain`, `docker-build-it`, `docker-build-sw` | Build the toolchain, integration or secure-world image alone; call them on the host |
+| `toolchain-image`, `it-image`, `sw-image` | Print the name and tag of an image |
+| `docker-run` | Runs `CMD` in the toolchain image; call it on the host |
 
 ### Variables
 
@@ -144,6 +166,10 @@ Run these through `make docker-run CMD='make <target>'` unless the table says ot
 |---|---|---|
 | `CMD` | none, required | The command `make docker-run` runs |
 | `COVERAGE_THRESHOLD` | `100` | The percentage `make coverage` requires |
+| `SHARD` | none | The part `make coverage-shard` runs, as `<i>/<N>` |
+| `SHARD_COUNT`, `SHARD_LOGS` | none | The number of parts and their logs, for `make coverage-fan-in` |
+| `IT_IMAGE_ID` | empty | Runs `make integration-test` in this image, given as `sha256:` and 64 hex digits, without a build |
+| `SPSDK_VENV` | under the user cache directory | Where the signing targets install SPSDK; it must be outside the clone |
 | `GO_BUILD_PROXY` | empty | Go module proxy for the image build |
 | `APT_PROXY` | empty | Package proxy for the secure-world image build |
 | `CST_PATH` | unset | Your own copy of NXP's Code Signing Tool; only `make cst-check` and `make docker-run` read it |
@@ -152,24 +178,25 @@ Run these through `make docker-run CMD='make <target>'` unless the table says ot
 
 ## Build the firmware and the image
 
-These builds need the network. None of them touches a board.
+These builds need the network and an x86_64 Linux host. None of them touches a board.
 
 | Command | Extra needs | Output |
 |---|---|---|
 | `make docker-run CMD='make system-manager'` | Downloads an Arm toolchain the first time | `out/system-manager/` |
-| `make secure-world` | A glibc x86_64 host; it does not run in the toolchain image. See the [build guide](docs/secure-world/build.md) | `.secure-world/out/` |
-| `make ele-lib` | See the [library pins](docs/secure-key-handling/ele-lib-pins.md) | `.ele-lib/out/` |
-| `make platform-image` | A non-root x86_64 host, about 75 GB of disk and several hours. See the [build guide](docs/platform-image/build.md) | `.platform-image/out/` |
+| `make secure-world` | A glibc host with CPython 3.13 and `uv`; it does not run in the toolchain image. See the [build guide](docs/secure-world/build.md) | `.secure-world/out/` |
+| `make ele-lib` | A glibc host. See the [enclave client](docs/secure-key-handling/client.md) | `.ele-lib/out/` |
+| `make platform-image` | A non-root user, about 75 GB of disk and several hours. See the [build guide](docs/platform-image/build.md) | `.platform-image/out/` |
 
 Before a first image build, run `make platform-image-hosttools` and source the `env.sh` it names. Then run
-`make platform-image ARGS=--check`. It lists missing host tools and builds nothing.
+`make platform-image ARGS=--check`. It lists missing host tools and builds nothing. The build configuration accepts
+NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
 
 ## Operator guides
 
-| Task | Guide | Command reference |
-|---|---|---|
-| Build, write and boot the Linux image | [docs/platform-image/user.md](docs/platform-image/user.md) | [docs/platform-image/cli.md](docs/platform-image/cli.md) |
-| Deploy and run xkmsd on the board | [docs/xkms-board/user.md](docs/xkms-board/user.md) | [docs/xkms-board/cli.md](docs/xkms-board/cli.md) |
+| Task | Guide |
+|---|---|
+| Build, write and boot the Linux image | [docs/platform-image/](docs/platform-image/architecture.md) |
+| Deploy and run xkmsd on the board | [docs/xkms-board/](docs/xkms-board/README.md) |
 
 ## Features
 
