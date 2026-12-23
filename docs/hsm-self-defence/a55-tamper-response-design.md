@@ -3,8 +3,8 @@
 **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 Conflicts with this document are defects. Fix them here first.
 
-The design is **provisional**. The message contract is **proposed**: it takes effect with the
-owner's approval, and the A55 parser implements it as proposed. Nothing here was run on a board.
+Status: design note, **proposed, pending owner approval**. The message contract takes effect with that
+approval, and the A55 parser implements it as proposed. Nothing here was run on a board.
 No key, fuse or zeroisation procedure is described. A fact not yet confirmed is marked
 **unconfirmed**.
 
@@ -235,7 +235,7 @@ Rules:
 
 ## Code
 
-Portable C99, tested on the host, with no enclave call and no device access. No image contains
+Portable C99, host-tested, built to the proposed message contract, with no enclave call and no device access. No image contains
 it, and `make hsm-self-defence-check` refuses a build file that names it:
 
 - `hsm-self-defence/a55/tamper_event.c` and `.h`: the parser. It returns the reject names
@@ -276,7 +276,7 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-1. **How does the M7's zeroisation request reach the enclave?**
+6. **How does the M7's zeroisation request reach the enclave?** Question 6 is open.
    - (a) The M7 uses the enclave through its own messaging unit (not yet confirmed).
    - (b) The M7 asks the A55 HSM service to delete, which breaks the witness principle and
      is rejected here.
