@@ -14,9 +14,9 @@
 #                  makes differ on every build, and the rebuilt signature must
 #                  verify (scripts/ahab/msg-sig-check.py).
 #
-# A pin bump that changes either layout makes --check fail. Needs SPSDK and is
-# not part of the offline test (test/okp_fixed_vectors_test.sh). Nothing is
-# sent to a device.
+# A pin bump that changes either layout makes --check fail. Needs SPSDK, so it
+# stays out of the offline test (test/okp_fixed_vectors_test.sh);
+# test/key_exchange_test.sh runs --check. Nothing is sent to a device.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

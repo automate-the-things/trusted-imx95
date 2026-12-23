@@ -29,6 +29,10 @@ optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the di
 6. Builds a second message under a set whose SRK 0 is the foreign key, signed by that key: it verifies on its own, its
    SRK table hash differs, and `srk-hash-check` against the first set's hash reports a mismatch.
 
+`test/key_exchange_test.sh` then runs `scripts/ahab/okp-fixed-vectors-regen.sh --check`: it rebuilds the fixed vectors
+of `test/fixtures/okp-msg` with the pinned SPSDK and fails when a pin or configuration change alters their payload
+(`key_import.tlv` and `srk0.pub` byte for byte, `key_exchange_req.msg` outside the signature's r || s).
+
 ## Findings with the pinned SPSDK 3.15.0
 
 Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.15.0).
