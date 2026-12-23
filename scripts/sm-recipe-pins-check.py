@@ -13,12 +13,14 @@ and never runs bitbake. It writes nothing.
 
 Usage:
   sm-recipe-pins-check.py --meta-imx DIR [--meta-freescale DIR] [--root DIR]
-                          [--strict-delta]
-  sm-recipe-pins-check.py --tree-only [--root DIR] [--strict-delta]
+                          [--strict-delta] [--strict]
+  sm-recipe-pins-check.py --tree-only [--root DIR] [--strict-delta] [--strict]
 
-Output: lines "PASS|FAIL|INFO <check>: <detail>", then
-"SUMMARY sm-recipe-pins: PASS|FAIL". Exit 0 on pass, 1 on any FAIL, 2 on a
-usage error or input the script cannot parse (named file:line).
+Output: lines "PASS|FAIL|UNKNOWN|INFO <check>: <detail>", then
+"SUMMARY sm-recipe-pins: PASS|UNKNOWN|FAIL". UNKNOWN is a file not read or a
+form not resolved. Exit 0 on PASS or UNKNOWN (1 on UNKNOWN with --strict), 1 on
+any FAIL, 2 on a usage error or input the script cannot parse (named
+file:line).
 """
 
 import argparse
@@ -1516,7 +1518,7 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed,
         else:
             report.add("FAIL" if strict else "INFO", "image-delta",
                        "%s is not carried by the image route: no patch the %s bbappend adds "
-                       "has its SHA-256 %s; applying it in the image is an open decision (#13)"
+                       "has its SHA-256 %s"
                        % (name, PN, h[:16]))
     for h, adds in sorted(carried.items()):
         if h in hashes:
