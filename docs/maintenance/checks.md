@@ -87,8 +87,8 @@ scripts, not of lines.
 
 - It counts the `.sh` and `.py` files directly in `scripts/`, not those in its subdirectories. A few files are left out:
   the CI helpers that come from a shared template, and files that other scripts only read in.
-- A script counts when a test, or a script the test starts, runs it as a file: `bash scripts/<name>.sh`, or
-  `scripts/<name>.sh` when its first line starts the interpreter through `env`. Reading it in with `source`, or a parse
+- A script counts when a test, or a script the test starts, runs it as a file: `bash scripts/<name>.sh`,
+  `python3 scripts/<name>.py`, or the path alone when its first line starts the interpreter through `env`. Reading it in with `source`, or a parse
   check with `bash -n`, does not count.
 - `COVERAGE_THRESHOLD` is the share required, in percent. The default is `100`, so a new script directly in `scripts/`
   needs a test.
@@ -127,7 +127,7 @@ Each line is `<part> <seconds> <test>`; the planned time of each part goes to st
 |---|---|
 | `check-tracked-cst` | Fails when git tracks a `cst-*.tgz` file or a file inside a `cst-*` directory |
 | `secret-scan-tree` | `gitleaks` on the files on disk, ignored files included |
-| `secret-scan-history` | `gitleaks` on every commit of every branch in the clone, merges included |
+| `secret-scan-history` | `gitleaks` on every commit that a branch or tag of the clone reaches, merges included |
 | `security` | All three |
 | `gosec` | The first two. The name comes from the common CI layout; the target does not run the `gosec` tool |
 
