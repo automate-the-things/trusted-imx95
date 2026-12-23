@@ -11,10 +11,8 @@ root=$(cd "$here/.." && pwd -P)
 
 before=$(cd "$root" && git status --porcelain --ignored)
 "$root/scripts/ahab/key-exchange-test.sh"
-if ! "$root/scripts/ahab/okp-fixed-vectors-regen.sh" --check; then
-	echo "FAIL: okp-fixed-vectors-regen.sh --check: the rebuilt vectors differ from test/fixtures/okp-msg" >&2
-	exit 1
-fi
+# Its own diagnostic says what failed; set -e fails the test with it.
+"$root/scripts/ahab/okp-fixed-vectors-regen.sh" --check
 after=$(cd "$root" && git status --porcelain --ignored)
 if [ "$before" != "$after" ]; then
 	echo "FAIL: key-exchange-test.sh or okp-fixed-vectors-regen.sh --check changed the clone" >&2

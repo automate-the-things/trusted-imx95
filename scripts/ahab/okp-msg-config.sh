@@ -1,0 +1,91 @@
+# shellcheck shell=bash
+# okp-msg-config.sh: sourced by key-exchange-test.sh, key-import-test.sh and
+# okp-fixed-vectors-regen.sh, so the exercises and the fixed vectors of
+# test/fixtures/okp-msg are built from one configuration of each message, and
+# by key-chain-test.sh for its key_import configuration (its key_exchange_req
+# is another one).
+# Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config()
+# and okp_key_import_config(); runs nothing. Test values only.
+
+# shellcheck disable=SC2034 # read by the scripts that source this file
+OKP_FAMILY=mimx9596
+# shellcheck disable=SC2034
+OKP_REVISION=b0
+
+# okp_key_exchange_req_config <signer pem> <output name>: print the
+# key_exchange_req configuration (nxpimage signed-msg export -c). The fields
+# are the template's (nxpimage signed-msg get-template -m key_exchange_req)
+# with test values only; the SRK table is srk0.pem..srk3.pem of the work
+# directory.
+okp_key_exchange_req_config() {
+	cat <<EOF
+family: $OKP_FAMILY
+revision: $OKP_REVISION
+output: $2
+container_version: 2
+srk_set: oem
+used_srk_id: 0
+srk_revoke_mask: 0
+fuse_version: 0
+sw_version: 0
+check_all_signatures: default
+signer: type=file;file_path=$1
+srk_table:
+  flag_ca: false
+  hash_algorithm: default
+  srk_array:
+    - srk0.pem
+    - srk1.pem
+    - srk2.pem
+    - srk3.pem
+message:
+  issue_date: 2026-11
+  uuid: '00000000000000000000000000000000'
+  flags: 0
+  command:
+    KEY_EXCHANGE_REQ:
+      key_store_id: 0
+      key_exchange_algorithm: ECDH HKDF SHA256 KEY IMPORT
+      salt_flags: 0
+      derived_key_grp: 0
+      derived_key_size_bits: 256
+      derived_key_type: AES
+      derived_key_lifetime: PERSISTENT
+      derived_key_usage:
+        - Cache
+        - Derive
+      derived_key_permitted_algorithm: HKDF SHA256
+      derived_key_lifecycle: CURRENT
+      derived_key_id: 0
+      private_key_id: 0
+      input_peer_public_key_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
+      input_user_fixed_info: '0x00000000000000000000000000000000'
+EOF
+}
+
+# okp_key_import_config <output name> <MK_SK hex>: print the key_import
+# configuration (nxpimage signed-msg tlv export -c). The key to import is
+# raw.bin of the work directory; <MK_SK hex> has no 0x prefix.
+okp_key_import_config() {
+	cat <<EOF
+family: $OKP_FAMILY
+revision: $OKP_REVISION
+output: $1
+command:
+  KEY_IMPORT:
+    key_id: 0
+    permitted_algorithm: CMAC
+    key_usage:
+      - Cache
+      - Sign message
+    key_type: AES
+    key_size_bits: 256
+    key_lifetime: ELE_KEY_IMPORT_PERSISTENT
+    key_lifecycle: CURRENT
+    oem_mk_sk_key_id: 0
+    key_wrapping_algorithm: RFC3394
+    signing_algorithm: CMAC
+    import_key: raw.bin
+    oem_import_mk_sk_key: '0x$2'
+EOF
+}

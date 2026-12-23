@@ -4,8 +4,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-FAMILY=mimx9596
-REVISION=b0
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
+FAMILY=$OKP_FAMILY
+REVISION=$OKP_REVISION
 
 die() {
 	echo "key-exchange-test: $*" >&2
@@ -30,54 +32,9 @@ for i in 0 1 2 3 4; do
 		{ tail -n 3 "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 done
 
-# config <signer pem> <output name>: the key_exchange_req configuration. The
-# fields are the template's (nxpimage signed-msg get-template -m
-# key_exchange_req) with test values only.
-config() {
-	cat >"$work/$2.yaml" <<EOF
-family: $FAMILY
-revision: $REVISION
-output: $2.bin
-container_version: 2
-srk_set: oem
-used_srk_id: 0
-srk_revoke_mask: 0
-fuse_version: 0
-sw_version: 0
-check_all_signatures: default
-signer: type=file;file_path=$1
-srk_table:
-  flag_ca: false
-  hash_algorithm: default
-  srk_array:
-    - srk0.pem
-    - srk1.pem
-    - srk2.pem
-    - srk3.pem
-message:
-  issue_date: 2026-11
-  uuid: '00000000000000000000000000000000'
-  flags: 0
-  command:
-    KEY_EXCHANGE_REQ:
-      key_store_id: 0
-      key_exchange_algorithm: ECDH HKDF SHA256 KEY IMPORT
-      salt_flags: 0
-      derived_key_grp: 0
-      derived_key_size_bits: 256
-      derived_key_type: AES
-      derived_key_lifetime: PERSISTENT
-      derived_key_usage:
-        - Cache
-        - Derive
-      derived_key_permitted_algorithm: HKDF SHA256
-      derived_key_lifecycle: CURRENT
-      derived_key_id: 0
-      private_key_id: 0
-      input_peer_public_key_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
-      input_user_fixed_info: '0x00000000000000000000000000000000'
-EOF
-}
+# config <signer pem> <output name>: <output name>.yaml, the key_exchange_req
+# configuration of scripts/ahab/okp-msg-config.sh, which writes <output name>.bin.
+config() { okp_key_exchange_req_config "$1" "$2.bin" >"$work/$2.yaml"; }
 
 verify() { (cd "$work" && "$nxpimage" signed-msg verify -f "$FAMILY" -r "$REVISION" -b "$1") >"$work/verify.log" 2>&1; }
 

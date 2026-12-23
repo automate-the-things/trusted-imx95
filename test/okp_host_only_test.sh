@@ -38,6 +38,9 @@ FILES=(
   scripts/ahab/key-chain-test.sh
   scripts/ahab/enclave-double.py
   test/key_chain_test.sh
+  scripts/ahab/okp-msg-config.sh
+  scripts/ahab/okp-fixed-vectors-regen.sh
+  scripts/ahab/okp-fixed-keys.py
 )
 TARGETS=(okp-keyexchange-test okp-import-tlv-test srk-hash-check okp-chain-test)
 
@@ -239,6 +242,9 @@ if [ -z "${OKP_HOST_ONLY_ROOT:-}" ]; then
   fixture "dev null and urandom" pass $ks 'head -c 4 /dev/urandom >/dev/null'
   fixture "serialization import" pass scripts/ahab/msg-sig-check.py 'from cryptography.hazmat.primitives import serialization'
   fixture "tool word inside a pattern" pass test/srk_hash_check_test.sh 'grep -qiE "fuse|blhost|bcf" x'
+  fixture "nxpele in the message configuration" hit scripts/ahab/okp-msg-config.sh 'nxpele -p usb get-info'
+  fixture "uuu in the regen script" hit scripts/ahab/okp-fixed-vectors-regen.sh 'uuu -b emmc x'
+  fixture "import serial in the fixed keys" hit scripts/ahab/okp-fixed-keys.py 'import serial'
 fi
 
 exit $fails

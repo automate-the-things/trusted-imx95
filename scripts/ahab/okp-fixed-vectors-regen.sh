@@ -22,8 +22,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 fixtures=$root/test/fixtures/okp-msg
-FAMILY=mimx9596
-REVISION=b0
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
 
 die() {
 	echo "okp-fixed-vectors-regen: $*" >&2
@@ -49,73 +49,10 @@ case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is i
 "$py" -I "$here/okp-fixed-keys.py" "$work" || die "okp-fixed-keys.py failed"
 mksk=$(<"$work/mksk.hex")
 
-# The key_exchange_req configuration of scripts/ahab/key-exchange-test.sh.
-cat >"$work/msg.yaml" <<EOF
-family: $FAMILY
-revision: $REVISION
-output: key_exchange_req.bin
-container_version: 2
-srk_set: oem
-used_srk_id: 0
-srk_revoke_mask: 0
-fuse_version: 0
-sw_version: 0
-check_all_signatures: default
-signer: type=file;file_path=srk0.pem
-srk_table:
-  flag_ca: false
-  hash_algorithm: default
-  srk_array:
-    - srk0.pem
-    - srk1.pem
-    - srk2.pem
-    - srk3.pem
-message:
-  issue_date: 2026-11
-  uuid: '00000000000000000000000000000000'
-  flags: 0
-  command:
-    KEY_EXCHANGE_REQ:
-      key_store_id: 0
-      key_exchange_algorithm: ECDH HKDF SHA256 KEY IMPORT
-      salt_flags: 0
-      derived_key_grp: 0
-      derived_key_size_bits: 256
-      derived_key_type: AES
-      derived_key_lifetime: PERSISTENT
-      derived_key_usage:
-        - Cache
-        - Derive
-      derived_key_permitted_algorithm: HKDF SHA256
-      derived_key_lifecycle: CURRENT
-      derived_key_id: 0
-      private_key_id: 0
-      input_peer_public_key_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
-      input_user_fixed_info: '0x00000000000000000000000000000000'
-EOF
-
-# The key_import configuration of scripts/ahab/key-import-test.sh.
-cat >"$work/tlv.yaml" <<EOF
-family: $FAMILY
-revision: $REVISION
-output: key_import.bin
-command:
-  KEY_IMPORT:
-    key_id: 0
-    permitted_algorithm: CMAC
-    key_usage:
-      - Cache
-      - Sign message
-    key_type: AES
-    key_size_bits: 256
-    key_lifetime: ELE_KEY_IMPORT_PERSISTENT
-    key_lifecycle: CURRENT
-    oem_mk_sk_key_id: 0
-    key_wrapping_algorithm: RFC3394
-    signing_algorithm: CMAC
-    import_key: raw.bin
-    oem_import_mk_sk_key: '0x$mksk'
-EOF
+# The configurations of scripts/ahab/okp-msg-config.sh, which key-exchange-test.sh
+# and key-import-test.sh build from too.
+okp_key_exchange_req_config srk0.pem key_exchange_req.bin >"$work/msg.yaml"
+okp_key_import_config key_import.bin "$mksk" >"$work/tlv.yaml"
 
 (cd "$work" && "$nxpimage" signed-msg export -c msg.yaml) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage signed-msg export failed"; }
