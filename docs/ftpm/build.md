@@ -1,9 +1,9 @@
 # ftpm — image configuration
 
-> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-11-22
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
-> are defects in this file. Issue #378. Everything below is a **provisional default** unless it says otherwise; the
-> [open questions](README.md#open-questions-for-the-owner) stay open.
+> are defects in this file. Issue #378. Everything below is a **provisional default** unless it says otherwise. What is
+> still open is in [README.md](README.md#open-questions-for-the-owner).
 
 The recipes parse, the TA and OP-TEE with the early TA compile, the kernel `.config` is checked under bitbake and the
 image builds ([What the build host showed](#what-the-build-host-showed)). Nothing here programs a key, a fuse, a
@@ -19,7 +19,7 @@ variables are in [cli.md](cli.md).
 | OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`, and the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`, `CFG_INSECURE=y`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n`, `CFG_INSECURE=n`. Under both: `CFG_REE_FS_TA=n`, `CFG_SECSTOR_TA_MGMT_PTA=n` and the hardening flags of `TRUSTED_IMX95_OPTEE_HARDENING` ([why each](../secure-world/build.md#the-flags)). After `do_compile`, `trusted_imx95_optee_conf_check` stops the build when the generated `conf.mk` is missing or does not show the production flags and the selection's storage flags. Before it, `trusted_imx95_ftpm_nv_match` stops `optee-os` when the TA was built with another selection |
 | NV storage on the board | `trusted-imx95-tee-nv_1.0.bb` | `tee-data-mount.service`, which mounts the `tee-data` partition on `/data`; the `tee-supplicant` drop-in that requires it and sets `--fs-parent-path=/data/tee`; `/usr/share/trusted-imx95/ftpm-nv-level` |
 | Endorsement key | `platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb` | The `trusted-imx95-ftpm-ek` unit, which creates an RSA 2048 EK at 0x81010001 on first boot ([EK lifecycle](README.md#ek-lifecycle)); in the production image, with tpm2-tools |
-| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
+| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=tpm2.target sysinit.target`, in imx-optee-client `0a2b1e95ba33` `tee-supplicant/tee-supplicant@.service.in`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
 | Debug image | `trusted-imx95-image-debug.bb` | Everything of the production image, the EK unit and tpm2-tools included, and tpm2-tools named again |
 
 ## The defaults, each provisional
@@ -37,8 +37,8 @@ variables are in [cli.md](cli.md).
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
    recreates `tee-data` empty and so erases the fTPM NV and all OP-TEE REE-FS storage, which destroys the TPM's seeds
    and with them the EK.
-2. **The TA is `optee_ftpm` 4.10.0** (ms-tpm-20-ref), as an early TA linked into `tee.bin`
-   ([question 2](README.md#open-questions-for-the-owner)).
+2. **The TA is `optee_ftpm` 4.10.0** on the `ms-tpm-20-ref` commit in `secure-world/bsp.lock`, as an early TA linked
+   into `tee.bin`. This one is settled, not provisional ([README.md](README.md#components-and-boot-order)).
 3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
 4. **The EK is RSA 2048 at 0x81010001** ([EK lifecycle](README.md#ek-lifecycle)). `trusted-imx95-ftpm-ek_1.0.bb` defaults `TRUSTED_IMX95_FTPM_EK_ALG` to `rsa2048` and
@@ -95,8 +95,10 @@ Run on the build host as in [platform-image/build-host-check.md](../platform-ima
 
 The TA's make arguments carry `LIBGCC_LOCATE_CFLAGS=--sysroot=${STAGING_DIR_HOST}`, without which the cross compiler
 does not find `libgcc.a`. `do_compile` builds only `<uuid>.stripped.elf`, not the signed `.ta`: an early TA is linked
-into `tee.bin` and needs no signature, so no signing key is involved. The TA's Makefile does not honour `O=${B}`: the
-output is in `${S}`, and the deploy task installs from there.
+into `tee.bin` and needs no signature, so no signing key is involved. The output is in `${S}`, and the deploy task
+installs from there: the recipe passes `O=${B}`, which the TA dev kit takes as its output directory
+(`ta/mk/ta_dev_kit.mk:16-22` of the pinned OP-TEE), and `B` is `${S}` by default (openembedded-core
+`meta/conf/bitbake.conf:422`).
 
 ### Image build
 
@@ -166,8 +168,13 @@ build's `conf.mk` has `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB=n` and `CFG_IN
 of its own nor from the test key.
 
 Not shown by this run: that OP-TEE reaches the board's RPMB at runtime (no board ran this `tee.bin`, and no RPMB key is
-programmed), what `CFG_REE_FS_INTEGRITY_RPMB=y` does to the REE FS objects when a full-image flash recreates `tee-data`
-empty, and the Yocto image under `rpmb` (never built; only parsed, [rpmb-parse.md](rpmb-parse.md)).
+programmed), and the Yocto image under `rpmb` (never built; only parsed, [rpmb-parse.md](rpmb-parse.md)).
+
+What `CFG_REE_FS_INTEGRITY_RPMB=y` does when a full-image flash recreates `tee-data` empty is read from source only, not
+seen on a board. OP-TEE keeps the hash of the REE FS directory file, `dirf.db`, in the RPMB. When the hash is there and
+the file is gone, `open_dirh` returns `TEE_ERROR_SECURITY` unless `CFG_REE_FS_ALLOW_RESET=y`
+(`core/tee/tee_ree_fs.c:548-601`), and this build has `n`. So after such a flash OP-TEE opens and creates no REE FS
+object, the PKCS#11 TA's included, while the hash stays in the RPMB. The fTPM NV is in the RPMB and is not one of them.
 
 ### The NV protection level in the package
 
@@ -255,7 +262,13 @@ Read from shallow fetches of the pinned commits (not copied; cited only).
   recipe's line is explicit and agrees with the default.
   `CFG_REE_FS_TA=n` and `CFG_SECSTOR_TA_MGMT_PTA=n` stay set explicitly, as the defaults above are `y`.
   `test/platform_image_ftpm_test.sh` already fails when the `reefs` set drops either flag.
-- Not read: the meta-imx recipe's own `EXTRA_OEMAKE` (a platform-wide flag there would be visible only on a parse).
+- The meta-imx recipe's own `EXTRA_OEMAKE` sets no storage flag for this machine: `optee-os-common-imx.inc:45-48`
+  sets the two log levels only (meta-imx `2eb758f`,
+  `meta-imx-bsp/dynamic-layers/meta-arm/recipes-security/optee/`).
+- meta-imx has one bbappend that sets storage flags, `recipes-security/stmm-imx/optee-os_%.imx.bbappend:10-26` in the
+  same dynamic layer, for a machine with `stmm` in `MACHINE_FEATURES`. No machine file of meta-imx or meta-freescale
+  sets that at the pins, and this repository's build configuration does not either, so it adds nothing here. It sets
+  `CFG_REE_FS=n`, on which `trusted_imx95_optee_conf_check` stops the build under both selections.
 
 **The device tree's fTPM node.** `nxp-imx/linux-imx` `6e694eda40aa`, `arch/arm64/boot/dts/freescale/`:
 
