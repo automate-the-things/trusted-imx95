@@ -37,9 +37,12 @@ layers, each at the lock's commit:
 | meta-security | `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808` |
 | meta-timesys | `bf4ff1bb4c85bb7a1c65bc6f2cc6188ff5b76ef2` |
 | meta-virtualization | `30f1a9d7e5ef1b41c64ff4c3c40951133d548ed8` |
-| meta-imx (`rel_imx_6.18.37_2.1.0`) | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` |
+| meta-imx (`rel_imx_6.18.37_2.1.0_v1`) | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` |
 | meta-nxp-connectivity (`rel_imx_6.18.37_2.1.0`) | `12e139aa362660e2a7545b2924076038958e5144` |
 | meta-nxp-demo-experience (`rel_imx_6.18.37_2.1.0`) | `dd4e742a339c51f90dec8ea59c62add1f7f157fa` |
+
+For meta-imx the lock names the tag `rel_imx_6.18.37_2.1.0`, which upstream now has at another commit. The commit is
+the pin ([build.md](../secure-world/build.md)).
 
 ## The host tools
 
