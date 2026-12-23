@@ -116,7 +116,7 @@ and fails if it finds a proxy address, a private network address or an internal 
 
 | Symptom | Cause and fix |
 |---|---|
-| `docker-run: set CMD, ...` although you set it | `CMD` holds a double quote; move the command to a script |
+| `docker-run: set CMD, ...` although you set it | `CMD` holds double quotes around text with a space; move the command to a script |
 | `docker-run: CST_PATH=... is inside this checkout` | Move the Code Signing Tool out of the checkout |
 | `integration-test: IT_IMAGE_ID must be an image ID` | Give `sha256:` and 64 hex digits, not a tag |
 | `image-proxy-leak-check` reports a finding | Remove the image, take the address out of the Dockerfile or build arguments, and build again |
