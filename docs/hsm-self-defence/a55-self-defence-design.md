@@ -1,7 +1,7 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+**Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+Conflicts with this document are defects. Fix them here first.
 
 The design is **provisional** while the go-xkms and trusted-firmware `hsm-self-defence` rows,
 `system-manager-config` and the EdgeLock tamper-pin wiring are open. Nothing here was run on a

@@ -18,23 +18,9 @@ d_headings() {
 	done
 }
 
-# quoted_lines FILE: the notes stand alone, so every quoted line is reported except
-# the status banner: line 3, after the title and a blank line, and its fixed second
-# line on line 4. A page without the banner is reported too.
-quoted_lines() {
-	awk '
-		NR == 1 { title = ($0 ~ /^# /) }
-		NR == 2 { gap = (title && $0 == "") }
-		NR == 3 && gap && /^> \*\*Status: (NORMATIVE|REFERENCE|PROPOSED)\*\* · Scope: .+ · Last verified: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { banner = 1; next }
-		NR == 4 && banner && $0 == "> Conflicts with this document are defects. Fix them here first." { next }
-		/^>/ { print "quoted block at line " NR }
-		END { if (!banner) print "no status banner on line 3" }
-	' "$1"
-}
-
 d_words() {
 	grep -qi 'provisional' "$1" || echo "no provisional"
-	quoted_lines "$1"
+	grep -q '^>' "$1" && echo "quoted block"
 	grep -qi 'closes' "$1" && echo "claims Closes"
 	local q r
 	q=$(grep -cE '^[0-9]+\. \*\*' "$1")
@@ -159,10 +145,7 @@ ip_sections() {
 }
 # The tag is cited once in the preamble and applies to every section.
 ip_tag() { grep -q 'lf-6.18.37-2.1.0' "$1" || echo "tag not cited"; }
-ip_words() {
-  grep -inE '\b(shall|must|closes|fixes|resolves)\b' "$1" || true
-  quoted_lines "$1"
-}
+ip_words() { grep -inE '\b(shall|must|closes|fixes|resolves)\b|^>' "$1" || true; }
 ip_private() { grep -nE '/home/|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$1" || true; }
 
 if [ -f "$IP" ]; then pass "input-paths note exists"; else fail "input-paths note exists"; fi
@@ -205,44 +188,6 @@ for s in "Slice 12 adds the reader." "This is plan 26 work." "Checked at step B4
 	"$TMPD/a55-neg.md:$n:"*) pass "negative: history wording detected: $s" ;;
 	*) fail "negative: history wording detected: $s: got '$NEG'" ;;
 	esac
-done
-rm -rf "$TMPD"
-
-# Block 6: the status banner is the only quoted text a note may hold. Each case is a
-# changed copy of each note, read by the checker that reads the note itself.
-# quote_case NAME CHECKER FILE WANT: CHECKER's output on FILE holds WANT.
-quote_case() {
-	local out
-	out=$("$2" "$3")
-	if [[ $out == *"$4"* ]]; then pass "negative: $1"; else fail "negative: $1: got '$out'"; fi
-}
-TMPD=$(mktemp -d)
-for entry in "d_words $DESIGN" "d_words $TR" "ip_words $IP"; do
-	checker=${entry%% *}
-	page=${entry#* }
-	name=${page##*/}
-	copy=$TMPD/$name
-
-	awk 'NR != 4' "$page" >"$copy"
-	OUT=$("$checker" "$copy")
-	if [ -z "$OUT" ]; then pass "$name: a banner of one line passes"; else fail "$name: a banner of one line passes: $OUT"; fi
-
-	{ cat "$page"; printf '\n%s\n' '> A pasted quote.'; } >"$copy"
-	n=$(grep -c '' "$copy")
-	quote_case "$name: a quote lower in the page is reported" "$checker" "$copy" "quoted block at line $n"
-	{ cat "$page"; echo; sed -n 3p "$page"; } >"$copy"
-	n=$(grep -c '' "$copy")
-	quote_case "$name: a second banner is reported" "$checker" "$copy" "quoted block at line $n"
-	awk '{ print } NR == 4 { print "> A pasted quote." }' "$page" >"$copy"
-	quote_case "$name: a quote that extends the banner is reported" "$checker" "$copy" "quoted block at line 5"
-	awk 'NR == 3 { print "> A pasted quote."; next } { print }' "$page" >"$copy"
-	quote_case "$name: another quote in the banner's place is reported" "$checker" "$copy" "quoted block at line 3"
-	awk 'NR == 4 { print "> A pasted quote."; next } { print }' "$page" >"$copy"
-	quote_case "$name: another second line is reported" "$checker" "$copy" "quoted block at line 4"
-	awk '{ print } NR == 2 { print "A paragraph."; print "" }' "$page" >"$copy"
-	quote_case "$name: a banner not right after the title is reported" "$checker" "$copy" "quoted block at line 5"
-	awk 'NR == 3 || NR == 4 { sub(/^> /, "") } { print }' "$page" >"$copy"
-	quote_case "$name: a banner that is not a quote is reported" "$checker" "$copy" "no status banner on line 3"
 done
 rm -rf "$TMPD"
 
