@@ -1,14 +1,16 @@
 # Owner questions
 
-Every question on this page is open: the owner has decided none of them. A
-page that depends on one names it here by number and states it as open; no
-page treats an option below as settled. A recommendation is the advice given
-when the question was raised, not a decision.
+> **Status: REFERENCE** · Scope: questions about the trusted-imx95 device that wait for its owner · Last verified: 2026-12-23
+> The stamp covers the names, paths and question numbers on this page. It does not cover the vendor facts, which are as they stood when each question was raised.
+
+Each entry carries its own status. Where [SPEC.md](SPEC.md) states a rule on
+the same subject, SPEC.md holds. A page that depends on an open question names
+it here by number and states it as open. A recommendation is advice, not a
+decision.
 
 Each entry gives the question, its options, the recommendation if one was
-made, and its source: the note it came from, as it stood on `main` before
-the notes were removed from the public tree, with its section and item
-number. Vendor documents are cited by document, revision and section only
+made, and its source: a note, with its section and item number. The notes are
+not in the tree; `git log --all -- <path>` finds each one in the history. Vendor documents are cited by document, revision and section only
 ([references/](references/README.md)).
 
 ## boot-container
@@ -944,7 +946,7 @@ number. Vendor documents are cited by document, revision and section only
      Status: open.
 189. **Which side calls the enclave HSM API?** Options: (a) A55 Linux user
      space; (b) A55 OP-TEE; (c) the M7. No recommendation given; see
-     question 198. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
+     question 197. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
      §8 item 1. Status: open.
 190. **Which kernel carries the enclave driver?** Options: (a) NXP's
      `linux-imx` at the matching BSP branch; (b) mainline with NXP's patches;
