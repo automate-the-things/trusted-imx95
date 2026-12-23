@@ -1,6 +1,6 @@
 # IMA measurement log in the platform image
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The platform image carries Linux IMA as a measurement log only. It has no
@@ -234,17 +234,8 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - The systemd bbappend changes systemd's `PACKAGECONFIG` text; `ima` is already
   in the default list, so the built files are the same.
 
-A `--repro` run confirmed that the image stays reproducible with these inputs
-([build.md](../platform-image/build.md), "Reproducibility status"). Its two
-builds are identical. Against the inputs before IMA, rebuilt in the same
-container, the only differences are these:
-
-- the kernel `Image`, from the `ima.cfg` options and the three that IMA's
-  Kconfig selects: `CRYPTO_SHA1` built in, `SECURITY_PATH` and `TCG_CRB`;
-- `/etc/ima` and `/etc/ima/ima-policy` in the root file system.
-
-systemd's files are byte-identical, so the `PACKAGECONFIG` change builds the
-same files. Every other wic region is unchanged.
+A `--repro` run of the image with these inputs gives two identical builds
+([Reproducibility status](../platform-image/build.md#reproducibility-status)).
 
 ## Board validation list
 
