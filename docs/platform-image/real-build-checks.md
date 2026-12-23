@@ -1,6 +1,6 @@
 # Platform image: the checkers on a real build
 
-> **Status: REFERENCE** · Scope: trusted-imx95
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Provisional. Records three real `--repro` builds and what the image checkers said about their outputs. It decides nothing.
 
 Results and digests are those of the commit each run names, not of the current tree. Each finding below says whether
@@ -293,5 +293,3 @@ device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps s
    `Upstream-Status` line, and OE-core's patch QA stops `imx-system-manager:do_patch` on that. Each patch now carries a
    subject and `Upstream-Status: Inappropriate [project configuration]` above the diff, `sm.lock` pins the new patch
    digest, and `test/platform_image_test.sh` checks that every patch of the layer has the line.
-
-Both build trees were removed after these results were recorded.
