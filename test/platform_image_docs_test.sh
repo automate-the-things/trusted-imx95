@@ -258,7 +258,8 @@ run check_arch "$TMP_ROOT/arch-nomissing.md"
 check "an architecture.md copy without the Missing heading is reported (exit 1)" 1 "has no Missing section"
 
 # check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
-# merged pull request (#158 merged) and cite owner decision 1873, queue item 457.
+# merged pull request (#158 merged), and the page says that nothing writes the
+# eMMC boot partitions.
 check_emmc_questions() {
 	local f=$1 q n=0
 	[ -f "$f" ] && [ -r "$f" ] || {
@@ -275,21 +276,27 @@ check_emmc_questions() {
 		n=$((n + 1))
 		;;
 	esac
-	case $q in *'owner decision 1873, queue item 457'*) ;; *)
-		echo "Open questions do not cite owner decision 1873, queue item 457"
+	# One sentence, so a "nothing" or "never" elsewhere does not count.
+	[[ $(tr -s '[:space:]' ' ' <"$f") =~ (nothing|never|"not "|"none ")[^.]*(write|written)[^.]*"boot partition" ]] || {
+		echo "emmc-layout.md does not say that nothing writes the boot partitions"
 		n=$((n + 1))
-		;;
-	esac
+	}
 	[ "$n" -eq 0 ] || return 1
 }
 
 run check_emmc_questions "$doc"
 check "check_emmc_questions exits 0 on emmc-layout.md" 0
-expect "emmc-layout.md's open questions wait on no merged PR and cite owner decision 1873, queue item 457" test -z "$OUT"
+expect "emmc-layout.md's open questions wait on no merged PR, and nothing writes the boot partitions" test -z "$OUT"
 
 insert_after "$doc" '## Open questions' '3. Waits on PR #158.' "$TMP_ROOT/emmc-158.md"
 run check_emmc_questions "$TMP_ROOT/emmc-158.md"
 check "an emmc-layout.md copy whose questions wait on PR #158 is reported (exit 1)" 1 "merged PR #158"
+
+emmc=$(<"$doc")
+printf '%s\n' "${emmc//nothing writes/the test image writes}" >"$TMP_ROOT/emmc-writes.md"
+run check_emmc_questions "$TMP_ROOT/emmc-writes.md"
+check "an emmc-layout.md copy that lets a test image write the boot partitions is reported (exit 1)" 1 \
+	"does not say that nothing writes the boot partitions"
 
 rm -f "$TMP_ROOT/no-such-emmc.md"
 run check_emmc_questions "$TMP_ROOT/no-such-emmc.md"

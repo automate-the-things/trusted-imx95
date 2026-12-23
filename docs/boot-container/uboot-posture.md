@@ -1,13 +1,13 @@
-# boot-container: the pinned U-Boot's closed-device posture (measured)
+# boot-container: the pinned U-Boot's closed-device posture
 
-Row: `boot-container` ([SPEC.md](../SPEC.md)). Issues #313 and #376.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-03
+> Conflicts with this document are defects. Fix them here first.
 
-Status: measured, report only. Nothing here changes U-Boot's configuration, patches
-or recipe, and nothing was run on a board. The stored U-Boot environment is
-open, owner question 70, and the U-Boot prompt is open, owner question 71
-([owner-questions.md](../owner-questions.md)); this page measures where the
-pinned build stands against the closing values `scripts/uboot-posture-check.py`
-lists, and it does not choose them.
+This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). It gives where the pinned U-Boot
+build stands against the closing values that `scripts/uboot-posture-check.py` lists. The closing values are
+proposed, not decided: whether a closed device has a stored environment, a U-Boot prompt, and which boot
+paths stay needs the owner's approval. This page changes no U-Boot configuration, patch or recipe. No board
+was used.
 
 ## What was read
 
@@ -15,7 +15,7 @@ lists, and it does not choose them.
 | --- | --- |
 | U-Boot | `nxp-imx/uboot-imx` commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d` (branch `lf_v2026.04`), `boot-container/inputs.lock` `uboot_commit` |
 | U-Boot archive SHA-256 | `9d060f32c84b15c1ae2e9903c300d51b3088898b3ad80b95bca74c67ef6a4a52`, checked against `inputs.lock` `uboot_archive_sha256` before use |
-| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (tag `rel_imx_6.18.37_2.1.0`), `inputs.lock` `meta_imx_commit` |
+| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (upstream tag `rel_imx_6.18.37_2.1.0_v1`; the lock's comment names `rel_imx_6.18.37_2.1.0`, which is now at another commit, see [build.md](../secure-world/build.md)), `inputs.lock` `meta_imx_commit` |
 | meta-freescale | `ca31f33c5b5e433939c5f8442d2de56925d638bd`, `platform-image/manifest.lock` `layer_meta_freescale_commit` |
 | Machine | `imx95-19x19-lpddr5-frdm-pro` |
 | Defconfig | `imx95_19x19_frdm_pro_defconfig` (SHA-256 `26e4a635ef379d948db827cf725be0773ad2df2cb7629ab66a66ff8d867842ab`) |
@@ -31,8 +31,9 @@ How the defconfig was found, at the pinned commits:
   requires `conf/machine/include/imx95-evk.inc`; line 28 sets the U-Boot config
   base name to `imx95_19x19_frdm_pro`.
 - meta-freescale `conf/machine/include/imx95-evk.inc`, lines 20-21: the default
-  U-Boot config is `sd`, which maps to `<base name>_defconfig`. The `fspi` and
-  `sd-ecc` variants (lines 22-23) were not read.
+  U-Boot config is `sd`, which maps to `<base name>_defconfig`. `sd-ecc` (line 22)
+  maps to the same defconfig. `fspi` (line 23) maps to `<base name>_fspi_defconfig`,
+  which was not read.
 - meta-imx `meta-imx-bsp/recipes-bsp/u-boot/u-boot-imx_2026.04.bb` and
   `u-boot-imx-common_2026.04.inc` (line 11: the same U-Boot commit) add no
   configuration fragment; `meta-imx-sdk/recipes-bsp/u-boot/u-boot-imx_%.bbappend`
@@ -54,34 +55,34 @@ U-Boot itself was not built.
 1 with `--strict`). The checker printed no WARN line: every `#ifdef` in the
 environment resolved against the `.config`, and the one `#include` was read.
 
-| Item | Got | Closing value | Section | Owner question | State |
-| --- | --- | --- | --- | --- | --- |
-| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | 70 | OPEN |
-| `ENV_WRITEABLE_LIST` | n | y | §5.1 | 70 | OPEN |
-| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | 70 | OPEN |
-| `ENV_APPEND` | n | y | §5.1 | 70 | OPEN |
-| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | 70 | OPEN |
-| `ENV_OVERWRITE` | y | n | §5.1 | 70 | OPEN |
-| `APPEND_BOOTARGS` | n | n | §5.1 | 69 | CLOSED |
-| `CMDLINE` | y | n | §5.2 | 71 | OPEN |
-| `BOOTDELAY` | 2 | -2 | §5.2 | 71 | OPEN |
-| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | 71 | OPEN |
-| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | 71 | OPEN |
-| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | 72 | OPEN |
-| `BOOTMETH_EXTLINUX` | y | n | §5.3 | 72 | OPEN |
-| `BOOTMETH_EFILOADER` | y | n | §5.3 | 72 | OPEN |
-| `BOOTMETH_SCRIPT` | y | n | §5.3 | 72 | OPEN |
-| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | 72 | OPEN |
-| `CMD_FASTBOOT` | y | n | §5.3 | 72 | OPEN |
-| `CMD_USB_SDP` | y | n | §5.3 | 72 | OPEN |
-| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | 72 | OPEN |
-| `CMD_DFU` | y | n | §5.3 | 72 | OPEN |
-| `CMD_FUSE` | y | n | §5.3 | 72 | OPEN |
-| `CMD_MEMORY` | y | n | §5.3 | 72 | OPEN |
-| `CMD_GO` | y | n | §5.3 | 72 | OPEN |
-| `env:sec_boot` | no | yes | §5.1 | 70 | OPEN |
-| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | 72 | OPEN |
-| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | 72 | OPEN |
+| Item | Got | Closing value | Section | State |
+| --- | --- | --- | --- | --- |
+| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | OPEN |
+| `ENV_WRITEABLE_LIST` | n | y | §5.1 | OPEN |
+| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | OPEN |
+| `ENV_APPEND` | n | y | §5.1 | OPEN |
+| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | OPEN |
+| `ENV_OVERWRITE` | y | n | §5.1 | OPEN |
+| `APPEND_BOOTARGS` | n | n | §5.1 | CLOSED |
+| `CMDLINE` | y | n | §5.2 | OPEN |
+| `BOOTDELAY` | 2 | -2 | §5.2 | OPEN |
+| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | OPEN |
+| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | OPEN |
+| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | OPEN |
+| `BOOTMETH_EXTLINUX` | y | n | §5.3 | OPEN |
+| `BOOTMETH_EFILOADER` | y | n | §5.3 | OPEN |
+| `BOOTMETH_SCRIPT` | y | n | §5.3 | OPEN |
+| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | OPEN |
+| `CMD_FASTBOOT` | y | n | §5.3 | OPEN |
+| `CMD_USB_SDP` | y | n | §5.3 | OPEN |
+| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | OPEN |
+| `CMD_DFU` | y | n | §5.3 | OPEN |
+| `CMD_FUSE` | y | n | §5.3 | OPEN |
+| `CMD_MEMORY` | y | n | §5.3 | OPEN |
+| `CMD_GO` | y | n | §5.3 | OPEN |
+| `env:sec_boot` | no | yes | §5.1 | OPEN |
+| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | OPEN |
+| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | OPEN |
 
 What the three environment items rest on:
 
@@ -109,7 +110,7 @@ What the three environment items rest on:
 `9c7823acd4cf990fe9135afb44aef516a8be07f1f5a02bd635d9ce77862900c7`), resolved the
 same way, was read for comparison. Its resolved `.config` (SHA-256
 `6266c13a63b791f737f396e276cdb652334a22a6983e4a69715a7a334340fe16`) differs from the
-FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
+FRDM Pro one in 115 symbols; the two defconfigs differ in 46 symbols.
 
 - Posture items: the only difference is `BOOTCOMMAND`. The EVK runs
   `sr_ir_v2_cmd` first and scans with `-lb` (boot as it scans); the FRDM Pro
@@ -216,14 +217,33 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    m4-1.4.19.tar.xz `63aede5c6d33b6d9b13511cd0be2cac046f2e70fd0a07aa9573a04a82783af96`),
    not with the Yocto build's `bison-native` and `flex-native`. The `.config`
    was not compared with one from a BitBake run.
-5. Only the default `sd` U-Boot config was read; the `fspi` and `sd-ecc`
-   variants and the SPL symbols were not judged.
+5. Only the defconfig of the `sd` and `sd-ecc` U-Boot configs was read; the
+   `fspi` variant and the SPL symbols were not judged.
 
-## Using the checker
+## What the checker prints
 
-`scripts/uboot-posture-check.py --help` gives the options. It reads a resolved
-`.config`, or a defconfig with `--defconfig` (it then prints
-`WARN unresolved: Kconfig defaults not applied` and reports an absent symbol as
-UNKNOWN), and with `--env` a board `.env` file. It writes and fetches nothing.
-`--strict` exits 1 when any item is OPEN or UNKNOWN; a usage error, a missing
-file or a malformed line exits 2. `test/uboot_posture_check_test.sh` covers it.
+The arguments and exit codes are in [cli.md](cli.md#uboot-posture-checkpy). The checker prints its WARN
+lines, then one line for each item, then a summary:
+
+```
+OPEN CMD_FUSE got=y want=n (§5.3, owner Q4)
+SUMMARY uboot-posture: 1 closed, 25 open, 0 unknown
+```
+
+- `CLOSED`: the setting has the closing value. `OPEN`: it does not. `UNKNOWN`: the input does not show it.
+- `§5.1` is the stored environment, `§5.2` the prompt and autoboot, `§5.3` the boot paths.
+- `owner Q<k>` names the open choice the item belongs to: `Q1` how the kernel is authenticated, `Q2` the
+  stored environment, `Q3` the prompt, `Q4` the boot paths.
+
+There are 23 items from the configuration, and 26 with `--env`.
+
+Example, on the pinned U-Boot unpacked in `<uboot>`, without resolving Kconfig:
+
+```sh
+scripts/uboot-posture-check.py --defconfig \
+    --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env --include-dir <uboot>/include \
+    <uboot>/configs/imx95_19x19_frdm_pro_defconfig
+```
+
+This form reports `0 closed, 10 open, 16 unknown`, because the defaults Kconfig sets are not known.
+`test/uboot_posture_check_test.sh` covers the checker.

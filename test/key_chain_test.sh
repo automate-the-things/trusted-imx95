@@ -29,6 +29,7 @@ for want in \
 	"ok: blob under the made-up master key refused at cmac" \
 	"ok: blob with a wrong signature tag refused at tlv" \
 	"ok: flipped signed byte refused at step 3" \
+	"ok: message with a non-zero user fixed info digest refused at message" \
 	"okp-chain-test: OK"; do
 	if [[ $out == *"$want"* ]]; then ok "output has: $want"; else bad "output lacks: $want"; fi
 done

@@ -21,7 +21,8 @@ Checks, each one line of output:
   files: .proto, .thrift, .capnp, .fbs, .avsc, .asn1, OpenAPI or AsyncAPI
   documents) or implements xkmsd (Go sources, go.mod, a cmd/xkmsd directory).
 - B4 owner: every document under docs/hsm-device-protocol/ names go-xkms
-  #1521, the issue where go-xkms owns the protocol.
+  #1521, the issue where go-xkms owns the protocol. B1 and B4 take go-xkms#1573,
+  the open issue for the same work, in its place.
 - B5 release: every image recipe of xkmsd or go-xkms fetches a tagged go-xkms
   release (a `tag=` in the go-xkms entry of SRC_URI, comments and other
   variables not counted, no `branch=`, no AUTOREV), as
@@ -78,6 +79,14 @@ ROW_SENTENCES = (
 SENTENCE_END = re.compile(r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+|\n|<br\s*/?>")
 
 
+# The open go-xkms issue for the same work counts as go-xkms #1521.
+SUCCESSOR = re.compile(r"go-xkms ?#1573\b")
+
+
+def owner_issue(text):
+    return SUCCESSOR.sub("go-xkms #1521", text)
+
+
 def read(path):
     with open(path, encoding="utf-8") as fh:
         return fh.read()
@@ -96,7 +105,7 @@ def b1_row(tree):
     row = spec_row(read(os.path.join(tree, "docs", "SPEC.md")), "hsm-device-protocol")
     if row is None or len(row) < 3:
         return ["docs/SPEC.md has no hsm-device-protocol row"]
-    requirements = row[2]
+    requirements = owner_issue(row[2])
     faults = [f"the row does not state {what} ({needle!r})" for what, needle in ROW_FACTS if needle not in requirements]
     sentences = SENTENCE_END.split(requirements)
     for what, needle, statement in ROW_SENTENCES:
@@ -223,9 +232,9 @@ def b4_owner(tree):
         return ["docs/hsm-device-protocol/ holds no document"]
     faults = []
     for path in docs:
-        if "go-xkms #1521" not in read(path):
+        if "go-xkms #1521" not in owner_issue(read(path)):
             rel = os.path.relpath(path, tree).replace(os.sep, "/")
-            faults.append(f"{rel} does not name go-xkms #1521")
+            faults.append(f"{rel} does not name go-xkms #1521 (or go-xkms#1573)")
     return faults
 
 

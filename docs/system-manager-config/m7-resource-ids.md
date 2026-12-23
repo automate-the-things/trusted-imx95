@@ -1,15 +1,17 @@
 # M7 grants and resource identifiers at the pinned imx-sm
 
-Row: `system-manager-config` (issue #379). Documentation only.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 This page records, for the Cortex-M7 logical machine (LM1 `M7`), which grants and owned resources the pinned System
 Manager board file gives it, and the identifiers the board file and the device files attach to them. Each entry cites
-a file and line of the pinned source. It gives the board-file facts behind owner questions 255 to 259
-in [owner-questions.md](../owner-questions.md); those questions stay open.
+a file and line of the pinned source. What the M7 may do with these grants is in
+[architecture.md](architecture.md#security-constraints).
 
 ## 1. Source and pin
 
-All paths are in `https://github.com/nxp-imx/imx-sm` at the commit [`system-manager/sm.lock`](../../system-manager/sm.lock)
+All paths are in `https://github.com/nxp-imx/imx-sm` at the commit
+[`system-manager/sm.lock`](../../system-manager/sm.lock)
 pins (`sm_commit=eec232878ab7dd460f5a8f3767d39dc7e9412efa`, tag `lf-6.18.37-2.1.0`). Line numbers are those of the
 unpatched files at that commit.
 
@@ -25,7 +27,8 @@ unpatched files at that commit.
 The repository's delta is [`system-manager/patches/`](../../system-manager/patches/): patch 0001 changes the M7 fault
 reactions (B lines 433-437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404, 412), patches 0003
 and 0004 do not touch the M7 block (0004 adds three fault lines to LM0's list, before it).
-[`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after the four patches and is the file `scripts/sm-grants-check.sh` holds every build to.
+[`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after the four patches and is the
+file `scripts/sm-grants-check.sh` holds every build to.
 
 ## 2. The M7 logical machine
 
@@ -112,19 +115,20 @@ Notes on what the table shows:
 ## 5. Power domains
 
 The SM grants a power domain to the agent that owns a resource in it. Power-domain identifiers are the slice indices of
-[power-domains.txt](../../system-manager/power-domains.txt) (column 1; sources in [power-domain-map.md](power-domain-map.md)).
+[power-domains.txt](../../system-manager/power-domains.txt) (column 1; sources in
+[power-domain-map.md](power-domain-map.md)).
 
 | Power domain | Id (slice index) | Owner in the patched file | Why | Cite |
 |---|---|---|---|---|
-| `PD_M7` | 17 | M7 | start step 1 and stop step 2 of LM1 in every select; `M7P` carries it (M 39) | B 351, 358, 363; power-domains.txt line 44 |
-| `PD_WAKEUP` | 22 | SM | automatic domain (D 62); holds the M7MIX TCM memory (M 48) and the M7's UARTs, timers and `WDOG5` | power-domains.txt line 49 |
-| `PD_AON` | 1 | SM | automatic domain (D 57); holds `MU_ELE5` (A 50) | power-domains.txt line 28 |
-| `PD_NETC` | 18 | AP-NS | every NETC resource is in it (N 43-71); `AP-NS` owns `NETC`, `NETC0` to `NETC2`, `NETC_ECAM`, `NETC_EMDIO0`, `NETC_IERB`, the `NETC_LDID*`, `NETC_PRB`, `NETC_TIMER0`, `NETC_VSI*` (B 818-840); the M7 owns none of them (B 396-416) | power-domains.txt line 45 |
+| `PD_M7` | 17 | M7 | start step 1 and stop step 2 of LM1 in every select; `M7P` carries it (M 39) | B 351, 358, 363; power-domains.txt line 42 |
+| `PD_WAKEUP` | 22 | SM | automatic domain (D 62); holds the M7MIX TCM memory (M 48) and the M7's UARTs, timers and `WDOG5` | power-domains.txt line 47 |
+| `PD_AON` | 1 | SM | automatic domain (D 57); holds `MU_ELE5` (A 50) | power-domains.txt line 26 |
+| `PD_NETC` | 18 | AP-NS | every NETC resource is in it (N 43-71); `AP-NS` owns `NETC`, `NETC0` to `NETC2`, `NETC_ECAM`, `NETC_EMDIO0`, `NETC_IERB`, the `NETC_LDID*`, `NETC_PRB`, `NETC_TIMER0`, `NETC_VSI*` (B 818-840); the M7 owns none of them (B 396-416) | power-domains.txt line 43 |
 
 `NETC` itself carries `CLK_ENETREF` and `CLK_ENETTIMER1` (N 39-42) and is owned by `AP-NS` (B 818). Consequently the
 M7 holds no power-domain, clock or reset grant on the network side, and its route to taking the network down is the
-`LMM_2` and `SYS` grants of section 3, as owner question 255
-describes.
+`LMM_2` and `SYS` grants of section 3
+([architecture.md, "Power domains and PHYs"](architecture.md#power-domains-and-phys)).
 
 ## 6. Performance domain and clocks
 
@@ -133,25 +137,18 @@ LM0 block under "Modified via PERF protocol" with `ALL` (B 161, 180); the M7 has
 UART, timer and watchdog clocks come with their resources (`CLK_LPUART3`, `CLK_LPUART7`, `CLK_LPTMR2` and
 `CLK_TSTMR2` in W 53, 61, 84, 139; `CLK_LPTMR1` in A 102).
 
-## 7. Corrections to earlier pages
+## 7. Points to note
 
-Read against this board file, three statements of earlier notes on the M7 resource map,
-since removed from this repository, are superseded:
-
-- The board file does grant the M7 `SYS ALL` (B 392) and `MU_ELE5` (B 411), and owns `M7P` (B 396).
-- The board file gives the M7 both `LPUART3` and `LPUART7` (B 404, 405), not one in place of the other.
-- It gives the M7 all four pins, `GPIO_IO14/15` and `GPIO_IO36/37` (B 420-423), not one pair in place of the other.
-
-[`m7-grants.txt`](../../system-manager/m7-grants.txt) and [`power-domains.txt`](../../system-manager/power-domains.txt)
-already agree with the board file and the four patches line by line, so neither changes.
+- The board file grants the M7 `SYS ALL` (B 392) and `MU_ELE5` (B 411), and the M7 owns `M7P` (B 396).
+- The M7 has both `LPUART3` and `LPUART7` (B 404, 405).
+- The M7 has all four pins: `GPIO_IO14`, `GPIO_IO15`, `GPIO_IO36` and `GPIO_IO37` (B 420-423).
+- Patch 0002 removes the M7's test grants, so the patched file has fewer M7 lines than the board file. The result is
+  [`m7-grants.txt`](../../system-manager/m7-grants.txt), which every build checks.
 
 ## 8. Not recorded here
 
-- The numeric SCMI clock, performance-domain and reset-domain identifiers (for `CLK_M7SYSTICK`, `PERF_M7` and the
-  M7's peripheral clocks) are enumerators in the System Manager's generated and device C headers and in Linux's
-  `imx95-power.h` and `imx95-clock.h`; they are not stated in any board or device configuration file, and this page
-  does not give them.
-- The power-domain identifiers in section 5 are the slice indices recorded in `power-domains.txt`; the matching
-  enumerators in the C headers are not re-read here.
+- The numeric identifiers are not in any board or device configuration file. Those of every SCMI permission the M7
+  holds, clocks and `PERF_M7` included, are in [`m7-scmi.txt`](../../system-manager/m7-scmi.txt), taken from the
+  pinned headers and checked in every build ([build.md](build.md), section 7c). This page gives no reset-domain
+  identifiers: the M7 holds no reset-domain permission.
 - The definitions of `MU8_B` and `V2X_SHE1` are in mix files not listed in section 1.
-- Patch 0002 (the removal of the M7's test grants) is settled: patches 0001 to 0004 are the accepted configuration (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 379, Q1).
