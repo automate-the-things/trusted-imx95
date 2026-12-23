@@ -1,7 +1,8 @@
 # Platform image: eMMC layout
 
-> **Status: proposed, pending owner approval.** Scope: trusted-imx95 `platform-image`, part of the image build system
-> (#14). Last verified: 2026-12-23.
+> **Status: REFERENCE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+
+Layout status: proposed, pending owner approval. The layout is part of the image build system (#14).
 
 This page lists, region by region, where each piece of the image sits on the FRDM-IMX95-PRO's eMMC, with the source
 of each fact. A fact without a source is marked **unconfirmed**. The page decides nothing.
