@@ -37,7 +37,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign ecdsa-p256 <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | blocked. RAM-only: a test key store whose blob directory is a tmpfs, a volatile key, neither flag |
 | K1 | `head -c 64 /dev/urandom > k1-msg.bin`, then the probe | `k1-msg.bin`, `k1-sig.bin`, `k1-pub.bin`, `k1-trace.jsonl` | blocked. RAM-only: as B4, with a volatile P-384 key |
 | K2 | `ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>`, from a tmpfs | `k2-trace.jsonl` | RAM-only: the binary runs from a tmpfs and sends nothing to the enclave. Waits for the physical board |
-| B5 | none | none | never run here: it needs a configured counter split, which is a fuse write. It waits for a board the owner assigns for it |
+| B5 | none | none | never a step here: it needs a configured counter split, which is a fuse write. It waits for a board the owner assigns for it |
 
 ### B1: the enclave node and the daemon
 
@@ -80,7 +80,8 @@ succeeds on a provisioned device and fails when no configuration exists (`hsm_de
 split therefore cannot give a success reply. A count of zero for the enclave does not show that the whole partition is
 unconfigured either.
 
-B4 and K1 may run only on a board with no split configured. B3 cannot show that, so both stay blocked until the owner
+B4 and K1 run only after B3 shows that no split is configured, and only with a test key store whose blobs stay on a
+tmpfs, never on the eMMC. No B3 result shows that, so both stay blocked until the owner
 decides what evidence stands in for it.
 
 ### B4: a signature from a key in the enclave
