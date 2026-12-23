@@ -1,6 +1,6 @@
 # system-manager-config — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This page is the detail of the `system-manager-config` row of [SPEC.md](../SPEC.md): what the System Manager
@@ -40,10 +40,10 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The board boots on the Cortex-M33 (UM12527 §2.3), the core the System Manager runs on
   ([SPEC.md](../SPEC.md), Boundaries).
 - The per-core debug UARTs are described in UM12527 §2.19.
-- The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
-  model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). The clocks, power domains
-  and resources the System Manager controls are not given there; IMX95RM is held (IMX95RM Ch. 17 to
-  IMX95RM Ch. 20). The power-domain facts the design uses are in [power-domain-map.md](power-domain-map.md);
+- The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the functional
+  characteristics and the programming model (IMX95CEC Rev. 8; [references/README.md](../references/README.md),
+  "NXP documents"). It names power modes and the 16 resource domains as features, without detail for each domain or
+  clock. That detail is in IMX95RM, which is held (IMX95RM Ch. 17 to IMX95RM Ch. 20). The power-domain facts the design uses are in [power-domain-map.md](power-domain-map.md);
   the rest is not recorded (see [Missing](#missing)).
 
 ## What the Cortex-M7 needs from it
