@@ -21,12 +21,13 @@ TRUSTED_IMX95_FTPM_NV ?= "reefs"
 # CFG_INSECURE follows the selection, not the hardening set below. Without RPMB
 # the REE FS has no rollback counter: at OPTEE_COMMIT the i.MX tree has only
 # the weak nv_counter_get_ree_fs/nv_counter_incr_ree_fs_to, which return
-# TEE_ERROR_NOT_IMPLEMENTED (core/kernel/nv_counter.c:8-16), and open_dirh and
+# TEE_ERROR_NOT_IMPLEMENTED (core/kernel/nv_counter.c:9-17), and open_dirh and
 # commit_dirh_writes go on past that only with CFG_INSECURE=y
-# (core/tee/tee_ree_fs.c:626-632, :665-675). With n every REE FS object open
+# (core/tee/tee_ree_fs.c:627-633, :666-675). With n every REE FS object open
 # and commit fails, so reefs is a development configuration: CFG_INSECURE=y.
-# rpmb keeps the REE FS counter in the RPMB (CFG_REE_FS_INTEGRITY_RPMB, the
-# default when the RPMB FS is on, mk/config.mk:173) and is built CFG_INSECURE=n.
+# rpmb keeps the hash of dirf.db in the RPMB instead (CFG_REE_FS_INTEGRITY_RPMB,
+# the default when the RPMB FS is on, mk/config.mk:174;
+# core/tee/tee_ree_fs.c:548-619) and is built CFG_INSECURE=n.
 # TRUSTED_IMX95_FTPM_NV_CONF is what the generated conf.mk must show for each.
 TRUSTED_IMX95_FTPM_NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y"
 TRUSTED_IMX95_FTPM_NV_FLAGS[rpmb] = "CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_INSECURE=n"

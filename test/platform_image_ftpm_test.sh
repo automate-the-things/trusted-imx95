@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of the firmware TPM image configuration (SPEC row ftpm,
-# approved; issue #378; provisional defaults): the revision pins match
+# approved; issue #378): the revision pins match
 # docs/secure-world/build.md, the NV storage follows TRUSTED_IMX95_FTPM_NV (REE FS
 # by default, RPMB only under rpmb), and the debug image
 # installs tpm2-tools by name; the production image gets it through the EK package.
