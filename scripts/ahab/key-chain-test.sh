@@ -129,8 +129,11 @@ head -c 32 /dev/urandom >"$work/raw.bin"
 sha256sum "$work/raw.bin" | cut -d ' ' -f 1 >"$work/want.hex"
 blob() { # blob <master key hex file> <output name>
 	# The key_import configuration of okp-msg-config.sh; a shell function, so the
-	# master key reaches no command line.
-	okp_key_import_config "$2.bin" "$(tr -d '[:space:]' <"$1")" >"$work/$2.yaml"
+	# master key reaches no command line. Read on its own line: set -e does not
+	# see a failed read inside an argument or a local declaration.
+	local mk
+	mk=$(tr -d '[:space:]' <"$1")
+	okp_key_import_config "$2.bin" "$mk" >"$work/$2.yaml"
 	(cd "$work" && "$nxpimage" signed-msg tlv export -c "$2.yaml") >"$work/tlv.log" 2>&1 ||
 		{ tail -n 5 "$work/tlv.log" >&2; die "nxpimage signed-msg tlv export failed for $2"; }
 	[ -s "$work/$2.bin" ] || die "nxpimage signed-msg tlv export wrote no $2.bin"
