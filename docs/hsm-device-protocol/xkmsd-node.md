@@ -40,7 +40,7 @@ Each item is proposed, pending owner approval, unless its status says decided.
 |---|---|---|---|
 | R1 | xkmsd runs on the A55 Linux side of the platform image | decided | owner decision (#24); SPEC rows `platform-image`, `hsm-device-protocol` |
 | R2 | xkmsd performs key operations through the enclave HSM API; the A55 is the caller. The packaged configuration has no enclave backend yet (section 1) | decided | owner decision (#24); SPEC row `device-lifecycle` |
-| R3 | The image carries the enclave driver. NXP's tree has it, mainline does not, so the image builds on NXP's kernel tree or carries its patches | proposed, pending owner approval | SPEC row `platform-image`; [xkmsd-node.cfg](../../platform-image/recipes-kernel/linux/files/xkmsd-node.cfg), [kernel-required.txt](../../platform-image/kernel-required.txt) |
+| R3 | The image carries the enclave driver. NXP's tree has it (`CONFIG_IMX_SEC_ENCLAVE`), so the image builds on NXP's kernel tree or carries its patches. That mainline lacks it is **unconfirmed**: this repository pins no mainline kernel | proposed, pending owner approval | SPEC row `platform-image`; [xkmsd-node.cfg](../../platform-image/recipes-kernel/linux/files/xkmsd-node.cfg), [kernel-required.txt](../../platform-image/kernel-required.txt) |
 | R4 | The user-space enclave library is pinned with the kernel of the same BSP release: the layers by tag and commit, the library by branch, commit and archive digest | proposed, pending owner approval | `platform-image/manifest.lock`; `secure-key-handling/ele-lib.lock`; [ele-lib-pins.md](../secure-key-handling/ele-lib-pins.md) |
 | R5 | The key store blob storage has a place on the image, and a key update counts as committed only when the enclave acknowledges both the strict-operation flag and the monotonic-counter flag | proposed, pending owner approval | SPEC row `secure-key-handling`; [client.md](../secure-key-handling/client.md) |
 | R6 | The enclave device node is reachable only by the xkmsd service account. The rule sets owner root, group `xkmsd` and mode 0660, so root and every member of that group can open it | decided | owner decision 1873, queue item 479; threat model TH9; [trusted-imx95-image.bb](../../platform-image/recipes-core/images/trusted-imx95-image.bb); [client.md](../secure-key-handling/client.md); [enclave-access.bb](../../platform-image/recipes-security/enclave-access/enclave-access.bb), [90-enclave-access.rules](../../platform-image/recipes-security/enclave-access/files/90-enclave-access.rules), [10-enclave.conf](../../platform-image/recipes-security/enclave-access/files/10-enclave.conf) |
@@ -64,8 +64,13 @@ For go-xkms, which has to define them first (go-xkms #1521):
 
 For the owner, or for this repository:
 
-4. Whether the enclave interface allows several processes at once, its message size limit and its behaviour after an enclave reset. NXP's driver gives each open descriptor its own context but allows one command in flight per interface, and shows no reset handling beyond a timeout. Still **unconfirmed**: the message size limit, and what a descriptor sees after an enclave reset.
-5. Whether the enclave driver works on the FRDM-IMX95-PRO: **unconfirmed**.
+4. Whether the enclave interface allows several processes at once, its message size limit and its behaviour after an enclave reset. The driver source at the kernel commit in `platform-image/manifest.lock` (`drivers/firmware/imx/se_ctrl.c`, `ele_common.c`) shows this:
+   - Several processes can open the interface. Each open descriptor has its own context, and one command is in flight per interface; the others wait.
+   - The size field in the message header is 8 bits and counts 32-bit words, so a command message is at most 1020 bytes. The driver refuses a message whose length differs from that field.
+   - The driver has no handling for an enclave reset, only a response timeout. The first command from user space raises the default timeout from 5 seconds to 5000 seconds; `/sys/kernel/se/se_rcv_msg_timeout` changes it. After a timeout, the driver refuses commands with `EBUSY` until a late response arrives or the `circuit_breaker_reset` attribute is written.
+
+   Still **unconfirmed**: whether the enclave itself accepts less than the driver's limit, and what a descriptor sees after an enclave reset.
+5. Whether the enclave driver works on the FRDM-IMX95-PRO: **unconfirmed**. The board's device tree in the pinned kernel describes the enclave interface.
 6. The IMA log and the runtime integrity form (R9; threat model TH17).
 7. The 10 GbE card: its availability and documentation, and the DMA protection its port needs.
 
