@@ -24,11 +24,9 @@ partition, needs rework or arms tamper detection. A record or a note taken
 from a step names none of the placeholders' values: no address, host name,
 passphrase or key goes into this repository.
 
-A full restore is not run on the real board as evidence for this row. That
-rule, the recommended answer to question Q1 of the plan, is
-accepted (owner decision 1873, queue item 456: every recommendation of the
-board-row plans accepted as written): a full restore (the eMMC user area and
-both boot partitions) is not a step of this run. It returns the board to
+A full restore is not run on the real board as evidence for this row: a full
+restore (the eMMC user area and both boot partitions) is not a step of this
+run. It returns the board to
 stock, which erases xkmsd, its configuration, the key store and the deploy
 backups (they are on the same eMMC), and a boot-partition write that is
 interrupted leaves a board that starts only from another boot source. The
