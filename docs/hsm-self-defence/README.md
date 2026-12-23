@@ -28,14 +28,19 @@ NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `h
 measurement-only IMA log be built. It fails on:
 
 - a build file that names `tamper_event`, `quarantine` or any other path under `hsm-self-defence/`. Build files are the
-  Makefile and its includes, `scripts/`, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` and
+  Makefile and its includes, every file under `scripts/` but the check itself, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` and
   `.sh` files under `platform-image/`;
 - a Makefile include that it cannot resolve;
-- a missing source file of the feature, or a new file under `hsm-self-defence/` other than the detector's;
-- another make target or script that carries the feature's name;
-- an IMA appraisal or EVM option, or an IMA rule other than `measure` and `dont_measure`;
-- a changed fixed sentence in the feature's row of `docs/SPEC.md` or its line in `ROADMAP.md`, or a missing-document
-  entry that is gone from `docs/references/README.md`.
+- a missing `.c` or `.h` file of the parser, the state machine, the detector or the reader, or a new file under
+  `hsm-self-defence/` other than `a55/detector*` and `a55/reader*`. A missing `detector_main.c` or
+  `detector-collect.sh` is not noticed;
+- another make target whose name contains the feature's name, or another file in `scripts/` whose name starts with it;
+- an IMA appraisal, IMA architecture-policy or EVM option set in `ima.cfg`, or a rule in `ima-policy` other than
+  `measure` and `dont_measure`;
+- a changed status, folder or fixed sentence in the feature's row of `docs/SPEC.md`, or changed fixed words in its
+  lines in `ROADMAP.md`;
+- `docs/references/README.md` without an entry for IMX95RM or for the i.MX 95 Security Reference Manual that names the
+  feature.
 
 ## Security constraints
 
@@ -52,7 +57,7 @@ These are this project's design constraints for the folder, not vendor statement
   ([a55-tamper-response-design.md](a55-tamper-response-design.md)).
 - A production image is to disable debugfs ([a55-self-defence-design.md](a55-self-defence-design.md)). The image does not
   do this yet: no kernel fragment and no required kernel option of the image turns it off.
-- A key deletion counts only when the enclave acknowledges both the strict flag and the monotonic-counter flag, and it
-  is not counted as irreversible until hardware shows a restored pre-deletion blob is rejected after a reset.
+- A key deletion counts as rollback-protected only when the enclave acknowledges both the strict flag and the
+  monotonic-counter flag, and it is not counted as irreversible until hardware shows a restored pre-deletion blob is rejected after a reset.
 - The board's long-term keys stay in the enclave; the fTPM's identity keys in OP-TEE are not board keys. Software
   cryptography on the A55 makes no claim against power, electromagnetic or fault attacks.
