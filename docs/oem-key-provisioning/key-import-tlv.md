@@ -12,8 +12,9 @@ test key, then parses and verifies it.
 **This proves nothing about a real device and documents no production import path.** A throwaway P-256 key stands in
 for the device key-agreement key; the wrapping key is derived from it only for this test. Nothing is sent to a board,
 no fuse or life-cycle step is involved, and this file gives no command to import a blob into a device. No key exchange
-or import runs on a development board, not even a volatile one on throwaway keys, until the condition in
-[architecture.md](architecture.md#order-of-the-steps) is met.
+or import runs on a development board, not even a volatile one on throwaway keys, until a reader who holds
+RM00284 Rev. 4.5 confirms that such a run writes neither the key store's non-volatile storage nor a counter bit, and
+that it does not need the SRK hash fused ([architecture.md](architecture.md#order-of-the-steps)).
 
 `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them.
 Keys that protect a fleet wait for the owner's key ceremony decisions; wrapping or import keys held in memory or in files are
