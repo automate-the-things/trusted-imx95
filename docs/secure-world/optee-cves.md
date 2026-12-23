@@ -1,8 +1,10 @@
 # OP-TEE CVE state of the pinned tree (imx-optee-os, i.MX 95)
 
-> Status: measured, report only (#377, plan slice 4). This page changes no build input and closes no finding. It
-> reports whether the pinned OP-TEE tree carries the fixes for the four OP-TEE CVEs
-> [architecture.md](architecture.md) names in its OP-TEE requirement.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-08
+> Conflicts with this document are defects. Fix them here first.
+
+Whether the pinned OP-TEE tree carries the fixes for the four OP-TEE CVEs [architecture.md](architecture.md) names in its
+OP-TEE requirement. Every flag of the checker is in [cli.md](cli.md).
 
 ## 1. Result
 
@@ -17,8 +19,8 @@ FAIL open: CVE-2026-53763 core/crypto/aes-gcm.c lacks the fix pattern (fix 72139
 SUMMARY optee-cves: fixed=0 open=4 unread=0
 ```
 
-The finding stays open. What closes it (a BSP release that carries OP-TEE 4.11.0, chosen with the baseline) is an
-owner question of [docs/plans/377.md](../plans/377.md), slice 9; this page decides nothing about it.
+The finding stays open. It closes with the NXP release that carries OP-TEE 4.11.0, taken with the BSP baseline; no
+private patch is carried ([architecture.md](architecture.md)).
 
 ## 2. What was read
 
