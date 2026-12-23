@@ -46,7 +46,7 @@ and 39.
   files 95794 rev B1, netlist, U12).
 - `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors
   (R13 and R14, both fitted; design files 95794 rev B1, netlist and BOM), not straight. Their
-  pull-down at reset (IMX95RM §7.1.2, Table 32, p. 212) does not count against them:
+  pull-down at reset (IMX95RM Rev. 7 §7.1.2, Table 32, p. 212) does not count against them:
   `GPIO_IO24` has the same one.
 - `GPIO_IO14`, `IO15`, `IO36` and `IO37` are granted to the M7 by the stock System
   Manager configuration (`configs/other/mx95frdm-pro.cfg` at the `imx-sm` commit in
@@ -111,13 +111,13 @@ These come from documents and source files, not from a measurement.
 
 - **Pin config.** `0x31e` is the value the pinned board file gives the `GPIO_IO34` interrupt
   input and the LPUART6 pads. It means pull-up on (bit 9), pull-down off (bit 10), X4 drive
-  strength and fast slew (IMX95RM §33.3.2.158, pp. 1413-1415).
+  strength and fast slew (IMX95RM Rev. 7 §33.3.2.158, pp. 1413-1415).
 - **Pull-up strength.** At 3.3 V about 37 kOhm (18 to 72); at 1.8 V about 22 kOhm (12 to 49)
   (IMX95CEC Rev. 8, Table 36, p. 37). These values are indicative: that data sheet covers the
   commercial parts, and the board carries the automotive-grade MIMX9596AVZXNAC.
 - **I/O voltage.** 3.3 V: both `NVCC_GPIO` balls of the SoC are tied to `VDD_3V3` (design files
   95794 rev B1, netlist).
-- **State at reset.** The pad comes up as GPIO2 bit 24 with a pull-down (IMX95RM §7.1.2,
+- **State at reset.** The pad comes up as GPIO2 bit 24 with a pull-down (IMX95RM Rev. 7 §7.1.2,
   Table 32, p. 216), and a GPIO's direction resets to input (§40.7, p. 1951). The pad's JTAG
   output is alternate function 5, which is not the reset choice (§33.3.2.30, pp. 1218-1219).
   So nothing drives the pad at reset, and a closed switch needs no series resistor for that.
@@ -208,7 +208,7 @@ the overlay:
 2. Read it with `gpioget`, lid closed and then lid open: `0` then `1`. Pull one jumper
    wire: `1`.
 3. A read before the overlay is applied says nothing about the lid. The pad then has its
-   reset pull-down (IMX95RM §7.1.2, Table 32, p. 216), so the line should read `0` even
+   reset pull-down (IMX95RM Rev. 7 §7.1.2, Table 32, p. 216), so the line should read `0` even
    with the lid open. Without the overlay the line also has no name, so `gpioget` has to be
    given the controller and the bit. Nothing is written to the line in either case.
 
@@ -234,5 +234,5 @@ the overlay:
   are not available; a `gpioget` that is there and fails any other way (another exit
   status or message, or no clean `0` or `1`) is a failed read: the old file is removed,
   the collector says the read failed on stderr and exits 1.
-- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM §7.1.2, Table 32, p. 212)
+- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM Rev. 7 §7.1.2, Table 32, p. 212)
   and stay out of scope: arming them, the J6 rework, and any fuse or life-cycle step need the owner's approval and are not planned.
