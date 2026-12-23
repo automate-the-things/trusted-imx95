@@ -16,8 +16,14 @@ a host build of go-xkms's `xkmsctl` on the machine that runs the scripts),
 Output is one line per check (`PASS` or `FAIL`), `CRITICAL:` for each
 acknowledged write that is lost or changed, and a final
 `SUMMARY <name>: PASS|FAIL`. Exit status 0 PASS, 1 FAIL or any CRITICAL, 2 usage.
-Test keys have ids `bi-*` and stay on the server; the work directory holds
-ledgers (ids, hashes, ciphertexts, signatures) but no key material.
+`powerloss.sh` without `--hard-reboot` prints `SUMMARY powerloss: SKIP (not
+armed)` and exits 0.
+Test keys have ids `bi-*` and stay on the server, except that `functional.sh`
+deletes its own. The work directory holds ledgers (ids, hashes, ciphertexts,
+signatures) and also **private test keys**: the scripts make throwaway CA and
+certificate keys there, and `functional.sh` leaves an exported key. Keep the
+directory private and delete it after the run. It never holds xkmsd's own
+credentials.
 
 A write counts as acknowledged only when xkmsctl returned success. The ledger
 records the key id at once, before any follow-up call, then an artefact made
@@ -58,7 +64,7 @@ count as unknown, never lost.
 
 | Script | Proves | Fails when |
 | --- | --- | --- |
-| `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, delete, certificates; rotate where a key-version store exists) | an operation errors, or a refused-by-policy operation is accepted |
+| `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, rotate, delete, certificates) | an operation errors, or a refused-by-policy operation is accepted |
 | `soak.sh` | a steady mixed load for hours: latency p50/p95/p99, error rate, daemon RSS and descriptor growth | error rate over `--max-error-pct`, RSS growth over `--max-rss-growth-pct`, descriptor growth over `--max-fd-growth`, a daemon restart, or a lost key |
 | `durability.sh` | acknowledged writes survive a graceful restart and two `kill -9` | any ledger entry lost or changed (CRITICAL) |
 | `powerloss.sh` | acknowledged writes survive `echo b > /proc/sysrq-trigger` (no sync). Off unless `--hard-reboot`. Does not test the eMMC's own write cache | any acknowledged write lost (CRITICAL) |
@@ -69,6 +75,9 @@ count as unknown, never lost.
 | `tlsposture.sh` | how the REST (8443) and gRPC (9443) ports set up TLS, from this host with `openssl s_client` and `curl` only (no ssh, needs no `xkmsctl`): TLS 1.0 and 1.1 refused; TLS 1.2 suites from a fixed list; the server certificate chains to `--tls-ca`, has an EC ≥ 256 key on P-256, P-384 or P-521 or an RSA ≥ 2048 key, is signed with a known strong algorithm (RSA-PSS judged by its hash and MGF1 hash, not its name; so is every intermediate the server sends), more than `--min-days` (30) left and a SAN covering `--addr`; compression off. TLS 1.2/1.3, the accepted suites, ALPN `h2` on gRPC and the UI's security headers (HSTS, nosniff, frame restriction, a versioned `Server`) are INFO only. A check the host's openssl cannot make (it cannot offer TLS 1.0/1.1, or a listed suite) is a `SKIP`, named in the SUMMARY, never a PASS. Complements `netface.sh` (#302), which covers client certificates and unauthenticated routes | no TLS handshake on a port, TLS 1.0 or 1.1 accepted, a CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT or anonymous suite accepted under TLS 1.2, a certificate that does not chain, has a weak key or an EC key on another or no named curve, a leaf or intermediate signed with SHA-1/MD5 (an RSA-PSS hash or MGF1 hash included) or an algorithm or PSS parameters that cannot be read, expires within `--min-days` or whose SAN misses the address, compression on, or a client-initiated renegotiation that succeeds |
 
 ## Running
+
+`powerloss.sh --hard-reboot` reboots the board without a sync, so other unsaved
+data on the board can be lost.
 
     scripts/xkms/burnin/functional.sh --ctl-args "<transport/TLS>" <board>
     scripts/xkms/burnin/durability.sh --unseal-file <file> <board>
@@ -110,12 +119,18 @@ The run record `<work>/suite-record.txt` has one `name: value` line each:
     start: <UTC time>
     xkmsd-version: <a line of the board's xkmsd --version>   (up to 10)
     go-xkms-commit: <its Git Commit, or unknown>
-    <script>: exit <n>; <the script's SUMMARY line>
+    <script>: exit <n>; <the script's SUMMARY line, or "no SUMMARY line">
+    soak-start: <UTC time>
+    soak-end: <UTC time>
     <script>: CRITICAL: the suite stops here
     <script>: not run (stopped after the CRITICAL in <script>)
     diskfull: not run (no --destructive)
+    powerloss: not run (no --destructive)
     end: <UTC time>
     verdict: PASS|FAIL|CRITICAL
+
+When a script's log cannot be saved, the suite stops, and the record ends with
+`<script>: exit <n>; its log could not be saved: the suite stops here`.
 
 It never holds the board's address or ssh target, key material, the
 passphrase or the unseal file's path.
