@@ -168,7 +168,7 @@ Before a first image build, run `make platform-image-hosttools` and source the `
 
 | Task | Guide | Command reference |
 |---|---|---|
-| Build, write and boot the Linux image | [docs/platform-image/user.md](docs/platform-image/user.md) | [docs/platform-image/cli.md](docs/platform-image/cli.md) |
+| Build, write and boot the Linux image | [docs/platform-image/build.md](docs/platform-image/build.md), then [docs/platform-image/board-boot.md](docs/platform-image/board-boot.md) | in the two guides |
 | Deploy and run xkmsd on the board | [docs/xkms-board/user.md](docs/xkms-board/user.md) | [docs/xkms-board/cli.md](docs/xkms-board/cli.md) |
 
 ## Features
