@@ -1,11 +1,12 @@
 # secure-world — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `secure-world` · Last verified: 2026-12-01
+> **Status: NORMATIVE** · Scope: trusted-imx95 `secure-world` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The detail of the `secure-world` row of [SPEC.md](../SPEC.md), which wins over this file.
 
-Every statement below cites a document and section listed in [references/README.md](../references/README.md).
+Every vendor fact below cites a document and section listed in [references/README.md](../references/README.md), or a file
+of a source tree a lock file pins.
 A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions).
 
@@ -174,15 +175,22 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - BL31 is built with `ENABLE_STACK_PROTECTOR=strong` once the i.MX 95 port supplies a canary source; until then the
   stack protector is off and that is an open finding, the one setting `scripts/tfa-posture-check.py --make-db`
   accepts as open, by name.
-- U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
+- U-Boot SPL for a release is built with `CONFIG_AHAB_BOOT`. This is an open finding: the option has no default
+  (`arch/arm/mach-imx/imx9/Kconfig:3` in the pinned U-Boot), and neither the board's defconfig
+  (`configs/imx95_19x19_frdm_pro_defconfig`) nor this repository sets it. Without it SPL loads the second container
+  unverified: the calls that authenticate its header and its images are not compiled in
+  (`common/spl/spl_imx_container.c:103`, `:192`).
 - The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
 - OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;
   until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes with
   `scripts/optee-cve-check.py` and records the result in `build-info.txt`. On the pinned commit all four are an open
   finding ([optee-cves.md](optee-cves.md)); it closes with the NXP release carrying OP-TEE 4.11.0, taken with the
   baseline choice, with no private backport patches.
-- The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
-  the enclave in the clear.
+- The OP-TEE driver path that handles enclave ECC keys in plain text is disabled in a release: enclave keys never leave
+  the enclave in the clear. This is an open finding: the pinned `imx-optee-os` turns the path on for the i.MX 95
+  (`CFG_IMX_ELE_ECC_DRV ?= y`, `core/arch/arm/plat-imx/conf.mk:309`), and no build flag of this repository turns it off.
+  That driver has the enclave return the private key to OP-TEE (`core/drivers/crypto/ele/acipher/ecc.c:198-212`). The
+  RSA driver, `CFG_IMX_ELE_RSA_DRV` (`conf.mk:311`), does the same.
 
 ### Firmware update and rollback
 
