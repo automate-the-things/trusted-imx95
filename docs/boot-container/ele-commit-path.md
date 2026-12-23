@@ -14,23 +14,11 @@ repository scripts it.
 The scanner is `scripts/ele-commit-scan.py`; its test is `test/ele_commit_scan_test.sh`. The scanner
 reads files only: it writes nothing, fetches nothing and never talks to a board.
 
-## Using the scanner
+## What the scanner prints
 
-```
-scripts/ele-commit-scan.py [--uboot DIR] [--env FILE]... [--defconfig FILE] [--repo DIR] [--strict]
-```
+The options, exit codes and an example are in [cli.md](cli.md#ele-commit-scanpy).
 
-| Option | Type | Default | Effect |
-|---|---|---|---|
-| `--uboot` | directory | none | scan the C sources of this U-Boot tree; an `#include` of an environment file is read from its `include/` |
-| `--env` | file, repeatable | none | read a U-Boot default-environment file (`.env` form) |
-| `--defconfig` | file | none | read `bootcmd` and `preboot` from `CONFIG_BOOTCOMMAND` and `CONFIG_PREBOOT` of this defconfig |
-| `--repo` | directory | this repository | the repository to scan; it is always scanned |
-| `--strict` | flag | off | exit 1 when any finding is AUTO or UNKNOWN |
-
-No option is required. With none, only the repository is scanned.
-
-It prints one line for each finding, `<finding> <name> <file>:<line> [<detail>]`, and then
+The scanner prints one line for each finding, `<finding> <name> <file>:<line> [<detail>]`, and then
 `SUMMARY ele-commit: <n> defines, <n> manual, <n> automatic, <n> unknown, <n> repo, <n> info`.
 
 | Finding | Meaning |
@@ -41,17 +29,6 @@ It prints one line for each finding, `<finding> <name> <file>:<line> [<detail>]`
 | UNKNOWN | a place the scanner cannot judge |
 | REPO | a use in this repository's files: reported, not judged |
 | INFO | a mention in a comment of this repository's files |
-
-Exit status: `0` report printed; `1` with `--strict`, a finding is AUTO or UNKNOWN; `2` a usage error, or
-a missing or unreadable input.
-
-Example, with the pinned U-Boot unpacked in `<uboot>`:
-
-```sh
-scripts/ele-commit-scan.py --uboot <uboot> \
-    --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env \
-    --defconfig <uboot>/configs/imx95_19x19_frdm_pro_defconfig
-```
 
 ## 1. What was read
 
