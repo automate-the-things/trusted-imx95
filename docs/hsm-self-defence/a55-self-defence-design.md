@@ -49,7 +49,9 @@ the board.
 The first three rows, and the path of the lockdown mode, are read from the NXP kernel source
 ([a55-input-paths.md](a55-input-paths.md)); so is the dm-verity row (`drivers/md/dm-verity-target.c`,
 `verity_handle_err`). For audit the kernel option is on (`CONFIG_AUDIT=y` in `imx_v8_defconfig`), and
-the table states general kernel behaviour that is **not confirmed** for this kernel. On the image as
+the table states general kernel knowledge that is **not confirmed** for this kernel. What the dm-verity, lockdown,
+audit and IMA rows say is **not confirmed** on the board. A fact an answer rests on stays **unconfirmed** until a
+board run shows it. On the image as
 built, no dm-verity target is configured, no audit rules are loaded and the lockdown file does not exist.
 
 ## What the A55 cannot do
@@ -65,7 +67,8 @@ built, no dm-verity target is configured, no audit rules are loaded and the lock
 - **Know about the SM's own fault path.** Debug-activation, temperature and watchdog
   faults go to the SM; the A55 may only see the result as a reset reason. The SM
   source records a fault with the reason `FCCU` and its fault
-  number, and that mapping is **not confirmed** on the board.
+  number. The mapping of debug-activation, temperature and watchdog faults to a reset reason is **not confirmed** on
+  the board.
 
 ## What the SM and M7 carry
 
@@ -73,7 +76,7 @@ The detection and reaction path is on the M33 System Manager and the M7, not on 
 The statements below are read from the SM configuration this repository builds
 (`configs/other/mx95frdm-pro.cfg` of the pinned `imx-sm`, with the patches in `system-manager/`;
 see the [architecture note](../system-manager-config/architecture.md)) and from the SM source.
-None was observed on a board.
+None was observed on a board. That the SM on this board runs these reactions is **not confirmed**.
 
 - **Fault reactions.** The SM maps each fault to a reaction: LM reset, LM-group reset,
   system reset, FuSa notification and others, with a delayed system reset as backstop.
@@ -82,7 +85,8 @@ None was observed on a board.
   `FAULT_WDOG4` belong to the AP LM with `reaction=lm_reset`.
 - **Reset reasons.** The SM records the reason of the last reset. The system record is kept in the
   first four general-purpose registers of the BBNSM and invalidated there when the SM loads it at its next
-  boot; the record of an LM reset is kept in the SM's memory only.
+  boot; the record of an LM reset is kept in the SM's memory only. Where the SM stores each record is read from its
+  source and **not confirmed** on the board.
 - **The M7's rights.** The M7 may reset or shut down the A55 LM and the system (`LMM_2 ALL`, `SYS ALL`), and it
   owns two of the software fault inputs, `FAULT_SW0` (reaction: FuSa notification) and `FAULT_SW1`
   (system reset). `FAULT_SW2` belongs to the AP LM, `FAULT_SW3` and `FAULT_SW4` to the SM. Key deletion is a request to the ELE, not an SM
@@ -100,7 +104,8 @@ the board, and none is changed by this note):
    grant for the M7 LM, but the kernel's LM protocol driver does not handle notifications.
 - **The reset reason stays readable over SCMI** after an LM reset. The kernel read at boot depends on it. The SM source
    has no grant check on the Misc protocol's reset-reason request, so the non-secure A55 agent may read
-   the system's and its own LM's record; the read is **unconfirmed** on the board.
+   the system's and its own LM's record; the read is **unconfirmed** on the board. That the M7 needs no read grant for
+   the reset reason is **unconfirmed** there too.
 - **The M7 is not stopped while the A55 runs**: an A55 that keeps running with no tamper
    responder would make every rung of the ladder below pointless.
 
@@ -133,7 +138,7 @@ strong action by itself.
   statement.
 - **A55 watchdog**: enabled in the baseline. It needs the SM's reaction to an A55 watchdog fault
   (LM reset of the A55) to be set explicitly, and the board's SM configuration sets it. systemd feeds the watchdog with a timeout of 30 s
-  (`RuntimeWatchdogSec`); the value is still to be validated on the board.
+  (`RuntimeWatchdogSec`); that value is **not confirmed** for this board.
 - **debugfs**: a production image is to disable debugfs, so that the SM log is not exposed there;
   the reset reason is read at boot instead. The image does not do this yet: no kernel fragment
   turns debugfs off.
@@ -159,7 +164,7 @@ Every item is to be validated on the board.
 
 1. **Which channel carries an A55 report to the M7 or go-xkms?**
    - (a) Decide with the trusted-firmware and go-xkms rows.
-   - (b) Use an existing SCMI notification path, if one is confirmed.
+   - (b) Use an existing SCMI notification path to the M7. Whether such a notification path works is **unconfirmed**.
 
    Recommendation: (a). The [tamper-response note](a55-tamper-response-design.md) names the
    candidates for the other direction, the M7's tamper event.
