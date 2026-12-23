@@ -1,6 +1,7 @@
 # device-lifecycle: board validation
 
-> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Row: device-lifecycle · Issue: #25
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional (#25); no step has a recorded board run · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The steps that only the board can settle for this row, each with the command that is run, the file it writes into
 the capture directory and its class. The classes are those of the plan ([plan](../plans/25.md), "Board steps"). None
@@ -18,8 +19,10 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 - The board boots for these steps from microSD or from a serial
   download to RAM, never from its eMMC; every step only observes; and the fuse words are read before and after each
   run, and both readings go into the run record: steps F1 and F2 below, which the check below compares.
-- The image carries `tpm2-tools` through the opt-in collector recipe ([evidence-bundle.md](evidence-bundle.md#device-collector))
-  and is booted as the `ftpm` row boots its own board steps ([plan](../plans/378.md)).
+- The image is the production image, which carries `tpm2-tools` through `trusted-imx95-ftpm-ek`
+  (`platform-image/recipes-core/images/trusted-imx95-image.bb:76`), booted as the `ftpm` row boots its own board steps
+  ([plan](../plans/378.md)). The opt-in collector recipe ([evidence-bundle.md](evidence-bundle.md#packaging)) is not
+  needed: the collector runs from the tmpfs.
 - The capture directory holds only the four files D3 names and the two fuse readings of F1 and F2. A capture is never
   committed to this repository: it carries the device's EK, the enclave's identifiers and the fuse words.
 
@@ -39,12 +42,12 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 **D1.** The enclave node, and `ele_client attest` with a fresh 16-byte challenge (RM00284 Rev. 4.5 §3.12). Judged by
 `make skh-capture-check`.
 
-**D2.** An EK is present at its handle and is the same after a reboot. The EK, its handle and its template are the
-`ftpm` row's and stay open there; judged by `make ftpm-capture-check`.
+**D2.** An EK is present at its handle and is the same after a reboot. The EK is the `ftpm` row's: RSA 2048 at
+0x81010001 on the production image ([ftpm](../ftpm/README.md#ek-lifecycle)). Judged by `make ftpm-capture-check`.
 
 **D3.** The collector, with `ELE_ATTEST_CMD` bound to the client and a nonce chosen on the host, writes a bundle from
-the real enclave and the real fTPM. `<handle>` is the persistent handle D2 found and `<template>` the name the `ftpm`
-row gives the EK template. `<version>` is the attestation API version of the response, 2 or 3, as the operator reads
+the real enclave and the real fTPM. `<handle>` is the persistent handle D2 found, 0x81010001, and `<template>` is
+`rsa2048`. `<version>` is the attestation API version of the response, 2 or 3, as the operator reads
 it on the board: the client does not report it, so the bundle carries what the operator passes. The four files are
 copied from the tmpfs to one capture directory on the host.
 
@@ -56,7 +59,7 @@ into the capture directory beside D3's four.
 ## The check
 
 `make device-lifecycle-capture-check DL_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when
-no check fails. An error a check does not expect fails that check with a line naming only the error's type, never a
+no check fails ([cli.md](cli.md#make-device-lifecycle-capture-check)). An error a check does not expect fails that check with a line naming only the error's type, never a
 traceback or the file's content, and the other checks still run. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
 verifies no signature: it holds no root, and the verifier is go-xkms's endorse-01.
 
