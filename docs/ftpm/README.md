@@ -167,7 +167,7 @@ The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
 
 ## Checking a capture
 
-`make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb]` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
+`make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb] [FTPM_MEASURED_BOOT=off|on]` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
 captured on the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
 
 | File | Command on the board |
@@ -182,13 +182,14 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `fuses-before.txt` | read-only fuse read; command not yet recorded. Read before the first boot command of the run |
 | `fuses-after.txt` | the same read after the last boot command of the run |
 | `nv-level.txt` | `cat /usr/share/trusted-imx95/ftpm-nv-level > nv-level.txt` |
+| `measured-boot-level.txt` | `cat /usr/share/trusted-imx95/ftpm-measured-boot > measured-boot-level.txt`; only on an image that carries the file, and no image does yet |
 
 The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
 `systemctl is-active`, `cat` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
-The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all nine pass:
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when every line is `PASS`:
 
 - `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
   answers is the fTPM TA and not another TPM;
@@ -199,6 +200,9 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and
 - `tpm-target`: `trusted-imx95-tpm.target` and `tee-supplicant@teepriv0.service` are both `active`;
 - `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
   of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
+- `pcr-measured`, in place of `pcr-unextended` with `FTPM_MEASURED_BOOT=on` (the checker's `--measured-boot on`), for
+  an image that measures its boot: at least one of SHA-256 PCRs 0 to 16 is extended. It does not judge the values;
+  that is for `make measured-boot-check` of [issue #761's plan](../plans/761.md);
 - `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
   Both reads must be `word <n>: 0x<8 hex digits>` lines, `<n>` counting up from 0, with `#` comment lines first; a
   read that does not parse makes the check `UNKNOWN` naming the file, a `FAIL` names the first differing line, and no
@@ -208,7 +212,11 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and
   `ftpm-nv-level: RPMB` for `rpmb` (`FTPM_NV=rpmb`, the checker's `--nv rpmb`). The other selection's line is a
   `FAIL` naming the level found and the level expected; a missing or empty file, more than one line or any other text
   is `UNKNOWN`. A `PASS` shows the statement the image was built with ([NV storage](#nv-storage)), not an appraised
-  result: the file observes nothing at run time and is bound to no evidence.
+  result: the file observes nothing at run time and is bound to no evidence;
+- `measured-boot-level`: `measured-boot-level.txt` is exactly `ftpm-measured-boot: off` (the default) or
+  `ftpm-measured-boot: on` (`FTPM_MEASURED_BOOT=on`), and one newline. The other line is a `FAIL`; any other text is
+  `UNKNOWN`. A missing file is `UNKNOWN` with `on`; with `off` the check then prints no line. Like `nv-protection`,
+  it shows the image's statement, not an appraised result.
 
 A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
