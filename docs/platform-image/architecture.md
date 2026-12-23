@@ -1,6 +1,6 @@
 # platform-image — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `planned`. A fact
@@ -36,8 +36,8 @@ The SPEC row names the board's default boot device and its alternatives, and the
 
 - The signed boot container sits on the default boot device (docs/SPEC.md, Interfaces). Its signing and verification
   are the `boot-container` row's, not this row's (docs/SPEC.md, Features, `boot-container`).
-- How each boot device is laid out is in [emmc-layout.md](emmc-layout.md) for the eMMC; the others are under
-  [Missing](#missing).
+- The eMMC's layout is in [emmc-layout.md](emmc-layout.md). The microSD gets the same `.wic` disk image. The serial
+  NOR's layout is under [Missing](#missing).
 - Two routes boot the image on a board without writing the eMMC ([board-boot.md](board-boot.md#boot-routes)). Route
   `ram` starts it from RAM with the bundle of `make platform-image-ram-bundle`. Route `media` boots it from a
   removable microSD.
@@ -144,9 +144,9 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - The kernel authentication method is open, owner question 69. The candidate here signs the kernel image, device
   tree and initramfs as a FIT configuration, not as single images. The dm-verity root hash for the root file system
   comes from that signed configuration. Both are **unresolved** today (see [Trust boundaries](#trust-boundaries)).
-- A board that boots while OEM open is not proof that its signatures are correct: the design assumes an OEM-open
-  boot can go on past an authentication failure (IMX95RM §13.17). Verification of a signed image on an open board
-  requires an empty enclave event log.
+- A board that boots while OEM open is not proof that its signatures are correct: an open part ignores every
+  authentication error (IMX95RM §13.17). Verification of a signed image on an open board requires an empty enclave
+  event log.
 - The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
   values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
   pending owner question 173).
@@ -174,9 +174,10 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   at install time, and never automatically or from a script without the owner's explicit approval
   ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
   owner questions 2 and 160).
-- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known
-  (IMX95RM §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
-  questions 1, 6 and 172).
+- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known. A
+  container's fuse version must not be below the fused value, which has 16 monotonic bits; the manual does not say
+  which fuse word holds them (IMX95RM §13.5). Each step of the floor uses fuses that cannot be recovered (proposed,
+  pending owner questions 1, 6 and 172).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in
   this row writes a fuse, the life-cycle state or an RPMB key ([emmc-layout.md](emmc-layout.md#board-steps)).
@@ -203,9 +204,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 ## Missing
 
-- **The board facts are cited, not checked here** against UM12527 Rev. 1.0 itself: which section describes which
-  boot device, and the boot-mode settings for each.
-- **The non-eMMC boot devices' parts and controllers** are not given in any cited section.
+- **The layout of the image on the serial NOR** is given by no document here. The part is a W25Q512NWEIQ (U16) on the
+  FlexSPI/XSPI bus; the microSD socket J1 is on uSDHC2 (UM12527 §2.6, §2.10).
 - **The i.MX 95 Security Reference Manual** is missing ([references/README.md](../references/README.md)). The boot
   ROM behaviour the design relies on is cited at IMX95RM §13.3 and IMX95RM §13.12.2. What the ROM enforces in each
   life-cycle state needs the Security Reference Manual.
