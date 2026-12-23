@@ -60,7 +60,15 @@ The build writes the shared libraries (`*.so.*`), `ele_client` and `SHA256SUMS` 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Any refusal or failure, an unknown argument included |
+| 1 | A refusal by the script, an unknown argument included, or a failed compile |
+| other nonzero | A tool the script runs, such as git, curl or tar, failed; the script ends with that tool's status, which can also be 1 |
+
+Check the lock offline, then build into two new directories outside the checkout:
+
+```
+scripts/ele-lib-build.sh --check-lock
+scripts/ele-lib-build.sh --work /tmp/ele-work --out /tmp/ele-out
+```
 
 ### `scripts/ele-lib-pins-check.py`
 
@@ -85,6 +93,12 @@ described in [ele-lib-pins.md](ele-lib-pins.md).
 | 1 | At least one check failed |
 | 2 | Usage error, or an input the script cannot read |
 
+Run the checks that need no layer checkout:
+
+```
+scripts/ele-lib-pins-check.py --tree-only
+```
+
 ### `scripts/skh-policy-check.py`
 
 ```
@@ -100,7 +114,13 @@ are in [architecture.md](architecture.md#the-policy-check).
 |---|---|
 | 0 | Every record keeps the rules |
 | 1 | At least one record breaks a rule |
-| 2 | Usage error, unreadable file, invalid JSON, a member given twice, a line that is not an object, or no record |
+| 2 | Usage error, unreadable file, invalid JSON, a member given twice, a line that is not an object, or no record. A file that is not UTF-8 ends with exit 1 and a Python traceback |
+
+Check the trace that the client examples below write:
+
+```
+scripts/skh-policy-check.py trace.jsonl
+```
 
 ### `scripts/skh-capture-check.py`
 
@@ -135,6 +155,12 @@ when it is set.
 | 0 | No check is `FAIL` or `UNKNOWN` |
 | 1 | At least one check is `FAIL` or `UNKNOWN` |
 | 2 | Usage error, or the argument is not a directory |
+
+Check a capture directory against the access rule of this repository:
+
+```
+scripts/skh-capture-check.py ./capture
+```
 
 ## The client program
 
@@ -179,7 +205,7 @@ Options come before the command's first argument, in any order.
 
 | Option | Accepted on | Meaning |
 |---|---|---|
-| `--split-confirmed` | `gen`, `sign`, `del` | The operator states that the enclave's counter split is configured. `gen` is refused without it, with exit 1, before the nonce is read. On `sign` and `del` it is only recorded in the trace. The other commands refuse it with exit 2 |
+| `--split-confirmed` | `gen`, `sign`, `del` | The operator states that the enclave's counter split is configured. `gen` is refused without it, with exit 1, before the nonce is read. On `sign` and `del` it has no effect. The other commands refuse it with exit 2 |
 | `--trace-fd N` | every command, once | Append one JSON record of the operation to descriptor N, which must be open for writing. `N` is a separate argument, at most 1023, and is not the nonce, message or data descriptor |
 | `--raw` | `sign`, `get`, `pub`, `attest` with one argument | Write the result as bytes instead of hex |
 
@@ -206,11 +232,52 @@ Options come before the command's first argument, in any order.
 | 3 | `gen`, `del` and `put` only. The result was lost after the enclave update started. The key store or the data storage may have changed, so inspect it before a retry |
 | 4 | The key parameters are known and unsupported. The enclave was not called |
 
-### Example
+### Examples
 
-Sign a message file with key 5 of key store 1, and keep a trace. The nonce comes from a file that only the caller can
-read:
+The examples use key store 1, key 5 and data object 7. The nonce comes from a file that only the caller can read.
+
+Sign a message file, and keep a trace:
 
 ```
 ele_client --trace-fd 5 1 3 sign ecdsa-p256 5 4 3<nonce.txt 4<message.bin 5>>trace.jsonl
+```
+
+Read the public key of the same key, as bytes:
+
+```
+ele_client --raw 1 3 pub ecdsa-p256 5 3<nonce.txt >public-key.bin
+```
+
+Read a data object:
+
+```
+ele_client --raw 1 3 get 7 3<nonce.txt >data.bin
+```
+
+Read a device attestation for a fresh 16-byte challenge, into two files:
+
+```
+ele_client attest "$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')" info.bin sig.bin
+```
+
+**Warning: the next three commands change the device.** Run them only on a key store you may change.
+
+`gen` creates a persistent key. Its update asks for the monotonic counter, which is backed by fuses and is finite, so a
+used count does not come back. The client reads the counter split first and generates no key when none is configured.
+State `--split-confirmed` only when the split is known to be configured:
+
+```
+ele_client --split-confirmed --trace-fd 5 1 3 gen ecdsa-p256 3<nonce.txt 5>>trace.jsonl
+```
+
+`put` stores the data under the identifier. The stored data is not rollback-protected:
+
+```
+ele_client 1 3 put 7 4 3<nonce.txt 4<data.bin
+```
+
+`del` deletes the key, and a deleted key cannot be recovered. Check the identifier first:
+
+```
+ele_client --trace-fd 5 1 3 del 5 3<nonce.txt 5>>trace.jsonl
 ```
