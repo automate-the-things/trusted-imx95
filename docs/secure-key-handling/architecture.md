@@ -29,7 +29,7 @@ from the SE051. The fTPM's identity keys are not board keys and are generated in
 
 A key update or a key deletion counts as rollback-protected only when the enclave acknowledges both the
 strict-operation flag and the monotonic-counter flag for that operation; an operation acknowledged with only one of
-them is not rollback-protected (RM00284 Rev. 4.5 §2.4.2; owner decision 241). An update made without both flags, or not yet acknowledged for
+them is not rollback-protected (RM00284 Rev. 4.5 §2.4.2). An update made without both flags, or not yet acknowledged for
 both, is not a committed update.
 
 The acknowledgement alone does not show that the monotonic counter advanced. The public library's sources show that
@@ -253,7 +253,7 @@ recorded run of the caller kept the row. A record fails when:
   (RM00284 Rev. 4.5 §2.4, §3.2);
 - it is an update or deletion with no `claimed` member, or a generation, update or deletion that claims
   `rollback-protected`, and does not show both flags sent and acknowledged, no warning and the counter split configured
-  (RM00284 Rev. 4.5 §2.4.2; owner decision 241);
+  (RM00284 Rev. 4.5 §2.4.2);
 - its `claimed` member, the commit state its caller reported, is not `rollback-protected`,
   `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`, or stands on an operation that commits
   nothing;
