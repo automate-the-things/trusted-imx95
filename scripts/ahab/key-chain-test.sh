@@ -13,8 +13,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-FAMILY=mimx9596
-REVISION=b0
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
 
 die() {
 	echo "key-chain-test: $*" >&2
@@ -50,7 +50,9 @@ echo "step 1: throwaway keys made"
 # configuration SPSDK derives the master key while loading it; salt flag bit 0
 # salts the derivation with the peer public key digest SPSDK writes into the
 # message. The fields are the template's (nxpimage signed-msg get-template -m
-# key_exchange_req) with test values only.
+# key_exchange_req) with test values only. Not the shared configuration of
+# okp-msg-config.sh: this one has SPSDK derive a volatile OEM_IMPORT_MK_SK
+# (salt_flags 1, oem_private_key, nxp_prod_ka_pub) for the chain.
 cat >"$work/msg.yaml" <<'EOF'
 family: @FAMILY@
 revision: @REVISION@
@@ -95,8 +97,8 @@ message:
       nxp_prod_ka_pub: enclave.pub
 EOF
 cfg=$(<"$work/msg.yaml")
-cfg=${cfg//@FAMILY@/$FAMILY}
-cfg=${cfg//@REVISION@/$REVISION}
+cfg=${cfg//@FAMILY@/$OKP_FAMILY}
+cfg=${cfg//@REVISION@/$OKP_REVISION}
 printf '%s\n' "$cfg" >"$work/msg.yaml"
 # No -v: SPSDK logs the derived secrets at INFO.
 (cd "$work" && "$nxpimage" signed-msg export -c msg.yaml) >"$work/export.log" 2>&1 ||
@@ -126,34 +128,12 @@ echo "step 3: message signature valid"
 head -c 32 /dev/urandom >"$work/raw.bin"
 sha256sum "$work/raw.bin" | cut -d ' ' -f 1 >"$work/want.hex"
 blob() { # blob <master key hex file> <output name>
-	cat >"$work/$2.yaml" <<'EOF'
-family: @FAMILY@
-revision: @REVISION@
-output: @OUT@.bin
-command:
-  KEY_IMPORT:
-    key_id: 0
-    permitted_algorithm: CMAC
-    key_usage:
-      - Cache
-      - Sign message
-    key_type: AES
-    key_size_bits: 256
-    key_lifetime: ELE_KEY_IMPORT_PERSISTENT
-    key_lifecycle: CURRENT
-    oem_mk_sk_key_id: 0
-    key_wrapping_algorithm: RFC3394
-    signing_algorithm: CMAC
-    import_key: raw.bin
-    oem_import_mk_sk_key: '0x@MK@'
-EOF
-	local c
-	c=$(<"$work/$2.yaml")
-	c=${c//@FAMILY@/$FAMILY}
-	c=${c//@REVISION@/$REVISION}
-	c=${c//@OUT@/$2}
-	c=${c//@MK@/$(tr -d '[:space:]' <"$1")}
-	printf '%s\n' "$c" >"$work/$2.yaml"
+	# The key_import configuration of okp-msg-config.sh; a shell function, so the
+	# master key reaches no command line. Read on its own line: set -e does not
+	# see a failed read inside an argument or a local declaration.
+	local mk
+	mk=$(tr -d '[:space:]' <"$1")
+	okp_key_import_config "$2.bin" "$mk" >"$work/$2.yaml"
 	(cd "$work" && "$nxpimage" signed-msg tlv export -c "$2.yaml") >"$work/tlv.log" 2>&1 ||
 		{ tail -n 5 "$work/tlv.log" >&2; die "nxpimage signed-msg tlv export failed for $2"; }
 	[ -s "$work/$2.bin" ] || die "nxpimage signed-msg tlv export wrote no $2.bin"
@@ -214,6 +194,13 @@ cur=$(od -An -tu1 -j "$body_off" -N 1 "$work/msg.bin" | tr -d ' ')
 if [ "$cur" = 255 ]; then new='\000'; else new='\377'; fi
 printf '%b' "$new" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
 if sigcheck "$work/flipped.bin"; then bad "flipped signed byte accepted at step 3"; else ok "flipped signed byte refused at step 3"; fi
+# A non-zero user fixed info digest (the payload's last 32 bytes, right before
+# the signature block): SPSDK derives with the plaintext fixed info, which the
+# message does not carry, so the double refuses the message.
+cp "$work/msg.bin" "$work/fixedinfo.bin"
+printf '%b' '\001' | dd of="$work/fixedinfo.bin" bs=1 seek=$((block - 1)) conv=notrunc 2>/dev/null
+double enclave.pem fixedinfo.bin oem.pub import.bin
+refused message "message with a non-zero user fixed info digest"
 
 [ "$fails" -eq 0 ] || die "$fails FAILED"
 echo "okp-chain-test: OK"

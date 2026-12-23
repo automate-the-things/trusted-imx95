@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""hsm-self-defence-check.py <root>: the hsm-self-defence row holds as written.
+"""hsm-self-defence-check.py <root>: the hsm-self-defence row matches the tree.
 
-The owner answered item 372 (a) on 2026-11-30: the Cortex-A55 tamper detector
-(#283) and the IMA log (#284) are built here; the NPU model is a later row. The
-parts that need trusted-firmware's or go-xkms's rows or system-manager-config
-stay blocked (owner rulings 1243 and 1244, #26). This check proves the tree
-keeps it that way: docs/SPEC.md states the row as written and in progress,
-ROADMAP.md says the same, docs/references/README.md lists it under the missing
-documents, and nothing builds hsm-self-defence/ beyond the detector: no build
-file names tamper_event, quarantine or any other source under it. It also
-proves the IMA log (#284) is measurement only: ima.cfg sets no IMA appraisal or
-EVM option and ima-policy has no rule but measure and dont_measure.
+The Cortex-A55 tamper detector and the IMA log are built here; the parts that
+face the Cortex-M7 are not. The check reads state, not sentences:
+
+- docs/SPEC.md has one row for the feature: four cells, a status word, a
+  Requirements cell that says, in any words, that the Cortex-M7 parts are not
+  built here, and a Detail cell that links the feature folder.
+- ROADMAP.md has one line for it, in a section that agrees with that status.
+- docs/references/README.md lists the row's documents for it.
+- Nothing builds hsm-self-defence/ beyond the detector: no build file names
+  tamper_event, quarantine or any other source under it, and the folder holds
+  no other file.
+- The IMA log is measurement only: ima.cfg sets no IMA appraisal or EVM option
+  and ima-policy has no rule but measure and dont_measure.
+
 Prints one "ok"/"FAIL" line per check; exits 0 when all hold, 1 when one
 fails, 2 on a usage error.
 """
@@ -23,32 +27,33 @@ import sys
 TARGET = re.compile(r"^([A-Za-z0-9_.%/-]+)\s*:(?!=)")
 
 ROW = "hsm-self-defence"
-STATUS = "in progress"
-OPENING = ("The Cortex-A55 tamper detector and the IMA log are built in this repository "
-           "(owner, item 372 (a), 2026-11-30); the NPU model is a later row.")
-FOLDER = "[hsm-self-defence/](hsm-self-defence/README.md)"
-# What the row says, phrase by phrase (docs/SPEC.md, Features).
-PHRASES = [
-    "The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` "
-    "stay blocked until those rows land (owner rulings 1243 and 1244, #26; #284, #297, #307, #311, #362), and "
-    "`make hsm-self-defence-check` refuses any build of them.",
-    "The HSM device side of the tamper response",
-    "trusted-firmware's `hsm-self-defence` row enforces on the Cortex-M7",
-    "go-xkms's `hsm-self-defence` row names",
-    "NXP's System Manager, whose configuration is this repository's (`system-manager-config`)",
-    "the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown",
-    "gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files",
-    "are with the owner to download",
-]
+# Each status a feature may have, and the ROADMAP.md sections that agree with it.
+SECTIONS = {
+    "shipped": ("Complete",),
+    "in progress": ("Now", "Next"),
+    "planned": ("Later",),
+    "future": ("Future",),
+}
+# A status word that leads one of the parts of a ROADMAP.md line.
+LINE_STATUS = re.compile(r"(" + "|".join(SECTIONS) + r")\b")
+FOLDER = re.compile(r"\]\((?:\./)?" + re.escape(ROW) + r"/[^)]*\)")
+# The Cortex-M7 statement, read clause by clause: what names the M7 side, what
+# says it is not built here, and what says the opposite.
+CLAUSE_END = re.compile(r"(?<=[.!?])\s+|;\s+")
+M7_SIDE = re.compile(r"\bM7\b|\btrusted-firmware\b")
+NOT_BUILT = re.compile(
+    r"\bblocked\b|\brefuse[sd]?\b|\boutside this repository\b"
+    r"|\b(?:is|are) not\s*(?:[.,]|$)"
+    r"|\b(?:not|never|no|none|nothing|neither|no longer)\b[^,]*?\b(?:buil[dt]s?|compiled|implemented|shipped)\b",
+    re.IGNORECASE)
+IS_BUILT = re.compile(
+    r"\b(?:not|never|no longer)\s+(?:blocked|refused)\b"
+    r"|\b(?:is|are)\s+(?:now\s+|also\s+)?(?:built|compiled|implemented|shipped)\b"
+    r"(?!\s+(?:by|in)\s+(?:trusted-firmware|go-xkms))",
+    re.IGNORECASE)
 # The only make targets and scripts the row's name may carry: this check.
 ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
 ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
-# ROADMAP.md's words for the row (item 372 (a)) and its NPU model sub-line.
-ROADMAP_WORDS = [
-    "in progress: the A55 tamper detector (#283) and the IMA log (#284)",
-    "the M7-facing parts blocked on the lower rows",
-]
-ROADMAP_NPU = "  - NPU model: a later row"
 # The A55 HSM service tree #183 put on main, and the detector's files (#283):
 # exactly these files, plus any further detector or reader file.
 TREE_FILES = [
@@ -70,6 +75,23 @@ DETECTOR = ("a55/detector*", "a55/reader*")
 # What a build file may not name: the blocked A55 sources, and any path under
 # hsm-self-defence/ but the detector's or the reader's.
 BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/(?:detector|reader))")
+
+
+def m7_not_built(text):
+    """Whether text says the Cortex-M7 parts are not built here: one clause
+    that names them says so, and none says they are built. In a clause the
+    first statement after the name counts, then any before it."""
+    said = False
+    for clause in CLAUSE_END.split(text):
+        name = M7_SIDE.search(clause)
+        if not name:
+            continue
+        no = NOT_BUILT.search(clause, name.end())
+        yes = IS_BUILT.search(clause, name.end())
+        if yes and (not no or yes.start() <= no.start()):
+            return False
+        said = said or bool(no or NOT_BUILT.search(clause[:name.start()]))
+    return said
 
 
 class Report:
@@ -197,6 +219,7 @@ def main(argv):
         return 2
     root = argv[1]
     r = Report()
+    status = None
 
     spec = read(root, "docs/SPEC.md")
     if isinstance(spec, OSError):
@@ -211,25 +234,25 @@ def main(argv):
             r.check(False, "SPEC.md: the row has four cells", f"found {len(cells)}")
         else:
             _, status, req, folder = cells
-            r.check(status == STATUS, f"SPEC.md: the row is {STATUS}", f"status is '{status}'")
-            r.check(req.startswith(OPENING), "SPEC.md: the row opens with item 372 (a)",
-                    f"requirements do not open with '{OPENING}'")
-            for p in PHRASES:
-                r.check(p in req, f"SPEC.md: the row says '{p}'", "phrase missing")
-            r.check(folder == FOLDER, "SPEC.md: the row's folder is hsm-self-defence/", f"folder is '{folder}'")
+            r.check(status in SECTIONS, "SPEC.md: the row's status is a status word", f"status is '{status}'")
+            r.check(m7_not_built(req), "SPEC.md: the row says the Cortex-M7 parts are not built here",
+                    "no sentence says so, or one says they are built")
+            r.check(FOLDER.search(folder), "SPEC.md: the row links hsm-self-defence/", f"detail is '{folder}'")
 
     roadmap = read(root, "ROADMAP.md")
     if isinstance(roadmap, OSError):
         r.check(False, "ROADMAP.md", f"unreadable ({roadmap.strerror})")
     else:
         idx = [i for i, l in enumerate(roadmap) if l.startswith(f"- **{ROW}**")]
-        line = roadmap[idx[0]] if len(idx) == 1 else ""
         r.check(len(idx) == 1, "ROADMAP.md: one hsm-self-defence line", f"found {len(idx)}")
-        for w in ROADMAP_WORDS:
-            r.check(w in line, f"ROADMAP.md: the line says '{w}'", "words missing")
-        nxt = roadmap[idx[0] + 1] if len(idx) == 1 and idx[0] + 1 < len(roadmap) else ""
-        r.check(nxt.startswith(ROADMAP_NPU), "ROADMAP.md: the NPU model is a later row",
-                f"the next line does not start '{ROADMAP_NPU.strip()}'")
+        if len(idx) == 1 and status in SECTIONS:
+            heads = [l[3:].strip() for l in roadmap[:idx[0]] if l.startswith("## ")]
+            section = heads[-1] if heads else "no section"
+            r.check(section in SECTIONS[status], "ROADMAP.md: the line's section agrees with the SPEC.md status",
+                    f"it is under '{section}', the status is '{status}'")
+            words = [m.group(1) for m in map(LINE_STATUS.match, roadmap[idx[0]].split(" — ")[2:]) if m]
+            r.check(all(w == status for w in words), "ROADMAP.md: the line's status word agrees with SPEC.md",
+                    f"it says '{', '.join(words)}', the status is '{status}'")
 
     refs = read(root, "docs/references/README.md")
     if isinstance(refs, OSError):
@@ -239,7 +262,7 @@ def main(argv):
                     "i.MX 95 Security Reference Manual"):
             rows = table_rows(refs, doc)
             ok = len(rows) == 1 and len(rows[0]) > 1 and ROW in rows[0][1]
-            r.check(ok, f"references: '{doc}' is missing for hsm-self-defence", "row absent or does not name it")
+            r.check(ok, f"references: '{doc}' is listed for hsm-self-defence", "row absent or does not name it")
 
     mk = read(root, "Makefile")
     if isinstance(mk, OSError):
@@ -290,7 +313,7 @@ def main(argv):
     if r.failed:
         print(f"hsm-self-defence-check: FAIL ({r.failed} of {r.n} checks)")
         return 1
-    print(f"hsm-self-defence-check: OK (as written, {r.n} checks)")
+    print(f"hsm-self-defence-check: OK ({r.n} checks)")
     return 0
 
 

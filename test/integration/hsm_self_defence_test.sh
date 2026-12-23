@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The hsm-self-defence row end to end through make: the A55 detector and the
-# IMA log are built here (owner, item 372 (a)), the M7-facing parts stay
-# blocked (owner rulings 1243 and 1244, #26), so make hsm-self-defence-check
-# passes on this tree, which keeps it as docs/SPEC.md writes it, and fails on
-# copies that ship it, unblock it, drop what it names or build blocked parts. Runs offline
+# IMA log are built here, the M7-facing parts are not. make
+# hsm-self-defence-check passes on this tree and on the same tree with the row
+# reworded, and fails on copies whose status disagrees between docs/SPEC.md and
+# ROADMAP.md, that lose the row or its Cortex-M7 statement, or that build the
+# blocked parts. Runs offline
 # on a read-only root (make integration-test, make
 # integration-test-hsm-self-defence); writes only under $TMP_ROOT.
 set -uo pipefail
@@ -26,21 +27,47 @@ tree() {
 	echo "$t"
 }
 
-# edit <file> <old> <new>: replace the one occurrence of <old>; fails if absent.
-edit() {
+# spec_cell <tree> <column> <text>: put the text in the row's cell of docs/SPEC.md
+# (1 status, 2 requirements, 3 detail).
+spec_cell() {
 	python3 - "$@" <<'EOF'
 import sys
-f, old, new = sys.argv[1:4]
-s = open(f, encoding="utf-8").read()
-assert s.count(old) == 1, f"{old!r} occurs {s.count(old)} times in {f}"
-open(f, "w", encoding="utf-8").write(s.replace(old, new))
+f, col, text = sys.argv[1] + "/docs/SPEC.md", int(sys.argv[2]), sys.argv[3]
+lines = open(f, encoding="utf-8").read().split("\n")
+at = [i for i, l in enumerate(lines) if l.startswith("| hsm-self-defence |")]
+assert len(at) == 1, f"{len(at)} rows"
+cells = lines[at[0]].strip().strip("|").split("|")
+cells[col] = f" {text} "
+lines[at[0]] = "|" + "|".join(cells) + "|"
+open(f, "w", encoding="utf-8").write("\n".join(lines))
 EOF
 }
 
+# relist <file> <line start> [old new]: drop the one line that starts so, or
+# replace old by new in it.
+relist() {
+	python3 - "$@" <<'EOF'
+import sys
+f, start = sys.argv[1:3]
+lines = open(f, encoding="utf-8").read().split("\n")
+at = [i for i, l in enumerate(lines) if l.startswith(start)]
+assert len(at) == 1, f"{len(at)} lines start with {start!r}"
+if len(sys.argv) == 3:
+    del lines[at[0]]
+else:
+    old, new = sys.argv[3:5]
+    assert not old or old in lines[at[0]], f"{old!r} is not in the line"
+    lines[at[0]] = lines[at[0]].replace(old, new) if old else new
+open(f, "w", encoding="utf-8").write("\n".join(lines))
+EOF
+}
+ITEM="- **hsm-self-defence**"
+
 run make -s -C "$ROOT" hsm-self-defence-check
-check "make hsm-self-defence-check: this tree keeps the row as written" 0 \
-	"ok 2 SPEC.md: the row is in progress" "ok 3 SPEC.md: the row opens with item 372 (a)" \
-	"no target builds hsm-self-defence" "hsm-self-defence-check: OK (as written"
+check "make hsm-self-defence-check: this tree keeps the row" 0 \
+	"SPEC.md: the row's status is a status word" "SPEC.md: the row says the Cortex-M7 parts are not built here" \
+	"ROADMAP.md: the line's section agrees with the SPEC.md status" \
+	"no target builds hsm-self-defence" "hsm-self-defence-check: OK ("
 
 t=$(tree same)
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
@@ -56,47 +83,49 @@ run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a build file naming the detector's command and collector passes" 0 \
 	"hsm-self-defence-check: OK"
 
-t=$(tree shipped)
-edit "$t/docs/SPEC.md" "| hsm-self-defence | in progress |" "| hsm-self-defence | shipped |"
+t=$(tree short)
+spec_cell "$t" 2 "The A55 tamper detector and the IMA log are built here."
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: a shipped row fails" nonzero "status is 'shipped'"
+check "make hsm-self-defence-check: a row that lost its Cortex-M7 statement fails" nonzero \
+	"SPEC.md: the row says the Cortex-M7 parts are not built here"
+spec_cell "$t" 2 "The A55 tamper detector is built here; the Cortex-M7 parts are trusted-firmware's and are not built here."
+relist "$t/ROADMAP.md" "$ITEM" "" "$ITEM — the HSM side of the tamper response — issue #26 — open"
+run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
+check "make hsm-self-defence-check: one short sentence in the row and in the ROADMAP line passes" 0 "hsm-self-defence-check: OK"
 
-t=$(tree reblocked)
-edit "$t/docs/SPEC.md" "| in progress | The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row." \
-	"| in progress | Later (owner rulings 1243 and 1244, #26): it stays blocked."
+t=$(tree status)
+spec_cell "$t" 1 "future"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: the old blocked opening fails" nonzero \
-	"FAIL 3 SPEC.md: the row opens with item 372 (a)"
+check "make hsm-self-defence-check: a status that disagrees with ROADMAP.md fails" nonzero \
+	"ROADMAP.md: the line's section agrees with the SPEC.md status" "the status is 'future'"
+
+t=$(tree statusword)
+spec_cell "$t" 1 "nearly there"
+run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
+check "make hsm-self-defence-check: a status that is no status word fails" nonzero "status is 'nearly there'"
 
 t=$(tree unblocked)
-edit "$t/docs/SPEC.md" "stay blocked until those rows land" "are built"
+spec_cell "$t" 2 "The A55 tamper detector, the IMA log and trusted-firmware's Cortex-M7 parts are built here."
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: unblocking the M7-facing parts fails" nonzero \
-	"stay blocked until those rows land" "phrase missing"
+check "make hsm-self-defence-check: a row that says the M7-facing parts are built here fails" nonzero \
+	"SPEC.md: the row says the Cortex-M7 parts are not built here"
 
-t=$(tree pins)
-edit "$t/docs/SPEC.md" "are with the owner to download" "are here"
+t=$(tree norow)
+relist "$t/docs/SPEC.md" "| hsm-self-defence |"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: dropping the tamper-pin documents the owner downloads fails" nonzero \
-	"are with the owner to download" "phrase missing"
+check "make hsm-self-defence-check: a SPEC.md without the row fails" nonzero "SPEC.md: one hsm-self-defence row: found 0"
 
 t=$(tree roadmap)
-edit "$t/ROADMAP.md" "the M7-facing parts blocked on the lower rows" "the M7-facing parts in progress"
+relist "$t/ROADMAP.md" "$ITEM"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: a ROADMAP line whose M7-facing parts are no longer blocked fails" nonzero \
-	"ROADMAP.md: the line says 'the M7-facing parts blocked on the lower rows': words missing"
-
-t=$(tree npu)
-edit "$t/ROADMAP.md" "  - NPU model: a later row" "  - NPU model: in progress"
-run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: an NPU model no longer a later row fails" nonzero \
-	"ROADMAP.md: the NPU model is a later row"
+check "make hsm-self-defence-check: a ROADMAP.md without the row's line fails" nonzero \
+	"ROADMAP.md: one hsm-self-defence line: found 0"
 
 t=$(tree refs)
-edit "$t/docs/references/README.md" "secure-world, hsm-self-defence | Not on the public" "secure-world | Not on the public"
+relist "$t/docs/references/README.md" "| i.MX 95 Security Reference Manual" "hsm-self-defence" "another-row"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: a missing document no longer listed for the row fails" nonzero \
-	"'i.MX 95 Security Reference Manual' is missing for hsm-self-defence"
+check "make hsm-self-defence-check: a document no longer listed for the row fails" nonzero \
+	"'i.MX 95 Security Reference Manual' is listed for hsm-self-defence"
 
 t=$(tree built)
 printf '\nhsm-self-defence-image: ## build it\n\t@true\n' >>"$t/Makefile"
