@@ -1,5 +1,8 @@
 # A55 detector: where each reader input lives
 
+**Status: REFERENCE** · Scope: the pinned linux-imx kernel source, not trusted-imx95 code
+Conflicts with this document are defects. Fix them here first.
+
 This note answers one question for each input of the A55 detector's reader: which
 file on the running image carries it, and how sure the answer is. The facts come from
 the public kernel source at tag `lf-6.18.37-2.1.0` (nxp-imx/linux-imx, commit
@@ -7,9 +10,11 @@ the public kernel source at tag `lf-6.18.37-2.1.0` (nxp-imx/linux-imx, commit
 meta-imx `linux-imx_6.18.bb` recipe at tag `rel_imx_6.18.37_2.1.0`). Line ranges are
 at that tag. No source text is copied; only identifiers are named.
 
-The image kernel config is `imx_v8_defconfig` plus the three fragments in
-`platform-image/recipes-kernel/linux/files/` (hardening, ftpm, ima). The device tree
-is the NXP FRDM-PRO one (`imx95-19x19-frdm-pro.dts`, including `imx95.dtsi`).
+The image kernel config is `imx_v8_defconfig` plus the five fragments in
+`platform-image/recipes-kernel/linux/files/` (hardening, ftpm, ima, xkmsd-node, watchdog).
+The image's device tree is `imx95-19x19-frdm-pro-trusted.dts`. It includes the NXP
+FRDM-PRO one (`imx95-19x19-frdm-pro.dts`, with `imx95.dtsi`) and changes memory
+reservations only, so the NXP files are the ones cited below.
 
 Each section ends with a status line. **confirmed from source** means the path, name
 and format follow from the source and config named in the section. **not confirmed**
@@ -63,7 +68,8 @@ Facts:
   flag, so the file exists and reads 0 on every boot.
 - `imx2_wdt.c` does set bootstatus (line 324) but its match list (lines 450-470) has
   no i.MX93 or i.MX95 entry.
-- Config: `CONFIG_IMX7ULP_WDT=y` (`imx_v8_defconfig` line 496), `CONFIG_WATCHDOG=y`.
+- Config: `CONFIG_IMX7ULP_WDT=y` (`imx_v8_defconfig` line 496; also required by
+  `kernel-required.txt`), `CONFIG_WATCHDOG=y`.
   State: on. Other watchdog drivers are also built in; whether `watchdog0` is `wdog3`
   depends on registration order and only `wdog3` has a node.
 
@@ -85,13 +91,13 @@ Facts:
 - The file exists only when `CONFIG_SECURITY_LOCKDOWN_LSM` is built in. It defaults
   to off.
 - `imx_v8_defconfig` sets `CONFIG_SECURITY=y` (line 1070) and nothing about lockdown;
-  none of the three image fragments nor `kernel-required.txt` name it. As configured,
+  none of the five image fragments nor `kernel-required.txt` name it. As configured,
   the file is absent.
 - securityfs itself is present because `CONFIG_IMA=y` selects `SECURITYFS`
   (`security/integrity/ima/Kconfig` lines 4-6), so `/sys/kernel/security` can exist
   without a lockdown file in it. Mounting it is userspace's job; the init unit was
   not read.
-- Making the file exist is a kernel config change owned by a platform-image lane.
+- Making the file exist needs a kernel config change in `platform-image/`.
 
 Board check (read-only): list `/sys/kernel/security/` and read `/proc/config.gz` if
 present, for the lockdown symbol.
@@ -111,7 +117,7 @@ the kernel ring buffer); `kernel-required.txt` (`CONFIG_SECURITY_DMESG_RESTRICT=
 Facts:
 
 - No dm-verity target is configured in the kernel or the image, so a verity status
-  line has nothing to report today.
+  line has nothing to report.
 - Device-mapper is a module in the defconfig; `dmsetup` comes from a package that the
   image recipe does not name. Its presence was not confirmed.
 - Kernel messages are timestamped (`CONFIG_PRINTK_TIME=y`, defconfig line 1123) and
@@ -196,24 +202,21 @@ Status: **confirmed from source**
 
 ## What changes in the reader
 
-These are the default paths the facts support replacing. The reader uses the
-replacement for the case-open switch only; the others are the defaults as written. One
-format follows from these facts: the parser takes `circuit_breaker_state` as the word
-`open` or `closed` and records it as that word (record format version 3 and later); any
+What the facts mean for the reader's default paths. The parser takes
+`circuit_breaker_state` as the word `open` or `closed` and records it as that word; any
 other text, a number included, is `malformed`.
 
-- ELE counters: the placeholder directory can be replaced by
+- ELE counters: the default is a placeholder directory that does not exist, so the inputs
+  read as absent. It can be replaced by
   `sys/bus/platform/devices/secure-enclave-0/ele_stats/<counter>`, once the board
-  check shows that node name. The documented decimal format holds for the two counts
-  and not for `circuit_breaker_state`, which is the word `open` or `closed`; the parser
-  takes the word. Still not checked on a board.
+  check shows that node name. The two counts are decimal. Not checked on a board.
 - Watchdog boot status: the default path stays valid, but it always reads 0, so it
   adds no signal on this driver.
 - Lockdown: the default path stays as written; the file does not exist until a
   kernel config change adds the lockdown LSM.
 - dm-verity status and kernel log: the collector paths stay as they are; there is no
   verity target for the first to report.
-- Case-open switch: replaced. `HSD_READER_DEFAULT_CASE_SWITCH` is
+- Case-open switch: `HSD_READER_DEFAULT_CASE_SWITCH` is
   `run/hsd-a55/case-switch`, the file the collector writes from `gpioget`; the record
   keeps the raw level.
 - SM reset reason: arrives through the kernel log path; the line shape matches the

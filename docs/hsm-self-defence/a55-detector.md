@@ -1,22 +1,24 @@
 # hsm-self-defence: the Cortex-A55 tamper detector
 
-Status: issue #283 (part of #26), host-tested only. Nothing here was run on a board.
-The parser library `hsm-self-defence/a55/detector.{c,h}` is tested by `detector_test.c`
-through `test/hsd_a55_detector_test.sh`. The case-open switch input, the input bounds and
-the input reader `hsm-self-defence/a55/reader.{c,h}` are tested by `reader_test.c` through
-`test/hsd_a55_reader_test.sh`. The command `hsd-a55-detect` (`detector_main.c`) writes the
-record to a file, and the snapshot collector `detector-collect.sh` takes the inputs; they
-are tested by `test/hsd_a55_detect_test.sh` and `test/hsd_a55_collect_test.sh` (see
-[The command and the collector](#the-command-and-the-collector)).
-The detector takes `circuit_breaker_state` as the word the kernel prints, `open` or
-`closed` (record format version 3 and later).
-This note wins over the code if they disagree.
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
+The detector is tested on the host only; nothing here was run on a board. Its parts are:
+
+| Part | Source in `hsm-self-defence/a55/` | Test |
+|------|-----------------------------------|------|
+| the parser library | `detector.c`, `detector.h` | `test/hsd_a55_detector_test.sh` |
+| the input reader | `reader.c`, `reader.h` | `test/hsd_a55_reader_test.sh` |
+| the command `hsd-a55-detect` | `detector_main.c` | `test/hsd_a55_detect_test.sh` |
+| the snapshot collector | `detector-collect.sh` | `test/hsd_a55_collect_test.sh` |
+
+The flags and exit codes of every command are also in [cli.md](cli.md).
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
 a **witness**, not the root of trust. The detector follows it. It turns the raw text of
 each A55 input into one fixed record of **observations**. It holds no verdict, takes no
-key action, and nothing in it deletes or zeroises anything. Which observation feeds which
-rung of the design's response ladder is open, and is the owner's decision (design question 4).
+key action, and nothing in it deletes or zeroises anything. Only the SM reset reason and the
+watchdog status may feed a rung of the design's response ladder above "log only".
 
 ## What the detector is, and what it is not
 
@@ -30,17 +32,17 @@ rung of the design's response ladder is open, and is the owner's decision (desig
   writes nothing.
 - The command runs the reader and the detector once and writes the record to one local
   file with one summary line on stderr: rung 1 of the design's response ladder ("log
-  only"). The collector writes the two snapshot files the reader reads.
+  only"). The collector writes the three snapshot files the reader reads.
 - An opt-in platform-image recipe and a boot unit run the collector and the command once
   at boot (see [The image recipe](#the-image-recipe)); no image installs them by default.
-- Not here yet: a daemon, and any channel to the M7 or go-xkms (design question 5 is
-  open). No Makefile target builds it into an image (the capture targets of
+- There is no daemon and no channel to the M7 or go-xkms; which channel to use is an
+  [open question of the design](a55-self-defence-design.md#open-questions). No Makefile target builds it into an image (the capture targets of
   [Capturing a board](#capturing-a-board) build it on the host only); build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
 - The M7-facing tamper-event parser and quarantine state machine in the same directory
-  (#183, [tamper-response note](a55-tamper-response-design.md)) are separate and
-  unchanged.
+  ([tamper-response note](a55-tamper-response-design.md)) are separate, and no image
+  contains them.
 
 ## States and trust levels
 
@@ -129,13 +131,12 @@ many of them show `C`.
 mode. An unknown token, a repeated token, two bracketed tokens, none bracketed, or any
 other spacing is malformed.
 
-**Case-open switch.** The owner's tamper stage 1 (2026-11-30): a switch on a free SoC
+**Case-open switch.** Tamper stage 1: a switch on a free SoC
 GPIO of the board's expansion header, read by Linux on the A55. The input is the line's
 value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
 an empty file, two lines, a carriage return, a space) is malformed. The record keeps the
 raw level only (`case_switch.level`). Which level means "case open" depends on the
-wiring (pull-up or pull-down, normally open or closed) and is decided on the board,
-not here; nothing in the detector reads the level as open or closed.
+wiring ([case-switch.md](case-switch.md#polarity)); nothing in the detector reads the level as open or closed.
 
 ## The reader
 
@@ -149,7 +150,7 @@ receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
 |-------|-------------------------|------|
 | Kernel log | `run/hsd-a55/kernel-log` | a snapshot of the current boot's log, written by a collector |
 | Watchdog boot status | `sys/class/watchdog/watchdog0/bootstatus` | |
-| ELE counters | `hsd-a55-placeholder/ele_stats/<counter>` | **placeholder**: the board path is not known |
+| ELE counters | `hsd-a55-placeholder/ele_stats/<counter>` | **placeholder**: the expected path is in [a55-input-paths.md](a55-input-paths.md#ele-counters) and was not seen on a board |
 | dm-verity status | `run/hsd-a55/dmsetup-status` | `dmsetup status` output, written by a collector |
 | Lockdown mode | `sys/kernel/security/lockdown` | |
 | Case-open switch | `run/hsd-a55/case-switch` | the level of the line named `case-open`, written by a collector |
@@ -197,7 +198,8 @@ fail it.
 
     hsd-a55-detect [--root DIR] [--set INPUT=RELPATH]... [--out PATH]
 
-- `--root DIR` (default `/`): the reader's root.
+- `--root DIR` (default `/`): the reader's root. `--root` and `--out` may each be given
+  once.
 - `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so the board
   configuration can point the placeholder (the ELE counters) or any other input at real files
   without a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
@@ -206,7 +208,8 @@ fail it.
   input, a second `--set` of the same input, or a path the reader would refuse (empty,
   absolute, a `..` component) is a usage error.
 - `--out PATH` (default `/run/hsd-a55/record`): the record text (see
-  [Record format](#record-format)). It is written atomically: the parent directory is
+  [Record format](#record-format)). PATH has to name a file, with a file name under 256
+  bytes. It is written atomically: the parent directory is
   opened with `O_NOFOLLOW` and must exist (the command creates no directory), a temp file
   is created in it with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0640, written, `fsync`ed and
   `renameat` over the final name, then the directory is `fsync`ed. A symlink at the final
@@ -282,7 +285,7 @@ GPIO line named `case-open` to `case-switch`.
 `test/hsd_a55_detect_test.sh` builds the command (with sanitizers when available) and
 covers every input present (the golden record below), an `open` breaker recorded as the
 word and a numeric breaker state recorded as `malformed` with no value, `--set` for the ELE counters and
-the case switch, the case switch's old placeholder path not read,
+the case switch,
 each refused `--set` form, a missing out directory, a symlink and a directory at the out
 path, no temp file left, an unopenable root (exit 3, every field `unreadable`), a
 symlink, a directory and an unopenable name at one input (exit 3, that field
@@ -374,17 +377,16 @@ kernel fork at tag `lf-6.18.37-2.1.0`
 - **Confirmed from source (S1) that the inputs exist:** the `ele_stats` group with the
   three counters, the SM misc driver printing the boot and shutdown reasons with
   an origin and an error id at probe, and the `imx2_wdt` driver reporting a card reset
-  through the watchdog boot status. S1 also prints `circuit_breaker_state` as the word
-  `open` or `closed` ([a55-input-paths.md](a55-input-paths.md)), which the parser takes
-  from record format version 3 on.
-- **Not confirmed: the exact text.** The sources say what each input reports, not
-  its print format. The reset-reason line layout above (scope word, capitalisation,
-  separators, the reason names), the two ELE counts being plain decimals, and the lockdown and `dmsetup status`
-  layouts are the detector's grammar, written from general kernel knowledge. S4 and S5 were
-  not read. If the board prints something else, the detector reports
+  through the watchdog boot status. That driver does not serve the i.MX 95: the board's
+  `wdog3` uses `imx7ulp_wdt`, which never sets the boot status, so the input reads 0. S1 also prints `circuit_breaker_state` as the word
+  `open` or `closed` and the two counts as unsigned decimals
+  ([a55-input-paths.md](a55-input-paths.md)).
+- **Not confirmed: the exact text.** The reset-reason line has the parts that S1 prints
+  (scope, kind, name, origin, error id), but no printed line, separator or reason name was
+  seen on a board. The lockdown and `dmsetup status` layouts are the detector's grammar,
+  written from general kernel knowledge; S4 and S5 were not read. If the board prints something else, the detector reports
   `malformed`, which is the intended failure.
-- **Not confirmed: the meaning.** Which watchdog the i.MX 95 uses, and so whether boot
-  status is reported at all; the mapping from SM faults to reason names;
+- **Not confirmed: the meaning.** The mapping from SM faults to reason names;
   whether the counters rise after a real ELE abort; dm-verity and
   lockdown behaviour on the board. IMA and audit are not inputs of
   the detector.
@@ -395,7 +397,7 @@ All from the design note's board validation list; none is done.
 
 - The kernel's reset-reason lines after each reset cause, including a watchdog timeout
   and an ELE-originated reset, against the grammar above.
-- Whether the PRO's A55 watchdog driver reports a card reset in `bootstatus`.
+- That `bootstatus` reads 0 after a watchdog reset too, as the driver's source says.
 - The text of the three `ele_stats` files, and whether the counters rise after a real
   ELE abort.
 - `dmsetup status` and `/sys/kernel/security/lockdown` on the platform image, including a
@@ -409,8 +411,6 @@ All from the design note's board validation list; none is done.
   image carries `gpioget` of libgpiod 2, the wiring and so the polarity (which level
   means "open"), and that `case_switch.level` follows the line (`0` then `1`). None of
   this changes the board permanently.
-- The real path for the ELE counters' `--set` placeholder, given to `hsd-a55-detect` by
-  the boot unit.
 - The kernel log's size on the board against `HSD_KERNEL_LOG_MAX`: the collector does not
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.
@@ -418,7 +418,7 @@ All from the design note's board validation list; none is done.
 ## Capturing a board
 
 Two targets judge the items above on a booted image, without changing it.
-Host-tested only: neither has been run against a board yet.
+Both are tested on the host only; neither has been run against a board.
 
 **`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
 (`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
@@ -442,7 +442,7 @@ relative path in the capture directory:
 | `unit/run/hsd-a55/case-switch` | `cat /run/hsd-a55/case-switch`, the unit's own snapshot |
 | `unit/hsd-a55-unit-state` | `systemctl show -p LoadState -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus trusted-imx95-hsd-a55.service` |
 
-The first two rows are fresh reads of now. The last three are the snapshots the detector's
+The first two rows are fresh reads of now. The three `unit/run/hsd-a55/` rows are the snapshots the detector's
 unit took when it ran, the inputs its record was written from; they sit under `unit/` so
 the fresh reads keep their paths and meaning. Each is absent where the unit did not run, or
 where its collector found the input not there (no `case-open` line, no `dmsetup`).
@@ -472,7 +472,9 @@ directory:
   line wins.
 
 The capture exits 0 when no item is a fault, 1 when one is or no step reached the host,
-and 2 on a usage error. The directory must be new or empty.
+and 2 on a usage error. The directory must be new or empty; it is created when missing, and a
+symlink is refused. The destination is refused when it is empty, starts with `-` or holds a
+space. `ssh` runs with `BatchMode=yes` and `ConnectTimeout=15`.
 `test/hsd_a55_capture_test.sh` runs it with a fake `ssh` on `PATH` against a synthetic
 board tree and proves every remote step is one of the commands above and none writes (a
 mutant with one write step must fail that check). It covers absent tools and files (exit
@@ -481,8 +483,8 @@ error, empty output, an unreachable host and an unexpected node line; a mutant t
 any non-zero exit as absent must fail it.
 
 **`make hsd-a55-capture-check HSD_A55_CAPTURE=<dir>`** (`scripts/hsd-a55-capture-check.sh`)
-builds `hsd-a55-detect` on the host from `detector_main.c`, `reader.c` and `detector.c`,
-runs it with `--root` on the capture (with `--set` for the three counters when the capture
+builds `hsd-a55-detect` on the host with `CC` (default `cc`) from `detector_main.c`,
+`reader.c` and `detector.c`, runs it with `--root` on the capture (with `--set` for the three counters when the capture
 holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL` or `INFO`:
 
 | Item | ok | FAIL | INFO |
@@ -544,8 +546,8 @@ when the record item itself could not be read, `the detector's unit did not succ
 (unit-result)` when `unit-result` is not `ok`, and `the unit succeeded but left no
 record` when it is.
 
-It exits 1 when a line is `FAIL`, 2 on a usage or build error, else 0, and reaches no
-board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
+It exits 1 when a line is `FAIL`, 2 on a usage or build error or when the detector exits with
+a code other than 0 or 3, else 0, and reaches no board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
 an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
 groups and the usage errors on synthetic captures. It also covers absent items (`INFO`,
 exit 0), and as `FAIL`s a fault, an item not in the manifest, no manifest, a captured item
@@ -566,13 +568,18 @@ must fail it.
 
 `platform-image/recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb` builds
 `hsd-a55-detect` from `detector_main.c`, `reader.c` and `detector.c`, with the warning flags
-of the host test, and installs it with the collector (as `hsd-a55-collect`) and the unit
+of the host test, and installs it as `/usr/sbin/hsd-a55-detect`, with the collector as
+`/usr/sbin/hsd-a55-collect` and the unit
 `trusted-imx95-hsd-a55.service`. Its sources are this repository's files, each named by its
 full path; it depends at run time on `libgpiod-tools` for `gpioget`. It is opt-in: no image
 names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (whether to
-install it by default is open). The unit is a oneshot, early at boot, with
-`RuntimeDirectory=hsd-a55`: it runs the collector into `/run/hsd-a55`, where a collector
-then `hsd-a55-detect --out /run/hsd-a55/record`. The collector's `ExecStart=` has no `-`
+install it by default is open). 
+
+The unit is a oneshot that remains after it exits. It starts early at boot: after
+`local-fs.target` and `sys-kernel-security.mount`, before `sysinit.target`. Its
+`RuntimeDirectory=hsd-a55` has mode 0700. It runs without network access, with a read-only
+file system and no new privileges. It runs `hsd-a55-collect /run/hsd-a55`, then
+`hsd-a55-detect --out /run/hsd-a55/record`. The collector's `ExecStart=` has no `-`
 prefix: a collector fault (exit 1, an input it could not read) fails the unit, the
 detector does not run and no record is written, so a fault is never read as absent. An
 input the collector found not available (exit 0) does not fail it. The record is in RAM
@@ -580,8 +587,8 @@ only and is gone at the next boot. `test/platform_image_hsd_a55_test.sh` compile
 from the recipe's own list and runs the unit's `ExecStart=` lines on a fake root, as a
 oneshot does: a failing or empty `dmesg` and an empty `dmsetup` fail the unit at the
 collector line, a `-` on that line fails the test, and a missing case-open line still
-writes the record. Not yet
-checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
+writes the record.
+Not checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
 packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board.
 
 ## Open items
@@ -590,5 +597,6 @@ packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on 
   read at the reader's placeholders and are absent in the record. The case-open level is
   read from `run/hsd-a55/case-switch`, which the collector writes into the unit's runtime
   directory.
-- Who consumes the record is design question 1 (open); the record stays a local file
-  until it is answered, with no channel to the M7 or go-xkms (design question 5).
+- The record is a local file for the HSM service only; no program reads it yet. No channel
+  carries it to the M7 or go-xkms
+  ([open question of the design](a55-self-defence-design.md#open-questions)).
