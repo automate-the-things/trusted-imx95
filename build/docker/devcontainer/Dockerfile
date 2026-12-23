@@ -11,7 +11,7 @@
 # CST_PATH at build time and never enters the image (docs/references/README.md
 # §The Code Signing Tool in the build).
 
-ARG ALPINE_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ARG ALPINE_IMAGE=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # The secure-world stage's glibc base (below). Must equal scripts/tool-pins.sh's
 # SW_PYTHON_VERSION@SW_PYTHON_DIGEST, which `make build` checks.
 ARG SW_IMAGE=python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72

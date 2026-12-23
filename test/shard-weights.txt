@@ -66,6 +66,7 @@
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
+6 test/manifest_evidence_capture_check_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
 3 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
@@ -102,6 +103,7 @@
 1 test/lint_list_paths_test.sh
 2 test/okp_import_kat_test.sh spsdk
 2 test/okp_fixed_vectors_test.sh spsdk
+4 test/measured_boot_check_test.sh
 1 test/merge_queue_test.sh
 1 test/oem_key_provisioning_docs_test.sh
 1 test/okp_docs_test.sh

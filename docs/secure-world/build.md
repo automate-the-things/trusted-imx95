@@ -123,6 +123,7 @@ OP-TEE, set on each OP-TEE make:
 | `CFG_ENABLE_EMBEDDED_TESTS=n` | No test code in the core (#306). `core/arch/arm/plat-imx/conf.mk:743-744` sets it `y` for every i.MX ("Enable embedded tests by default"); upstream's default is `n` (`mk/config.mk:586`). It drives `CFG_TEE_CORE_EMBED_INTERNAL_TESTS` (`mk/config.mk:589`: the core's test PTAs, `core/sub.mk:7`, `core/pta/sub.mk:1`) and `CFG_TA_BGET_TEST` (`mk/config.mk:595`) |
 | `CFG_TA_MBEDTLS_SELF_TEST=n` | No mbedTLS self-test functions in the TA library (#315). `mk/config.mk:774` defaults it to `y`, and `CFG_ENABLE_EMBEDDED_TESTS` does not turn it off |
 | `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated (#306): the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration-306) |
+| `CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n` | The enclave ECC and RSA drivers off, in both NV selections (#377): OP-TEE's own ECC and RSA code is used |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA |
 | `CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee` | The PKCS#11 TA as an early TA too, so `tee.bin` carries both and neither depends on the root file system |
@@ -169,7 +170,7 @@ So `CFG_INSECURE` is not in the shared hardening set: each NV selection of `opte
 (`TRUSTED_IMX95_FTPM_NV_FLAGS`). `rpmb`, the production selection, has `n`. `reefs`, the default, has `y`: a
 development configuration, which the boot marks as such, whose REE FS objects are encrypted and integrity-checked
 but have no rollback protection. The ELE driver's own definitions still win the link: in the `reefs` `tee.elf` of
-the run below, `plat_rng_init`, `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id` and `plat_get_aslr_seed` are strong
+a 2026-12-03 run, `plat_rng_init`, `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id` and `plat_get_aslr_seed` are strong
 symbols, and the two rollback-counter functions are the weak stubs.
 `scripts/secure-world-build.sh` refuses a flag set with `CFG_RPMB_FS=y` and not `CFG_INSECURE=n`, or one without
 it and not `CFG_INSECURE=y`.
@@ -200,22 +201,24 @@ fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runt
 for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
 
 **The gate.** After the dev kit and the OP-TEE image are built, `scripts/secure-world-build.sh` reads each generated
-`conf.mk` and publishes nothing unless it shows `CFG_ENABLE_EMBEDDED_TESTS=n`,
+`conf.mk` and publishes nothing unless it shows `CFG_IMX_ELE_ECC_DRV=n`, `CFG_IMX_ELE_RSA_DRV=n`, `CFG_ENABLE_EMBEDDED_TESTS=n`,
 `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n` and `CFG_TA_MBEDTLS_SELF_TEST=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
 `CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
 `CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. A pin or platform default that
 changes one stops the build. For `reefs` it prints
-`secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
+`secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
 `build-info.txt` lists the hardening flags on its `optee-hardening:` line and the selection's flags on its `ftpm-nv:`
 line. `test/secure_world_build_test.sh` covers a passing `conf.mk` fixture per selection and fixtures with a test flag
-set to `y`, `CFG_INSECURE` or `CFG_REE_FS_INTEGRITY_RPMB` of the other selection, or `CFG_INSECURE` empty.
+or an enclave driver option set to `y`, an enclave driver option empty, `CFG_INSECURE` or `CFG_REE_FS_INTEGRITY_RPMB`
+of the other selection, or `CFG_INSECURE` empty.
 
-**The platform image takes the same set.** The hardening flags (`CFG_TEE_CORE_DEBUG=n` to `CFG_WITH_SOFTWARE_PRNG=y` in
-the table above) and the gate's three flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
+**The platform image takes the same set.** The hardening flags (`CFG_TEE_CORE_DEBUG=n` to `CFG_IMX_ELE_RSA_DRV=n` in
+the table above, `CFG_INSECURE` not among them) and the gate's five flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
 `TRUSTED_IMX95_OPTEE_CONF_REQUIRED` in `platform-image/recipes-security/optee/optee-ftpm-flags.inc`, which the
 `optee-os` and `optee-os-tadevkit` bbappends require. The inc adds the first to `EXTRA_OEMAKE` and runs the gate on
 `${B}/conf.mk` after `do_compile`, so the image's OP-TEE stops on the same values. `scripts/secure-world-build.sh`
-reads both lines from the inc and stops if either lacks `CFG_ENABLE_EMBEDDED_TESTS=n` or
+reads both lines from the inc and stops if either lacks `CFG_IMX_ELE_ECC_DRV=n`, `CFG_IMX_ELE_RSA_DRV=n`,
+`CFG_ENABLE_EMBEDDED_TESTS=n` or
 `CFG_TA_MBEDTLS_SELF_TEST=n` (the gate also `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`) or carries `CFG_INSECURE`. The inc's gate also checks the selection's
 `TRUSTED_IMX95_FTPM_NV_CONF` set, and the script stops if that set's `CFG_INSECURE` differs from its flag set's. `test/secure_world_build_test.sh` builds from a repository copy whose inc
 is edited; `test/platform_image_ftpm_test.sh` and `test/platform_image_optee_flags_test.sh` run the inc's check on `conf.mk`
@@ -254,21 +257,21 @@ secure-world-build: reproducible, two clean builds identical, <out>:
 ```
 
 `test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The table
-below comes from two `make secure-world` runs on 2026-12-03, one per fTPM NV selection
-(`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work and output directories outside the checkout. Each run printed
+below comes from two `make secure-world` runs on 2026-12-23, one per fTPM NV selection
+(`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work, output and cache directories outside the checkout. Each run printed
 `reproducible, two clean builds identical`, so builds 1 and 2 of a run share the hashes below. The generated
 `conf.mk` of both OP-TEE builds (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads
+`CFG_IMX_ELE_ECC_DRV=n`, `CFG_IMX_ELE_RSA_DRV=n`,
 `CFG_ENABLE_EMBEDDED_TESTS=n`, `CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
 `CFG_REE_FS_INTEGRITY_RPMB=n` for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
-([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
-`lf-6.18.37-2.1.0`). The `bl31.bin` hash is from a `reefs` run on 2026-12-05, after the TF-A release set (#377) joined
-the `bl31` make line; that run printed `reproducible, two clean builds identical` and the same `reefs` `tee.bin`
-hash as 2026-12-03. The `rpmb` `tee.bin` hash is from 2026-12-03: the release set changes no OP-TEE input.
+([Production configuration](#production-configuration-306)). The build trees hold no `ecc.o` or `rsa.o` under
+`core/drivers/crypto/ele/acipher/`. The BSP stays provisional as `bsp.lock` says (release
+`lf-6.18.37-2.1.0`).
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
-| `reefs` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `7999153665af6f6c045309ecf02d2746009e7548faaead0543bfe4ec28801a05` |
-| `rpmb` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `cf89c43453efc19483762336cdec88cf2152973bf48a7cd999eb63aee78d1406` |
+| `reefs` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `2ab5581aa824279ca47c72b71aec7246647e80fc8c55bcbd8245ba8cfa3d11f3` |
+| `rpmb` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `5e81163156204346adde63d1d5e28170624eb8ba9b5b4a0d69130221c8b10ccb` |
 
 `bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
@@ -283,17 +286,18 @@ storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_f
 `platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries (#377). The
 table has
 one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
-joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
+joined the hardening set (#315), with runs on 2026-12-03: both `tee.bin` hashes changed, as the TA library no longer
 carries mbedTLS's self-test functions, and `bl31.bin` did not. It was recomputed again when the TF-A release set
 joined (#377): `bl31.bin` changed and `tee.bin` did not. It was recomputed once more when the `bl31` step's
 arguments moved into the one `bl31_args` list its posture gate also uses (#377); the make line is the same word for
-word, so no hash changed. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+word, so no hash changed. It was last recomputed when `CFG_IMX_ELE_ECC_DRV=n` and `CFG_IMX_ELE_RSA_DRV=n` joined the
+hardening set (#377), with the runs above: both `tee.bin` hashes changed and `bl31.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `ded8c46a7d156ff4692cc216c275a12cb8073e9eb3ede802e8aacfcc5a89dac2`
+Build configuration digest: `5979c1e02e066a14541fc9a0dc6ce4ff8f6f545c8dd03d3e9e852825e8302b19`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
