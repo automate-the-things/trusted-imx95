@@ -47,7 +47,7 @@ Build host:
 
 Board:
 
-- bash, systemctl, curl, openssl and sha256sum;
+- bash, systemctl, curl, openssl, sha256sum and base64;
 - one of `ss`, `netstat` or `/proc/net/tcp`;
 - `/usr/local/bin/xkmsd`, `/etc/xkms` and `/var/lib/xkms` as plain files and
   directories, not symlinks and not mount points;
@@ -151,7 +151,7 @@ xkmsd flag overrides the file.
 
 | Key | Production file | Development file |
 | --- | --- | --- |
-| `server.host` | `0.0.0.0` | `127.0.0.1` |
+| `server.host` | the IPv4 wildcard: every address | the IPv4 loopback address |
 | `protocols.unix` | on | on |
 | `protocols.rest`, `protocols.grpc` | on | off |
 | `protocols.quic`, `protocols.mcp` | off | off |
@@ -160,7 +160,7 @@ xkmsd flag overrides the file.
 | `tls.enabled` | on | on |
 | `tls.client_auth` | `require_and_verify` | `verify` |
 | `tls.ca_file` | `/var/lib/xkms/storage/ca-bundle.pem` | the same |
-| `tls.server_cn` | not set | `127.0.0.1` |
+| `tls.server_cn` | not set | the IPv4 loopback address |
 | `auth.enabled`, `auth.type` | on, `composite` | the same |
 | `barrier.enabled`, `barrier.strategy` | on, `passphrase` | the same |
 | `ratelimit.enabled` | on | off |
@@ -191,8 +191,8 @@ The scripts expect the REST listener on port 8443. If yours differs, set
 
 ### Check health
 
-Only a deploy or a rollback runs the full health check. Between them, use these
-read-only commands:
+Only a deploy runs the full health check; a rollback leaves out the barrier and
+`/ui/` probes. Between deploys, use these read-only commands:
 
     ssh <board> systemctl is-active xkmsd
     ssh <board> /usr/local/bin/xkmsd --version
@@ -292,7 +292,7 @@ script here writes them.
 | `health: barrier sealed; unseal with --unseal-file or the UI` | the deploy worked; xkmsd starts sealed | run `--unseal-only` |
 | Key operations are refused after a reboot | every start seals the barrier | run `--unseal-only` |
 | `--unseal-file ... must be mode 600` or `must be owned by the caller` | the passphrase file is not private | fix its mode or owner |
-| `preflight failed` | something the deploy needs is missing on the board | read the line above it; nothing was changed |
+| `preflight failed` | something the deploy needs is missing on the board | read the line above it; xkmsd was not touched |
 | Preflight refuses a mount point or a symlink | the deploy swaps these paths whole | use plain directories; on the platform image use a new image |
 | `staging failed; the board still runs the old binary` | the upload's hash or version is wrong | build again, then deploy again |
 | `backup failed; nothing was installed` | the backup could not be written | read the line above it; check free space |
