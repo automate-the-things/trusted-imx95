@@ -1,5 +1,8 @@
 # IMA measurement-list record layout
 
+> **Status: REFERENCE** · Scope: the measurement-list code of the pinned linux-imx kernel, not trusted-imx95 code
+> Conflicts with this document are defects. Fix them here first.
+
 This page records the measurement-list layout that `scripts/ima-log-check.py`
 parses, checked against the pinned kernel: linux-imx
 6e694eda40aabd6671fca82b5416dbd76beeebb9 (tag lf-6.18.37-2.1.0, the
@@ -80,8 +83,7 @@ no space).
 ## Result
 
 The binary and ASCII framing of `ima-ng` and `ima-sig` at the pinned
-revision is what `scripts/ima-log-check.py` parses; the checker needed no
-correction. `test/ima_log_check_test.sh` carries a violation entry built
+revision is what `scripts/ima-log-check.py` parses. `test/ima_log_check_test.sh` carries a violation entry built
 as the kernel writes it (zero template digest, zero `d-ng` digest,
 `0xff` extend).
 

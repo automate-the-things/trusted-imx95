@@ -1,6 +1,9 @@
 # Offline IMA policy check
 
-`scripts/ima-policy-check.py` (issue #346) reads the image's IMA policy,
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
+`scripts/ima-policy-check.py` reads the image's IMA policy,
 `platform-image/recipes-security/ima/files/ima-policy`, and the kernel config
 fragment, `platform-image/recipes-kernel/linux/files/ima.cfg`. It checks every
 rule against the rule grammar of the pinned kernel. It changes neither file,
