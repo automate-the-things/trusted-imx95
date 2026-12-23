@@ -1,12 +1,15 @@
 # device-lifecycle: architecture
 
-> **Status: PROVISIONAL, pending go-xkms and go-trusted-platform** · Row: device-lifecycle · Issue: #177
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional until go-xkms and go-trusted-platform fix the format (#177) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Decision
 
-The owner decided (2026-11-23): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. The decision names no root, no binding and no wire format. By the owner's decision the board has a firmware TPM, and the device follows the endorse-01, enroll-01, device-attest-01 sequence ([ftpm](../ftpm/README.md)).
+go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. The board has a firmware TPM, and the device follows the endorse-01, enroll-01, device-attest-01 sequence ([ftpm](../ftpm/README.md)).
 
-The device-side order below is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 25, O1). The evidence bundle stays a proposal until go-xkms and go-trusted-platform fix the format. The root, the binding's verification and the wire format stay with go-xkms and go-trusted-platform; the answers accepted for them, and no more, are in [README.md](README.md#open-questions-for-the-owner) (A2, B1, B3, C2, F2), from [plan 25](../plans/25.md#open-questions).
+The device-side order below is fixed. The evidence bundle stays a proposal until go-xkms and go-trusted-platform fix the format. The root, the check of the binding and the wire format belong to go-xkms and go-trusted-platform; what the device side already fixes about them, and no more, is in the [rules of the README](README.md#rules) (A2, B1, B3, C2, F2).
+
+Built here: steps 1 and 2, and the composition of what step 3 hands over ([cli.md](cli.md#collect-evidencesh)). Steps 3 and 4 run only against a stand-in control plane in `make integration-test-device-lifecycle`; no go-xkms has verified this board's evidence.
 
 ## Device-side order
 
@@ -15,7 +18,7 @@ The device-side order below is accepted (owner decision 1873, queue item 456: ev
 3. The device hands the enclave attestation and the EK to go-xkms. endorse-01 checks the attestation, then certifies the EK.
 4. enroll-01, then device-attest-01 in the `tpm` format.
 
-A device-side proposal for what step 3 hands over is in [evidence-bundle.md](evidence-bundle.md) (proposed, pending owner approval).
+What step 3 hands over is proposed in [evidence-bundle.md](evidence-bundle.md).
 
 Which channel carries step 3 stays with go-xkms's `hsm-device-protocol` and go-trusted-platform's enrollment API.
 
@@ -23,15 +26,13 @@ Where the device-side steps stop, and where the life cycle closes: [Where the li
 
 ## Where the life cycle closes
 
-> Status: the owner's decision, cited; anything beyond it is proposed, pending owner approval.
-
 - Steps 1 to 4 above run on a board in any life-cycle state and move none.
 - The life cycle closes only at the provisioning station, never on a development board. The station belongs to the OEM key provisioning feature ([docs/oem-key-provisioning/](../oem-key-provisioning/architecture.md)).
-- Development boards stay open, and their firmware TPM keeps its state in the root file system (see [docs/ftpm/](../ftpm/README.md)). Nothing more about that is said here.
+- Development boards stay open. Their firmware TPM keeps its state in OP-TEE's files under `/data/tee`, on the `tee-data` partition and not in the read-only root file system ([ftpm NV storage](../ftpm/README.md#nv-storage)).
 - The collector and everything in `scripts/device-lifecycle/` read and compose only: they write no fuse, no life-cycle state and no RPMB, and `test/device_lifecycle_docs_test.sh` checks the folder's scripts against a named deny list.
 - The life-cycle steps of decommissioning stay not described here; see [Not in this runbook](decommission-runbook.md#not-in-this-runbook).
 
-Owner question G1, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no, the station's checklist does not record the enclave attestation as a precondition for closing; it is the verifier's concern (A2, the root, below).
+The station's checklist does not record the enclave attestation as a precondition for closing the life cycle. The attestation is the verifier's concern ([Open items for go-xkms](#open-items-for-go-xkms)).
 
 ## What the public references give about the root
 
@@ -93,8 +94,8 @@ The public references do not give these. Nothing here fixes them.
 
 | Item | Why open | Belongs to |
 |---|---|---|
-| The root the enclave attestation chains to | No root is named in the references; see [what the public references give](#what-the-public-references-give-about-the-root) | go-xkms endorse-01 verifier; no issue exists yet |
-| How the attestation binds the EK | The attestation's nonce is the verifier's; the EK is read separately in step 2, so nothing yet ties the two | go-xkms endorse-01; no issue exists yet |
-| The wire format of the attestation and its carriage | Not specified in the references; a device-side proposal exists ([evidence-bundle.md](evidence-bundle.md), proposed, pending owner approval) | go-trusted-platform #884 (GitHub #886) (enrollment and attestation API); go-xkms #1521 (GitHub #1573) (`hsm-device-protocol`) |
+| The root the enclave attestation chains to | No root is named in the references; see [what the public references give](#what-the-public-references-give-about-the-root) | go-xkms endorse-01 verifier (go-xkms#2656) |
+| How the attestation binds the EK | The attestation's nonce is the verifier's; the EK is read separately in step 2, so nothing yet ties the two | go-xkms endorse-01 |
+| The wire format of the attestation and its carriage | Not specified in the references; a device-side proposal exists ([evidence-bundle.md](evidence-bundle.md)) | go-trusted-platform#886 (enrollment and attestation API); go-xkms#1573 (`hsm-device-protocol`) |
 
-Any requirement on the device beyond this decision is proposed, pending owner approval. NXP documents are cited only, never copied.
+A requirement on the device beyond this page needs the owner's approval.
