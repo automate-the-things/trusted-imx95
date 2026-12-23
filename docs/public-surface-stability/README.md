@@ -1,6 +1,6 @@
 # public-surface-stability
 
-> **Status: PROPOSED** · Scope: trusted-imx95 · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Scope
@@ -41,8 +41,9 @@ Only the first two rules are built. The freeze is not declared in this tree.
 
 `make public-surface-check` (`PSS_TREE=<dir>`, default this repository; a path
 holding a dollar sign only through the environment, never on the command line)
-prints one line per check and exits 0 only when none fails, 1 when one fails,
-2 when the tree is unreadable.
+prints one line per check, and the faults under a check that fails. It exits 0
+only when none fails, 1 when one fails or the list is missing, and 2 on a usage
+error or when the tree or the list cannot be read.
 
 | Check | Fails when |
 |---|---|
