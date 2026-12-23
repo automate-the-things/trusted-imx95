@@ -261,9 +261,10 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
   no step writes a fuse, changes the life cycle or programs the RPMB key, and the `rpmb` build is never booted on
   the board. With the card, `tee-data-mount` takes the card's `tee-data` partition, so the fTPM NV is created on the
   card.
-- **Step 1 is observation only.** The card carries this build's unsigned `imx-boot`. Step 1 waits for no other
-  document: the fuse words read before and after the run, below, show whether the boot changed one. Steps 2 to 4
-  follow this boot.
+- **Step 1 is observation only.** The card carries this build's unsigned `imx-boot`. Step 1 waits
+  for the boot-container documentation to state that starting this `imx-boot` on a board in its open life cycle
+  changes no fuse word (open), as [board-boot.md](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)
+  says. The fuse words are also read before and after the run, below. Steps 2 to 4 follow this boot.
 - **Fuse words.** The fuse words are read before and after the run (`fuses-before.txt` before the first boot
   command, `fuses-after.txt` after the last one), and both readings go into the run record. `fuses-unchanged`
   compares them.
