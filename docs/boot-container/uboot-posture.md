@@ -220,21 +220,10 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 symbols.
 5. Only the defconfig of the `sd` and `sd-ecc` U-Boot configs was read; the
    `fspi` variant and the SPL symbols were not judged.
 
-## Using the checker
+## What the checker prints
 
-```
-scripts/uboot-posture-check.py [--defconfig] [--env FILE] [--include-dir DIR]... [--strict] <config>
-```
-
-| Argument or option | Type | Default | Effect |
-| --- | --- | --- | --- |
-| `<config>` | file, required | none | a resolved U-Boot `.config`, or a defconfig with `--defconfig` |
-| `--defconfig` | flag | off | the file is a defconfig: Kconfig defaults are not applied, `WARN unresolved: Kconfig defaults not applied` is printed, and an absent symbol is UNKNOWN |
-| `--env` | file | none | the board's default-environment `.env` file; it adds the three `env:` items |
-| `--include-dir` | directory, repeatable | none | where an `#include <...>` of the `.env` file is read from; the first directory that holds it is used |
-| `--strict` | flag | off | exit 1 when any item is OPEN or UNKNOWN |
-
-The checker writes and fetches nothing. It prints its WARN lines, then one line for each item, then a summary:
+The arguments and exit codes are in [cli.md](cli.md#uboot-posture-checkpy). The checker prints its WARN
+lines, then one line for each item, then a summary:
 
 ```
 OPEN CMD_FUSE got=y want=n (§5.3, owner Q4)
@@ -247,9 +236,6 @@ SUMMARY uboot-posture: 1 closed, 25 open, 0 unknown
   stored environment, `Q3` the prompt, `Q4` the boot paths.
 
 There are 23 items from the configuration, and 26 with `--env`.
-
-Exit status: `0` report printed; `1` with `--strict`, an item is OPEN or UNKNOWN; `2` a usage error, a file
-that cannot be read or a malformed configuration line.
 
 Example, on the pinned U-Boot unpacked in `<uboot>`, without resolving Kconfig:
 
