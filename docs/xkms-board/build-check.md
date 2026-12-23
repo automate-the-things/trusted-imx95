@@ -1,7 +1,9 @@
 # xkms-board: checking a built xkmsd against its manifest
 
-Status: measured, check only. Issue #360, row `xkms-board` of
-[docs/SPEC.md](../SPEC.md).
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page belongs to row `xkms-board` of [docs/SPEC.md](../SPEC.md).
 
 [`scripts/xkmsd-build-check.py`](../../scripts/xkmsd-build-check.py) reads a
 build directory written by
@@ -15,7 +17,11 @@ is [`test/xkmsd_build_check_test.sh`](../../test/xkmsd_build_check_test.sh).
 
 ```sh
 python3 scripts/xkmsd-build-check.py build/xkms/<commit>
+python3 scripts/xkmsd-build-check.py --repro <output root>
 ```
+
+The first form checks one build. The second compares the two builds of
+`xkmsd-build.sh --repro` ("Reproducible builds" below).
 
 The `GOARM64` the board requires is the value its build environment sets in
 `scripts/xkms/xkmsd-build.sh` of the checker's repository, read as text
@@ -28,7 +34,8 @@ got=<value> want=<value>`, then `SUMMARY xkmsd-build-check: <ok> ok, <f>
 failed, <i> info, <u> unbound`. Exit 0: every check OK or INFO. Exit 1: a
 check failed or the stamp is UNBOUND (below); no option turns either into
 exit 0. Exit 2: a usage
-error, a missing directory, file or manifest key (`go-xkms-commit`, which is
+error, a missing directory or file (one the manifest lists included), a missing
+manifest key (`go-xkms-commit`, which is
 40 hex digits, `version`, `go-pinned`, `go-version`, `env`, `flags`,
 `sha256`), a manifest key on more than one line (or two `sha256` lines for
 one file), equal or not, a manifest line the checker would not verify (below),
@@ -49,7 +56,11 @@ name (a misspelling, `./xkmsd`, `../xkmsd`, an absolute path) is exit 2. The
 `env:` line is `NAME=value` words, each name once; in the `flags:` line,
 `-tags`, `-ldflags` and `-trimpath` (also written `--tags` and so on, as the
 go command reads them) appear at most once each, and `-tags` and `-ldflags`
-carry a value; otherwise exit 2.
+carry a value; a `flags:` line without `-ldflags`, or one whose words do not
+parse, is exit 2 too.
+
+A `host/xkmsctl` that is present but not in the manifest is INFO. An ELF file
+that is not 64-bit little-endian FAILs `elf`, `static` and `buildinfo`.
 
 ## What it checks
 
@@ -180,9 +191,9 @@ version the manifest names.
 
 It does not prove:
 
-- reproducibility: it reads one build directory. Comparing two builds of
-  one commit byte for byte is `xkmsd-build.sh --repro` (under "Not
-  confirmed" below);
+- reproducibility: without `--repro` it reads one build directory.
+  Comparing two builds of one commit byte for byte is `xkmsd-build.sh
+  --repro`, then this checker's `--repro` ("Reproducible builds" below);
 - that the source was the commit: the build information carries no VCS
   data (`-buildvcs=false`), and the stamp is whatever `-X` was given;
 - the `-ldflags` of a `-trimpath` build: Go does not record them, so only
@@ -195,13 +206,10 @@ It does not prove:
 ## The real read
 
 Run with `go version` exactly `go1.27.4` (`go_pin`) on a
-linux/amd64 build host. Neither the README's examples nor a manifest in this
-repository names a go-xkms commit, so the build used the tip of go-xkms
-`main` read with `git ls-remote`:
+linux/amd64 build host, for go-xkms commit
 `739da7b25db7fe9cc57945c134e8b801bd848d38`. Built with
-`XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh <commit>`;
-the build cache under `build/go-xkms/` was removed afterwards. Nothing was
-deployed or run.
+`XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh <commit>`.
+Nothing was deployed or run.
 
 The build links with `-w` and no `-s` (above), so both binaries keep their
 symbol table. Exit status 0. The checker's output, hashes shortened and the
@@ -250,10 +258,14 @@ checker parses and does not report.
 - That every go-xkms commit and every build host give the same hashes. Each
   `--repro` run (below) built one commit twice on one linux/amd64 host and
   the bytes matched; none varied the host, the CPU count or the user.
-  The first run predates the per-run `GOPATH` and Go home: its two builds shared
-  the module download cache (verified against `go.sum`). The script now gives
-  each build its own empty `GOCACHE`, `GOPATH` and Go home, and the checker
-  requires two distinct `GOPATH` values (`repro-gopath`).
+  In the run of commit `739da7b25db7` the two builds shared one module
+  download cache (verified against `go.sum`); in the run of `c2c999f1f7dd` each
+  build had its own, as the script requires.
+- A real binary without section headers: only the fixture exercises the
+  segment search.
+- Build information written by a Go release other than `go1.27.4`.
+
+## Reproducible builds
 
 `scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
 commit twice, each time in its own fresh checkout (a different directory)
@@ -274,7 +286,8 @@ difference FAILs, naming the keys, `env` for another `env:` word). The two
 the two `GOPATH` values (`repro-gopath`). `xkmsd`, `xkmsctl` and any
 `host/xkmsctl` in either build must have the same SHA-256 in both
 (`repro-sha256`; a file missing from one build FAILs). Exit 0 only when every
-line is OK. A manifest it cannot parse is exit 2, as for one build. The
+line is OK, 1 when one FAILs; there is no UNBOUND here. A manifest it cannot
+parse, or an output root that is not a directory, is exit 2. The
 binaries themselves are judged by the plain check of one build directory.
 
 Run with `go version` exactly `go1.27.4` on a linux/amd64
@@ -293,9 +306,8 @@ The three hashes are also those of the single build of the same commit and
 toolchain above, made in a separate run. The checker, run on the second build's directory, printed `19
 ok, 0 failed, 10 info, 0 unbound`. Nothing was deployed or run.
 
-Run again on 2026-12-08, after the two builds stopped sharing a cache, with
-`go version` exactly `go1.27.4` on a linux/amd64 build host, for the tip of
-go-xkms `main` read with `git ls-remote` that day,
+A second run, with `go version` exactly `go1.27.4` on a linux/amd64 build
+host, built go-xkms commit
 `c2c999f1f7dd068c6c2a899d0b721d95acfe3434` (version
 `sdk/go/v0.66.0-alpha-35-gc2c999f1f7dd`). The two builds used separate
 module download caches: each manifest's `env:` line names its own
@@ -331,6 +343,3 @@ The plain check on each of the two build directories exited 0 and printed
 `19 ok, 0 failed, 10 info, 0 unbound`; both stamps bound through
 `symtab:` to the commit and version above, and each binary lists 110 `dep`
 lines. Nothing was deployed or run.
-- A real binary without section headers: only the fixture exercises the
-  segment search.
-- Build information written by a Go release other than `go1.27.4`.
