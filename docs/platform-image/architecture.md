@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `planned`. A fact
+This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `in progress`. A fact
 that no cited document gives is under [Missing](#missing). A choice that is not made yet is under
 [Open questions](#open-questions). To build, write and check an image, read the operator guide, [user.md](user.md);
 every command is in [cli.md](cli.md).
@@ -81,7 +81,7 @@ status").
 
 The image reaches the board on one of its boot devices and boots from it, from the default boot device unless the
 boot mode selects another (docs/SPEC.md, Features, `platform-image`). After boot, go-trusted-platform's control plane
-is to provision, enroll and attest the device and its image; that is the planned row `device-lifecycle`
+is to provision, enroll and attest the device and its image; that is the row `device-lifecycle`
 (docs/SPEC.md, Features). The routes from RAM and from a removable microSD are in
 [board-boot.md](board-boot.md#boot-routes); writing the eMMC and the update path are under [Missing](#missing).
 

@@ -412,9 +412,11 @@ nothing about production key custody.
 ## Checks of the whole image on a board
 
 `make platform-image-target-check` checks what this script does not: that the
-root file system is mounted read-only, that `xkms-state` and `tee-data` are the
-only writable block mounts, that state survives a reboot, and that a failing
-unit stops at its start limit. `docs/platform-image/board-boot.md`, "The on-target
+root file system is mounted read-only and that `xkms-state` and `tee-data` are the
+only writable block mounts. Two more checks run only when asked for: with
+`ARGS=--bounded-restart`, that a failing unit stops at its start limit; with
+`ARGS="--persist write"`, a reboot, then `ARGS="--persist verify"`, that state
+survives a reboot. `docs/platform-image/board-boot.md`, "The on-target
 check", describes it. No run on a board is recorded. Off the board, the start limit, the
 read-only root and the partition layout are checked in the recipes and unit
 files only.
