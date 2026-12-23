@@ -66,7 +66,7 @@ The collector never calls `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or 
 
 - `bash` and coreutils (`base64`, `tr`, `stat`, `od`, `mktemp`, `mv`, `cat`, `rm`, `dirname`, `basename`).
 - tpm2-tools, for `tpm2_readpublic`, and the TPM resource manager device `/dev/tpmrm0`.
-- The enclave client behind `ELE_ATTEST_CMD`: `ELE_ATTEST_CMD="<path>/ele_client attest"` (see "The `attest` command" in [client.md](../secure-key-handling/client.md)). No board run of it is recorded.
+- The enclave client behind `ELE_ATTEST_CMD`: `ELE_ATTEST_CMD="<path>/ele_client attest"` (see [client.md, Attestation](../secure-key-handling/client.md#attestation)). No board run of it is recorded.
 
 ### Packaging
 
