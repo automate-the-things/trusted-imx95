@@ -330,7 +330,7 @@ a tool whose location variable is unset.
 - The security fuse words, such as where the monotonic counter fuses sit, and what the OEM closed life cycle
   enforces on the i.MX 95: the i.MX 95 Security Reference Manual, which this file does not cite.
 - The life-cycle states beyond OEM open and OEM closed ([references/README.md](../references/README.md),
-  "Still missing").
+  "Missing documents").
 - How far AN14861's RT1180 flow carries over unchanged to the i.MX 95 enclave: no cited document states the
   i.MX 95 differences.
 - Whether the key exchange and the key import can be repeated or undone, and in which order the fuse write, the
