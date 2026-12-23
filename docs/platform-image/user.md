@@ -6,8 +6,7 @@
 This guide takes you from a fresh checkout to an image on a microSD card and a checked boot log. The board is the
 NXP FRDM-IMX95-PRO. Every target, option and exit code is in [cli.md](cli.md).
 
-The commands were checked by reading the `Makefile` and the scripts, not by running them. No boot of an image built
-from `main` is recorded.
+No boot of an image built from `main` is recorded.
 
 ## Before you start
 
@@ -199,7 +198,9 @@ ssh -i "$HOME/imx95-debug/debug-key" root@<board>
 ```
 
 The board makes new ssh host keys at each boot. After a reboot, ssh warns that the key changed. Remove the old one
-with `ssh-keygen -R <board>`, and use the board on a trusted network only.
+with `ssh-keygen -R <board>`. Check a new key's fingerprint on the serial console before you accept it. That the console
+shows it is **unconfirmed**, and the image sets no root password for a console login. If you cannot check the key, use
+the board only on a network you trust.
 
 ### Check a running debug image
 
@@ -218,7 +219,7 @@ other checks are still valid.
 
 Run step 3 again. The build directory and its cache are reused.
 
-If you changed a file under `platform-image/`, the output is marked as a dirty build, and verify refuses it. Accept
+If a file under `platform-image/` has changes you did not commit, the output is marked as a dirty build, and verify refuses it. Accept
 it only for your own tests:
 
 ```sh
@@ -297,7 +298,7 @@ Starting the image from RAM is not a first-run route. The bundle and its open po
 | The build refuses the output directory | It holds files that are not from this build | Choose an empty directory with `PLATFORM_IMAGE_OUT` |
 | The debug build stops and names `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` | The variable is unset, not passed on, not an absolute path, or points into the repository | Use both variables as in [Build the debug image](#build-the-debug-image) |
 | Verify fails on `tpm2-tools` | Known, see step 4 | Continue if it is the only `FAIL` |
-| Verify fails on a dirty build | Files under `platform-image/` were changed | Build from a clean checkout |
+| Verify fails on a dirty build | Files under `platform-image/` have uncommitted changes, or are untracked | Build from a clean checkout |
 | Verify fails on a hash or an unlisted file | The output directory was changed after the build | Build again |
 | `write-sd` says the disk is not removable | The device is an internal disk, or the reader reports itself as fixed | Check the device name first. Then try another card reader |
 | `write-sd` says the disk is mounted or in use | The desktop mounted the card | Unmount every partition of it |
