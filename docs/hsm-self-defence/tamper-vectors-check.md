@@ -1,9 +1,11 @@
 # hsm-self-defence: an independent check of the tamper-event test vectors
 
-Status: check, offline (issue #362, part of the `hsm-self-defence` row). It reads the
-design note and, when given their paths, the A55 parser's header and source. It changes
-no contract, no vector, no parser and no state machine, and answers none of the note's
-owner questions.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+The check runs on the host. It reads the design note and, when given their paths, the
+A55 parser's header and source. It changes no contract, no vector, no parser and no state
+machine.
 
 ## What it checks
 
@@ -77,7 +79,7 @@ checks the script stays outside that scan.
 
 ## Result on the current note and parser
 
-On the note, header and source of this commit: 86 OK, 0 FAIL, 2 INFO (the note alone:
+On the note, header and source: 86 OK, 0 FAIL, 2 INFO (the note alone:
 67 OK, 0 FAIL, 0 INFO). Every one of the 18 vectors' CRCs, results, states and last
 sequences agrees with the oracle, and so do the three sequence claims. The two INFO lines:
 
@@ -87,13 +89,13 @@ sequences agrees with the oracle, and so do the three sequence claims. The two I
 - The source's other name-like literals are `ok` (the name of an accepted parse) and
   `unknown-status` (the fallback for a status out of range), beyond the reject names.
 
-## Findings for the owner or the next parser slice
+## Rules that no vector covers
 
-No discrepancy between the note, its vectors and the parser's constants was found. The
-note's rules that no vector covers yet, offered for a later vector or parser slice, not
-changed here:
+The check finds no discrepancy between the note, its vectors and the parser's constants.
+No vector covers these rules of the note:
 
 - check 1's first clause: a record of fewer than 8 bytes (R1 is 27 bytes);
 - "an unknown version of any size is `bad-version`, never `short` or `long`": R3 is version
   2 at 28 bytes, so no vector has an unknown version at another size;
-- a sequence gap (a value above last plus one) is accepted and logged.
+- a sequence gap (a value above last plus one) is logged. That it is accepted is covered:
+  V5 has sequence 5 and is delivered after last sequence 0.
