@@ -134,7 +134,7 @@ holds it:
 The node serves the local socket only: REST, gRPC, QUIC and MCP are off. It is
 sealed after every start until an operator unseals it with the PIN in
 `/var/lib/xkms/dev-so-pin`. The local socket answers no REST request. The
-unseal tool of the xkms-board row ([cli.md](../xkms-board/cli.md)) does not apply
+unseal tool of the xkms-board row (`docs/xkms-board/cli.md`) does not apply
 to this node: it sends the unseal over REST on port 8443, which is off here. No
 unseal command for a debug board is documented.
 
