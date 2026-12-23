@@ -8,7 +8,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 script="$ROOT/scripts/ahab/spsdk-venv.sh"
-pin=3.14.1
+pin=3.15.0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fails=0
@@ -115,8 +115,8 @@ expect_fail "a cap on a package the lock does not override fails" "platformdirs"
 run otherpkg "bincopy 20.1.1 has requirement cryptography<40, but you have cryptography 50.0.2."
 expect_fail "a cap another package sets on cryptography fails" "bincopy"
 
-run otherpin "spsdk 3.15.0 has requirement filelock<4,>=3, but you have filelock 4.2.12."
-expect_fail "a cap from another SPSDK version fails" "spsdk 3.15.0"
+run otherpin "spsdk 3.16.0 has requirement filelock<4,>=3, but you have filelock 4.2.12."
+expect_fail "a cap from another SPSDK version fails" "spsdk 3.16.0"
 
 # pip check's own status: 0 is clean, 1 lists broken requirements; anything
 # else, or a 1 naming nothing, means pip check did not finish.
