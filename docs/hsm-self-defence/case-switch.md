@@ -1,16 +1,18 @@
 # hsm-self-defence: the case-open switch
 
-Status: issue #307 (part of #26 and #283), decided on paper and checked offline only.
-Nothing here was tried on a board. The overlay source
-[`imx95-frdm-pro-case-switch.dtso`](../../platform-image/recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso)
-is built only on request, as a second device tree (see [Building it](#building-it)); no
-build of it has been recorded yet, and no board applies it. The detector's collector reads
-the line `case-open` with `gpioget` and writes its level to `/run/hsd-a55/case-switch`, the
-reader's default path (see [the A55 detector](a55-detector.md#the-command-and-the-collector)).
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
 
-The owner chose tamper stage 1 on 2026-11-30:
-a cover switch on a free SoC GPIO of the J15 expansion header, read by Linux on the
-A55. This note picks the pin, the wiring and the polarity, and gives the device-tree
+Tamper stage 1 is a cover switch on a free SoC GPIO of the J15 expansion header, read by
+Linux on the A55. The design is checked offline only; nothing here was tried on a board. The
+overlay source
+[`imx95-frdm-pro-case-switch.dtso`](../../platform-image/recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso)
+is built only on request, as a second device tree (see [Building it](#building-it)), and no
+board applies it. The detector's collector reads the line `case-open` with `gpioget` and
+writes its level to `/run/hsd-a55/case-switch`, the reader's default path (see
+[the A55 detector](a55-detector.md#the-command-and-the-collector)).
+
+This note picks the pin, the wiring and the polarity, and gives the device-tree
 overlay that names the line.
 
 ## The choice
@@ -45,7 +47,10 @@ and 39.
 - `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors,
   and reset to a GPIO with a pull-down (IMX95RM §7.1.2).
 - `GPIO_IO14`, `IO15`, `IO36` and `IO37` are granted to the M7 by the stock System
-  Manager configuration (tamper survey, "A cover switch Linux can read").
+  Manager configuration (`configs/other/mx95frdm-pro.cfg` at the `imx-sm` commit in
+  `system-manager/sm.lock`). The same file grants every other `GPIO_IO` pad, `GPIO_IO24`
+  included, and the GPIO2 controller to the non-secure A55, which sets the pin mux through
+  the System Manager (SCMI). This repository's patches to the file change neither grant.
 - Every pad the pinned board device tree uses (next list).
 
 **What the pinned device tree uses.** Read from the public NXP kernel fork at tag
@@ -94,29 +99,27 @@ Only an open circuit is guaranteed to read like an open lid: a cut or
 unplugged wire, or no switch fitted, never hides an opening. Other faults can:
 a short between the two wires, the signal shorted to ground anywhere, or a
 contact that is stuck closed (welded, jammed or bridged) all hold the line at
-`0`, and a lid opening is then not seen. This wiring does not detect them. The detector records the raw level only (`case_switch.level`); that `1` means
-"open" is this wiring's meaning, applied by whatever reads the record.
+`0`, and a lid opening is then not seen. This wiring does not detect them. The detector
+records the raw level only (`case_switch.level`); that `1` means "open" is this wiring's
+meaning, applied by whatever reads the record.
 
 ## Not confirmed
 
-- **The pull-up bit.** `0x31e` is the pin config the pinned board file gives the
-  `GPIO_IO34` interrupt input and the LPUART6 pads. That bit 9 (`0x200`) enables the
-  pull-up and bit 10 (`0x400`) the pull-down is our reading of the i.MX 9 pad-control
-  layout, **not confirmed**: no public source read for this note states it. The
-  coordinator checks it against the pad-control register of `GPIO_IO24`
-  (IMX95RM).
+- **The pull-up on the board.** `0x31e` is the pin config the pinned board file gives the
+  `GPIO_IO34` interrupt input and the LPUART6 pads. In it bit 9 (`0x200`), the pull-up
+  enable, is set and bit 10 (`0x400`), the pull-down enable, is clear
+  (`IOMUXC_PAD_PU_MASK` and `IOMUXC_PAD_PD_MASK` in
+  `devices/MIMX95/drivers/fsl_iomuxc.h` at the pinned `imx-sm` commit). That the open line
+  then reads `1` was **not confirmed** on a board.
 - **The pull-up strength:** **not confirmed.**
 - **The pad's I/O voltage** (the supply of the `GPIO_IO` pad group, 3.3 V or
   1.8 V): **not confirmed.** The switch only ties the pad to GND, so either works.
 - **The reset function of `GPIO_IO24`.** One of its alternate functions is a JTAG
   output. If the pad drives anything before the overlay's pin mux applies, a closed
-  switch would short that output to GND until then. **Not confirmed**; the coordinator
-  checks the reset column of IMX95RM §7.1.2 before wiring. A 1 kOhm resistor in
+  switch would short that output to GND until then. **Not confirmed**: check
+  the reset column of IMX95RM §7.1.2 before wiring. A 1 kOhm resistor in
   series with one jumper wire would limit the current and still read `0` against the
   internal pull-up, but this is not needed unless the check finds a driven pad.
-- **The System Manager's pin grant.** On the i.MX 95 the A55 sets pin mux through the
-  System Manager (SCMI); whether the stock configuration lets the A55 set `GPIO_IO24`
-  is not confirmed.
 
 ## Building it
 
@@ -134,14 +137,19 @@ overlay rule
 (`imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo`,
 applied with `fdtoverlay` at build time, the base built with symbols), and
 `freescale/imx95-19x19-frdm-pro-case-switch.dtb` is added to `KERNEL_DEVICETREE`. The
-result is a second device tree, the board device tree with the overlay applied,
-deployed next to the first.
+result is a second device tree, deployed next to the image's own
+`imx95-19x19-frdm-pro-trusted.dtb`.
+
+The overlay is applied to the stock NXP board device tree, not to the trusted one. So the
+second device tree lacks the memory reservations that the trusted one adds: the secure
+window is not reserved and the CMA pool may overlap it
+([dma-posture.md](../secure-world/dma-posture.md)).
 
 Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged:
 nothing from the overlay is compiled, installed or deployed, and the copy in the
 work directory is read by nothing.
 
-Nothing selects the new file at boot: the board keeps booting its own device tree.
+Nothing selects the second file at boot: the board keeps booting its own device tree.
 Booting the second one is a manual, reversible choice of device tree at the boot
 loader, made for the board check below.
 
@@ -152,66 +160,23 @@ On a build host (the build is not run in CI):
    not pass the variable through the environment and refuses configuration it did not
    write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
 2. `ALLOW_DIRTY=1 make platform-image`.
-3. `make platform-image-dt-check DEPLOY=<dir>` on the deploy directory: it checks every
-   `*.dtb`, the new one included.
+3. Expect the build to stop at the device-tree gate (see [Build check](#build-check)).
 4. Remove `conf/auto.conf` before the next release build.
 
 ### Build check
 
-**Switch on.** The production image (`make platform-image`, no `PI_DEBUG`) was built
-from commit `b4aef5ea` of this branch (main merged in) with
-`TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` and `ALLOW_DIRTY=1`, as in the
-steps above. The kernel built and deployed `imx95-19x19-frdm-pro-case-switch.dtb`
-next to the board device tree and the ten other device trees of `KERNEL_DEVICETREE`.
-The build was stopped after the kernel's deploy and before the image was assembled, so
-no `.wic`, `SHA256SUMS` or `build-info.txt` exists for it: the device trees below were
-read from the kernel's deploy output.
+`scripts/platform-image-build.sh` runs the device-tree gate on every `*.dtb` in the deploy
+directory before it publishes anything. A finding ends the build with nothing published, and
+nothing skips the gate.
 
-| Device tree | sha256 |
-| --- | --- |
-| `imx95-19x19-frdm-pro-case-switch.dtb` (new) | `3dea28a78dac1d33fba08ecef00523d326f0eaec1365e5bd8926a9fac027d96d` |
-| `imx95-19x19-frdm-pro.dtb` (the board) | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` |
-| `imx95-19x19-frdm-pro-aqr113c.dtb` | `e860a67739fa141783ed116bf23f3f3d98fd0689ce10f574e5a997f93b39dc24` |
-| `imx95-19x19-frdm-pro-aud-hat.dtb` | `386428e83444fb06f45dafad8b25f874d4b8f86aae799c85545537721cc73d05` |
-| `imx95-19x19-frdm-pro-dual-os08a20-isp.dtb` | `b6a03946408ed26d91dff5c6e0d2b7baa17472937edfdd70ae8f57294f52f60b` |
-| `imx95-19x19-frdm-pro-inmate.dtb` | `df17f914cbdb5a368f372a9fa42b7a763ec830873e41c140b45d67ebee8ff38f` |
-| `imx95-19x19-frdm-pro-neutron.dtb` | `edaf69c7ab1701543d7a0832eae8e206e1f2ea3faea3d92a63ed5c625bf742c8` |
-| `imx95-19x19-frdm-pro-os08a20-combo-isp.dtb` | `d12211dbc1c9dc93c6fc58661b10aee70cbb30a4e5b5f816f907d449a898c3a5` |
-| `imx95-19x19-frdm-pro-os08a20-isp.dtb` | `c8b38a6b1be8849b400b0e1eba7e1086b3dc7fd2ef435b73cc8d467ed90aa642` |
-| `imx95-19x19-frdm-pro-root.dtb` | `a1df1eebebc3c65d4e1f4415405bcc7f23da54f6ccbe7afed6c397e52dbacf00` |
-| `imx95-19x19-frdm-pro-waveshare-7inch-c-panel.dtb` | `94cd1741e8958f80ae2f683b9884a6112524ae848f0c530db7694de35af62a8c` |
+**Switch on.** The second device tree has the stock board device tree's findings, because the
+overlay changes no memory reservation: the secure window is not reserved and the CMA pool can
+overlap it. So the build is expected to stop at the gate and publish no image. This follows
+from reading the scripts and the device-tree sources; it was not checked by a build. The switch
+cannot give a releasable image until the overlay is applied to the trusted device tree.
 
-`make platform-image-dt-check DEPLOY=<dir>` on a directory holding these eleven files
-does **not** pass: `SUMMARY platform-image-dt: FAIL (11 dtb, 22 checker runs, 22 failed, 0 unreadable)`.
-On the new file alone it ends in
-`SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 2 failed, 0 unreadable)`, and
-its output is line for line the output of the board device tree checked alone under
-the same file name: `pool` and `coverage` FAIL on the secure window
-(`/reserved-memory/linux,cma`, `0x8A000000`-`0x8DFFFFFF`) and `dt-master` FAIL on
-`rcec@1,0`. Those are the findings
-[dma-posture.md](../secure-world/dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs)
-records for every stock blob, open until row 377 slices 6 and 7b: the overlay adds no
-finding and removes none, and the gate passes on no device tree of this kernel yet.
-
-With the switch on, the image's `IMAGE_BOOT_FILES` is unchanged (parsed with
-`bitbake-getvar`): it names `Image`, `tee.bin` and the ten other device trees, not the
-new one. The new device tree is in the kernel's deploy output only and is not written
-to the boot partition; booting it means copying it to the boot medium by hand.
-
-**Switch off.** The production image was then built from the same tree with the
-variable removed, in the same build directory with the same sstate cache, download
-directory and `PLATFORM_IMAGE_REPRO_STAMP`. The build passed. Read out of its `.wic`
-without mounting (mtools), the boot partition holds 12 files: `Image`, `tee.bin` and
-the ten device trees of the table above other than the new one, each with the sha256
-the table gives; no case-switch device tree is in the boot partition or in the
-kernel's deploy output. The parsed metadata (`bitbake-getvar`, both build directories
-with the same configuration) agrees with main: with the switch off, only the kernel's
-`SRC_URI` differs, by `file://imx95-frdm-pro-case-switch.dtso`; `KERNEL_DEVICETREE`,
-the kernel's task list, `IMAGE_INSTALL` and `IMAGE_BOOT_FILES` are equal. With the
-switch on, `KERNEL_DEVICETREE` gains `freescale/imx95-19x19-frdm-pro-case-switch.dtb`
-and the task list gains `do_case_switch_dts`; nothing else of those differs. Main's
-image itself was not built for this check, so no file-by-file comparison of the two
-images is claimed.
+**Switch off.** `KERNEL_DEVICETREE` holds `imx95-19x19-frdm-pro-trusted.dtb` only, and no
+case-switch device tree is built or deployed.
 
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
 `SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
@@ -222,7 +187,7 @@ so does an overlay `dtc` cannot compile (the test also shows `dtc` refusing a co
 with one closing brace removed). Elsewhere, without `dtc` on `PATH`, the compile is
 skipped with a note.
 
-## The board check (later, by the coordinator)
+## The board check
 
 Read only, no writes, no change to the board's software beyond a reversible boot of
 the overlay:
@@ -236,11 +201,11 @@ the overlay:
 
 ## What is not done
 
-- The second device tree has been built on a build host ([Build check](#build-check))
-  but does not pass the image gate yet, and no board has booted it; the default build neither builds nor selects it. The overlay source is
-  in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. A plugin needs the base device tree's symbols to resolve
-  `&scmi_iomuxc` and `&gpio2`; the second device tree is applied at build time onto a
-  base built with symbols (see [Building it](#building-it)).
+- The second device tree is not expected to pass the image gate ([Build check](#build-check)),
+  and no board has booted it. The default build neither builds nor selects it: the overlay
+  source is in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. An
+  overlay needs the base device tree's symbols to resolve `&scmi_iomuxc` and `&gpio2`, so it
+  is applied at build time onto a base built with symbols.
 - The line reaches the reader as a plain file through the GPIO character device:
   `hsm-self-defence/a55/detector-collect.sh` runs
   `gpioget --numeric --strict --by-name case-open` (libgpiod 2), an input-only read with
@@ -249,11 +214,12 @@ the overlay:
   [the A55 detector](a55-detector.md#the-command-and-the-collector) and
   [the input paths](a55-input-paths.md#case-open-switch)). Host-tested with a fake
   `gpioget`; not run on a board. Without the overlay no line carries the name, so the
-  input reads as absent. Nothing runs the collector at boot yet. On a board without the
+  input reads as absent. An opt-in boot unit runs the collector
+  ([the image recipe](a55-detector.md#the-image-recipe)); no image installs it by default. On a board without the
   overlay or without `gpioget` the collector reports the case switch as not available on
-  stderr and still exits 0, so a boot unit that runs it does not fail. Only those two
+  stderr and still exits 0, so the boot unit does not fail. Only those two
   are not available; a `gpioget` that is there and fails any other way (another exit
   status or message, or no clean `0` or `1`) is a failed read: the old file is removed,
   the collector says the read failed on stderr and exits 1.
 - The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM §7.1.2) and stay out of scope: arming them, the J6 rework, and any fuse or
-  life-cycle step are owner approval required, not planned.
+  life-cycle step need the owner's approval and are not planned.

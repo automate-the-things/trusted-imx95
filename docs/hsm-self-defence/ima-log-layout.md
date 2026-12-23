@@ -1,5 +1,8 @@
 # IMA measurement-list record layout
 
+> **Status: REFERENCE** · Scope: the measurement-list code of the pinned linux-imx kernel, not trusted-imx95 code · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 This page records the measurement-list layout that `scripts/ima-log-check.py`
 parses, checked against the pinned kernel: linux-imx
 6e694eda40aabd6671fca82b5416dbd76beeebb9 (tag lf-6.18.37-2.1.0, the
@@ -12,9 +15,9 @@ under `security/integrity/ima/` in that tree, with 1-based line numbers.
   `binary_runtime_measurements_sha1` (`ima_fs.c:525-526`). Each further
   bank has its own `binary_runtime_measurements_<algo>` file
   (`ima_fs.c:420-424`); the file's inode selects the bank
-  (`ima_fs.c:137-143`). The checker's default bank for a binary list is
+  (`ima_fs.c:138-144`). The checker's default bank for a binary list is
   therefore `sha1`, and `--bank` names another file's bank.
-- The ASCII files follow the same rule (`ima_fs.c:234-240`).
+- The ASCII files follow the same rule (`ima_fs.c:235-241`).
 
 ## Binary record (`ima_measurements_show`, `ima_fs.c:127-196`)
 
@@ -24,18 +27,18 @@ under `security/integrity/ima/` in that tree, with 1-based line numbers.
 | 2 | template digest | digest size of the file's bank | `ima_fs.c:163` |
 | 3 | template name length | u32 | `ima_fs.c:166-168` |
 | 4 | template name | name length, no NUL | `ima_fs.c:171` |
-| 5 | template data length | u32, absent for the legacy `ima` template only | `ima_fs.c:174-180` |
+| 5 | template data length | u32, absent for the legacy `ima` template only | `ima_fs.c:174-181` |
 | 6 | template data | each field as u32 length + bytes | `ima_fs.c:183-194`, `ima_template_lib.c:142-161` |
 
 The u32 values are in CPU order, or little-endian when the kernel boots with
 `ima_canonical_fmt` (`ima_fs.c:29`, and the `cpu_to_le32` at each field
 above). On arm64 both are little-endian, which is what the checker reads.
 The template name is the descriptor's name, or its format string when the
-name is empty (`ima_fs.c:150-151`).
+name is empty (`ima_fs.c:151-152`).
 
 ## Template data fields
 
-The built-in templates (`ima_template.c:20-29`) the checker accepts:
+The built-in templates (`ima_template.c:19-30`) the checker accepts:
 
 | Template | Fields |
 |---|---|
@@ -43,18 +46,19 @@ The built-in templates (`ima_template.c:20-29`) the checker accepts:
 | `ima-sig` | `d-ng`, `n-ng`, `sig` (`ima_template.c:22`) |
 
 Each field in a binary record is a u32 length followed by that many bytes
-(`ima_template_lib.c:149-160`); a zero length writes the length only.
+(`ima_template_lib.c:150-160`); a zero length writes the length only.
 
 - `d-ng`: `<algo>` + `:` + NUL + the file digest
   (`ima_template_lib.c:289-339`, the prefix at `:317`), `<algo>` being the
   kernel's `hash_algo_name` of the file hash (`ima_template_lib.c:408-425`).
   A violation has no digest: the field keeps the prefix and holds zeros of
-  the algorithm's digest size (`ima_template_lib.c:327-335`).
+  the algorithm's digest size (`ima_template_lib.c:331-335`).
 - `n-ng`: the path with every space written as `_`, plus a terminating NUL
   counted in the length (`ima_template_lib.c:45-77`: the NUL at `:53`, the
   `_` at `:71`).
-- `sig`: the raw `security.ima` signature bytes, or an empty field when the
-  file has none (`ima_template_lib.c:552-564`).
+- `sig`: the raw `security.ima` signature bytes. When the file has none, the
+  field takes the portable EVM signature from `security.evm`, or stays empty
+  when there is none either (`ima_template_lib.c:552-564`, `:611-634`).
 
 ## Template digest and the PCR 10 replay
 
@@ -71,7 +75,7 @@ Each field in a binary record is a u32 length followed by that many bytes
 
 `%2d` PCR, a space, the template digest in hex, a space and the template
 name; then, per field, a space and the field, an empty field writing only
-the space (`ima_fs.c:262-266`). `d-ng` prints `<algo>:` and the digest in
+the space (`ima_fs.c:262-267`). `d-ng` prints `<algo>:` and the digest in
 hex, `n-ng` the path and `sig` hex (`ima_template_lib.c:79-140`). An
 `ima-sig` entry with no signature therefore ends in a space, and the
 checker takes the signature as what follows the last space (a path holds
@@ -80,10 +84,9 @@ no space).
 ## Result
 
 The binary and ASCII framing of `ima-ng` and `ima-sig` at the pinned
-revision is what `scripts/ima-log-check.py` parses; the checker needed no
-correction. `test/ima_log_check_test.sh` carries a violation entry built
-as the kernel writes it (zero template digest, zero `d-ng` digest,
-`0xff` extend).
+revision is what `scripts/ima-log-check.py` parses.
+`test/ima_log_check_test.sh` carries a violation entry built as the kernel
+writes it (zero template digest, zero `d-ng` digest, `0xff` extend).
 
 ## Not covered
 

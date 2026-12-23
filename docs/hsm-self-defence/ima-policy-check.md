@@ -1,6 +1,9 @@
 # Offline IMA policy check
 
-`scripts/ima-policy-check.py` (issue #346) reads the image's IMA policy,
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+`scripts/ima-policy-check.py` reads the image's IMA policy,
 `platform-image/recipes-security/ima/files/ima-policy`, and the kernel config
 fragment, `platform-image/recipes-kernel/linux/files/ima.cfg`. It checks every
 rule against the rule grammar of the pinned kernel. It changes neither file,
@@ -53,7 +56,7 @@ Kernel: linux-imx tag `lf-6.18.37-2.1.0`, commit
   the width that `INVALID_PCR` bounds `pcr=` by; the `ima_filter_rule_init` stub.
 - `security/integrity/ima/ima_template.c`: `builtin_templates`,
   `lookup_template_desc`, `ima_template_setup`.
-- `crypto/hash_info.c`: `hash_algo_name`.
+- `lib/crypto/hash_info.c`: `hash_algo_name`.
 - `security/integrity/ima/Kconfig`: IMA, IMA_MEASURE_PCR_IDX, IMA_LSM_RULES,
   IMA_WRITE_POLICY, IMA_READ_POLICY, IMA_APPRAISE, IMA_APPRAISE_MODSIG,
   IMA_MEASURE_ASYMMETRIC_KEYS.
@@ -62,7 +65,7 @@ Kernel: linux-imx tag `lf-6.18.37-2.1.0`, commit
   `_parse_integer_fixup_radix`, `kstrtoull`, `kstrtoint`. `lib/parser.c`:
   `match_one`, `match_token`.
 
-systemd: v259, commit `9ca433482f2281d71718718705ca8cd3bf562ad6`.
+systemd: v259.5, commit `b3d8fc43e9cb531d958c17ef2cd93b374bc14e8a`.
 
 - `src/core/ima-setup.c`, `ima_setup`: systemd writes the path
   `/etc/ima/ima-policy` to `/sys/kernel/security/ima/policy`. If that write
@@ -84,7 +87,12 @@ systemd: v259, commit `9ca433482f2281d71718718705ca8cd3bf562ad6`.
    the step that drops write permission, `/sys/kernel/security/ima/policy`
    stays writable.
 
-An empty policy fails the same way: `ima_check_policy` refuses a load with no rules.
+### What a policy with no rules does at boot
+
+This failure is silent. `ima_check_policy` refuses a load with no rules, but
+only when the file is closed, after systemd has logged that the policy loaded.
+The boot goes on without a policy and IMA measures no file. The `rules` check
+below is what catches it.
 
 ### `appraise_flag=` is refused on purpose
 
@@ -118,15 +126,18 @@ and stops at a token that starts with `#`.
 
 ## Unsettled grammar entries
 
-The check leaves these out, or reports them as INFO, because they could not be
-settled offline:
+The check reports this as INFO, because it cannot be settled offline:
 
 - **LSM labels.** Whether the running LSM knows the label is not checked
   offline. The value gives INFO. An unknown label fails the first policy
   load (`ima_lsm_rule_init`).
-- **A last line with no trailing newline.** It is unsettled whether
-  `ima_read_policy` takes such a line or leaves it as remaining bytes. The
-  check treats it as a rule.
+
+## A last line with no trailing newline
+
+The check treats such a line as a rule, and the image loads it. The kernel's
+own read of the file (`ima_read_policy`) parses the line but then returns an
+error, because its count of remaining bytes does not end at zero. systemd's
+line-by-line retry writes the same rules again, and that load succeeds.
 
 ## How to run
 

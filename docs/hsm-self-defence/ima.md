@@ -1,16 +1,21 @@
-# IMA measurement log in the platform image (first slice, offline)
+# IMA measurement log in the platform image
 
-Issue #284, part of #26 (owner, 2026-11-30). This slice adds Linux IMA to the
-platform image as a measurement log only. It has no appraisal, no EVM and no
-keys: IMA records what ran and what was read, and it refuses nothing. Nothing
-here has been built or run on a board yet; the [board validation
-list](#board-validation-list) is what the first board run checks.
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
+The platform image carries Linux IMA as a measurement log only. It has no
+appraisal, no EVM and no keys: IMA records what ran and what was read, and it
+refuses nothing. The image with IMA builds, and builds reproducibly
+([Reproducibility inputs](#reproducibility-inputs)). It has not been run on a
+board; the [board validation list](#board-validation-list) is what the first
+board run checks.
 
 ## What is measured, and where it goes
 
 The kernel side is the fragment
 [`ima.cfg`](../../platform-image/recipes-kernel/linux/files/ima.cfg), applied
-by the linux-imx bbappend next to `hardening.cfg` and `ftpm.cfg`. Its options
+by the linux-imx bbappend next to `hardening.cfg`, `ftpm.cfg`,
+`xkmsd-node.cfg` and `watchdog.cfg`. Its options
 are listed in [`kernel-required.txt`](../../platform-image/kernel-required.txt):
 
 | Option | Value | Why |
@@ -22,6 +27,7 @@ are listed in [`kernel-required.txt`](../../platform-image/kernel-required.txt):
 | `IMA_READ_POLICY` | y | a verifier on the board can read the loaded policy back |
 | `IMA_WRITE_POLICY` | not set | the policy is loaded once and cannot be replaced |
 | `IMA_APPRAISE`, `IMA_ARCH_POLICY`, `EVM` | not set | measurement only |
+| `IMA_KEXEC` | not set | the list is not carried over a kexec; the image has no kexec |
 
 No `ima_appraise=` or `ima_policy=` boot argument is set.
 `make hsm-self-defence-check` keeps it measurement only: it fails when
@@ -31,10 +37,10 @@ No `ima_appraise=` or `ima_policy=` boot argument is set.
 The policy is [`ima-policy`](../../platform-image/recipes-security/ima/files/ima-policy).
 It is installed at `/etc/ima/ima-policy` by the `trusted-imx95-ima-policy`
 recipe, which the image installs. systemd's IMA setup loads it from PID 1 at
-boot (systemd v259 `src/core/ima-setup.c:17`, `IMA_POLICY_PATH
+boot (systemd v259.5 `src/core/ima-setup.c:18`, `IMA_POLICY_PATH
 "/etc/ima/ima-policy"`). OE-core 5d1aa5c builds systemd with that setup:
-`meta/recipes-core/systemd/systemd_259.5.bb:136`, `PACKAGECONFIG[ima]`, with
-`ima` in the default list at line 58. A systemd bbappend in the layer keeps
+`meta/recipes-core/systemd/systemd_259.5.bb:137`, `PACKAGECONFIG[ima]`, with
+`ima` in the default list at line 59. A systemd bbappend in the layer keeps
 `ima` on whatever a distro sets. The policy has three rules:
 
 | Rule | Measures |
@@ -56,7 +62,7 @@ Why this policy and not `ima_policy=tcb`:
   system user, whose uid is given out at build time, so a `uid=` rule cannot
   name it either.
 - The root file system is read-only and its UUID is fixed in
-  `platform-image/files/wic/trusted-imx95.wks.in` (#160), so `fsuuid=` names
+  `platform-image/files/wic/trusted-imx95.wks.in`, so `fsuuid=` names
   exactly the files the image ships. Each file is measured once per boot, the
   first time it is read.
 
@@ -67,23 +73,23 @@ Why this policy and not `ima_policy=tcb`:
 a09269b (`secure-world/bsp.lock`).
 
 1. IMA picks its TPM once. `init_ima` runs as a `late_initcall`
-   (`security/integrity/ima/ima_main.c:1311`, "Start IMA after the TPM is
+   (`security/integrity/ima/ima_main.c:1312`, "Start IMA after the TPM is
    available"). `ima_init` sets `ima_tpm_chip = tpm_default_chip()`
-   (`ima_init.c:121-123`); with no chip it logs "No TPM chip found, activating
+   (`ima_init.c:122-124`); with no chip it logs "No TPM chip found, activating
    TPM-bypass!". That is the only assignment of `ima_tpm_chip`: IMA never looks
    for a TPM again.
 2. The fTPM is a TEE-bus device. Its TA declares
    `TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE`
-   (optee_ftpm `include/user_ta_header_defines.h:53-56`). OP-TEE's device PTA
+   (optee_ftpm `include/user_ta_header_defines.h:54-57`). OP-TEE's device PTA
    returns TAs with that flag for `PTA_CMD_GET_DEVICES_SUPP` when the REE file
-   system is on (`core/pta/device.c:100-105`), and answers
-   `PTA_CMD_GET_DEVICES_RPMB` only when it is off (lines 106-110). Both of the
+   system is on (`core/pta/device.c:101-106`), and answers
+   `PTA_CMD_GET_DEVICES_RPMB` only when it is off (lines 107-114). Both of the
    project's NV flag sets keep `CFG_REE_FS` on (`docs/ftpm/README.md`).
 3. The kernel asks for the `_SUPP` list only when tee-supplicant opens the
    supplicant device: `optee_open` schedules `optee_bus_scan`
-   (`drivers/tee/optee/core.c:98-134`), which calls
-   `optee_enumerate_devices(PTA_CMD_GET_DEVICES_SUPP)` (line 67). The probe-time
-   scan asks only for `PTA_CMD_GET_DEVICES` (`smc_abi.c:1936`).
+   (`drivers/tee/optee/core.c:99-135`), which calls
+   `optee_enumerate_devices(PTA_CMD_GET_DEVICES_SUPP)` (line 68). The probe-time
+   scan asks only for `PTA_CMD_GET_DEVICES` (`smc_abi.c:1937`).
 4. tee-supplicant is a systemd service, so `tpm_ftpm_tee` probes and
    `/dev/tpmrm0` appears after userspace has started, long after
    `late_initcall`. Building the driver in (`ftpm.cfg`) does not change that.
@@ -91,10 +97,10 @@ a09269b (`secure-world/bsp.lock`).
 What follows, also from source:
 
 - IMA runs in TPM-bypass for the whole boot. The extend paths return before
-  `tpm_pcr_extend` when `ima_tpm_chip` is NULL (`ima_queue.c:148`, `:268`).
+  `tpm_pcr_extend` when `ima_tpm_chip` is NULL (`ima_queue.c:149`, `:269`).
   **PCR 10 is never extended.**
 - The `boot_aggregate` entry, which should hash the boot PCRs, is all zeros
-  (`ima_init.c:73`, `ima_add_boot_aggregate` computes it only with a chip).
+  (`ima_init.c:74`, `ima_add_boot_aggregate` computes it only with a chip).
 - The measurement list is still kept in kernel memory and readable in
   securityfs. It is a log, but **not anchored to the TPM**: nothing outside the
   running kernel vouches that it is complete or unaltered.
@@ -103,19 +109,17 @@ What follows, also from source:
 
 | Option | What it takes | Trade-off |
 | --- | --- | --- |
-| (a) RPMB-only fTPM storage | `CFG_REE_FS=n` and the kernel RPMB route, so the TA is enumerated by `PTA_CMD_GET_DEVICES_RPMB` once the eMMC RPMB device registers | A secure-world and NV change. By the owner's decision the RPMB key is not programmed on development boards. Whether enumeration then lands before `late_initcall` is unconfirmed. |
-| (b) Kernel patch: IMA takes the TPM late | a patch to IMA that attaches a TPM appearing after init and extends the entries logged before it | Out of this slice; a local kernel patch to carry and review. The entries before the attach are only as good as the kernel that held them. |
+| (a) RPMB-only fTPM storage | `CFG_REE_FS=n` and the kernel RPMB route, so the TA is enumerated by `PTA_CMD_GET_DEVICES_RPMB` once the eMMC RPMB device registers | A secure-world and NV change. The RPMB key is not programmed on development boards; programming it is irreversible and needs the owner's approval. Whether enumeration then lands before `late_initcall` is unconfirmed. |
+| (b) Kernel patch: IMA takes the TPM late | a patch to IMA that attaches a TPM appearing after init and extends the entries logged before it | A local kernel patch to carry and review. The entries before the attach are only as good as the kernel that held them. |
 | (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
 | (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
 
-TPM anchor of the list, accepted (owner decision 1873, queue item 456: every
-recommendation of the board-row plans accepted as written): development boards
-stay in TPM-bypass, so the list is a log only, checked against the built image
-(see [Checking the list against the built image](#checking-the-list-against-the-built-image)),
-and issue #284 closes on that. Option (a) is decided together with the RPMB key
-for production boards. If an anchored log is wanted on development boards
-first, option (b) becomes its own issue, since it changes no hardware. None of
-the options is taken in this image: IMA ships as a log only.
+The image takes none of the options. Development boards stay in TPM-bypass, so
+the list is a log only, checked against the built image (see [Checking the list
+against the built image](#checking-the-list-against-the-built-image)). Option
+(a) goes together with the RPMB key for production boards, which stays open.
+Option (b) changes no hardware, so it is the way to an anchored log on
+development boards if one is needed.
 
 ## How a verifier reads the list
 
@@ -136,7 +140,7 @@ the TPM for freshness. The file hashes are then compared with the image's known
 values (`/usr/bin/xkmsd`, `/etc/xkms/xkmsd.yaml` and the rest of the root file
 system are fixed per build).
 
-In this slice the replay cannot succeed: PCR 10 stays at its reset value and
+On this image the replay cannot match: PCR 10 stays at its reset value and
 `boot_aggregate` is zeros. A verifier can still compare the file hashes in the
 list with the image's, and should treat a PCR 10 that is not all zeros as a
 sign that something else extended it. Neither check is evidence that the list
@@ -145,7 +149,8 @@ is complete.
 ### Checking the list against the built image
 
 [`scripts/ima-log-check.py`](../../scripts/ima-log-check.py) (Python 3, no
-dependencies) does board validation item 4 offline:
+dependencies) does board validation item 4 offline. Its flags are in
+[cli.md](cli.md#scriptsima-log-checkpy):
 
 1. Copy `ascii_runtime_measurements` and `binary_runtime_measurements` off the
    board, and note `tpm2_pcrread sha1:10` (after tee-supplicant).
@@ -214,11 +219,9 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Measurement only: a changed file is recorded, then runs anyway.
 - Writable partitions are not measured, nor are files read before the policy
   is loaded (the kernel's default policy is empty, so the earliest userspace,
-  up to systemd's IMA setup, is not in the list). Files read before the policy
-  loads, accepted (owner decision 1873, queue item 456: every recommendation of
-  the board-row plans accepted as written): the gap is accepted and kept
-  documented. A built-in policy from the kernel command line to cover them is
-  not taken ([plan 284](../plans/284.md#options-not-taken)).
+  up to systemd's IMA setup, is not in the list). The gap is accepted: the
+  image sets no built-in policy on the kernel command line to cover those files
+  ([plan 284](../plans/284.md#options-not-taken)).
 - Files read again after a change on the same inode are measured again only
   when IMA sees the change; on the read-only root that does not arise.
 
@@ -226,10 +229,10 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 
 - `ima.cfg` changes the kernel `.config`, so the embedded configuration
   (`CONFIG_IKCONFIG`, `kernel/config_data.gz`) and the kernel `Image` change.
-- `/etc/ima/ima-policy` is a new file in the root file system, so the rootfs
-  archive and the wic image change.
-- The systemd bbappend changes systemd's `PACKAGECONFIG` text; if `ima` was
-  already in the default list the built files should be the same.
+- `/etc/ima/ima-policy` is a file in the root file system, so it changes the
+  rootfs archive and the wic image.
+- The systemd bbappend changes systemd's `PACKAGECONFIG` text; `ima` is already
+  in the default list, so the built files are the same.
 
 A `--repro` run confirmed that the image stays reproducible with these inputs
 ([build.md](../platform-image/build.md), "Reproducibility status"). Its two
@@ -250,7 +253,9 @@ same files. Every other wic region is unchanged.
 2. The kernel log has "No TPM chip found, activating TPM-bypass!" (the
    finding above), or, if not, record which TPM IMA found.
 3. `/sys/kernel/security/ima/policy` reads back the three rules of
-   `/etc/ima/ima-policy`; the journal shows systemd loaded it.
+   `/etc/ima/ima-policy`, with `func=FILE_MMAP` shown as `func=MMAP_CHECK`;
+   the kernel log shows systemd loaded it (item 3 of
+   [Checking a capture](#checking-a-capture)).
 4. `ascii_runtime_measurements` has `boot_aggregate` (zeros in bypass),
    `/usr/bin/xkmsd` and `/etc/xkms/xkmsd.yaml` with sha256 hashes equal to the
    files in the built rootfs: run `scripts/ima-log-check.py` on both
@@ -263,8 +268,7 @@ same files. Every other wic region is unchanged.
    (measurement only).
 8. The fuse words read at the boot loader prompt before the run equal those
    read after it. Test images boot from a microSD card or a serial download
-   to RAM, observation only, and no fuse word changes (owner decision 1873,
-   queue item 457); this check confirms it by comparing the fuse words read
+   to RAM, observation only, and no fuse word changes; this check confirms it by comparing the fuse words read
    before the run with those read after it. The reads are read-only; no step
    writes a fuse.
 
@@ -302,9 +306,23 @@ It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
 2. `dmesg` has the TPM-bypass line; when it does not, the check fails and
    prints the kernel's IMA and TPM lines, which name the TPM IMA found.
 3. The rules of `policy`, white space normalised, equal the rules of
-   `ima-policy` in order; `journal` has systemd's policy-load line. The text
-   of that line is not yet confirmed against the pinned systemd source; when
-   it is absent the check is `UNKNOWN`, not `FAIL`.
+   `ima-policy` in order; `journal` has systemd's policy-load line,
+   "Successfully loaded the IMA custom policy /etc/ima/ima-policy."
+   (systemd v259.5 `src/core/ima-setup.c:86`). When it is absent the check is
+   `UNKNOWN`, not `FAIL`. By the pinned sources (not run on a board), neither
+   half can pass on this image with the scripts as they are:
+   - The kernel stores `FILE_MMAP` and `MMAP_CHECK` as one hook and prints it
+     as `func=MMAP_CHECK` (`ima_policy.c:1512-1514`, `:2039-2045`). The check
+     compares the text, so the second rule differs and the item is `FAIL` even
+     for a correctly loaded policy.
+   - systemd writes the load line to the kernel log, before journald runs.
+     journald stores such a line with `SYSLOG_PID`, not `_PID`
+     (`src/journal/journald-kmsg.c:304-313`), so `journalctl _PID=1` does not
+     select it. The line is in `dmesg`.
+
+   The load line alone does not show that the rules are active. systemd logs it
+   when its write succeeds; the kernel accepts or drops the rules later, when
+   the file is closed. The rules read back from `policy` do show it.
 4. Both lists pass `scripts/ima-log-check.py check` with `--expect-bypass`,
    the manifest, the two required paths and `--pcr10` from `pcr10-sha1` when
    present; its output is passed through. Both lists and `count` must agree on
@@ -339,13 +357,14 @@ from a booted image over ssh, as root:
 `IMA_TARGET_HOST` is required and has no default; it is refused, before any
 ssh runs, when empty, starting with `-` or holding white space.
 `IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
-`IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
-one. Then judge it with `make ima-capture-check`.
+ssh always runs with `BatchMode=yes` and `ConnectTimeout=15`. `IMA_CAPTURE`
+must be new or empty, so a capture is never mixed with an older one; it is
+created when missing, and a symlink is refused. Then judge it with `make ima-capture-check`.
 
 The fuse words of item 8 are read by a person at the boot loader prompt, not
 by this script, and only with the boot loader's read-only fuse read command.
 Test images boot from a microSD card or a serial download to RAM, observation
-only, and no fuse word changes (owner decision 1873, queue item 457); comparing
+only, and no fuse word changes; comparing
 the reads taken before and after the run is how item 8 confirms it:
 
 1. Before the image under test boots, read the fuse words at the boot loader
