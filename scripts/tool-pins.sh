@@ -2,8 +2,8 @@
 # The one pin file, read by fetch-tools.sh, go-tools-build.sh, the Makefile and deps-check.sh: plain NAME=value lines.
 # Per release-binary tool (PINNED_TOOLS): <TOOL>_VERSION, _REPO, _URL (linux amd64 asset), _SHA256, and optional single-quoted _HOLD reason for a pin held behind the latest release.
 
-ALPINE_VERSION=3.25.0
-ALPINE_DIGEST=sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ALPINE_VERSION=3.25.1
+ALPINE_DIGEST=sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # The secure-world stage's glibc base (python:<version>-slim-bookworm, glibc 2.36),
 # the Debian snapshot its packages come from, and uv from its manylinux wheel.
