@@ -1,0 +1,29 @@
+# The boot stages of the measured-boot-chain row, one line for each:
+#
+#   id|class|pcr|event type|match|gap
+#
+# class       named      nothing in the boot measures the stage and no event is
+#                        expected; match holds the reason
+#             event      the event log holds exactly one event for the stage
+#             ima-list   the stage is recorded in the kernel's IMA list, not here
+# pcr         the event's PCR, in decimal
+# event type  the event's TCG type, 0x and eight lower-case digits
+# match       the event's data; one NUL byte may end the data
+# gap         the section of docs/ftpm/measured-boot.md about the stage
+#
+# An event stage that no stage measures yet has unset in pcr, event type and
+# match, and the check stays UNKNOWN. A cell that does not apply holds a dash.
+# The stages are those of the table in docs/measured-boot-chain/README.md.
+# Read by scripts/measured-boot-check.py.
+enclave-firmware|named|-|-|the ROM and the enclave authenticate the first container and write no event log; covered by the enclave's signed report|Boot ROM and enclave
+system-manager|named|-|-|loaded by the ROM and enclave flow; covered by the enclave's signed report|System Manager
+cortex-m7|named|-|-|in the first container, loaded by the ROM and enclave flow; covered by the enclave's signed report|Cortex-M7 image
+u-boot-spl|named|-|-|the first measuring stage is not measured by a predecessor|U-Boot SPL
+bl31|event|unset|unset|unset|TF-A BL31
+op-tee|event|unset|unset|unset|OP-TEE OS and early TAs
+ftpm-ta|event|unset|unset|unset|fTPM TA
+u-boot|event|unset|unset|unset|U-Boot proper
+kernel|event|unset|unset|unset|Linux kernel and initramfs
+command-line|event|unset|unset|unset|Linux kernel and initramfs
+initrd|event|unset|unset|unset|Linux kernel and initramfs
+ima|ima-list|-|-|-|Linux user space (IMA)
