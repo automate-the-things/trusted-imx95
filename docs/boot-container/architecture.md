@@ -1,6 +1,6 @@
 # boot-container — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-11-12
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This page is the detail of the `boot-container` row of [SPEC.md](../SPEC.md).
@@ -59,7 +59,7 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 - Containers are signed with keys held in an HSM, after AN14471's model for the custody of the signing keys
   (AN14471 §3.1, §3.6). Holding those keys is go-xkms's custody and is out of this file's scope.
 - The signing tool is NXP's Secure Provisioning SDK (SPSDK): `nxpimage ahab export` signs,
-  with ECDSA P-384 for the i.MX 95 B0, at the release pinned in `scripts/ahab/requirements.txt`
+  with ECDSA (P-384 by default) for the i.MX 95 B0, at the release pinned in `scripts/ahab/requirements.txt`
   ([signing-pipeline.md](signing-pipeline.md)). NXP's Code Signing Tool 3.1.0 (CST_UG; its HSM back end,
   CST-HSM_UG), which the SPEC row also allows, is not the signer
   ([references/README.md](../references/README.md), "Vendor SDKs and documentation online").
@@ -234,12 +234,14 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps))
   (proposed, not decided).
 - An SRK is revoked only on a confirmed or suspected compromise, since the number of revocations is small and each is
-  permanent; a planned retirement switches the subordinate key instead (proposed, not decided). The
+  permanent: the container's revoke bits cover the four SRKs, and the enclave writes them to fuses only when the commit
+  command runs (IMX95RM §13.6.1.4). A planned retirement switches the subordinate key instead (proposed, not decided). The
   revoking image is signed by a surviving SRK and has booted on every board before the commit.
 - A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask (proposed, not decided). The enclave-firmware bit is committed only with a pinned, tested firmware package.
   Proposed, not decided: commits come from an owner-approved release step, are never
   scripted or automatic, and are never made on development boards.
-- A revocation also changes which keys can authenticate debug; that is reviewed with the revocation.
+- Open: what a revoked SRK does to debug authentication. IMX95RM Ch. 13 gives a certificate a permission for signing
+  debug-authentication commands, but does not say what a revocation changes there. It is reviewed with each revocation.
 - Each release records the enclave firmware package it shipped with alongside its `fuse_version` (proposed, not decided).
 - Fuses that disable serial download or fix the boot mode are written only with the owner's approval.
 
@@ -280,7 +282,8 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 - Proposed, not decided: the first release signs and does not encrypt, and boot images
   therefore carry no secret and no non-public code.
 - If encrypted boot is adopted later: the data-encryption key blobs are made at factory provisioning (proposed, not decided), the clear key is
-  never on a field device or in an image, and life-cycle close is a prerequisite; that choice is the owner's.
+  never on a field device or in an image; that choice is the owner's. Whether the life cycle must be closed first is
+  unconfirmed: IMX95RM §13.17 refers to the Security Reference Manual for encrypted boot (see [Missing](#missing)).
   Encryption gives no rollback protection, and a boot-time measurement stays a release gate either way.
 
 ## Boundaries
@@ -297,7 +300,7 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 ## Missing
 
 - The i.MX 95 Security Reference Manual is not cited in this repository: which fuse words hold the rollback
-  floor and the key hashes, and what the OEM closed life cycle enforces at boot.
+  floor and the key hashes, what the OEM closed life cycle enforces at boot, and whether encrypted boot needs it.
 - Which component enforces the AHAB `sw_version` floor on a device. Until that is known, the floor of both version
   fields is claimed for the host check only (`scripts/ahab/policy-check.sh`, acceptance stage 2.3).
 - The System Manager documentation: how the Cortex-M33 boot hands over to the System Manager and to the
