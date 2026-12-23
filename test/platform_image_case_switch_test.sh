@@ -58,8 +58,10 @@ GUARD="oe.utils.conditional('$SWITCH_VAR', '1', "
 KDT_LINE="KERNEL_DEVICETREE:append = \"\${@${GUARD}' freescale/$DTB_NAME', '', d)}\""
 TASK=do_case_switch_dts
 TASK_GUARD="if d.getVar('$SWITCH_VAR') == '1':"
-# The kernel's overlay rule: the board device tree with the overlay applied.
-COMPOSITE="${DTB_NAME%.dtb}-dtbs := imx95-19x19-frdm-pro.dtb ${DTSO_NAME%.dtso}.dtbo"
+# The kernel's overlay rule: the image's own board tree, the trusted tree (the
+# secure-window reservation and the CMA change), with the overlay applied.
+BASE_DTB=imx95-19x19-frdm-pro-trusted.dtb
+COMPOSITE="${DTB_NAME%.dtb}-dtbs := $BASE_DTB ${DTSO_NAME%.dtso}.dtbo"
 
 # in_list WORD LIST...: WORD is one of LIST.
 in_list() {
@@ -485,5 +487,7 @@ pimut prefunc-task "$KAPPEND_REL" "" "do_configure[prefuncs] += \"$TASK\""
 pinegative prefunc-task "adds $TASK outside the $SWITCH_VAR guard"
 pimut no-rule "$KAPPEND_REL" "$COMPOSITE" "${COMPOSITE% *}"
 pinegative no-rule "$TASK does not add the kernel's overlay rule"
+pimut bsp-base "$KAPPEND_REL" "$COMPOSITE" "${COMPOSITE/"$BASE_DTB"/imx95-19x19-frdm-pro.dtb}"
+pinegative bsp-base "$TASK does not add the kernel's overlay rule: $COMPOSITE"
 
 finish

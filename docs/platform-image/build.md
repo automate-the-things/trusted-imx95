@@ -349,9 +349,10 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   `scripts/platform-image-ram-bundle.py` copies the same file into the RAM bundle. The name keeps the prefix
   `imx95-19x19-frdm-pro` that `scripts/platform-image-repro-check.sh` compares.
 - With the case switch on (row 26, opt-in, off by default), the kernel append adds
-  `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. It is still built against the BSP's
-  `imx95-19x19-frdm-pro.dtb`, not against the trusted tree, so it carries neither the reservation nor the CMA
-  change, and nothing selects it at boot.
+  `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. Its base is
+  `imx95-19x19-frdm-pro-trusted.dtb`, so it carries the reservation and the CMA change, and nothing selects it at
+  boot. No build of it on that base is recorded yet
+  ([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
 `KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy
