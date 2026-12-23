@@ -1,6 +1,6 @@
 # TF-A BL31 build posture (imx-atf, i.MX 95)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 What the BL31 build that `make secure-world` runs resolves to, read from the pinned TF-A tree's makefiles. The release
