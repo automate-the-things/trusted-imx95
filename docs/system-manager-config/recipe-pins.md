@@ -269,8 +269,9 @@ Recipe checks (with `--meta-imx`):
 
 ## Citations
 
-meta-imx at `layer_meta_imx_commit` `2eb758f42cfb96042344815b7dd7755b06ba1e3b`
-(`rel_imx_6.18.37_2.1.0`):
+meta-imx at `layer_meta_imx_commit` `2eb758f42cfb96042344815b7dd7755b06ba1e3b`. The lock names the tag
+`rel_imx_6.18.37_2.1.0`; upstream now tags this commit `rel_imx_6.18.37_2.1.0_v1`
+([build.md](../secure-world/build.md)):
 
 - `meta-imx-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q3.bb`
   - lines 14-15: `SRC_URI`, `IMX_SYSTEM_MANAGER_SRC`
