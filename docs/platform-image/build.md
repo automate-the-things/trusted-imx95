@@ -1,8 +1,10 @@
 # Platform image build configuration
 
-The build configuration of the platform image. Every choice here is a provisional default, pending the owner's answer on #14. Every choice here is a
-provisional default (#14) recommends (section 10 and
-section 11), written down so the owner can read a working proposal.
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
+
+This page describes how the platform image is configured, built and checked. Every choice here is a provisional
+default, pending the owner's answer on #14.
 
 ## What is in the tree
 
@@ -34,8 +36,14 @@ section 11), written down so the owner can read a working proposal.
   `bitbake -p`, then `bitbake -e` for `trusted-imx95-image` and
   `trusted-imx95-image-debug`. It checks that the effective `MACHINE` is the
   lock's, `DISTRO` is `local.conf.template`'s, `INIT_MANAGER` is the distro's,
-  and that `IMAGE_FEATURES` holds none of `debug-tweaks`, `empty-root-password`,
-  `allow-empty-password` or `allow-root-login`. It refuses to overwrite a
+  and that neither `IMAGE_FEATURES` nor `EXTRA_IMAGE_FEATURES` holds `debug-tweaks`,
+  `empty-root-password`, `allow-empty-password` or `allow-root-login`. It
+  also checks that the fTPM's NV backend is `reefs` or `rpmb`, is the one
+  `scripts/ftpm-nv-select.sh` selects and is the one `optee-os` uses, and that
+  the fTPM's EK has handle `0x81010001` and algorithm `rsa2048`. With `rpmb`
+  it skips the debug image, after proving that the image refuses `rpmb`.
+  `BB_NUMBER_THREADS` and `PARALLEL_MAKE` default to the processor count, at
+  most 16; set them in the environment to change them. It refuses to overwrite a
   `build/conf/local.conf` or `bblayers.conf` that differs from the templates,
   unless `PLATFORM_IMAGE_PARSE_FORCE=1`. It builds no image.
 - `scripts/platform-image-kernel-config.sh`, `make platform-image-kernel-config`:
@@ -43,8 +51,10 @@ section 11), written down so the owner can read a working proposal.
   In the same build directory it runs `bitbake linux-imx -c configure`, finds
   the generated `.config` (`B` from `bitbake -e linux-imx`) and checks it
   against `platform-image/kernel-required.txt`, the one table
-  `test/platform_image_kernel_test.sh` also checks the fragment against.
-  A required `n` holds when the symbol is "is not set" or absent.
+  `test/platform_image_kernel_test.sh` also checks the five fragments against.
+  A required `n` holds when the symbol is "is not set" or absent. It then runs
+  `scripts/platform-image-dt-check.sh --kconfig-only` on the same `.config`:
+  the SMMUv3 driver, IOMMU support and strict invalidation must be on.
 - `scripts/platform-image-layer-check.sh`, `make platform-image-layer-check`:
   the layer check, run on a host with the fetched tree (`make platform-image-fetch`;
   no bitbake). It reads the BBLAYERS paths of `platform-image/conf/bblayers.conf.template`
@@ -59,7 +69,8 @@ section 11), written down so the owner can read a working proposal.
   up a non-root build host in a cache directory: Yocto buildtools-extended 6.0.1
   (checked against its pinned and published sha256, failing closed) and the
   apt-fetched cpio, diffstat, file, gawk and socat, then writes an `env.sh` to
-  source before the two targets below. Its stubbed test is
+  source before `make platform-image-parse`, `make platform-image-kernel-config`
+  or `make platform-image`. Its stubbed test is
   `test/platform_image_hosttools_test.sh`.
 
 - `scripts/platform-image-verify.sh`, `make platform-image-verify OUT=<dir>`:
@@ -94,23 +105,34 @@ and `test/platform_image_kernel_config_test.sh`, run in `make test`.
 Every setting below is a provisional default, pending the owner's answer on #14. Files:
 `platform-image/recipes-core/images/trusted-imx95-image.bb` (production) and
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
-holds production keys). `conf/layer.conf` adds the `recipes-*/*/*.bb` BBFILES
-line. Each assignment in the recipes and the distro file has a comment that
-cites this file or says MISSING; `test/platform_image_test.sh` checks that.
+holds production keys). `conf/layer.conf` adds the layer's recipes and its
+bbappends to `BBFILES`. Each assignment in the recipes and the distro file has
+a comment that cites a design note or says MISSING;
+`test/platform_image_test.sh` checks that.
 
 | Setting | Where | Why |
 |---|---|---|
 | `require recipes-core/images/core-image-minimal.bb` | production image | the image starts from OE-core's minimal pattern, not an `fsl-image-*` or `imx-image-*` one |
 | `IMAGE_FEATURES += "read-only-rootfs"` | production image | a read-only root file system; dm-verity comes later |
 | `IMAGE_INSTALL = "packagegroup-core-boot ..."` | production image | only the boot packagegroup and what the image needs (`firmware-ele-imx` comes from the machine) |
+| `IMAGE_INSTALL` additions | production image | xkmsd, `enclave-access`, `gbe-network`, `systemd-watchdog`, `optee-client`, `trusted-imx95-tee-nv`, `trusted-imx95-ima-policy` and `trusted-imx95-ftpm-ek`. The last one brings in `tpm2-tools` |
+| `IMAGE_FSTYPES`, `IMAGE_CMD_TAR` | production image | a `wic` image, and a `tar` archive that keeps extended attributes and ACLs, for the reproducibility check |
+| `WKS_FILE` | production image and distro | `trusted-imx95.wks.in`, with fixed partition, disk and file-system identifiers |
+| `IMAGE_BOOT_FILES:remove` | production image | leaves the BSP's Cortex-M7 demos out of `/boot` |
+| `trusted_imx95_clear_suid`, `trusted_imx95_no_suid` | production image | clears the setuid and setgid bits of fifteen files, then fails the build if any file still has one |
+| a check of the fTPM's EK | production image | the image is skipped when a conf sets the EK handle or algorithm to anything but `0x81010001` and `rsa2048` |
 | `SUMMARY` | both images | MISSING: documentation only |
 | `IMAGE_FEATURES += "tools-debug package-management"` | debug image | debug tools and a package manager only in the debug image; no `debug-tweaks`: the login policy is not relaxed in the debug image |
 | `IMAGE_INSTALL:append = " bash gdb strace imx-test"` | debug image | the shells and debug tools the production image leaves out |
 | `IMAGE_INSTALL:append = " openssh-sshd trusted-imx95-debug-ssh-key"`, `ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_sshd_key_only"` | debug image | the debug image, and only it, is reached over ssh, key-only (below, "Reaching the debug image") |
+| `IMAGE_INSTALL:append = " tpm2-tools"`, `" trusted-imx95-xkmsd-dev"` | debug image | TPM tools for bring-up, and the development xkmsd profile on software keys ([xkmsd.md](xkmsd.md)) |
+| a check of `TRUSTED_IMX95_FTPM_NV` | debug image | `rpmb` is for production devices only, so the debug image refuses it |
 | `INIT_MANAGER = "systemd"` | distro | systemd 259.5 on wrynose |
+| `KERNEL_DEVICETREE` | distro | one device tree, `imx95-19x19-frdm-pro-trusted.dtb`; the BSP's ten are removed by name (below, "Device tree") |
+| `SYSTEM_MANAGER_MONITOR_MODE = "0"` | distro | no System Manager debug monitor in the product image |
 | `DISTRO_FEATURES:remove`, `DISTRO_FEATURES_OPTED_OUT`, `IMAGE_FEATURES:remove` | distro | headless: no display stack, audio or wireless |
 | `DISTRO`, `DISTRO_NAME`, `DISTRO_VERSION` | distro | MISSING: naming choices of this layer |
-| `BBFILES += recipes-*/*/*.bb` | layer.conf | MISSING |
+| `BBFILES`: `recipes-*/*/*.bb` and `recipes-*/*/*.bbappend` | layer.conf | the layer's recipes and its appends to BSP recipes |
 
 The production image leaves out shells, debug tools, test suites and a package
 manager. The debug image adds them and never holds production keys.
@@ -139,11 +161,15 @@ committed. To build the debug image:
 1. Make or pick a key pair on the machine you connect from, for example
    `ssh-keygen -t ed25519 -f <dir>/debug-key`, with `<dir>` outside this
    repository.
-2. In the build's `conf/local.conf` set
-   `TRUSTED_IMX95_DEBUG_SSH_PUBKEY = "<dir>/debug-key.pub"`, an absolute path
-   (`local.conf.template` documents it, commented out). The file holds
-   OpenSSH public keys only, one per line, with no key options.
-3. `bitbake trusted-imx95-image-debug`.
+2. Set `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` to the absolute path of
+   `<dir>/debug-key.pub`. The file holds OpenSSH public keys only, one per
+   line, with no key options.
+3. Build the image. With `make platform-image PI_DEBUG=1`, pass the
+   variable through BitBake's environment, as shown below for the parse. The
+   script refuses a `conf/local.conf` that differs from the template, and
+   `PLATFORM_IMAGE_BUILD_FORCE=1` overwrites the edit. With a direct
+   `bitbake trusted-imx95-image-debug`, set it in the build's
+   `conf/local.conf` (`local.conf.template` has the line, commented out).
 
 With the variable unset, not an absolute path, naming a file inside the
 repository or no readable file, the key recipe skips itself at parse and a
@@ -175,8 +201,9 @@ trusting it. Connect with `ssh -i <dir>/debug-key root@<board address>`.
 
 Reproducible builds and the SBOM stay at Yocto's defaults: the fallback
 `SOURCE_DATE_EPOCH`, the fixed `REPRODUCIBLE_TIMESTAMP_ROOTFS` and `create-spdx`
-(SPDX 3.0) are on, and the test fails if any file under `platform-image/` sets
-the first two or removes the third.
+(SPDX 3.0) are on. `test/platform_image_test.sh` fails if `layer.conf`, a
+distro file, a conf template or an image recipe sets the first two or removes
+the third.
 
 `make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>`
 (`scripts/platform-image-repro-check.sh`) compares two builds. On the build
@@ -186,10 +213,19 @@ network and is not in CI. It compares byte for byte the fTPM TA's stripped ELF,
 `tee.bin`, `Image` and the `imx95-19x19-frdm-pro*.dtb` files, and the `.wic`'s
 `boot` and `tee-data` partitions (by GPT name) with the GPT entries' names,
 starts and sizes; and from the rootfs archive (`IMAGE_FSTYPES += "tar"`,
-provisional, added for this check) each member's name, type, mode, owner, link
-target and content hash. It does not compare the root partition byte for byte
-(its content is the rootfs archive's), so not the `.wic` digest either, nor
-the GPT GUIDs. It prints each difference with both SHA-256s and exits nonzero.
+provisional, added for this check) each member's name, type, mode, user and
+group (number and name), device numbers, link target, content hash, extended
+attributes and ACLs. The `.wic` or archive of one image in several
+compressions must unpack to the same bytes. It does not compare the root
+partition byte for byte (its content is the rootfs archive's), so not the
+`.wic` digest either, nor the GPT GUIDs.
+
+It prints each difference. A file or partition difference shows both SHA-256s,
+a GPT difference shows both entry lists, and a rootfs difference names the
+first member that differs. A dated device-tree file that no undated name links
+to is a difference. Exit 1 means a difference; exit 2 means a usage error, a
+missing or unreadable directory, or no `python3`.
+
 With a debug build (`PI_DEBUG=1`) a deploy directory holds the production and
 the debug image: the `.wic` and the rootfs archive of each image are compared
 by image name, each line starts with that name, and an image in one directory
@@ -198,8 +234,7 @@ only is a difference. A `.wic` or rootfs archive name that is a dangling link
 not an absent image.
 See also [docs/ftpm/build.md](../ftpm/build.md#reproducible-build).
 
-Open, MISSING, and deliberately not set: the `BBFILES += recipes-*/*/*.bbappend`
-line in `conf/layer.conf`, `BB_NO_NETWORK`, hash equivalence, the
+Open, MISSING, and deliberately not set: `BB_NO_NETWORK`, hash equivalence, the
 `SPDX_INCLUDE_*`, `SPDX_INVOKED_BY` and `SPDX_ON_BEHALF_OF` fields, the xkmsd
 package's key custody (no enclave backend at the pin; see
 [xkmsd.md](xkmsd.md)), and any login-policy image feature in the production
@@ -208,17 +243,20 @@ image.
 ## Firmware TPM
 
 The image carries a firmware TPM (SPEC row `ftpm`, provisional): the kernel driver fragment `ftpm.cfg`, OP-TEE
-with the fTPM as an early TA, and tpm2-tools in the debug image only. What is built, each default and what is left
+with the fTPM as an early TA, and tpm2-tools. The production image carries tpm2-tools too, because
+`trusted-imx95-ftpm-ek`, which creates the EK, needs it. What is built, each default and what is left
 for the build host: [ftpm/build.md](../ftpm/build.md).
 
 ## Kernel hardening fragment
 
 Proposed, pending owner approval (#14). `platform-image/recipes-kernel/linux/linux-imx_%.bbappend`
-adds `files/hardening.cfg` as a kernel-yocto fragment to meta-imx-bsp's
-`linux-imx_6.18.bb`, which accepts fragments and rejects
+adds five kernel-yocto fragments from `files/` to meta-imx-bsp's
+`linux-imx_6.18.bb`: `hardening.cfg`, `ftpm.cfg`, `ima.cfg`, `xkmsd-node.cfg`
+and `watchdog.cfg`. That recipe accepts fragments and rejects
 `DELTA_KERNEL_DEFCONFIG`. `test/platform_image_kernel_test.sh` checks the
-fragment offline against `platform-image/kernel-required.txt` and its own
-list of reviewed symbols.
+fragments offline against `platform-image/kernel-required.txt`, and
+`hardening.cfg` against its own list of reviewed symbols. The table below is
+`hardening.cfg`.
 
 | Setting group | Status |
 |---|---|
@@ -237,7 +275,13 @@ removed; and every toolchain-dependent option (`SHADOW_CALL_STACK`,
 `CFI_CLANG`, `ARM64_BTI_KERNEL`, `ARM64_MTE`, `KASAN_HW_TAGS`,
 `UNWIND_PATCH_PAC_INTO_SCS`), which need a real cross build.
 
-Resolved in 6.18 (2026-12-03, `make platform-image-kernel-resolve`): the
+Nothing in this layer disables debugfs, in either image: no fragment, recipe,
+systemd unit or kernel command line sets or masks it.
+
+`make platform-image-kernel-resolve` resolves all five fragments with Kconfig,
+without bitbake. The recorded result covers `hardening.cfg`, `ftpm.cfg` and
+`ima.cfg` only; `xkmsd-node.cfg` and `watchdog.cfg` were added later, and no
+result for them is recorded. The recorded run used the
 kernel pin in `platform-image/manifest.lock` (`nxp-imx/linux-imx` tag
 `lf-6.18.37-2.1.0`, commit `6e694eda40aabd6671fca82b5416dbd76beeebb9`; its
 `KBUILD_DEFCONFIG:mx9-generic-bsp`, `imx_v8_defconfig`, read from
@@ -245,17 +289,20 @@ kernel pin in `platform-image/manifest.lock` (`nxp-imx/linux-imx` tag
 `15.2.rel1` of `secure-world/bsp.lock` (SHA-256 checked), then
 `make imx_v8_defconfig`, `merge_config.sh -m` with `hardening.cfg`, `ftpm.cfg`
 and `ima.cfg` in SRC_URI order, and `make olddefconfig`. Result: 89 kept,
-0 dropped. That is every assignment of the three fragments (31 in
-`hardening.cfg`, 2 in `ftpm.cfg`, 12 in `ima.cfg`) and every line of
-`kernel-required.txt` (44). `olddefconfig` printed no warning.
+0 dropped. That was every assignment of the three fragments (31 in
+`hardening.cfg`, 2 in `ftpm.cfg`, 12 in `ima.cfg`) and every line
+`kernel-required.txt` had then (44; it has 53 now). `olddefconfig` printed no
+warning.
 
 | Dropped symbol | Fragment | Reason Kconfig gives |
 |---|---|---|
 | none | | |
 
-To repeat it: `make platform-image-kernel-resolve` on an x86_64 Linux host
-with network access, git, make, curl, gcc, flex and bison on PATH (the
-script checks for them before it fetches anything). It fetches the pinned tag,
+To run it: `make platform-image-kernel-resolve` on an x86_64 Linux host
+with network access and git, make, tar, sha256sum, curl, gcc, flex and bison on
+PATH (the script checks for them before it fetches anything). With
+`scripts/platform-image-kernel-resolve.sh --toolchain <dir>`, curl and an
+x86_64 Linux host are not required. It fetches the pinned tag,
 refuses it unless it peels to `kernel_commit`, and reuses the secure-world
 toolchain cache. It prints one `kept` or `dropped` line per symbol, keeps
 the step logs and the resolved `.config` under
@@ -267,13 +314,14 @@ wrappers that set `M4` and `BISON_PKGDATADIR`, as
 `test/platform_image_kernel_resolve_test.sh` checks the script offline
 against a stub kernel tree.
 
-Not verified: no kernel build; no check on a board that the BSP drivers work
-with these options. Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the
+Real builds have compiled the kernel `Image`
+([real-build-checks.md](real-build-checks.md)). Not verified: no check on a
+board that the BSP drivers work with these options. Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the
 fragment writes `0xb0` (sync 0x10, remount read-only 0x20, reboot 0x80).
 
 ## Hardware watchdog
 
-Issue #204: a hung image resets itself through the A55 hardware watchdog
+A hung image is to reset itself through the A55 hardware watchdog
 (wdog3, driver `imx7ulp_wdt`). The watchdog stays software-enabled; no fuse
 and no System Manager setting changes.
 
@@ -292,8 +340,8 @@ and no System Manager setting changes.
   missing, `0` or `off`.
 
 The wdog3 driver rounds a timeout to the nearest value the hardware allows,
-so the timeout in effect may differ from the configured one; only a build or
-the board shows it. Not verified: no kernel build and no timeout on a board.
+so the timeout in effect may differ from the configured one; only the board
+shows it. Not verified: a watchdog timeout and reset on a board.
 
 Open: what the System Manager does on an A55 watchdog timeout (owner
 question 242 of [owner-questions.md](../owner-questions.md)).
@@ -305,22 +353,24 @@ checks the two image recipes, the BBFILES line, the absence of overrides of
 the reproducible and SBOM defaults, and that the fetch script fails with
 "checked out X, the lock pins Y" for a pin on an annotated tag object, against
 a local stub repository; `meta-imx` at its tag has the machine
-`imx95-19x19-lpddr5-frdm-pro` and the `fsl-imx-fb-minimal` distro the file
-requires.
+`imx95-19x19-lpddr5-frdm-pro`. The distro file requires `poky.conf`, not NXP's
+`fsl-imx-fb-minimal`.
 
 Verified on a build host ([build-host-check.md](build-host-check.md)): the
 fetch, `bitbake -p` and `bitbake -e` of both images, the kernel `.config`
 generated by `bitbake linux-imx -c configure`, and full builds of both images
 (see "Reproducibility status"). The NXP EULA is accepted in
-`local.conf.template` (`ACCEPT_FSL_EULA = "1"`), the owner's acceptance of 2026-11-24.
+`local.conf.template` (`ACCEPT_FSL_EULA = "1"`).
 
-The rootfs contents: [rootfs-audit.md](rootfs-audit.md) (#318), an offline audit; on a real build it FAILs on setuid files only ([real-build-checks.md](real-build-checks.md#checks-on-each-build), finding 1).
+The rootfs contents are checked offline by the audit in [rootfs-audit.md](rootfs-audit.md). On the recorded real
+builds it failed on setuid files only ([real-build-checks.md](real-build-checks.md#checks-on-each-build), finding 1).
+The image recipe now clears those bits and fails the build if one is left. No audit of a real build made after that
+change is recorded.
 
 ## Device tree
 
 The image builds and deploys one device tree, `imx95-19x19-frdm-pro-trusted.dtb`, and a boot must load that file.
-Its source is the layer's `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts` (row 377
-slice 6, `docs/plans/377.md`): the BSP's `imx95-19x19-frdm-pro.dts` plus a `no-map` reservation over the System
+Its source is the layer's `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`: the BSP's `imx95-19x19-frdm-pro.dts` plus a `no-map` reservation over the System
 Manager's secure window `SM_SECURE_BASE`..`SM_SECURE_END` of `secure-world/bsp.lock` (`0x8A000000`-`0x8DFFFFFF`),
 and the default CMA pool's `alloc-ranges` moved above it. What it reserves and why is in
 [linux-reservations.md](../secure-world/linux-reservations.md#the-images-device-tree).
@@ -348,10 +398,11 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   No setting skips it; each of the two `--repro` builds is gated the same way.
   `scripts/platform-image-ram-bundle.py` copies the same file into the RAM bundle. The name keeps the prefix
   `imx95-19x19-frdm-pro` that `scripts/platform-image-repro-check.sh` compares.
-- With the case switch on (row 26, opt-in, off by default), the kernel append adds
+- With the case switch on (`TRUSTED_IMX95_CASE_SWITCH = "1"`, off by default), the kernel append adds
   `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. It is still built against the BSP's
   `imx95-19x19-frdm-pro.dtb`, not against the trusted tree, so it carries neither the reservation nor the CMA
-  change, and nothing selects it at boot.
+  change, and nothing selects it at boot. The device-tree gate checks every deployed `*.dtb`, so
+  `make platform-image` with the switch on is expected to fail; such a build has not been run.
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
 `KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy
@@ -401,9 +452,25 @@ with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
 `platform-image/` differs from it (`platform_image_dirty=yes`, with the sha256
 of the status and diff; dirty inputs are recorded, not refused), the U-Boot
-revision (`uboot_commit`), the manifest commit and every layer commit). The script deletes `PLATFORM_IMAGE_OUT` only
-when it carries the `.platform-image-out` marker it wrote, and refuses an empty
-value, a relative path, any path with a `..` component (`.`, `//` and a
+revision (`uboot_commit`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
+a target without a real wic or rootfs image fails the build.
+
+Before it builds, the script checks what bitbake will use, not only the
+templates:
+
+- Any other `*.conf` in the build's `conf/` is refused. `ALLOW_DIRTY=1` accepts
+  it and records `platform_image_dirty=yes` and one
+  `platform_image_extra_conf=<name>:<sha256>` line per file.
+- The fTPM's NV backend must be `reefs` or `rpmb`, equal to the one
+  `scripts/ftpm-nv-select.sh` selects and to the one `optee-os` uses. With
+  `rpmb` the debug image is refused.
+- For each target, `MACHINE`, `DISTRO`, `INIT_MANAGER`, the prohibited image
+  features and the published device tree are checked.
+
+The script deletes `PLATFORM_IMAGE_OUT` only
+when it carries the `.platform-image-out` marker it wrote; a directory with
+files but no marker is refused before anything is fetched. It also refuses an empty
+value, a symbolic link, a relative path, any path with a `..` component (`.`, `//` and a
 trailing slash are collapsed first, so the path checked is the one used), `/`,
 the checkout or an ancestor, a path outside `.platform-image/`
 inside the checkout, and any path overlapping the fetch directory. The fetch
@@ -411,10 +478,11 @@ directory is canonicalised the same way before that comparison, and one with a
 `..` component is refused. `SOURCE_DATE_EPOCH` is read from `bitbake -e`
 (plain or `export`ed, last value, decimal integer only; anything else stops
 the script). Its stub test is `test/platform_image_build_test.sh`, in `make test`.
-It is not in CI.
+CI does not run the build.
 
 A build of `trusted-imx95-image` runs about 4900 bitbake tasks and takes about
-two hours with `BB_NUMBER_THREADS` and `make -j` at 16 (the script's cap). The
+two hours with `BB_NUMBER_THREADS` and `make -j` at 16. Both default to the
+processor count, at most 16; a value set in the environment is used as it is. The
 build tree needs about 75 GB; `rm_work` is not enabled.
 
 The host-tool list in the script (gcc, g++, make, git, python3, tar, xz,
@@ -432,7 +500,18 @@ carries the marker this mode wrote. Then
 `scripts/platform-image-repro-compare.sh OUT_A OUT_B` compares the outputs, and
 `.platform-image/out/` is written only when they match; on a difference the two
 outputs stay for inspection and nothing is published. `--check` with `--repro`
-builds nothing. Each build has its own empty `SSTATE_DIR` (`<dir>.repro-a/sstate-cache`), so neither restores the other's tasks; the image uses the project wks `platform-image/files/wic/trusted-imx95.wks.in` (a `wic/` directory at the layer root fails OE-core's sanity check, which wants `files/wic`), which fixes the partition GUIDs, the ext4 UUID and the FAT volume id. The SBOM (`*.spdx.json`) is compared normalised (elements sorted, CreationInfo ids renumbered, nothing dropped) because BitBake writes the same graph in a different order each run; the compare also strips the per-build task-hash segment from every SPDX id and reference (the 64-hex segment after `<pn>-<uuid>`, from OE-core's `new_spdxid`), while the shipped SBOM stays as Yocto writes it; every other file is compared byte for byte.
+builds nothing. Each build has its own empty `SSTATE_DIR` (`<dir>.repro-a/sstate-cache`), so neither restores the other's tasks; the image uses the project wks `platform-image/files/wic/trusted-imx95.wks.in` (a `wic/` directory at the layer root fails OE-core's sanity check, which wants `files/wic`), which fixes the partition GUIDs, the ext4 UUID and the FAT volume id. 
+
+The SBOM (`*.spdx.json`) is compared normalised, because BitBake writes the same graph in a different order each
+run. Every other file is compared byte for byte. The normalisation:
+
+- sorts the elements and renumbers the CreationInfo ids;
+- replaces with a constant the per-build task hash in every SPDX id and reference, the recipe that owns a shared
+  licence element, the `created` time, and the build stamp in the ids and names of the image's own elements;
+- derives each relationship's id from its content.
+
+Nothing else is changed. An SBOM in which one relationship refers to another is refused. The shipped SBOM stays as
+Yocto writes it.
 
 What is compared: each output against its own `SHA256SUMS` (a missing file, an
 unlisted file or a changed byte fails); then every artefact in both
@@ -443,12 +522,13 @@ both hashes, or the build-info key and both values. A `build-info.txt` that is
 missing, unreadable, empty, or without `SOURCE_DATE_EPOCH` or a layer commit
 fails the compare, naming the file. Any differing or missing artefact fails;
 the compare script has no exception option. An empty comparison fails too: two
-`SHA256SUMS` that list no artefact never print OK.
+`SHA256SUMS` that list no artefact never print OK. So does an output with no
+wic or rootfs image for one of its targets.
 
 The SBOM (`.spdx.json`) and the package manifest (`.manifest`) are artefacts
-like the rest: they are listed in `SHA256SUMS`, paired across the two builds by
-their name without the build timestamp, and compared. Yocto's SPDX 3.0 image
-SBOM is not byte-reproducible, so it is compared after the normalisation above; the compare allows nothing else. The shipped SBOM is as Yocto writes it, pending the owner's answer on its form.
+like the rest: they are listed in `SHA256SUMS` and compared. Artefacts of the
+two builds are paired by their name without the build timestamp. Open: the
+form of the shipped SBOM, pending the owner's answer.
 
 `test/platform_image_repro_test.sh` and `test/platform_image_build_test.sh`
 exercise the mode against a stub bitbake.
@@ -462,14 +542,14 @@ build stamps. The causes found and fixed on the way:
 - Partition and file-system identifiers: NXP's wks file sets none, so wic drew
   new ones per build. The project wks,
   `platform-image/files/wic/trusted-imx95.wks.in`, fixes the partition GUIDs,
-  the ext4 UUID and the FAT volume id (#257).
+  the ext4 UUID and the FAT volume id.
 - Root partition size: without `--fixed-size` it followed the build host's
   block allocation. The wks gives the root partition a fixed size, and
   `test/platform_image_test.sh` fails a file-system partition without one.
 - Firmware build time: imx-oei and imx-system-manager write the wall-clock
   date into their firmware (`makefiles/build_info.mak`), which changes the
   image hashes in the imx-boot container. Their bbappends patch the `date`
-  calls to print `SOURCE_DATE_EPOCH` in UTC (#263).
+  calls to print `SOURCE_DATE_EPOCH` in UTC.
 - Build stamp: `--repro` builds B with the fixed stamp `20380119031407` and
   sets `DATETIME` as well as `DATE` and `TIME`, because bitbake's cooker resets
   the last two at each build. So a stamp that reached an artefact would make
@@ -487,7 +567,7 @@ build stamps. The causes found and fixed on the way:
   `xkmsd-build.sh` passes `-buildmode=pie` in `GOFLAGS`, or package QA fails
   on text relocations.
 
-The IMA inputs (#284) keep the image reproducible: against the inputs before
+The IMA inputs keep the image reproducible: against the inputs before
 them, only the kernel `Image` (from `ima.cfg`) and `/etc/ima/ima-policy` in the
 root file system differ. The image is unsigned and provisional (#14).
 
@@ -498,7 +578,10 @@ root file system differ. The image is unsigned and provisional (#14).
 checks that an output directory came from this checkout's pins. It is offline
 and needs no bitbake. It fails, naming every problem, when: `SHA256SUMS` does
 not verify or OUT holds an unlisted file (the compare script's own check, which
-it calls); `build-info.txt` lacks a key or has one twice; `machine=`,
+it calls); `build-info.txt` lacks a required key (`uboot_commit` is not one of
+them) or has a key twice; `platform_image_dirty=` is neither `yes` nor `no`;
+`targets=` names an unknown target or not the production one; a target has no
+wic or rootfs image; `machine=`,
 `manifest_commit=` or a `layer_*_commit=` differs from `LOCK` (default
 `platform-image/manifest.lock`), or a layer is missing or extra;
 `platform_image_dirty=yes` without `--allow-dirty`; or a target in `targets=`
@@ -545,13 +628,14 @@ exits 2. Its test is `test/platform_image_audit_test.sh`.
 
 ## Operator procedure (provisional)
 
-The owner accepted the NXP EULA on 2026-11-24 and the conf template sets `ACCEPT_FSL_EULA`; no step below sets it.
+The conf template accepts the NXP EULA (`ACCEPT_FSL_EULA`); no step below sets it.
 
 1. `make platform-image-hosttools`, then `source` the `env.sh` it prints.
 2. `make platform-image ARGS=--check`: names missing host tools; builds nothing.
 3. `make platform-image ARGS=--repro`: two builds and the compare; the output is
    published to `.platform-image/out/` only when they match. Add `PI_DEBUG=1`
-   to build `trusted-imx95-image-debug` too.
+   to build `trusted-imx95-image-debug` too; that also needs the SSH public key
+   (see "Reaching the debug image").
 4. `make platform-image-verify OUT=.platform-image/out`: the pins, the SBOMs and
    the production manifest check (see "Checking an output directory"). Add
    `ALLOW_DIRTY=1` only if `platform_image_dirty=yes` is expected, and say so.
