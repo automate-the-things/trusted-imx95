@@ -217,10 +217,10 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Without the TPM anchor (above), even an honest list cannot be told apart from
   a forged one by a remote verifier.
 - Measurement only: a changed file is recorded, then runs anyway.
-- Writable partitions are not measured, nor are files read before the policy
-  is loaded (the kernel's default policy is empty, so the earliest userspace,
-  up to systemd's IMA setup, is not in the list). The gap is accepted: the
-  image sets no built-in policy on the kernel command line to cover those files
+- Writable partitions are not measured.
+- Files read before the policy loads are not measured: the kernel's default
+  policy is empty, so the earliest userspace, up to systemd's IMA setup, is not
+  in the list. The gap is accepted: the image sets no built-in policy on the kernel command line to cover those files
   ([plan 284](../plans/284.md#options-not-taken)).
 - Files read again after a change on the same inode are measured again only
   when IMA sees the change; on the read-only root that does not arise.
