@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists every `make` target and script of the platform image. For the order in which to use them, read
-[user.md](user.md). The entries were checked by reading the `Makefile` and the scripts, not by running them.
+[user.md](user.md).
 
 ## Conventions
 
@@ -47,8 +47,8 @@ This page lists every `make` target and script of the platform image. For the or
 
 ### `platform-image-hosttools`
 
-Installs the Yocto tools and a few apt packages into a cache directory, without root. The downloads are checked
-against pinned hashes. Needs network, `curl`, `apt-get`, `dpkg` and an apt release that has `libmagic1t64`.
+Installs the Yocto tools and a few apt packages into a cache directory, without root. The Yocto tools are checked
+against a pinned hash. Needs an x86_64 host, network, `curl`, `apt-get`, `dpkg` and an apt release that has `libmagic1t64`.
 
 Script: `scripts/platform-image-hosttools.sh [DIR]`. Exit codes: 0, 1.
 
@@ -69,15 +69,16 @@ source "${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/hosttools/env.sh"
 
 ### `platform-image`
 
-Builds `trusted-imx95-image` from the pinned layers and publishes the output. Needs `bitbake` (from the host tools),
-network and hours.
+Builds `trusted-imx95-image` from the pinned layers and publishes the output. `bitbake` is one of the pinned layers;
+the build fetches it. Needs the host tools, network and hours. The build also runs
+[`platform-image-dt-check`](#platform-image-dt-check) and publishes nothing when that fails.
 
 Script: `scripts/platform-image-build.sh [--check|--dry-run] [--repro] [DIR]`. Exit codes: 0, and 1 for every error.
 There is no `-h`. With `make`, pass the options in `ARGS`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--check`, `--dry-run` | off | Check the host and name every missing tool. Build nothing |
+| `--check`, `--dry-run` | off | Name every missing host tool. Fetch and build nothing |
 | `--repro` | off | Build twice in separate directories, and publish only when the outputs match |
 | `DIR` | `$PLATFORM_IMAGE_DIR`, else `<cache>/trusted-imx95/platform-image` | The build directory; outside the checkout, with no `..` |
 
@@ -87,7 +88,7 @@ make platform-image
 make platform-image ARGS=--repro
 ```
 
-Last line: `platform-image-build: OK, <n> artefacts in <out>`.
+Last line: `platform-image-build: OK, <n> artefacts in <out>`. `--repro` adds `(two builds identical)`.
 
 #### Build variables
 
@@ -97,7 +98,7 @@ Set them in the environment or on the `make` command line.
 |---|---|---|
 | `PI_DEBUG` | unset | `1` also builds `trusted-imx95-image-debug` |
 | `PLATFORM_IMAGE_DIR` | see `DIR` above | The build directory |
-| `PLATFORM_IMAGE_OUT` | `.platform-image/out` in the checkout | The output directory. An absolute path with no `..`, not a symlink; inside the checkout only under `.platform-image/`. **A good build deletes and rewrites it.** A directory with files that is not a build output is refused |
+| `PLATFORM_IMAGE_OUT` | `.platform-image/out` in the checkout | The output directory. An absolute path with no `..`, not a symlink; inside the checkout only under `.platform-image/`, and never inside the build directory. **A good build deletes and rewrites it.** A directory with files that is not a build output is refused |
 | `PLATFORM_IMAGE_BUILD_FORCE` | unset | `1` overwrites a `local.conf` or `bblayers.conf` that differs from its template. **Edits in them are lost** |
 | `PLATFORM_IMAGE_BITBAKE_ARGS` | empty | Extra `bitbake` options. Only `-k`, `--continue`, `-v`, `--verbose`, `-q`, `--quiet`, `-D`, `-DD`, `-DDD`, `--debug`, `--no-setscene` and `--skip-setscene` |
 | `PLATFORM_IMAGE_REPRO_STAMP` | the clock | A fixed build stamp, `YYYYMMDDHHMMSS`. `--repro` sets `20380119031407` for its second build |
@@ -159,7 +160,7 @@ make platform-image-fetch
 ### `platform-image-parse`
 
 Fetches the layers, writes the build configuration and lets bitbake parse it. Checks the machine, distro, init
-system, image features and firmware TPM selection. Builds nothing. Needs `bitbake` and network.
+system, image features and firmware TPM selection. Builds nothing. Needs the host tools and network.
 
 Script: `scripts/platform-image-parse.sh [DIR]`. Exit codes: 0, 1.
 
@@ -187,11 +188,12 @@ make platform-image-layer-check
 
 ### `platform-image-kernel-config`
 
-Configures the kernel with bitbake and compares the result with `platform-image/kernel-required.txt`. Run
-`platform-image-parse` first.
+Configures the kernel with bitbake and compares the result with `platform-image/kernel-required.txt`, then runs the
+DMA check on it. Run `platform-image-parse` first.
 
 Script: `scripts/platform-image-kernel-config.sh [DIR]`. `DIR`, `BB_NUMBER_THREADS` and `PARALLEL_MAKE` are as for
-`platform-image-parse`. Exit codes: 0, 1, or bitbake's own code when bitbake fails.
+`platform-image-parse`. Exit codes: 0; 1; 2 when the DMA check cannot read the
+configuration; or bitbake's own code when bitbake fails.
 
 ```sh
 make platform-image-kernel-config
@@ -558,7 +560,7 @@ scripts/platform-image-repro-compare.sh <output A> <output B>
 
 The build calls these. An operator does not need them.
 
-- `scripts/ftpm-nv-select.sh <root> <build conf dir>` decides where the firmware TPM keeps its state. The
+- `bash scripts/ftpm-nv-select.sh <root> <build conf dir>` decides where the firmware TPM keeps its state. The
   environment comes first, then the configuration files, then the recipe's default. Exit codes: 0, 1 refused, 2 usage.
 - `platform-image/recipes-security/xkmsd/files/xkmsd-build.sh SRCDIR OUTFILE VERSION COMMIT` builds xkmsd.
 - `scripts/platform-image-layers.sh` and `scripts/platform-image-effective.sh` are read by other scripts and are not
