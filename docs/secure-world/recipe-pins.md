@@ -1,8 +1,10 @@
 # secure-world — the lock pins against the meta-imx recipes
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (b), issue #324 · Last verified: 2026-12-01
-> How `scripts/bsp-recipe-pins-check.py` shows that the standalone pins and the platform image's recipes name the same
-> firmware. The build it checks is [build.md](build.md); conflicts with it are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-01
+> Conflicts with this document are defects. Fix them here first.
+
+How `scripts/bsp-recipe-pins-check.py` shows that the standalone pins and the platform image's recipes name the same
+firmware. The build it checks is [build.md](build.md); every flag is in [cli.md](cli.md).
 
 ## Why the two routes have to agree
 
@@ -29,6 +31,8 @@ Each line the script prints is `PASS`, `FAIL` or `INFO`, then `<check>: <detail>
 it cannot read with certainty (see [Limits](#limits)).
 
 ### On this repository alone (`--tree-only` or `--meta-imx`)
+
+Give exactly one of the two options. These checks run with either.
 
 | Check | Compares | Proves |
 |---|---|---|
@@ -70,7 +74,7 @@ lines that may set the revision.
 
 | Check | Lock field | Recipe variable (file at meta-imx `2eb758f`, line) |
 |---|---|---|
-| `meta-imx-head` | `META_IMX_COMMIT` | the tree's git `HEAD` (with `--meta-imx-commit SHA`, that SHA instead) |
+| `meta-imx-head` | `META_IMX_COMMIT` | the tree's git `HEAD`. `INFO` only, also when it differs from the lock; with `--meta-imx-commit SHA` it is `PASS` or `FAIL` ([How to run it](#how-to-run-it)) |
 | `recipe-path` | the recipe path in each lock's comments | the file exists, in exactly one layer of the tree |
 | `tfa-srcrev` | `TFA_COMMIT` (bsp.lock) | `SRCREV`, `meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb:13` |
 | `tfa-srcbranch` (`INFO`) | none; bsp.lock pins the commit | `SRCBRANCH`, same file, line 12 |
@@ -97,7 +101,7 @@ here.
   read stops the script the same way when it names the variable, or when it writes a variable whose name is not a
   string literal, calls `exec`, `eval`, `getattr` or the like, or does not parse. It never guesses.
 - It assumes no class (`inherit`) sets the pinned variables, and it does not read meta-imx's own bbappends of these
-  recipes in other meta-imx layers. On 2026-12-01 those bbappends at `2eb758f` were read by hand; none sets `SRCREV`,
+  recipes in other meta-imx layers. At `2eb758f` none of those bbappends sets `SRCREV`,
   `SRCBRANCH`, `PV`, `SRC_URI` or a preferred version.
 - It reads the layers it is given, not the whole BBLAYERS set of a build. The full proof is `bitbake -e <recipe>` on a
   build host, after `make platform-image-parse`; this check is the offline part that runs anywhere, in seconds.
@@ -116,7 +120,8 @@ Against a public meta-imx clone, in a temporary directory outside the checkout (
 tmp=$(mktemp -d)
 git clone --filter=blob:none https://github.com/nxp-imx/meta-imx.git "$tmp/meta-imx"
 git -C "$tmp/meta-imx" checkout --detach 2eb758f42cfb96042344815b7dd7755b06ba1e3b
-python3 scripts/bsp-recipe-pins-check.py --meta-imx "$tmp/meta-imx"
+python3 scripts/bsp-recipe-pins-check.py --meta-imx "$tmp/meta-imx" \
+    --meta-imx-commit 2eb758f42cfb96042344815b7dd7755b06ba1e3b
 ```
 
 Against the tree `make platform-image-fetch` leaves: it checks the layers out under `sources/` of its directory,
@@ -128,15 +133,16 @@ python3 scripts/bsp-recipe-pins-check.py \
     --meta-imx "${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/platform-image/sources/meta-imx"
 ```
 
-`--meta-imx-commit SHA` checks the tree against that commit instead of its git `HEAD`, for a tree without `.git` (an
-export or an archive) whose commit is known from elsewhere. `--root DIR` reads the locks and `platform-image/` from
+`--meta-imx-commit SHA` (40 hex digits, only with `--meta-imx`) states the commit the tree must be at. The check FAILs
+when the tree's git `HEAD` is another commit, or when SHA is not `META_IMX_COMMIT`. A tree without `.git` (an export or
+an archive) is taken to be at SHA as stated. Without the option the script never fails on the tree's commit. `--root DIR` reads the locks and `platform-image/` from
 another checkout of this repository. `test/bsp_recipe_pins_check_test.sh` runs the script on scratch trees built from
 the lock values, a good tree and mutants that break each pin or add an override, in well under a minute and with
 no network.
 
-## The real run
+## Recorded result
 
-On 2026-12-01 the script ran against a blobless clone of `https://github.com/nxp-imx/meta-imx.git` at
+The script ran against a blobless clone of `https://github.com/nxp-imx/meta-imx.git` at
 `2eb758f42cfb96042344815b7dd7755b06ba1e3b`, with `--meta-imx-commit` set to that commit: every check passed and it
 printed `SUMMARY bsp-recipe-pins: PASS` (exit 0). The `INFO` lines listed the fTPM flags this layer's `optee-os` and
 `optee-os-tadevkit` bbappends add, and the two `SRCBRANCH` values (`lf_v2.14` for imx-atf, `lf-6.18.37_2.1.0` for
