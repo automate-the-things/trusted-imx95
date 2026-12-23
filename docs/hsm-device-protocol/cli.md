@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 go-xkms defines the device protocol; this repository only builds and runs its server. The questions still open are
-tracked in go-xkms #1521. The commands below check that the repository stays on its side of
+tracked in go-xkms#1573. The commands below check that the repository stays on its side of
 [that boundary](xkmsd-node.md#2-the-boundary). They run on a host, work offline, and talk to no board and no xkmsd.
 
 | Command | Runs on | Purpose |
@@ -41,11 +41,11 @@ build downloaded can fail the check, and a link to a directory ends the run with
 
 | Rule | Holds when | If it fails |
 |---|---|---|
-| B1 | [SPEC.md](../SPEC.md) has the `hsm-device-protocol` row, and the row states its facts: go-xkms defines the protocol, the board's network ports with their UM12527 cite, the expansion card that is not in the kit, and go-xkms #1521 as the place of the open questions | Restore the fact in the row |
+| B1 | [SPEC.md](../SPEC.md) has the `hsm-device-protocol` row, and the row states its facts: go-xkms defines the protocol, the board's network ports with their UM12527 cite, the expansion card that is not in the kit, that the HSM is an xkmsd node, and go-xkms#1573 (or the older go-xkms #1521) as the place of the open questions | Restore the fact in the row |
 | B2 | the [references list](../references/README.md) has UM12527, and its missing documents name the 10 GbE expansion card documentation and this row | Restore the entry |
 | B3 | the tree holds no wire protocol and no server source, as listed below | Move the file to go-xkms |
-| B4 | every `.md` file under `docs/hsm-device-protocol/` names go-xkms #1521 | Name it on the page |
-| B5 | every xkmsd recipe fetches go-xkms at a release tag: a literal `tag=`, no `branch=`, and a fixed `SRCREV` | Nothing; see below |
+| B4 | every `.md` file under `docs/hsm-device-protocol/` names go-xkms#1573 or go-xkms #1521 | Name it on the page |
+| B5 | every xkmsd recipe fetches go-xkms at a release tag: a literal `tag=`, no `branch=`, and no `AUTOREV` in `SRCREV` | Nothing; see below |
 | B6 | `public-surface/surfaces.lock` names the same release tag and commit as the recipe, in `hdp_device_side_release` and `hdp_device_side_commit`; both are `none` when no recipe has a tag. No key is there twice | Update the lock file ([guards](../public-surface-stability/README.md#guards)) |
 
 B3 refuses:
