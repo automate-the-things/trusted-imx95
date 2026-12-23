@@ -1,6 +1,6 @@
 # ftpm — measured boot at the pinned sources
 
-> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
+> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-12-23
 
 This page answers the "unconfirmed" cells of the [README's measured-boot table](README.md#measured-boot)
 from source. It reads code only: nothing here was run on the board, no flag
@@ -130,10 +130,13 @@ OP-TEE itself has to come from that earlier stage.
 
 **Finding:** optee_ftpm `a09269b` replays a log only with
 `CFG_TA_MEASURED_BOOT=y` (`sub.mk:101-107`). Then `fTPM.c:233-246` asks the
-system PTA for the log (`:99-120`), and `process_event` in
-`platform/fTPM_event_log.c` (from `:168`) extends each event into the PCR it
-names, once per boot (`:24`). Off, as here,
-every PCR starts at its reset value.
+system PTA for the log (`:99-120`), and `process_event`
+(`platform/fTPM_event_log.c:168-355`) extends each event into the PCR it names.
+`process_eventlog` (`:357-393`) runs the replay once per TA instance: it returns
+at once when `log_extended` (`:24`) is set (`:362-367`), and sets it (`:369`)
+before it reads the log's header (`:370`). A log whose header is rejected is
+therefore not tried again by that instance. Off, as here, every PCR starts at
+its reset value.
 
 **Closing it:** set `CFG_TA_MEASURED_BOOT=y` after OP-TEE forwards a log; on
 its own it replays nothing.
@@ -167,7 +170,10 @@ DT property (`drivers/char/tpm/eventlog/common.c:76-95`): `of.c:64` wants
 `linux,sml-base` on the TPM's DT node, or else a reserved `memory-region` there
 (`:25-43`), and `efi.c:32` an EFI TCG2 log table. Only
 with one does `common.c:115-137` create `binary_bios_measurements`. Neither is
-produced here (no EFI TCG2 in U-Boot, no fTPM DT node). The kernel and
+produced here (no EFI TCG2 in U-Boot, no fTPM DT node). At boot U-Boot adds an
+OP-TEE node (`linaro,optee-tz`) and reserved memory to the Linux device tree,
+but no fTPM node (uboot-imx `arch/arm/mach-imx/dt_optee.c:14`, called from
+`arch/arm/mach-imx/imx9/scmi/soc.c:1960`). The kernel and
 initramfs are measured by no stage. Whether the fTPM's TEE-bus device carries
 a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 
