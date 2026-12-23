@@ -32,4 +32,3 @@ fetch() {
 }
 
 fetch SHELLCHECK "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-fetch TRIVY trivy

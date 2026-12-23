@@ -214,7 +214,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 # BL31_BASE must be where the boot container loads and enters bl31.bin (#377
 # slice 3). The container takes one of two forms for it:
 #   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
-#     3.14.1 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     3.15.0 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
 #     address) places it at its atf default, spsdk_atf_default below. That is
 #     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
 #     it, so a lock that moves BL31 is refused until the container names the
@@ -341,7 +341,7 @@ for hv in HARDENING CONF_REQUIRED; do
 		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
 	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
 		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
-	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
+	hfloor="CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 	if [ "$hv" = HARDENING ]; then
 		read -ra optee_hardening <<<"$hs"
 	else
