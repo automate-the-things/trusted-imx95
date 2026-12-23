@@ -87,9 +87,12 @@ The TCM lies in the M7MIX ranges the System Manager grants the M7
 ([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR
 is not decided; this container uses the TCM.
 
-The container uses SPSDK's core and image-type names (IMX95RM §13.5) and places the M7 image in the TCM
-(IMX95RM §3.2, IMX95RM §32.5). Left open: which of the two addresses the ROM or the enclave treats as load
-and which as entry, and the container version, `fuse_version` and SRK hash fuse values for a real device.
+The container uses SPSDK's core and image-type names (IMX95RM §13.5) and places the M7 image in the TCM:
+the load address in the M7's own view (IMX95RM §3.2), the entry point in the Cortex-M33's (IMX95RM §3.3). The TCM split
+is in IMX95RM §32.5.1.42. The manual defines the load address as a system-map address (IMX95RM §13.5), so `0x0` departs
+from it; no board run has confirmed that the enclave accepts it
+([boot-image.md](boot-image.md#known-deviations-of-the-test-image)). Left open: the
+container version, `fuse_version` and SRK hash fuse values for a real device.
 
 ## HSM custody test
 
@@ -345,7 +348,8 @@ for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 
 ## MISSING
 
-- The container's anti-rollback `fuse_version` and header version for a real device, and a real
-  device's SRK hash fuse values (IMX95RM §13.5). See the comments in `container.yaml`.
+- The container's anti-rollback `fuse_version` and header version for a real device (IMX95RM §13.5), and a real
+  device's SRK hash fuse values (IMX95RM §13.6.1.5) and the fuse words that hold them. See the
+  comments in `container.yaml`.
 - The custody back end behind an HSM signer (go-xkms) and a cross-check with NXP's Code Signing Tool are
   out of scope here.
