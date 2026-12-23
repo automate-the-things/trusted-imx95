@@ -1,5 +1,8 @@
 # References
 
+> **Status: REFERENCE**
+> Scope: the vendor documents this repository cites, their revisions and where to get them.
+
 This page is the reader's guide to the vendor documents the design rests on. A design, ADR, issue or PR about the
 hardware, boot, security, signing or connectors cites the document, its revision and the section it rests on. A fact
 the documents do not give is reported as missing, never guessed.
@@ -26,21 +29,34 @@ CompuLab's, outside this repository.
 | Document and revision | SPEC rows that use it | Where to get it |
 |---|---|---|
 | UM12527, FRDM-IMX95-PRO Board User Manual, Rev. 1.0 | all hardware rows | FRDM-IMX95-PRO board page, NXP account |
-| IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products, Rev. 8 | platform-image, hsm-self-defence | i.MX 95 product page |
+| IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products, Rev. 8 | platform-image, hsm-self-defence, system-manager-config, secure-world | i.MX 95 product page |
 | IMX95RM, i.MX 95 Applications Processor Reference Manual | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence | held; i.MX 95 product page, NXP account |
-| UG10210, i.MX 95 Hardware Design Guide, Rev. 2.0 | hsm-self-defence | i.MX 95 product page, NXP account |
-| AN14579, Secure Debug on ELE-AP based i.MX SoCs, Rev. 1.0 | secure-world, boot-container | NXP website, NXP account |
+| UG10210, i.MX 95 Hardware Design Guide, Rev. 2.0 | hsm-self-defence; also the [threat model](../threat-model.md) | i.MX 95 product page, NXP account |
+| AN14579, Secure Debug on ELE-AP based i.MX SoCs, Rev. 1.0 | secure-world, boot-container, hsm-self-defence | NXP website, NXP account |
 | FRDM-IMX95-PRO design files (schematic, netlist, BOM), board revision B1 | hsm-self-defence | FRDM-IMX95-PRO board page, NXP account |
 | RM00284, EdgeLock Enclave Hardware Security Module API, Rev. 4.5 | secure-key-handling, oem-key-provisioning, device-lifecycle, hsm-device-protocol | NXP secure download service |
 | AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave, Rev. 1.0 | oem-key-provisioning | NXP website, NXP account |
 | AN14471, Using Hardware Security Module for Code Signing, Rev. 1.0 | boot-container | NXP website |
 | HSM Code-Signing Journey (NXP presentation), 7 Jun 2024 | boot-container | NXP website |
-| System Manager documentation, built from the pinned `nxp-imx/imx-sm` release; which release tag the platform image uses is the owner's, not decided | system-manager-config, hsm-self-defence, boot-container | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
+| System Manager documentation, built from the pinned `nxp-imx/imx-sm` release; [sm.lock](../../system-manager/sm.lock) pins the release tag and commit | system-manager-config, hsm-self-defence, boot-container | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
 | UG10163, i.MX Linux User's Guide, the release matching the pinned BSP | platform-image, device-lifecycle | https://nxp.com/docs/en/user-guide/UG10163.pdf |
 | UG10164, i.MX Yocto Project User's Guide, the release matching the pinned BSP | platform-image | https://nxp.com/docs/en/user-guide/UG10164.pdf |
 | SE051 data sheet, Plug & Trust Secure Element, latest | secure-key-handling (whether the SE051 holds any key: open, owner), device-lifecycle (whether it takes part in attestation: open, owner) | https://www.nxp.com/products/SE051 |
 | AN12973, SE051 configurations, latest | secure-key-handling | https://www.nxp.com/products/SE051 |
 | AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x, both latest | secure-key-handling, device-lifecycle | https://www.nxp.com/products/SE051, NXP secure download service |
+
+## Where the code cites them
+
+These files cite the document as the source of a value, a layout or a check. A document that is not listed is cited
+only in the documentation, or not yet.
+
+| Document | Files |
+|---|---|
+| UM12527 | [hdp-boundary-check.py](../../scripts/hdp-boundary-check.py) |
+| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh) and the container files beside it |
+| RM00284 | [the enclave client](../../secure-key-handling/client/ele_client.h), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
+| AN14861 | [okp-policy-check.py](../../scripts/okp-policy-check.py) |
+| AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py) |
 
 ## Other public documentation
 
@@ -65,17 +81,25 @@ CompuLab's, outside this repository.
 
 The NXP Code Signing Tool (CST) 3.1.0 is under NXP's licence and is never part of this repository. Get it from NXP's
 website (free account, licence accepted on download) and extract it outside this repository, for example into your
-own `vendor-nxp` project. The build takes the tool's directory from `CST_PATH`.
+own `vendor-nxp` project.
 
-`CST_PATH` is the directory that contains the extracted `release/` directory, as `scripts/cst-check.sh` checks it
-(`$CST_PATH/release/docs/CST_UG.pdf` must exist); it is not `release/` itself. The build runs CST's `cst` executable
-as `$CST_PATH/release/linux64/bin/cst`; `srktool` and `ahab_pki_tree` sit beside it. A build that needs the tool and
-finds `CST_PATH` unset stops and names the variable. `.gitignore` keeps a CST archive or extracted tree out of the
-repository. Whether CST 3.1.0 is enough for the i.MX 95's AHAB containers, or CST 4.x is needed, is not confirmed.
+No build or signing step runs the CST. Containers are signed with NXP's SPSDK, at the version
+[spsdk-venv.sh](../../scripts/ahab/spsdk-venv.sh) pins; see the
+[boot container architecture](../boot-container/architecture.md).
+
+Two targets read `CST_PATH`:
+
+- `make cst-check` checks that it names an extracted CST. It exits with an error when the variable is unset or wrong.
+- `make docker-run` mounts the directory read-only in the container. It refuses a directory inside the checkout.
+
+`CST_PATH` is the directory that contains the extracted `release/` directory, not `release/` itself:
+`$CST_PATH/release/docs/CST_UG.pdf` must exist. `.gitignore` keeps a CST archive or extracted tree out of the
+repository, and `make check-tracked-cst` fails if one is tracked.
 
 ## Missing documents
 
-The SPEC's release criteria ([SPEC.md](../SPEC.md), Release criteria) need these documents, which are not public.
+The SPEC's release criteria ([SPEC.md](../SPEC.md), Release criteria) also need these two documents, which this
+project does not have.
 
 | Document | SPEC rows that need it | Access | Public substitute (partial) |
 |---|---|---|---|

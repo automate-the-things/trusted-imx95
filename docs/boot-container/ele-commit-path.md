@@ -1,14 +1,57 @@
 # Boot container: every path that sends the ELE commit
 
-Status: measured, report only (#359). This page changes no U-Boot setting and
-answers no owner question. It records which code paths send the EdgeLock
-Enclave commit request (`ELE_COMMIT_REQ`, the request that raises the fused
-anti-rollback floor), and whether any of them runs without an operator. That
-fact is an input to the owner's open anti-rollback questions; this page
-answers none of them.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-The scanner is `scripts/ele-commit-scan.py`; its test is
-`test/ele_commit_scan_test.sh`.
+This page records which code paths send the EdgeLock enclave (ELE) commit request (`ELE_COMMIT_REQ`,
+the request that raises the fused anti-rollback floor), and whether any of them runs without an
+operator. It covers the pinned U-Boot, the board's default environment, the enclave user library and
+this repository. It changes no U-Boot setting.
+
+The commit writes fuses and cannot be undone. It needs the owner's approval, and nothing in this
+repository scripts it.
+
+The scanner is `scripts/ele-commit-scan.py`; its test is `test/ele_commit_scan_test.sh`. The scanner
+reads files only: it writes nothing, fetches nothing and never talks to a board.
+
+## Using the scanner
+
+```
+scripts/ele-commit-scan.py [--uboot DIR] [--env FILE]... [--defconfig FILE] [--repo DIR] [--strict]
+```
+
+| Option | Type | Default | Effect |
+|---|---|---|---|
+| `--uboot` | directory | none | scan the C sources of this U-Boot tree; an `#include` of an environment file is read from its `include/` |
+| `--env` | file, repeatable | none | read a U-Boot default-environment file (`.env` form) |
+| `--defconfig` | file | none | read `bootcmd` and `preboot` from `CONFIG_BOOTCOMMAND` and `CONFIG_PREBOOT` of this defconfig |
+| `--repo` | directory | this repository | the repository to scan; it is always scanned |
+| `--strict` | flag | off | exit 1 when any finding is AUTO or UNKNOWN |
+
+No option is required. With none, only the repository is scanned.
+
+It prints one line for each finding, `<finding> <name> <file>:<line> [<detail>]`, and then
+`SUMMARY ele-commit: <n> defines, <n> manual, <n> automatic, <n> unknown, <n> repo, <n> info`.
+
+| Finding | Meaning |
+|---|---|
+| DEFINE | a definition, a prototype or a command entry of a name, or the message id inside the function that sends it |
+| MANUAL | a send only an operator reaches |
+| AUTO | a send on a path that runs without an operator |
+| UNKNOWN | a place the scanner cannot judge |
+| REPO | a use in this repository's files: reported, not judged |
+| INFO | a mention in a comment of this repository's files |
+
+Exit status: `0` report printed; `1` with `--strict`, a finding is AUTO or UNKNOWN; `2` a usage error, or
+a missing or unreadable input.
+
+Example, with the pinned U-Boot unpacked in `<uboot>`:
+
+```sh
+scripts/ele-commit-scan.py --uboot <uboot> \
+    --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env \
+    --defconfig <uboot>/configs/imx95_19x19_frdm_pro_defconfig
+```
 
 ## 1. What was read
 
@@ -16,11 +59,11 @@ The scanner is `scripts/ele-commit-scan.py`; its test is
 |---|---|---|
 | U-Boot (`nxp-imx/uboot-imx`) | commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d`; archive SHA-256 `9d060f32c84b15c1ae2e9903c300d51b3088898b3ad80b95bca74c67ef6a4a52`, equal to `uboot_archive_sha256` before unpacking | `boot-container/inputs.lock` (`uboot_commit`, `uboot_archive_url`) |
 | meta-imx | commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b` | `boot-container/inputs.lock` (`meta_imx_commit`) |
-| Machine | `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf` at that commit: `UBOOT_CONFIG_BASENAME = "imx95_19x19_frdm_pro"` (line 28) | read with `git show` from a blobless clone |
+| Machine | `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf` at that commit: `UBOOT_CONFIG_BASENAME = "imx95_19x19_frdm_pro"` (line 28) | the file at that commit |
 | `UBOOT_CONFIG` | meta-freescale `ca31f33c5b5e433939c5f8442d2de56925d638bd` (`platform-image/manifest.lock`), `conf/machine/include/imx95-evk.inc`, lines 20 to 23: default `sd`, which maps to `${UBOOT_CONFIG_BASENAME}_defconfig` | the machine file's `require` |
 | Defconfig | `configs/imx95_19x19_frdm_pro_defconfig` in the U-Boot tree: `CONFIG_ENV_SOURCE_FILE="imx95_frdm"` (line 10), `CONFIG_BOOTCOMMAND="bootflow scan -l; run bsp_bootcmd"` (line 41); no `CONFIG_PREBOOT`, no `CONFIG_AHAB_BOOT` | from `UBOOT_CONFIG` |
 | Default environment | `board/nxp/imx95_frdm/imx95_frdm.env`, which includes `include/env/nxp/imx_env.env` | `CONFIG_ENV_SOURCE_FILE`, in the board directory |
-| Enclave user library (`NXP/imx-secure-enclave`) | commit `463845060a79dd9a6d39db3b3d8dff60225b9dfd` (`git rev-parse HEAD` equal) | `secure-key-handling/ele-lib.lock` (`ELE_COMMIT`) |
+| Enclave user library (`NXP/imx-secure-enclave`) | commit `463845060a79dd9a6d39db3b3d8dff60225b9dfd` | `secure-key-handling/ele-lib.lock` (`ELE_COMMIT`) |
 | This repository | the tracked files under `scripts/`, `platform-image/`, `boot-container/`, `secure-key-handling/`, `system-manager/`, `secure-world/` and the `Makefile` (not `docs/`, `test/` or the scanner) | the scanner's default scan |
 
 Nothing was built: no U-Boot `make`, no bitbake.
@@ -44,18 +87,15 @@ the same name, `ahab_commit` with its own `do_ahab_commit`
 (`arch/arm/mach-imx/imx8/ahab.c:445` and `:406`). It does not call
 `ele_commit`, and the i.MX 95 build does not include it (section 4).
 
-The library has commit sources named `hsm_commit` and `sab_commit`
-(`src/common/hsm_api/hsm_commit.c`, `src/common/sab_msg/sab_commit.c`). Its
-only caller of `hsm_commit` is its own test program,
-`test/common/test_commit.c:54`, in `exchange_commit_command`. Which enclave
-message id `sab_commit` sends was not read (section 6).
+The library's `hsm_commit` sends `ROM_COMMIT_MSG_REQ` (`src/common/hsm_api/hsm_commit.c:45`). That is
+message id `0xA8` (`src/common/include/sab_msg_def.h:130`), the same id as U-Boot's `ELE_COMMIT_REQ`.
+Its only caller is `exchange_commit_command` (`test/common/test_commit.c:54`), which the library's own
+command-line tool also reaches (`tools/se_tools.c:419`). Both are run by hand.
 
 ## 3. The scanner's output
 
-Command (from the U-Boot tree's root):
-`scripts/ele-commit-scan.py --uboot . --env board/nxp/imx95_frdm/imx95_frdm.env --defconfig configs/imx95_19x19_frdm_pro_defconfig`,
-with the repository scan at its default. Exit 0; with `--strict`, exit 1 (one
-UNKNOWN).
+The table is the output of the example above on the inputs of section 1. The exit status is 0, and 1 with
+`--strict`, because of the UNKNOWN findings.
 
 | Finding | Name | File:line | Function or variable chain |
 |---|---|---|---|
@@ -70,20 +110,31 @@ UNKNOWN).
 | DEFINE | `do_ahab_commit` | `arch/arm/mach-imx/imx8/ahab.c:445` | |
 | DEFINE | `ele_commit` | `drivers/misc/imx_ele/ele_api.c:703` | |
 | DEFINE | `ELE_COMMIT_REQ` | `drivers/misc/imx_ele/ele_api.c:718` | in `ele_commit` |
-| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:84` | `bootcmd>bsp_bootcmd>bootscript>source` (a boot script the environment does not hold) |
-| REPO | `ele_commit` | `secure-key-handling/client/ele_client.c:4, 22, 33, 55, 97` | as an enum tag |
-| REPO | `ele_commit` | `secure-key-handling/client/ele_client.h:30, 53, 54, 77, 87` | as an enum tag |
-| REPO | `ele_commit` | `secure-key-handling/client/ele_client_cli.c:37` | as an enum tag |
-| REPO | `ele_commit` | `secure-key-handling/client/ele_client_test.c:32, 36, 64, 112, 127, 146` | as an enum tag |
-| REPO | `ele_commit` | `secure-key-handling/client/ele_hsm_backend_test.c:117, 280, 459` | as an enum tag |
+| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:41` | `dom0fdt_file`: the macro `CONFIG_DEFAULT_FDT_FILE` is not followed |
+| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:66` | `kernel_addr_r`: the macro `CONFIG_SYS_LOAD_ADDR` is not followed |
+| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:75` | `fdtfile`: the macro `CONFIG_DEFAULT_FDT_FILE` is not followed |
+| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:77` | `mmcdev`: the macro `CONFIG_ENV_MMC_DEVICE_INDEX` is not followed |
+| UNKNOWN | `ahab_commit` | `board/nxp/imx95_frdm/imx95_frdm.env:84` | `bootcmd>bsp_bootcmd>bootscript>source`: a boot script the environment does not hold |
+| UNKNOWN | `ahab_commit` | `include/env/nxp/imx_env.env:6` | `bootcmd>bsp_bootcmd>mmcboot>mmcargs>console>${console},${baudrate}`: a command name that is an expansion |
 
-`SUMMARY ele-commit: 10 defines, 1 manual, 0 automatic, 1 unknown, 20 repo, 0 info`
+`SUMMARY ele-commit: 10 defines, 1 manual, 0 automatic, 6 unknown, 31 repo, 0 info`
 
-The table groups the 20 REPO lines by file; the scanner prints one line each.
-They are all `enum ele_commit`, the client's type for how a key-store update
-was acknowledged. The name matches U-Boot's function, but the type sends
-nothing. No file in this repository uses `ahab_commit`, `do_ahab_commit`,
-`ELE_COMMIT_REQ` or `hsm_commit`.
+The macros stand for a device tree name, a load address and an MMC device index. The last UNKNOWN comes
+from the kernel arguments (`console=...`). None of these five values holds the command. The boot script is the one open path (section 5).
+
+The 31 REPO findings are all `enum ele_commit`, the enclave client's type for how a key-store update was
+acknowledged, in these files under `secure-key-handling/client/`. The name matches U-Boot's function, but
+the type sends nothing.
+
+| File | Findings |
+|---|---|
+| `ele_client.c` | 6 |
+| `ele_client.h` | 6 |
+| `ele_client_cli.c` | 4 |
+| `ele_client_test.c` | 10 |
+| `ele_hsm_backend_test.c` | 5 |
+
+No file in this repository uses `ahab_commit`, `do_ahab_commit`, `ELE_COMMIT_REQ` or `hsm_commit`.
 
 The scanner reads the environment as follows. `bootcmd` comes from the
 defconfig's `CONFIG_BOOTCOMMAND`. `bootflow scan -l` lists boot flows and
@@ -143,9 +194,7 @@ value is UNKNOWN: the preprocessor replaces it (`#define R run` makes
 the board header that `config.h` pulls in are not read.
 
 These rules are not ordered: an import anywhere on a reached path makes
-every lookup reached UNKNOWN. For the board's environment the rules before
-the shell-form rule add no finding; the table above is the output under
-them. The shell-form, word and unparsed-line rules came later (section 6).
+every lookup reached UNKNOWN.
 
 In C sources a name outside a function is DEFINE only as a prototype or
 definition (the name followed by `(`), as an argument of a `U_BOOT_CMD` or
@@ -155,8 +204,7 @@ alias `static const unsigned req = ELE_COMMIT_REQ;` or a string holding the
 command, is UNKNOWN: the code that reads it is not followed. A function name used without a call (a function
 pointer's initialiser or assignment, `&name`, an argument), at file scope or
 inside a function, is UNKNOWN: the pointer can be called from code that does
-not name the function. Every DEFINE in the table above is a prototype, a
-definition or a `U_BOOT_CMD` entry, so the table is the same under this rule.
+not name the function.
 
 ## 4. What builds each defining file in
 
@@ -168,7 +216,7 @@ definition or a `U_BOOT_CMD` entry, so the table is the same under this rule.
 
 No file in this repository sets `CONFIG_AHAB_BOOT`.
 
-## 5. Answer for question 2
+## 5. Does any path run without an operator?
 
 Nothing in the pinned U-Boot or in this repository sends the commit without an
 operator.
@@ -181,6 +229,7 @@ operator.
   or from any variable `bootcmd` reaches. No variable holds it at all.
 - This repository's scripts, recipes and client code do not use the command,
   the handler, the message id or the library's commit call.
+- The enclave library's command-line tool can send the commit from Linux, but only when an operator runs it.
 
 One open path: the default `bootcmd` can run a boot script from the boot
 partition (`bsp_bootcmd` runs `loadbootscript`, which loads `${script}` from
@@ -189,29 +238,16 @@ could hold `ahab_commit` once `CONFIG_AHAB_BOOT` is set. This repository
 installs no such script, but the environment cannot show what a boot
 partition holds.
 
-Recommendation (a) in question 2, a manual and owner-authorised commit, is
-what this read found. The decision stays the owner's.
+Setting `CONFIG_AHAB_BOOT` therefore adds the commit command to U-Boot. How and when the commit is
+sent is not decided; it is not scripted here, and it needs the owner's approval.
 
 ## 6. Not confirmed
 
 - The boot script that `bsp_bootcmd` sources
-  (`board/nxp/imx95_frdm/imx95_frdm.env:84`, the one UNKNOWN). Its file name
+  (`board/nxp/imx95_frdm/imx95_frdm.env:84`). Its file name
   is `${script}`, which the environment file does not define; board code that
   could set it at run time was not read.
-- Which enclave message `sab_commit` in the library sends, and whether it is
-  the same request as U-Boot's `ELE_COMMIT_REQ`. The scanner found the library
-  names by name only; their bodies were not read.
 - Code paths that build the request without any of the names in section 2
   (for example a raw message id number). The scanner matches names.
 - Environment `#ifdef` branches are not evaluated; all are kept, which can only
   add findings.
-- The board's environment has not been scanned again under the shell-form,
-  word and unparsed-line rules of section 3; the table there was measured
-  before them.
-
-## 7. Link from the boot container architecture
-
-This page is not linked from `architecture.md` or `boot-image.md` yet (#313 and
-#300 change them). The link line to add to `architecture.md` later:
-
-`- Every path that sends the ELE commit, and whether any runs without an operator: [ele-commit-path.md](ele-commit-path.md).`
