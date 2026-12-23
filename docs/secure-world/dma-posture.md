@@ -1,6 +1,6 @@
 # DMA posture: the SMMUv3 in front of the PCIe, Ethernet and USB masters
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/dma-posture-check.py` answers one question offline: does the SoC's Arm SMMUv3 still sit between
@@ -64,9 +64,9 @@ same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothin
 | Argument | Verdict | Why |
 |---|---|---|
 | `iommu.passthrough=1` (`on`, `y`, any value the kernel reads as true) | FAIL | the default domain becomes passthrough |
-| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU |
+| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU. The pinned kernel reads `iommu=` on x86 only, so on this SoC the argument sets nothing; the check still refuses a command line that asks for it |
 | `iommu.strict=0` (any false value) | FAIL | lazy invalidation: a device keeps reaching unmapped pages until the next flush |
-| `arm-smmu-v3.disable_bypass=0`, `arm_smmu_v3.disable_bypass=0` (any false value, either spelling) | FAIL | the SMMU lets unconfigured stream IDs bypass translation |
+| `arm-smmu-v3.disable_bypass=0`, `arm_smmu_v3.disable_bypass=0` (any false value, either spelling) | FAIL | it asks the driver to let unconfigured stream IDs bypass translation. The SMMUv3 driver of the pinned kernel has no such parameter, so it sets nothing there; the check still refuses it |
 | any other argument naming `iommu`, `smmu`, `swiotlb` or `dma` | INFO | |
 
 ### 2.3 Kernel configuration (`--kconfig FILE`)
@@ -77,7 +77,7 @@ same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothin
 | `CONFIG_ARM_SMMU_V3` not `y` (unset or `m`) | FAIL: the driver is not there from boot |
 | `CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y` | FAIL |
 | `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY`, `CONFIG_DMA_RESTRICTED_POOL` | INFO |
-| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y`. Under `CONFIG_CMDLINE_EXTEND=y` the kernel appends it to the boot loader's line in a 2048-byte buffer, and the check reads the joined line: a `--` in the boot loader's line hands the built-in arguments to init, and a boot loader's line that fills the buffer cuts them off. With no boot loader's line checked, a built-in true value is not counted (fail closed). An `INFO cmdline-extend` line says so when a built-in `iommu.strict=` does not count. Otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed) |
+| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y`. Under `CONFIG_CMDLINE_EXTEND=y` the kernel appends it to the boot loader's line in a 2048-byte buffer, and the check reads the joined line: a `--` in the boot loader's line hands the built-in arguments to init, and a boot loader's line that fills the buffer cuts them off. With no boot loader's line checked, a built-in true value is not counted (fail closed). An `INFO cmdline-extend` line says so when a built-in `iommu.strict=` does not count. Otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed). The pinned kernel's arm64 configuration offers `CONFIG_CMDLINE_FORCE` (`arch/arm64/Kconfig:2431`) and no `CONFIG_CMDLINE_EXTEND` |
 | Effective invalidation (`dma-strict`): the last `iommu.strict=` the kernel accepts on the checked command line, or, with none, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` (the kernel's `iommu_dma_strict` starts from that symbol) | FAIL when lazy: `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y` (or neither choice set) with no `iommu.strict=1` overriding it, also when no command line was checked |
 
 The input is a full `.config` (as the kernel build writes it). A defconfig leaves out symbols at their
@@ -136,8 +136,8 @@ function, so the checker does not treat it as the NETC bus. Other SoC masters ro
 (`edma3` stream `0x0` at 839, `usdhc1`-`usdhc3` streams `0x1`-`0x3` at 1318, 1336 and 1354, `neutron`
 stream `0xd` at 3266) are outside the master classes.
 
-**Overlays for the PRO board** (the `-dtbs` lines of `Makefile:1300-1342` and `1420-1422`, and the
-`KERNEL_DEVICETREE` list of meta-imx `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf:13-25`):
+**Overlays for the PRO board** (the `-dtbs` lines of `Makefile:1300-1343` and `1420-1422`, and the
+`KERNEL_DEVICETREE` list of meta-imx `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf:13-26`):
 
 - `imx95-19x19-frdm-pro-aqr113c.dtso:54-60` enables `enetc_port2` with a `10gbase-r` PHY: the 10 GbE
   path through the SoC's own NETC. It sets no IOMMU property; `enetc_port2` (`imx95.dtsi:3107-3113`, rid
@@ -163,7 +163,9 @@ stream `0xd` at 3266) are outside the master classes.
 **Kernel arguments from meta-imx.** The machine file, `meta-imx-bsp/conf/machine/include/imx95-evk.inc`
 which it requires, `meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-bsp/u-boot/` add no
 kernel argument (no `APPEND`, `bootargs` or IOMMU setting). The command line then comes from U-Boot's
-board environment in uboot-imx, which was not read; a captured `/proc/cmdline` answers it.
+board environment: in uboot-imx at the commit `boot-container/inputs.lock` pins, `mmcargs` and `netargs` of
+`board/nxp/imx95_frdm/imx95_frdm.env:81` and `:105` set `bootargs`, and the file names no IOMMU argument. A saved
+environment can differ, so a captured `/proc/cmdline` answers what a board uses.
 
 ### 4.1 The first run on a resolved `.config` and built blobs
 
