@@ -1,9 +1,15 @@
 # manifest-board-layers — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers` · Last verified: 2026-12-10
-> The detail of the `manifest-board-layers` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, planned · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-The row gives the verifier, for one nonce, enough hardware evidence to write
+**Not built.** This page is the target of the `manifest-board-layers` row of [SPEC.md](../SPEC.md); the slices are in
+[plan 762](../plans/762.md). Today the board can compose only the enclave attestation and the TPM's endorsement key
+([collect-evidence.sh](../device-lifecycle/cli.md#collect-evidencesh)). Nothing collects the quote, the event log, the
+IMA list and the endorsement-key certificate into one capture, and there is no capture check and no fixture. The
+firmware and boot layers also wait on [measured-boot-chain](../measured-boot-chain/README.md), which is not built.
+
+When built, the row gives the verifier, for one nonce, enough hardware evidence to write
 every layer of an attestation manifest for the board. The board
 collects and forwards; verifying and writing the manifest are go-xkms's
 (`hardware-root-endorsement`, `boot-evidence`, `ima-evidence`), and the format the
@@ -13,7 +19,7 @@ evidence travels in is the one go-xkms and go-trusted-platform define, to which
 
 ## Evidence per manifest layer
 
-| Manifest layer | Evidence the board supplies | Source |
+| Manifest layer | Evidence the board is to supply | Source |
 |---|---|---|
 | hardware | the enclave's device attestation: chip identity, lifecycle, enclave firmware digest, root-key hash | the EdgeLock enclave, requested by the Cortex-A55 ([secure-key-handling](../secure-key-handling/architecture.md)) |
 | firmware | the events of the secure monitor, the secure OS and the firmware TPM's trusted application, and the stages named as covered by the enclave's report | `measured-boot-chain` |
@@ -21,8 +27,8 @@ evidence travels in is the one go-xkms and go-trusted-platform define, to which
 | os | the IMA measurement list | `measured-boot-chain`, [ima.md](../hsm-self-defence/ima.md) |
 | binding | the firmware TPM quote over the registers, and the certificate that ties the TPM's endorsement key to the enclave's report | `ftpm`, go-xkms endorse-01 |
 
-Every item is bound to the same verifier nonce: the enclave attestation carries
-it, and the quote is taken over it.
+Every item is to be bound to the same verifier nonce: the enclave attestation
+carries it, and the quote is taken over it.
 
 ## Acceptance
 
