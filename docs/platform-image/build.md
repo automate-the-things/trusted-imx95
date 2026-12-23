@@ -1,6 +1,6 @@
 # Platform image build configuration
 
-> **Status: NORMATIVE** · Scope: trusted-imx95
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This page describes how the platform image is configured, built and checked. Every choice here is a provisional
@@ -11,9 +11,9 @@ default, pending the owner's answer on #14.
 - `platform-image/manifest.lock`: the pins. NXP's manifest repository at the
   commit tag `lf-6.18.37-2.1.0` peels to, the manifest file
   `imx-6.18.37-2.1.0.xml`, and every project the manifest lists (19 layers),
-  each with its repository, path and 40-hex commit. Hashes were read from the
-  manifest file, and by `git ls-remote` for the three layers the manifest
-  names by tag. None is typed by hand and none is MISSING.
+  each with its repository, path and 40-hex commit. The commit is the manifest
+  file's, or the one the tag peels to for the three layers the manifest names
+  by tag.
 - `platform-image/conf/distro/trusted-imx95.conf`: the headless distro,
   requiring `poky.conf` (NXP's `fsl-imx-fb-minimal` sets an option wrynose
   rejects; see [build-host-check.md](build-host-check.md)), with the display,
@@ -31,9 +31,9 @@ default, pending the owner's answer on #14.
   check, run on a build host (bitbake and the network). It rejects a directory
   inside the clone first and deletes only an ignored, untracked
   `pyshtables.py` of the bitbake checkout and the ignored, untracked files under
-  `__pycache__` directories of every layer checkout (else it fails closed). It fetches the pinned
-  layers, writes the build directory's conf from the templates, runs
-  `bitbake -p`, then `bitbake -e` for `trusted-imx95-image` and
+  `__pycache__` directories of every layer checkout (else it fails closed). It
+  fetches the pinned layers, writes the build directory's conf from the
+  templates, runs `bitbake -p`, then `bitbake -e` for `trusted-imx95-image` and
   `trusted-imx95-image-debug`. It checks that the effective `MACHINE` is the
   lock's, `DISTRO` is `local.conf.template`'s, `INIT_MANAGER` is the distro's,
   and that neither `IMAGE_FEATURES` nor `EXTRA_IMAGE_FEATURES` holds `debug-tweaks`,
@@ -64,7 +64,6 @@ default, pending the owner's answer on #14.
   gives. Version constraints (`name:N`) are reported, not enforced. It parses the
   files as text, so it is weaker than bitbake's own parse. Its stub-tree test is
   `test/platform_image_layer_check_test.sh`.
-
 - `scripts/platform-image-hosttools.sh`, `make platform-image-hosttools`: sets
   up a non-root build host in a cache directory: Yocto buildtools-extended 6.0.1
   (checked against its pinned and published sha256, failing closed) and the
@@ -72,11 +71,14 @@ default, pending the owner's answer on #14.
   source before `make platform-image-parse`, `make platform-image-kernel-config`
   or `make platform-image`. Its stubbed test is
   `test/platform_image_hosttools_test.sh`.
-
 - `scripts/platform-image-verify.sh`, `make platform-image-verify OUT=<dir>`:
   checks a published output directory against `platform-image/manifest.lock`,
   offline, with no bitbake (see "Checking an output directory" below). Its
   stubbed test is `test/platform_image_verify_test.sh`.
+- `test/platform_image_test.sh`, in `make test`: offline checks of the lock,
+  the machine name, the distro file, the templates against the lock, and the
+  absence of root-login relaxations (`debug-tweaks` and the like) in the image
+  metadata.
 
 The build-host run is recorded in [build-host-check.md](build-host-check.md),
 with a "repeat this run" section.
@@ -86,10 +88,6 @@ Both build-host targets, `make platform-image-parse` (the metadata check) and
 and the network, and **CI does not run them yet** (provisional, pending a
 build-host CI runner). Their stub-driven tests, `test/platform_image_parse_test.sh`
 and `test/platform_image_kernel_config_test.sh`, run in `make test`.
-- `test/platform_image_test.sh`, in `make test`: offline checks of the lock,
-  the machine name, the distro file, the templates against the lock, and the
-  absence of root-login relaxations (`debug-tweaks` and the like) in the image
-  metadata.
 
 ## Build-system choices
 
@@ -260,7 +258,7 @@ fragments offline against `platform-image/kernel-required.txt`, and
 
 | Setting group | Status |
 |---|---|
-| The KSPP options with a plain value and no expected driver impact (`HARDENED_USERCOPY`, the SLAB and page-allocator randomisation, `LIST_HARDENED`, `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `DEFAULT_MMAP_MIN_ADDR=65536`, `SLAB_MERGE_DEFAULT`, `LDISC_AUTOLOAD`, `LEGACY_PTYS`, `LEGACY_TIOCSTI` off, and the rest of `kernel-required.txt`) | provisional |
+| The KSPP options with a plain value and no expected driver impact (`HARDENED_USERCOPY`, the SLAB and page-allocator randomisation, `LIST_HARDENED`, `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `DEFAULT_MMAP_MIN_ADDR=65536`, `SLAB_MERGE_DEFAULT`, `LDISC_AUTOLOAD`, `LEGACY_PTYS`, `LEGACY_TIOCSTI` off, and the rest of `hardening.cfg`) | provisional |
 | `DEVMEM`, `DEVPORT`, `KEXEC`, `KEXEC_FILE`, `CRASH_DUMP` off | provisional |
 | `PANIC_ON_OOPS=y`, `PANIC_TIMEOUT=-1`, `MAGIC_SYSRQ_DEFAULT_ENABLE=0xb0` | provisional |
 
@@ -315,9 +313,10 @@ wrappers that set `M4` and `BISON_PKGDATADIR`, as
 against a stub kernel tree.
 
 Real builds have compiled the kernel `Image`
-([real-build-checks.md](real-build-checks.md)). Not verified: no check on a
-board that the BSP drivers work with these options. Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the
-fragment writes `0xb0` (sync 0x10, remount read-only 0x20, reboot 0x80).
+([real-build-checks.md](real-build-checks.md)). Not verified: that the BSP
+drivers work with these options on a board. Kconfig reads
+`MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the fragment writes `0xb0` (sync 0x10,
+remount read-only 0x20, reboot 0x80).
 
 ## Hardware watchdog
 
@@ -348,12 +347,11 @@ question 242 of [owner-questions.md](../owner-questions.md)).
 
 ## Verified and not verified
 
-Verified offline: the lock's hashes were read from their sources; the test
-checks the two image recipes, the BBFILES line, the absence of overrides of
-the reproducible and SBOM defaults, and that the fetch script fails with
-"checked out X, the lock pins Y" for a pin on an annotated tag object, against
-a local stub repository; `meta-imx` at its tag has the machine
-`imx95-19x19-lpddr5-frdm-pro`. The distro file requires `poky.conf`, not NXP's
+Verified offline by `test/platform_image_test.sh`: the two image recipes, the
+BBFILES line, the absence of overrides of the reproducible and SBOM defaults,
+and, against a local stub repository, that the fetch script fails with
+"checked out X, the lock pins Y" for a pin on an annotated tag object.
+`meta-imx` at its tag has the machine `imx95-19x19-lpddr5-frdm-pro`. The distro file requires `poky.conf`, not NXP's
 `fsl-imx-fb-minimal`.
 
 Verified on a build host ([build-host-check.md](build-host-check.md)): the
@@ -370,9 +368,10 @@ change is recorded.
 ## Device tree
 
 The image builds and deploys one device tree, `imx95-19x19-frdm-pro-trusted.dtb`, and a boot must load that file.
-Its source is the layer's `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`: the BSP's `imx95-19x19-frdm-pro.dts` plus a `no-map` reservation over the System
-Manager's secure window `SM_SECURE_BASE`..`SM_SECURE_END` of `secure-world/bsp.lock` (`0x8A000000`-`0x8DFFFFFF`),
-and the default CMA pool's `alloc-ranges` moved above it. What it reserves and why is in
+Its source is the layer's `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`: the
+BSP's `imx95-19x19-frdm-pro.dts` plus a `no-map` reservation over the System Manager's secure window
+`SM_SECURE_BASE`..`SM_SECURE_END` of `secure-world/bsp.lock` (`0x8A000000`-`0x8DFFFFFF`), and the default CMA
+pool's `alloc-ranges` moved above it. What it reserves and why is in
 [linux-reservations.md](../secure-world/linux-reservations.md#the-images-device-tree).
 
 - The kernel append (`linux-imx_%.bbappend`) names the source in `SRC_URI`; its task `do_trusted_dts`, after
@@ -500,7 +499,12 @@ carries the marker this mode wrote. Then
 `scripts/platform-image-repro-compare.sh OUT_A OUT_B` compares the outputs, and
 `.platform-image/out/` is written only when they match; on a difference the two
 outputs stay for inspection and nothing is published. `--check` with `--repro`
-builds nothing. Each build has its own empty `SSTATE_DIR` (`<dir>.repro-a/sstate-cache`), so neither restores the other's tasks; the image uses the project wks `platform-image/files/wic/trusted-imx95.wks.in` (a `wic/` directory at the layer root fails OE-core's sanity check, which wants `files/wic`), which fixes the partition GUIDs, the ext4 UUID and the FAT volume id. 
+builds nothing. Each build has its own empty `SSTATE_DIR`
+(`<dir>.repro-a/sstate-cache`, `<dir>.repro-b/sstate-cache`), so neither
+restores the other's tasks. The image uses the project wks
+`platform-image/files/wic/trusted-imx95.wks.in`, which fixes the partition
+GUIDs, the ext4 UUID and the FAT volume id. The file is under `files/wic`
+because OE-core's sanity check refuses a `wic/` directory at the layer root.
 
 The SBOM (`*.spdx.json`) is compared normalised, because BitBake writes the same graph in a different order each
 run. Every other file is compared byte for byte. The normalisation:
@@ -537,13 +541,13 @@ exercise the mode against a stub bitbake.
 
 At the same inputs, the two builds of a `--repro` run are identical, and the
 whole wic image is identical across build containers, download caches and
-build stamps. The causes found and fixed on the way:
+build stamps. What keeps it so:
 
-- Partition and file-system identifiers: NXP's wks file sets none, so wic drew
-  new ones per build. The project wks,
+- Partition and file-system identifiers: NXP's wks file sets none, and wic then
+  draws new ones per build. The project wks,
   `platform-image/files/wic/trusted-imx95.wks.in`, fixes the partition GUIDs,
   the ext4 UUID and the FAT volume id.
-- Root partition size: without `--fixed-size` it followed the build host's
+- Root partition size: without `--fixed-size` it follows the build host's
   block allocation. The wks gives the root partition a fixed size, and
   `test/platform_image_test.sh` fails a file-system partition without one.
 - Firmware build time: imx-oei and imx-system-manager write the wall-clock
@@ -574,13 +578,13 @@ root file system differ. The image is unsigned and provisional (#14).
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
-`make platform-image-verify OUT=<dir>` (`ALLOW_DIRTY=1` for `--allow-dirty`; empty or `0` is off, any other value is an error),
-checks that an output directory came from this checkout's pins. It is offline
-and needs no bitbake. It fails, naming every problem, when: `SHA256SUMS` does
-not verify or OUT holds an unlisted file (the compare script's own check, which
+`make platform-image-verify OUT=<dir>` (`ALLOW_DIRTY=1` for `--allow-dirty`;
+empty or `0` is off, any other value is an error), checks that
+an output directory came from this checkout's pins. It is offline and needs no
+bitbake. It fails, naming every problem, when: `SHA256SUMS` does not verify or OUT holds an unlisted file (the compare script's own check, which
 it calls); `build-info.txt` lacks a required key (`uboot_commit` is not one of
 them) or has a key twice; `platform_image_dirty=` is neither `yes` nor `no`;
-`targets=` names an unknown target or not the production one; a target has no
+`targets=` names an unknown target or omits the production one; a target has no
 wic or rootfs image; `machine=`,
 `manifest_commit=` or a `layer_*_commit=` differs from `LOCK` (default
 `platform-image/manifest.lock`), or a layer is missing or extra;
