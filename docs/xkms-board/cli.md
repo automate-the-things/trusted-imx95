@@ -487,10 +487,10 @@ Exit: 0 done, 1 refused or failed, 2 usage error.
 | --- | --- | --- |
 | `integration-test-xkms-board` | no | none |
 | `xkms-board-record-check` | no | `XB_RECORD` (required), `XB_MANIFEST`, `XB_SOAK_HOURS` |
-| `platform-image-xkmsd-smoke` | no | `XKMSD_SMOKE_CACHE` |
-| `platform-image-xkmsd-netface` | no | none |
+| `platform-image-xkmsd-smoke` | no | `XKMSD_SMOKE_CACHE` and [others](../platform-image/cli.md#platform-image-xkmsd-smoke) |
+| `platform-image-xkmsd-netface` | no | `XKMSD_SMOKE_CACHE` and [others](../platform-image/cli.md#platform-image-xkmsd-netface) |
 | `platform-image-xkmsd-target-check` | yes; stops xkmsd and remounts its state | `XKMSD_TARGET_HOST` (required), `XKMSD_TARGET_SSH_OPTS` |
-| `platform-image-target-check` | yes | `PI_TARGET_HOST` (required), `ARGS` |
+| `platform-image-target-check` | yes | `PI_TARGET_HOST` (required), `ARGS` and [others](../platform-image/cli.md#platform-image-target-check) |
 
 The first runs every host test of this feature and ends with
 `integration-test-xkms-board: OK`. The second runs `record-check.sh`. The last
