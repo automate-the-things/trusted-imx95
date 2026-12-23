@@ -12,13 +12,27 @@ reads from its own directory, which the build never sees.
 
 It binds an ephemeral port on 127.0.0.1, writes the port to <port-file> once
 it listens, and appends one line per request to <log-file>. The key is ECDSA
-P-256 or P-384, and the digest follows its curve: it accepts only a pre-hashed
-digest of the curve's hash ("prehashed": "sha256", 32 bytes, for P-256;
-"prehashed": "sha384", 48 bytes, for P-384) and refuses any other curve at
-start. It never sees the container. Run it with the pinned SPSDK venv's python (it uses the
-`cryptography` package that venv pins). Not a production signer.
+P-256 or P-384, or ML-DSA; any other key is refused at start. Run it with the
+pinned SPSDK venv's python (it uses the `cryptography` package that venv pins
+and, for an ML-DSA key, SPSDK's key class). Not a production signer.
+
+An ECDSA key signs only a pre-hashed digest of its curve's hash ("prehashed":
+"sha256", 32 bytes, for P-256; "prehashed": "sha384", 48 bytes, for P-384), so
+it never sees the container.
+
+An ML-DSA key signs only the whole data ("prehashed": null). What the `proxy`
+provider of the pinned SPSDK 3.15.0 sends does not depend on the key type, only
+on its `prehash` option: without it, the whole data and "prehashed": null; with
+prehash=<hash>, the digest and "prehashed": "<hash>". An ML-DSA signer's
+provider string therefore has no `prehash`, and the signer is sent the signed
+part of the container. SPSDK's ML-DSA signature of data is not ML-DSA over the
+data itself: its key class hashes the data with SHA-384 and signs that digest
+as the ML-DSA message (empty context), and verifies the same way. This signer
+signs with that key class, so SPSDK accepts its signatures; a check made
+without SPSDK must hash the data with SHA-384 first.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -38,19 +52,95 @@ PREFIX = "/api"
 def load_key(path):
     with open(path, "rb") as f:
         key = serialization.load_pem_private_key(f.read(), password=None)
-    if not isinstance(key, ec.EllipticCurvePrivateKey) or key.curve.name not in CURVE_HASH:
-        raise SystemExit("test-hsm: the key must be an ECDSA P-256 or P-384 private key")
-    return key
+    if isinstance(key, ec.EllipticCurvePrivateKey):
+        if key.curve.name in CURVE_HASH:
+            return EcdsaSigner(key)
+    else:
+        # Imported only here: an ECDSA signer does not need SPSDK.
+        from spsdk.crypto.keys import PrivateKey, PrivateKeyMLDSA
+
+        key = PrivateKey.load(path)
+        if isinstance(key, PrivateKeyMLDSA):
+            return MlDsaSigner(key)
+    raise SystemExit(
+        "test-hsm: the key must be an ECDSA P-256 or P-384 private key or an ML-DSA private key"
+    )
 
 
-def make_handler(key, log_path):
-    pub_pem = key.public_key().public_bytes(
+class Refused(Exception):
+    """A sign request the key does not serve: the log's reason, the client's."""
+
+    def __init__(self, reason, error):
+        super().__init__(reason)
+        self.reason = reason
+        self.error = error
+
+
+class EcdsaSigner:
+    """Signs a pre-hashed digest of the curve's hash."""
+
+    def __init__(self, key):
+        self.key = key
+        self.public_key = key.public_key()
+        # Raw r||s: two integers of the curve's size (32 bytes on P-256, 48 on P-384).
+        self.sig_len = 2 * ((key.curve.key_size + 7) // 8)
+        self.hash_name, self.hash_cls = CURVE_HASH[key.curve.name]
+
+    def sign(self, req):
+        """The signature and the log line of one sign request."""
+        if req.get("prehashed") != self.hash_name:
+            raise Refused(
+                "not a pre-hashed %s digest" % self.hash_name,
+                "only pre-hashed %s digests are signed" % self.hash_name,
+            )
+        digest = hex_data(req)
+        if len(digest) != self.hash_cls.digest_size:
+            raise Refused(
+                "digest of %d bytes" % len(digest),
+                "the digest must be %d bytes" % self.hash_cls.digest_size,
+            )
+        sig = self.key.sign(digest, ec.ECDSA(utils.Prehashed(self.hash_cls())))
+        return sig, "sign %s %s" % (self.hash_name, digest.hex())
+
+
+class MlDsaSigner:
+    """Signs the whole data with SPSDK's ML-DSA key class (see the header)."""
+
+    def __init__(self, key):
+        from spsdk.crypto.keys import MLDSA_NIST_LEVEL_TO_KEY_LENGTH
+
+        self.key = key
+        self.public_key = key.key.public_key()
+        self.sig_len = key.signature_size
+        # The name `nxpcrypto key generate -k` takes: mldsa44, mldsa65, mldsa87.
+        self.param = "mldsa%d" % MLDSA_NIST_LEVEL_TO_KEY_LENGTH[key.level]
+
+    def sign(self, req):
+        """The signature and the log line of one sign request."""
+        if req.get("prehashed") is not None:
+            raise Refused(
+                "a pre-hashed digest for an ML-DSA key",
+                "an ML-DSA key signs the whole data, not a pre-hashed digest",
+            )
+        data = hex_data(req)
+        if not data:
+            raise Refused("no data for an ML-DSA key", "the data must be non-empty hex")
+        line = "sign ml-dsa %s %s" % (self.param, hashlib.sha256(data).hexdigest())
+        return self.key.sign(data), line
+
+
+def hex_data(req):
+    """The request's data; empty when it is not hex."""
+    try:
+        return bytes.fromhex(str(req.get("data", "")))
+    except ValueError:
+        return b""
+
+
+def make_handler(signer, log_path):
+    pub_pem = signer.public_key.public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     )
-    # Raw r||s: two integers of the curve's size (32 bytes on P-256, 48 on P-384).
-    sig_len = 2 * ((key.curve.key_size + 7) // 8)
-    hash_name, hash_cls = CURVE_HASH[key.curve.name]
-    digest_len = hash_cls.digest_size
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet: the log file is the record
@@ -82,8 +172,8 @@ def make_handler(key, log_path):
                 self.record("bad-request %s: body is not JSON" % path)
                 return self.reply(400, {"error": "body is not JSON"})
             if path == PREFIX + "/signature_length":
-                self.record("signature_length %d" % sig_len)
-                return self.reply(200, {"data": sig_len})
+                self.record("signature_length %d" % signer.sig_len)
+                return self.reply(200, {"data": signer.sig_len})
             if path == PREFIX + "/verify_public_key":
                 given = str(req.get("data", "")).encode()
                 try:
@@ -96,18 +186,12 @@ def make_handler(key, log_path):
                 self.record("verify_public_key %s" % ("match" if match else "mismatch"))
                 return self.reply(200, {"data": match})
             if path == PREFIX + "/sign":
-                if req.get("prehashed") != hash_name:
-                    self.record("refused sign: not a pre-hashed %s digest" % hash_name)
-                    return self.reply(400, {"error": "only pre-hashed %s digests are signed" % hash_name})
                 try:
-                    digest = bytes.fromhex(str(req.get("data", "")))
-                except ValueError:
-                    digest = b""
-                if len(digest) != digest_len:
-                    self.record("refused sign: digest of %d bytes" % len(digest))
-                    return self.reply(400, {"error": "the digest must be %d bytes" % digest_len})
-                sig = key.sign(digest, ec.ECDSA(utils.Prehashed(hash_cls())))
-                self.record("sign %s %s" % (hash_name, digest.hex()))
+                    sig, line = signer.sign(req)
+                except Refused as e:
+                    self.record("refused sign: %s" % e.reason)
+                    return self.reply(400, {"error": e.error})
+                self.record(line)
                 return self.reply(200, {"data": sig.hex()})
             self.record("unknown %s" % path)
             return self.reply(404, {"error": "unknown endpoint"})
@@ -118,8 +202,8 @@ def make_handler(key, log_path):
 def main(argv):
     if len(argv) != 4:
         raise SystemExit("usage: test-hsm.py <key.pem> <port-file> <log-file>")
-    key = load_key(argv[1])
-    server = HTTPServer(("127.0.0.1", 0), make_handler(key, argv[3]))
+    signer = load_key(argv[1])
+    server = HTTPServer(("127.0.0.1", 0), make_handler(signer, argv[3]))
     tmp = argv[2] + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("%d\n" % server.server_address[1])
