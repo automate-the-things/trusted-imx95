@@ -15,8 +15,9 @@ and fails on any device-transport tool or path in them.
 
 Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning
 station ([architecture.md](architecture.md#provisioning-flow)). No key exchange or import runs on a development board,
-not even a volatile one on throwaway keys, until the condition in
-[architecture.md](architecture.md#order-of-the-steps) is met.
+not even a volatile one on throwaway keys, until a reader who holds RM00284 Rev. 4.5 confirms that such a run writes
+neither the key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused
+([architecture.md](architecture.md#order-of-the-steps)).
 
 The message holds no ECDH key: the template's optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out,
 and the digests and key IDs are zero test values.
