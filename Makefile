@@ -701,10 +701,17 @@ device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board
 	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
 
-# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# (as MB_CAPTURE above): Make expands a command-line value when it exports it, so one holding a
+# dollar sign is refused. A value from the environment is passed on as it is.
+ifeq ($(origin MBL_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MBL_CAPTURE)),)
+$(error manifest-evidence-capture-check: a command-line MBL_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MBL_CAPTURE='<dir>' make manifest-evidence-capture-check)
+endif
+endif
 export MBL_CAPTURE
 
-manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>; docs/plans/762.md): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), fuses-unchanged; host-side, no board, verifies no signature
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), fuses-unchanged; host-side, no board, verifies no signature
 	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
