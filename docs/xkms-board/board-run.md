@@ -50,8 +50,10 @@ as its own step that needs the owner's approval.
     scripts/xkms/xkmsd-deploy.sh --dry-run <target> <dir>/repro-1/<commit>
     scripts/xkms/xkmsd-deploy.sh --barrier-status <target>
 
-Then, on the board, check that `kexec` and `/boot/Image` are present and that
-the free space the dry run asks for is there.
+Then, on the board, check that `kexec` and `/boot/Image` are present. The dry
+run contacts nothing and gives no free-space figure. The deploy in B2 measures
+the space itself and refuses, with xkmsd still running, when there is too
+little.
 
 - Proves: the board is fit for the steps below.
 - Leaves on the board: nothing.
@@ -78,6 +80,10 @@ listener owns, shown first on the fake board in
     XKMS_PORT=<unused port> scripts/xkms/xkmsd-deploy.sh \
         --unseal-file <passphrase file> <target> <dir>/repro-1/<commit>
 
+The deploy exits 1. The check after the restore uses the same wrong port, so it
+also prints `restored, but the old build is unhealthy too`. Both are expected
+here.
+
 - Proves: the deploy rolls back by itself: the binary, `/etc/xkms` and
   `/var/lib/xkms` hash equal to the backup's `SHA256SUMS`, and the unit was
   stopped before the restore.
@@ -86,6 +92,9 @@ listener owns, shown first on the fake board in
   daemon is sealed.
 
 ## B4: manual rollback
+
+This erases every key and setting made since `<stamp>` and takes no backup
+first.
 
     scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <target>
 
@@ -133,14 +142,16 @@ contents into a log.
 - Leaves on the board: the `bi-*` test keys in the daemon; a temporary filler
   file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
   reboot.
-- Put back: unseal after the reboot as in B2; the `bi-*` keys stay (they are
-  test keys and name themselves so).
+- Put back: the suite unseals xkmsd after the reboot; unseal as in B2 only if
+  that failed. The `bi-*` keys stay (they are test keys and name themselves
+  so).
 
 ## B6: rescue boot, verify only (board, RAM only)
 
-With xkmsd stopped:
-
     scripts/board-rescue/restore.sh <target> <stock backup> --verify-only
+
+The script stops xkmsd itself. It exits 1 here, because the user area differs
+from the stock backup. Judge the step by the line for each device.
 
 - Proves: the board's own kernel boots the rescue system, its network and
   session key work, all three eMMC devices read, and the boot partitions hash
