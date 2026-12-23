@@ -836,10 +836,11 @@ tp_ui() { # tp_ui <label> <port>
 	# trust --tls-ca alone, as the openssl probes do: --cacert replaces the CA
 	# bundle but not the CA directory curl was built with, so --capath names an
 	# empty one; -q skips ~/.curlrc; the environment names --tls-ca too, for a
-	# curl that falls back to OpenSSL's default locations
+	# curl that falls back to OpenSSL's default locations; --noproxy '*': the
+	# caller's proxy variables never send the GET to another host
 	mkdir -p "$W/no-capath"
 	code=$(SSL_CERT_FILE=$tls_ca SSL_CERT_DIR=$W/no-capath CURL_CA_BUNDLE=$tls_ca \
-		curl -q -sS --max-time "$hs_timeout" --cacert "$tls_ca" --capath "$W/no-capath" "${cc[@]}" \
+		curl -q -sS --max-time "$hs_timeout" --noproxy '*' --cacert "$tls_ca" --capath "$W/no-capath" "${cc[@]}" \
 		-D "$hdr" -o /dev/null -w '%{http_code}' "https://$host:$p/ui/" 2>"$W/$l.ui.err")
 	rc=$?
 	if [ "$rc" -eq 60 ]; then

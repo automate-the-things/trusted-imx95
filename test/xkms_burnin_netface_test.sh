@@ -715,6 +715,20 @@ ok "--addr, relay bypassed: FAIL" has "$out" "FAIL grpc key list (CA only, no ce
 ok "--addr, relay bypassed: no gRPC PASS" lacks "$out" "PASS grpc"
 stop_fake
 
+# the caller's proxy variables name a closed port: the REST probes still get
+# the server's own answers
+setup proxyenv
+start_fake good
+px=http://127.0.0.1:1
+http_proxy=$px https_proxy=$px HTTPS_PROXY=$px all_proxy=$px ALL_PROXY=$px no_proxy='' NO_PROXY='' \
+	run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "proxy variables: exit 0" [ "$RC" = 0 ]
+ok "proxy variables: the key route's own refusal" has "$out" "PASS rest GET /api/v1/keys (no certificate): refused with 401"
+ok "proxy variables: the public route answered" has "$out" "INFO rest GET /health (no certificate): public route answered 200"
+ok "proxy variables: plain HTTP reached the TLS port" has "$out" "PASS rest: plain HTTP to the TLS port $REST got no 2xx (status 400"
+stop_fake
+
 # the flood's authenticated key list (before, during, after the settle) goes
 # to --addr as well, through the relay on the REST port: a --server name that does not resolve fails no healthy target
 setup addrflood
