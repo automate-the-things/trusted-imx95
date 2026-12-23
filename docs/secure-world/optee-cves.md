@@ -1,6 +1,6 @@
 # OP-TEE CVE state of the pinned tree (imx-optee-os, i.MX 95)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Whether the pinned OP-TEE tree carries the fixes for the four OP-TEE CVEs [architecture.md](architecture.md) names in its
