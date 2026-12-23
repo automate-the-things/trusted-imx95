@@ -1,12 +1,39 @@
 # pq-ahab
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-## Scope
+A hybrid SRK set gives an AHAB container two signatures, one classical and one post-quantum, each checked against its
+own SRK table. The requirement and its acceptance are the `pq-ahab` row of [SPEC.md](../SPEC.md); the design, the
+slices and the open questions are in [plan 763](../plans/763.md).
 
-Hybrid SRK signing of AHAB containers, blocked until the PQC SRK hash fuse at the v1 release candidate.
+## What main does today
 
-## Acceptance
+Nothing signs or checks a hybrid set. Every container is signed with one ECDSA key set, as
+[signing-pipeline.md](../boot-container/signing-pipeline.md) describes. These files touch the hybrid set:
 
-AHAB containers are signed with a hybrid SRK set (ECDSA P-384 SRK table plus the ML-DSA SRK table the B0 PQC SRK hash fuse anchors) through the SPSDK signature provider pointed at go-xkms, once the PQC SRK hash fuse is programmed, which is deferred to the v1 release candidate, and no board is fused for it before then; until then images carry the classical set and the manifest states it. Acceptance, blocked until the PQC SRK hash fuse is programmed at the v1 release candidate: on the FRDM-i.MX95 B0 with ELE firmware 2.0.7 and both SRK hashes fused, a container signed with both sets boots, and one whose ML-DSA signature is altered is refused by the enclave.
+| File | What it does |
+|---|---|
+| `scripts/ahab/key-set.py` | reads the type, curve and hash of a key set; refuses an ML-DSA key and names this row |
+| `test/ahab_key_set_test.sh` | holds that refusal |
+| `scripts/ahab/rm-layout-check.py` | knows the SRK record algorithm `0xD2` as `ml-dsa`; it holds no hybrid rule |
+
+`scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys before it signs, so `make boot-image` cannot
+sign with an ML-DSA key.
+
+## What is not built
+
+- a test signer that signs with ML-DSA (`scripts/ahab/test-hsm.py` serves ECDSA P-256 and P-384);
+- the export, layout check, policy anchor and acceptance of a container with two SRK tables;
+- the statement in a manifest of which SRK set an image carries;
+- the check of a board capture.
+
+## What blocks it
+
+- The board acceptance needs both SRK hashes in the fuses. A fuse write is permanent: it needs the owner's approval,
+  and no script or step of this repository makes it.
+- Signing with real keys needs a go-xkms release that signs with an ML-DSA key through an SPSDK signature provider.
+- Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, how the signer reaches
+  go-xkms, and what counts as a refusal by the enclave ([plan 763](../plans/763.md#open-questions)).
+- Unconfirmed: the place of the second signature, how the post-quantum SRK hash is computed, and the fuse words that
+  hold it. The i.MX 95 Security Reference Manual is not held.
