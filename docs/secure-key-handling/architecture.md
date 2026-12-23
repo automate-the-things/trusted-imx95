@@ -278,8 +278,8 @@ unconfirmed until the caller runs on the board.
 The same two-flag rule applies to the restatements in [secure-world/architecture.md](../secure-world/architecture.md)
 and [oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md).
 
-## Open questions
+## The caller and the SE051
 
-1. Closed: the Cortex-A55 Linux side calls the HSM API (the owner's decision).
-2. Does the SE051 hold any key, and what is its role beside the enclave? Closed: it holds none and
-   has no role. It stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework.
+- The Cortex-A55 Linux side calls the HSM API. The Cortex-M7 does not.
+- The SE051 holds no key and has no role beside the enclave. It stays unused, and is held disabled if UM12527 §2.5
+  shows J4 can do that without rework.
