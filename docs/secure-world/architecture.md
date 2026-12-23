@@ -40,7 +40,7 @@ What the scope leaves in force or does not settle:
   clear (RM00284 §2.4, §3.2), so those keys are not where the board's enclave-held keys go.
 - Whether the BSP release's `imx-atf` revision boots on the FRDM-IMX95-PRO is not confirmed here.
 - No document in the references gives the i.MX 95's TrustZone configuration in full; see [Missing](#missing)
-  ([references/README.md](../references/README.md), "Still missing").
+  ([references/README.md](../references/README.md), "Missing documents").
 
 ## The cores
 
@@ -253,7 +253,7 @@ anything; such a change needs the owner's explicit approval first.
 
 - The i.MX 95 Security Reference Manual: the boot ROM's hand-off to each core and its security state, and the
   fuses that lock the configuration ([SPEC.md](../SPEC.md), `secure-world` row;
-  [references/README.md](../references/README.md), "Still missing").
+  [references/README.md](../references/README.md), "Missing documents").
 - The System Manager documentation: whether the System Manager assigns cores, memory or peripherals to a security
   state, and how ([SPEC.md](../SPEC.md), `system-manager-config` row).
 - The NXP Linux BSP documentation: what secure-world software NXP's Linux BSP runs on the Cortex-A55, and the
