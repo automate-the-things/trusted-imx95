@@ -571,9 +571,8 @@ build stamps. What keeps it so:
   `xkmsd-build.sh` passes `-buildmode=pie` in `GOFLAGS`, or package QA fails
   on text relocations.
 
-The IMA inputs keep the image reproducible: against the inputs before
-them, only the kernel `Image` (from `ima.cfg`) and `/etc/ima/ima-policy` in the
-root file system differ. The image is unsigned and provisional (#14).
+The IMA inputs keep the image reproducible. The image is unsigned and
+provisional (#14).
 
 ## Checking an output directory (provisional)
 

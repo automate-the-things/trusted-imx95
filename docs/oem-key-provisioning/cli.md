@@ -48,7 +48,9 @@ that environment's `python`. The first call installs SPSDK and needs the network
 
 ## Exercises on test keys
 
-These three targets take no argument and read no variable other than those under [Environment](#environment).
+These three targets take no argument and read the variables under [Environment](#environment). `okp-keyexchange-test`
+also reads `AHAB_TEST_CURVE`, because it runs the [SRK hash check](#srk-hash-check); a value that check refuses fails
+the target.
 
 | Target | Test it runs | Exercise script | Described in |
 |---|---|---|---|
@@ -77,14 +79,34 @@ The exercises call these Python helpers. They use the `cryptography` package and
 | `key-import-check.py check <blob> <MK_SK hex file> <raw key file>` | Check a wrapped-key blob | 0 valid; 1 CMAC or key mismatch; 2 input unusable or usage error |
 | `key-import-check.py kat <vectors JSON>` | Check the primitives against published vectors | 0 all match; 1 one differs; 2 file unusable or usage error |
 | `enclave-double.py <own private key PEM> <message> <OEM public key PEM> <blob> <SHA-256 file>` | Play the device side of the import | 0 accepted; 1 refused; 2 input unusable or usage error |
-| `okp-fixed-keys.py <output directory>` | Write the fixed test keys: `srk0.pem` to `srk3.pem`, `srk0.pub` to `srk3.pub`, `raw.bin` and `mksk.hex` | 0 written; 2 directory unusable or usage error |
+| `okp-fixed-keys.py <output directory>` | Write the fixed test keys: `srk0.pem` to `srk3.pem`, `srk0.pub` to `srk3.pub`, `raw.bin` and `mksk.hex` | 0 written; 1 a file cannot be written; 2 not a directory, or usage error |
 
 Anyone can recompute the keys that `okp-fixed-keys.py` writes. They protect nothing.
 
-Example:
+Examples, one shell session, on test keys. The keys go to a new directory outside the clone; delete it afterwards.
 
 ```text
-"$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/key-import-check.py kat test/fixtures/okp-kat/rfc-vectors.json
+PY="$(scripts/ahab/spsdk-venv.sh)/bin/python"
+KEYS="$(mktemp -d)"
+"$PY" -I scripts/ahab/okp-fixed-keys.py "$KEYS"
+"$PY" -I scripts/ahab/msg-sig-check.py test/fixtures/okp-msg/key_exchange_req.msg test/fixtures/okp-msg/srk0.pub
+"$PY" -I scripts/ahab/key-import-check.py check test/fixtures/okp-msg/key_import.tlv "$KEYS/mksk.hex" "$KEYS/raw.bin"
+"$PY" -I scripts/ahab/key-import-check.py kat test/fixtures/okp-kat/rfc-vectors.json
+```
+
+`derive` needs two P-256 test keys:
+
+```text
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$KEYS/own.pem"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$KEYS/peer.pem"
+openssl pkey -in "$KEYS/peer.pem" -pubout -out "$KEYS/peer.pub"
+"$PY" -I scripts/ahab/key-import-check.py derive "$KEYS/own.pem" "$KEYS/peer.pub"
+```
+
+`enclave-double.py` needs a message and a blob made for the same key pair, as `scripts/ahab/key-chain-test.sh` makes them:
+
+```text
+"$PY" -I scripts/ahab/enclave-double.py <enclave.pem> <msg.bin> <oem.pub> <blob.bin> <key.sha256>
 ```
 
 `scripts/ahab/okp-msg-config.sh` is sourced by the exercises and is not a command. It sets `OKP_FAMILY` (`mimx9596`)
@@ -109,7 +131,7 @@ public test SRKs, and nothing else.
 | Exit code of the script | Meaning |
 |---|---|
 | 0 | The run kept every rule |
-| 1 | A record breaks a rule, or the run is incomplete |
+| 1 | A record breaks a rule, the run is incomplete, or the trace is not UTF-8 (a Python traceback) |
 | 2 | The trace cannot be read or parsed or holds no record, the list of public test SRKs cannot be loaded, or usage error |
 
 Output: `ok N` or `FAIL N` for record N, `FAIL end of trace` for an incomplete run, then a summary.
@@ -155,6 +177,13 @@ Run both with the `python` of the SPSDK environment.
 - `key-set.py` prints `srk_type`, `curve`, `hash_type` and `prehash` for a set of ECDSA public keys on P-256, P-384 or
   P-521. Exit codes: 0 printed; 1 a key it refuses or a set of mixed curves; 2 no argument, or an option.
 
+Examples, with `PY` and `KEYS` from [Helpers of the exercises](#helpers-of-the-exercises):
+
+```text
+"$PY" -I scripts/ahab/srk-hash.py --srk-set oem <config.yaml>
+"$PY" -I scripts/ahab/key-set.py "$KEYS/srk0.pub" "$KEYS/srk1.pub" "$KEYS/srk2.pub" "$KEYS/srk3.pub"
+```
+
 ## Public test SRK list
 
 `scripts/ahab/srk-denylist.txt` lists test SRKs whose private keys anyone can recompute. They must never sign an image
@@ -172,6 +201,15 @@ scripts/ahab/srk-denylist-regen.sh [--check]
   holds no key; 2 usage error or no such directory.
 - `srk-denylist-regen.sh` **overwrites** the list in the clone. With `--check` it writes nothing in the clone and
   compares a fresh list with the one there. Exit codes: 0 written, or equal; 1 different, usage error or a failure.
+
+Examples, with `PY` and `KEYS` from [Helpers of the exercises](#helpers-of-the-exercises). The first exits 1, because
+the key is on the list:
+
+```text
+"$PY" -I scripts/ahab/srk-denylist.py check "$KEYS/srk0.pub"
+"$PY" -I scripts/ahab/srk-denylist.py derive "$KEYS"
+scripts/ahab/srk-denylist-regen.sh --check
+```
 
 ## Fixed test vectors
 
