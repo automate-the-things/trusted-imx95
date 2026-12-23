@@ -19,14 +19,12 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 
 ## Status
 
-- The configuration change is approved by the owner and follows the review of #167 ([SPEC.md](../SPEC.md),
-  `system-manager-config` row), which asks whether the Cortex-M7 needs a `PERF_M7` line to set its own clock or
-  performance level.
+- Whether the Cortex-M7 firmware needs its `PERF_M7` line to set its own clock or performance level is not shown yet
+  (#167; [the M7 grants](#m7-grant-delta-patch-0002)).
 - The configuration is NXP's board file at the pinned imx-sm commit with patches 0001 to 0004 applied:
   [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
   [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
-  are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1 of
-  [docs/plans/379.md](../plans/379.md)).
+  are the accepted configuration.
 - Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
 - Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
@@ -72,12 +70,12 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   enclave on key zeroisation and shutdown ([SPEC.md](../SPEC.md), `hsm-self-defence` row). Which power domain
   feeds which PHY or block, who holds it and what switching it off cuts are in
   [power-domain-map.md](power-domain-map.md).
-- The `hsm-self-defence` shutdown path is the owner's answer to Q4 and Q5 of
-  [docs/plans/379.md](../plans/379.md): the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
+- The `hsm-self-defence` shutdown path is settled: the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
   system shutdown (`SYS ALL`) as the fallback, and holds no grant on the network's power domain (`PD_NETC` stays
   with `AP-NS`) or on a PHY. The M7 holds `LMM_2 ALL` and `SYS ALL` for this, so it needs no configuration change.
-- The M7 gets no control over a PHY reset or enable pin until the board's design files name the pin and the owner
-  approves that specific control. Finding the pin is evidence for that approval, not the approval.
+- The M7's hardware permissions are not widened until the owner approves a specific PHY control: the M7 gets no
+  control over a PHY reset or enable pin until the board's design files name the pin and the owner approves that
+  specific control. Finding the pin is evidence for that approval, not the approval.
 
 ## Security constraints
 
