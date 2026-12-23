@@ -226,7 +226,7 @@ with `nxpimage ahab parse` (pinned SPSDK) and fails unless the container's SRK t
 `used_srk_id`, `srk_revoke_mask` and `fuse_version` agree with the policy file. It prints one
 `policy: <field> OK` or `policy: <field> MISMATCH (container X, policy Y)` line per field, then
 `policy: OK` (exit 0) or `policy: FAILED` (exit 1). A missing, empty or unreadable policy file, a
-missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first). Every SRK table hash SPSDK writes (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. The second table has its own
+missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first). Every hash SPSDK writes of a first SRK table (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. The second table has its own
 `policy: pqc_srk_table_hash` line, printed when the container or the policy has one, with `none` for the side that lacks it. It
 touches no board, fuse or key, and deletes the `.bcf` files unread.
 
