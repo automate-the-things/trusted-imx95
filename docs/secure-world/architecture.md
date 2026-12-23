@@ -1,28 +1,24 @@
 # secure-world — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `secure-world` · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-imx95 `secure-world` · Last verified: 2026-12-01
+> The detail of the `secure-world` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
-The detail of the `secure-world` row of [SPEC.md](../SPEC.md), which wins over this file.
-
-Every vendor fact below cites a document and section listed in [references/README.md](../references/README.md), or a file
-of a source tree a lock file pins.
+Every statement below cites a document and section listed in [references/README.md](../references/README.md).
 A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions).
 
-The build is [build.md](build.md), its commands are [cli.md](cli.md), and the host-side check of a captured board boot
-against the pinned build is [board-check.md](board-check.md).
+The host-side check of a captured board boot against the pinned build (step (c)) is [board-check.md](board-check.md).
 
 ## Scope
 
-The secure world's scope ([SPEC.md](../SPEC.md): Boundaries, `secure-world` row, Release criteria):
+The owner's decision of 2026-11-17, recorded in [SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) and approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:
 
 - **Cortex-A55.** The secure world is Trusted Firmware-A (BL31) from NXP's `imx-atf`, at the revision the
-  named NXP Linux BSP release carries (`secure-world/bsp.lock`), and NXP's BSP OP-TEE OS, at the revision that same release
+  named NXP Linux BSP release carries (the owner's decision, `bsp.lock`), and NXP's BSP OP-TEE OS, at the revision that same release
   carries. It is not this repository's own code: this repository configures it, builds it reproducibly, and puts
   its images in the boot container that AHAB verifies ([SPEC.md](../SPEC.md), `boot-container` row).
 - **Trusted applications.** OP-TEE runs the PKCS#11 TA, which go-xkms's PKCS#11 backend uses, and hosts the
-  firmware TPM TA, which Linux sees as `/dev/tpmrm0`. The firmware TPM has its own row, `ftpm`: the TA, the kernel
+  firmware TPM TA, which Linux sees as `/dev/tpmrm0`. By the owner's decision the firmware TPM has its own row, `ftpm`: the TA, the kernel
   driver, its NV storage, the EK and measured boot are designed in [ftpm/](../ftpm/README.md). Any custom TA is
   reached through `/dev/tee0`.
 - **Linux.** go-trusted-platform and go-xkms run in Linux, on the Cortex-A55 cluster
@@ -40,7 +36,7 @@ What the scope leaves in force or does not settle:
   clear (RM00284 §2.4, §3.2), so those keys are not where the board's enclave-held keys go.
 - Whether the BSP release's `imx-atf` revision boots on the FRDM-IMX95-PRO is not confirmed here.
 - No document in the references gives the i.MX 95's TrustZone configuration in full; see [Missing](#missing)
-  ([references/README.md](../references/README.md), "Missing documents").
+  ([references/README.md](../references/README.md), "Still missing").
 
 ## The cores
 
@@ -80,7 +76,7 @@ state on the Cortex-A55 opens a session to the enclave is not given by RM00284 a
 ## The SE051 secure element
 
 The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Its documentation is missing, and
-whether it holds any key, or which world reaches it, is an open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
+whether it holds any key, or which world reaches it, is open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## What trusted-firmware's `imx95` row assumes
 
@@ -103,7 +99,7 @@ step that breaks one stops; none of them is waived for a test.
 - Write access of the `V2X` domain into the window is removed by System Manager patch 0003, which splits that
   domain's DDR grant around the window; `scripts/sm-grants-check.sh --secure-window`, run by `scripts/sm-build.sh` on
   every System Manager build, fails a configuration in which any DDR grant other than the `AP-S` agent's overlaps the
-  window. The patch is applied in every build; it is proposed, not yet accepted by the owner.
+  window. The patch is proposed, pending owner question 280.
 - The BL32 window lies inside the secure window. The four places that name it (the lock's `BL32_BASE`/`BL32_SIZE`,
   OP-TEE's `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`, the System Manager's `AP-S` DDR grant and the boot container's load
   addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
@@ -121,7 +117,8 @@ step that breaks one stops; none of them is waived for a test.
 - Every DMA master behind the SMMU has an `iommu-map` entry, which `scripts/dma-posture-check.py` checks
   (`dt-master`). Requester ID `0x8` of `rcec@1,0` on the NETC bus is in no entry. This is an open finding, named in
   `platform-image/dt-open-findings.txt`, which `scripts/platform-image-dt-check.sh` reads and reports as open in place
-  of a failure until a board capture shows whether the collector is bound and issues DMA; no stream ID is guessed.
+  of a failure until a board capture shows whether the collector is bound and issues DMA; no stream ID is guessed
+  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
 - Unused PCIe and M.2 slots are disabled in the device tree. This is an open finding: which slots the product uses
   is not decided, and the device tree keeps the BSP's enablement.
 
@@ -132,7 +129,8 @@ step that breaks one stops; none of them is waived for a test.
 - The `AP-S` agent never holds Cortex-M7 control (`LMM_*`, `CPU_M7P`, `PD_M7`, `BASE_AGENT` over the M7); the build
   checks its grants against `system-manager/ap-s-grants.txt`. The `AP-NS` agent never holds the A55 CPUs, the ARM PLL,
   the secure messaging units (MU1, the ELE MUs the secure side uses) or any part of the secure window.
-- If only the secure world or the M7 calls the enclave, the enclave's messaging units are removed from `AP-NS` (proposed, not yet accepted by the owner).
+- If only the secure world or the M7 calls the enclave, the enclave's messaging units are removed from `AP-NS` (proposed, pending
+  owner questions 279 and 290).
 
 ### Cortex-M7 boundary
 
@@ -143,12 +141,13 @@ step that breaks one stops; none of them is waived for a test.
   `imx-atf` compiles those calls in with no make switch, and no board test has shown them refused. The pinned source
   stays as it is, and the control is the System Manager's grants: the `AP-S` agent, through which BL31 makes those
   calls, holds no Cortex-M7 control, which `scripts/sm-grants-check.sh --ap-s`, run by `scripts/sm-build.sh` on every
-  System Manager build, checks. A negative test on the board runs only when losing the running M7 is acceptable.
+  System Manager build, checks. A negative test on the board runs only when losing the running M7 is acceptable
+  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
 - Messages between the A55 and the M7 over shared memory: every descriptor lies inside the shared pool with a fixed
   size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
   counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
   buffer is cleared on release; the format is versioned with explicit lengths. A CRC is not authentication. The
-  shared window is kept as small as the traffic needs (proposed, not yet accepted by the owner).
+  shared window is kept as small as the traffic needs (proposed, pending owner question 278).
 
 ### Debug lockdown
 
@@ -157,11 +156,12 @@ step that breaks one stops; none of them is waived for a test.
   signing.
 - A production image ships no System Manager monitor: its build sets the monitor off explicitly rather than relying on
   a default. The development build's monitor setting ([system-manager-config/build.md](../system-manager-config/build.md))
-  is not a production setting (proposed, not yet accepted by the owner).
-- Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed, not yet accepted by the owner).
+  is not a production setting (proposed, pending owner questions 260, 270, 281 and 296).
+- Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed,
+  pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
 - Debug-disable fuses, the OEM locked state and field return are irreversible (IMX95RM §16.2.2) and are never
-  set without the owner's explicit approval. Development boards stay OEM open (proposed, not yet accepted by the owner).
+  set without the owner's explicit approval. Development boards stay OEM open (proposed, pending owner question 82).
 
 ### TF-A release settings
 
@@ -175,22 +175,15 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - BL31 is built with `ENABLE_STACK_PROTECTOR=strong` once the i.MX 95 port supplies a canary source; until then the
   stack protector is off and that is an open finding, the one setting `scripts/tfa-posture-check.py --make-db`
   accepts as open, by name.
-- U-Boot SPL for a release is built with `CONFIG_AHAB_BOOT`. This is an open finding: the option has no default
-  (`arch/arm/mach-imx/imx9/Kconfig:3` in the pinned U-Boot), and neither the board's defconfig
-  (`configs/imx95_19x19_frdm_pro_defconfig`) nor this repository sets it. Without it SPL loads the second container
-  unverified: the calls that authenticate its header and its images are not compiled in
-  (`common/spl/spl_imx_container.c:103`, `:192`).
+- U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
 - The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
 - OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;
   until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes with
   `scripts/optee-cve-check.py` and records the result in `build-info.txt`. On the pinned commit all four are an open
   finding ([optee-cves.md](optee-cves.md)); it closes with the NXP release carrying OP-TEE 4.11.0, taken with the
-  baseline choice, with no private backport patches.
-- The OP-TEE driver path that handles enclave ECC keys in plain text is disabled in a release: enclave keys never leave
-  the enclave in the clear. This is an open finding: the pinned `imx-optee-os` turns the path on for the i.MX 95
-  (`CFG_IMX_ELE_ECC_DRV ?= y`, `core/arch/arm/plat-imx/conf.mk:309`), and no build flag of this repository turns it off.
-  That driver has the enclave return the private key to OP-TEE (`core/drivers/crypto/ele/acipher/ecc.c:198-212`). The
-  RSA driver, `CFG_IMX_ELE_RSA_DRV` (`conf.mk:311`), does the same.
+  baseline choice, with no private backport patches (accepted, owner decision 1873, queue items 456 and 471).
+- The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
+  the enclave in the clear.
 
 ### Firmware update and rollback
 
@@ -198,21 +191,22 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - A container's software version alone is not rollback protection; rollback of the second container stays open until a
   committed version floor exists.
 - Committing a fuse version floor (`ahab_commit`) is irreversible and is never scripted; each commit needs the owner's
-  explicit approval (proposed, not yet accepted by the owner).
-- RPMB has one owner. The SPL rollback index and OP-TEE's RPMB file system are not used together (proposed, not yet accepted by the owner).
+  explicit approval (proposed, pending owner questions 2, 25 and 39).
+- RPMB has one owner. The SPL rollback index and OP-TEE's RPMB file system are not used together (proposed, pending
+  owner question 235).
 
 ### OP-TEE storage and TAs
 
 - No RPMB key is programmed before the life-cycle close, and nothing a production device must keep in the field is
   written to OP-TEE secure storage before it; programming the RPMB key is a provisioning-station step
-  ([ftpm/README.md](../ftpm/README.md#nv-storage)) (proposed, not yet accepted by the owner). This does not forbid the fTPM's persistent NV on development
+  ([ftpm/README.md](../ftpm/README.md#nv-storage)) (proposed, pending owner questions 229 and 230). This does not forbid the fTPM's persistent NV on development
   boards, which stay OEM open: [SPEC.md](../SPEC.md) (row `ftpm`) keeps it in OP-TEE secure storage on the REE file
   system, with no rollback protection, and a full-image flash erases it.
 - `CFG_RPMB_WRITE_KEY` and `CFG_RPMB_TESTKEY` are development settings only.
 - The default TA signing key is never deployed. A production build embeds only the TA public key; the private key stays
   in go-xkms custody.
 - OP-TEE derives its hardware unique key from the enclave (OP-TEE 4.9.0 or later); a constant-key fallback is never
-  built, since it leaves stored objects copyable between devices (proposed, not yet accepted by the owner).
+  built, since it leaves stored objects copyable between devices (proposed, pending owner question 195).
 - REE FS storage alone has no rollback protection. A TA counts as revoked only after its successor has loaded and the
   new version floor has persisted in storage with rollback protection (RPMB); a floor kept on the REE file system alone
   can be rolled back with it, and revokes nothing.
@@ -224,7 +218,7 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 ### Trusted time
 
 - `AP-NS` holds no right to set the RTC, the M7 refuses RTC set requests from Linux, and no secure-world handler sets
-  the RTC for a normal-world caller (proposed, not yet accepted by the owner).
+  the RTC for a normal-world caller (proposed, pending owner question 286).
 - A time floor is kept only in storage with proven rollback protection, never by advancing a fuse counter. The NTS-KE
   bootstrap does not depend on that floor.
 - A signed time counts as current only when it answers a device challenge within a bounded interval. Attestation
@@ -253,11 +247,13 @@ anything; such a change needs the owner's explicit approval first.
 
 - The i.MX 95 Security Reference Manual: the boot ROM's hand-off to each core and its security state, and the
   fuses that lock the configuration ([SPEC.md](../SPEC.md), `secure-world` row;
-  [references/README.md](../references/README.md), "Missing documents").
+  [references/README.md](../references/README.md), "Still missing").
 - The System Manager documentation: whether the System Manager assigns cores, memory or peripherals to a security
   state, and how ([SPEC.md](../SPEC.md), `system-manager-config` row).
 - The NXP Linux BSP documentation: what secure-world software NXP's Linux BSP runs on the Cortex-A55, and the
   interface between it and Linux ([SPEC.md](../SPEC.md), `platform-image` row).
+- The OP-TEE configuration that enables the PKCS#11 TA; the firmware TPM TA's configuration and revision are the
+  `ftpm` row's ([ftpm/](../ftpm/README.md)).
 - Which security state may open an enclave session, and whether the enclave distinguishes callers by core or
   security state: not in the RM00284 sections cited in [SPEC.md](../SPEC.md).
 - The SE051 documentation ([SPEC.md](../SPEC.md), `secure-key-handling` row).
