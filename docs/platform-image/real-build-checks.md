@@ -1,8 +1,10 @@
 # Platform image: the checkers on a real build
 
-> **Status: provisional, pending #14.** This records one run of the image checkers on the outputs of a real
-> `--repro` build (the eleventh `--repro` build, the first whose outputs the checkers read). It decides nothing; the
-> findings below are open unless a line says what closed them. Refs #204.
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Provisional. Records three real `--repro` builds and what the image checkers said about their outputs. It decides nothing.
+
+Results and digests are those of the commit each run names, not of the current tree. Each finding below says whether
+it is closed.
 
 ## The build
 
@@ -170,15 +172,15 @@ The boot files in both deploy directories (`build/tmp/deploy/images/imx95-19x19-
 
 The production image is reproducible again (A and B equal on every file but the SBOM, which the compare step
 normalises). Its manifest, `Image` and device tree equal the first run's; its archive and images do not, as the checkout
-moved from `456b8f81` (the System Manager patches of #379 change `imx-boot`, which the first run did not record). The
+moved from `456b8f81` (the System Manager patches added since change `imx-boot`, which the first run did not record). The
 production audit gives the first run's result: FAIL on the same seven setuid files (finding 1) and nothing else.
 
 ### Checks on the debug image, first run
 
 `make platform-image-audit` exits 1 on both output directories. Its only FAIL lines are the seven setuid files of
 finding 1, once per image (production profile for the production image, `--profile debug` for the debug image):
-the same seven paths, modes and owners in both. They stay open under owner question 9 (#14); no entry is added to the
-setuid allowlist. Every other check passes:
+the same seven paths, modes and owners in both. The image recipe has since cleared their bits (finding 1); the setuid
+allowlist stays empty. Every other check passes:
 
 | Check | Debug image result |
 |-------|--------------------|
@@ -191,11 +193,12 @@ Unlike the production image, the debug image's root password is not locked; the 
 ### Reproducibility check of the first debug run
 
 `make platform-image-repro-check` on the two deploy directories exits 1: every device tree, `Image`, `tee.bin` and
-the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exactly one image` (finding 8).
+the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exactly one image` (finding 8, since
+fixed).
 
 ### A second run, with the imx-test fix
 
-The full debug `--repro` build that finding 7 owed, run on 2026-12-08 with the fix of finding 7 in the tree:
+A full debug `--repro` build with the fix of finding 7 in the tree:
 
 ```sh
 make platform-image PI_DEBUG=1 ARGS=--repro
@@ -203,8 +206,8 @@ make platform-image PI_DEBUG=1 ARGS=--repro
 
 | Item | Value |
 |------|-------|
-| Checkout | the tree of `b21cdffa` (#597 on main), `497071255f7bc86eb641a641504c00857cbe31f0`: #597's head with main merged in, built before #600 |
-| `rm_work` | not passed: the build script writes `local.conf` itself and refuses an extra configuration without `ALLOW_DIRTY=1` |
+| Checkout | `497071255f7bc86eb641a641504c00857cbe31f0`, the same tree as `b21cdffa` on `main` |
+| `rm_work` | not passed. It can be passed through the environment, as in [The build](#the-build); an extra file in `conf/` is refused without `ALLOW_DIRTY=1` |
 | Tasks | 5268 per build, all succeeded |
 | `--repro` result | `platform-image-repro: OK, 17 artefacts identical`; the build published |
 
@@ -228,20 +231,19 @@ No build-directory path is left in either rootfs: every file of both rootfs arch
 in the production image, including the 227 `/unit_tests` entries) was scanned for the `<build dir>` prefix and four
 related strings, with 0 matches.
 
-`make platform-image-repro-check` on the two deploy directories, at this tree (before #600), exits 2: the kernel, the
+`make platform-image-repro-check` on the two deploy directories, at this tree, exits 2: the kernel, the
 device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps stop on `not exactly one image`
-(finding 8).
+(finding 8, since fixed).
 
 ## Findings
 
-1. **Setuid files in the production rootfs (closed).** The rootfs audit fails check a on seven mode-4755 files in both
+1. **Setuid files in the production rootfs (closed).** The rootfs audit failed check a on seven mode-4755 files in both
    builds: `/usr/bin/busybox.suid`, `/usr/bin/mount.util-linux`, `/usr/bin/umount.util-linux`,
    `/usr/bin/newgrp.shadow`, `/usr/bin/su.shadow`, `/usr/libexec/dbus-daemon-launch-helper` (group 999) and
-   `/usr/sbin/unix_chkpwd`. The audit's setuid allowlist is empty on purpose; each file is either removed by an image
-   recipe change or allowed by the owner's decision (#14). The check stays as it is.
-   The boot needs none of the seven: `trusted-imx95-image.bb` clears their bits, for both images, as the table in
-   [rootfs-audit.md](rootfs-audit.md#the-setuid-and-setgid-allow-list) gives file by file (owner decision
-   1873, queue item 463).
+   `/usr/sbin/unix_chkpwd`. The boot needs none of them. `trusted-imx95-image.bb` now clears the setuid and setgid bits
+   of fifteen files for both images: these seven and eight more that a build of later pins carried. The build fails if
+   any other file has such a bit. The audit's allowlist stays empty. The reason for each file is in
+   [rootfs-audit.md](rootfs-audit.md#the-setuid-and-setgid-allow-list). No audit of an image built since is recorded.
 2. **SBOM versions of git recipes (fixed).** For a recipe whose `PV` holds a `+` (for example glibc `2.43+git`), the
    package manifest carries `PKGV`, which OE-core extends with bitbake's revision string (`2.43+git0+e9517114ac`:
    the AUTOINC count, 0 without a PR server, then the first ten characters of each `SRCREV`), while the SBOM keeps `PV`.
@@ -262,16 +264,16 @@ device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps s
 4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-repro-check` refused to run without `sfdisk`,
    which `make platform-image-hosttools` does not provide (see [Reproducibility check](#reproducibility-check)). The
    check now reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT
-   reader, and no longer needs `sfdisk`; it has not yet run on a real build (the debug run stopped before it,
-   finding 8).
+   reader, and no longer needs `sfdisk`. No run of that step on a real build is recorded: both debug runs stopped
+   before it (finding 8).
 5. **Dated device-tree copies (fixed).** A deploy directory holds each device tree under two undated names that link
    to a dated copy whose name ends in the build's date stamp (OE-core `kernel-artifact-names.bbclass`,
    `IMAGE_VERSION_SUFFIX`), so the dated names never match between two builds and the repro check failed on them. It
    now compares the dated copies through their undated names; a dated copy that no undated name links to still fails.
-6. **xkmsd smoke test (open, outside this run).** `make integration-test-platform-image` runs every
-   `test/platform_image*_test.sh` to a pass, then fails in `make platform-image-xkmsd-smoke`: xkmsd at the pinned
-   go-xkms revision exits with status 143 (the signal's default action, no shutdown) when it gets SIGTERM while
-   sealed, three runs out of three. This run changes neither the smoke test nor the pin.
+6. **xkmsd smoke test (closed, outside this run).** At the go-xkms revision pinned then, xkmsd exited with status 143
+   (the signal's default action, no shutdown) when it got SIGTERM while sealed, three runs out of three, so
+   `make platform-image-xkmsd-smoke` failed. With the current pin, `v0.67.0-alpha`, the smoke script's steps pass
+   ([xkmsd.md](xkmsd.md#runtime-results-on-v0670-alpha)).
 7. **imx-test build-ids carry the build directory (fixed).** The two debug archives have the same members, modes,
    owners, sizes and times; 50 files differ, all under `/unit_tests` (imx-test), and in each only the 20-byte GNU
    build-id differs. imx-test's `do_compile` sets `CFLAGS` to `TOOLCHAIN_OPTIONS` alone and its makefiles compile with
@@ -283,13 +285,11 @@ device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps s
    `1ced12a2…` in A and `828942ef…` in B before, and is `973c2a65…` in both after; all 190 files of the two rebuilt
    packages are identical. The full debug `--repro` build with the fix then ran, and both images were identical in
    A and B ([A second run, with the imx-test fix](#a-second-run-with-the-imx-test-fix)).
-8. **The repro check takes one image per deploy directory (open).** With `PI_DEBUG=1` a deploy directory holds a
-   `.wic` and a rootfs archive for each image, and `make platform-image-repro-check` stops with `not exactly one image`
-   and `rootfs archive: not exactly one` instead of comparing each image. The check needs to compare the images by
-   name; until then a debug build's deploy directories are compared by the `--repro` compare step only.
-9. **Layer patches without `Upstream-Status` (fixed).** The four System Manager patches of #379 had no
+8. **The repro check took one image per deploy directory (fixed).** With `PI_DEBUG=1` a deploy directory holds a
+   `.wic` and a rootfs archive for each image, and `make platform-image-repro-check` stopped with `not exactly one image`
+   and `rootfs archive: not exactly one`. It now compares each image by name. No run of the fixed check on a real
+   debug build is recorded.
+9. **Layer patches without `Upstream-Status` (fixed).** Four System Manager patches had no
    `Upstream-Status` line, and OE-core's patch QA stops `imx-system-manager:do_patch` on that. Each patch now carries a
    subject and `Upstream-Status: Inappropriate [project configuration]` above the diff, `sm.lock` pins the new patch
    digest, and `test/platform_image_test.sh` checks that every patch of the layer has the line.
-
-Both build trees were removed after these results were recorded.
