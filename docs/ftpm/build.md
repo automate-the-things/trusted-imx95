@@ -261,7 +261,6 @@ Read from shallow fetches of the pinned commits (not copied; cited only).
   command line through `EXTRA_OEMAKE`): `CFG_REE_FS=y`, `CFG_RPMB_FS=n`. A command-line value wins over `?=`, so the
   recipe's line is explicit and agrees with the default.
   `CFG_REE_FS_TA=n` and `CFG_SECSTOR_TA_MGMT_PTA=n` stay set explicitly, as the defaults above are `y`.
-  `test/platform_image_ftpm_test.sh` already fails when the `reefs` set drops either flag.
 - The meta-imx recipe's own `EXTRA_OEMAKE` sets no storage flag for this machine: `optee-os-common-imx.inc:45-48`
   sets the two log levels only (meta-imx `2eb758f`,
   `meta-imx-bsp/dynamic-layers/meta-arm/recipes-security/optee/`).
