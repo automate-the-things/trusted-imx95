@@ -58,7 +58,7 @@ What it does not prove:
 - That a stripped ELF is clean: without `.symtab` the check stops with exit 2 rather than pass.
 - That an empty input is clean: a zero-byte map, ELF or image, named or found under `--tree`, stops the check
   with exit 2 rather than pass.
-- Section 4.2 item 6 (keeping the evidence with the release) is not done here.
+- Keeping the evidence with the release is not done here.
 
 ## 2. Where the names come from
 
