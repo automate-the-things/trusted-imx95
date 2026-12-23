@@ -19,7 +19,7 @@ Sources are the repository documents linked in each item and NXP's public driver
 
 The enclave HSM API caller is the A55 Linux user space. OP-TEE and the M7 do not call the enclave HSM API in this design.
 
-**What the image does today.** The image installs xkmsd from a tagged go-xkms release, with the unit disabled. xkmsd refuses the packaged configuration ([xkmsd.yaml](../../platform-image/recipes-security/xkmsd/files/xkmsd.yaml)) and exits: the file names no listener port and no key-custody backend, because the pinned go-xkms release has no enclave backend. No key operation is available until that backend exists. [xkmsd.md](../platform-image/xkmsd.md) has the detail.
+**What the image does today.** The production image installs xkmsd from a tagged go-xkms release, with the unit disabled. xkmsd refuses the packaged configuration ([xkmsd.yaml](../../platform-image/recipes-security/xkmsd/files/xkmsd.yaml)) and exits: the file names no listener port and no key-custody backend, because the pinned go-xkms release has no enclave backend. No key operation is available there until that backend exists. The debug image also installs a development profile, which enables the unit and runs xkmsd on software keys generated on the device ([the development profile](../platform-image/xkmsd.md#the-development-profile)); it never holds production keys. [xkmsd.md](../platform-image/xkmsd.md) has the detail.
 
 ## 2. The boundary
 
