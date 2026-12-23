@@ -1,12 +1,21 @@
 # ftpm — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `ftpm` · Last verified: 2026-11-20
-> The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-11-20
+> Conflicts with this document are defects. Fix them here first.
 
-The `ftpm` row of SPEC.md gives the board a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
-workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). On main are the image configuration
-([build.md](build.md)), the NV storage selector `TRUSTED_IMX95_FTPM_NV` and the host-side checkers
-([Checking a capture](#checking-a-capture)); nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
+The `ftpm` row of SPEC.md gives the board a firmware TPM 2.0, so that it is provisioned like any other system through
+go-xkms's existing TPM 2.0 workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378.
+This page is the detail of that row of [SPEC.md](../SPEC.md); where the two differ, SPEC.md is right. On main are:
+
+- the image configuration ([build.md](build.md)): the kernel driver, the TA as an early TA of OP-TEE, the `tee-data`
+  partition for its NV, the `trusted-imx95-tpm.target` ordering point and the unit that creates the endorsement key;
+- the NV storage selector `TRUSTED_IMX95_FTPM_NV`, and the file in the image that states the NV protection level
+  ([NV storage](#nv-storage));
+- the host-side checkers ([Checking a capture](#checking-a-capture)) and an offline integration test on a TPM double.
+
+The make targets, scripts, variables and exit codes are in [cli.md](cli.md).
+
+Nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
 fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
 owner's decision alone.
 
@@ -40,8 +49,9 @@ hands the A55 its first image is in the `boot-container` row.
 5. **OP-TEE OS with the fTPM as an early TA.** The fTPM TA is OP-TEE's `optee_ftpm` project, which runs
    Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself. Built as an
    early TA, it is linked into the OP-TEE image, so the TA itself needs no file system to load. Its source revision is
-   pinned, pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
-   README names, built by `make secure-world` ([secure-world/build.md](../secure-world/build.md#the-flags)).
+   pinned, provisional until [question 2](#open-questions-for-the-owner) is answered: `optee_ftpm` 4.10.0 on the
+   `ms-tpm-20-ref` commit its README names, built by `make secure-world`
+   ([secure-world/build.md](../secure-world/build.md#the-flags)) and by the image's `optee-ftpm` recipe.
 6. **U-Boot proper.** Upstream U-Boot has a TEE-backed TPM 2.0 driver for the OP-TEE fTPM (`CONFIG_TPM2_FTPM_TEE`);
    the BSP's U-Boot does not build it for this board at the pinned commit
    ([measured-boot.md](measured-boot.md#u-boot-proper)). Without it U-Boot cannot extend PCRs.
@@ -78,7 +88,12 @@ development board therefore has no rollback protection. Programming the RPMB key
 on any board, and nothing in this repository programs it.
 
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
-(production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
+(production). The image build, the image parse and the standalone secure-world build resolve it with one script, and
+stop on any other value and when two sources disagree ([cli.md](cli.md#the-nv-selection)). `reefs` also sets
+`CFG_INSECURE=y`: without RPMB this OP-TEE has no rollback counter for the REE file system and opens no object there
+otherwise, so a `reefs` build is a development configuration. `rpmb` sets `CFG_INSECURE=n`.
+
+Neither selection lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
 programmed it after OEM close. The secure world (`bl31.bin`, `tee.bin`) was built with `rpmb`, twice and
 byte-identical, with `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n` in its effective configuration. The Yocto parse
 took `rpmb` ([rpmb-parse.md](rpmb-parse.md)), but no Yocto build built the image with it
@@ -95,6 +110,7 @@ REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate wr
 stays read-only, which is why the NV cannot live on it. The NV therefore persists across a reboot.
 
 **Lifecycle (as the SPEC.md row states it).** The NV is not wiped automatically:
+
 - A rewrite of the root partition keeps the NV. It lives on `tee-data`, which a root update does not touch, so the
   TPM's seeds and EK and the PKCS#11 keys survive root updates. Nothing on the board erases the NV on its own.
 - Writing the whole `.wic` is the reprovisioning path: it recreates `tee-data` empty, and so erases the fTPM NV
@@ -104,9 +120,10 @@ stays read-only, which is why the NV cannot live on it. The NV therefore persist
   outside `tee-data` (table above).
 - There is no manual or emergency wipe command; that is not in scope.
 
-`/data` is mounted by `tee-data-mount.service`, which picks the `tee-data` partition on
-the same disk as `/` (never a global partition label, which could name another medium's NV) and fails closed if there
-is none or more than one. The NV is plain files that root on Linux can copy or roll back.
+`tee-data-mount.service` picks the `tee-data` partition on the same disk as `/` (never a global partition label, which
+could name another medium's NV) and fails closed if there is none or more than one; `tee-supplicant` then does not
+start. It mounts the partition as ext4, read-write, with `nosuid`, `nodev` and `noexec`. The NV is plain files that root
+on Linux can copy or roll back.
 
 **The level the image states.** Both images carry `/usr/share/trusted-imx95/ftpm-nv-level`, mode 0444, on the
 read-only root file system. It holds one line, the NV protection level of the selection the image was built with:
@@ -128,12 +145,15 @@ The file states the build selection, nothing more. It observes nothing at run ti
 1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
    tpm2-tools, creates the endorsement key from the endorsement primary seed with the RSA 2048 default template of the
    TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle tests
-   use ([question 3](#open-questions-for-the-owner), decided). Endorsement authorisation is empty at creation. A key
-   already at the handle is kept; the unit never clears or replaces one.
+   use. Endorsement authorisation is empty at creation; the hierarchy authorisations are set by go-xkms provisioning.
+   A key already at the handle is kept; the unit never clears or replaces one. `TRUSTED_IMX95_FTPM_EK_ALG` and
+   `TRUSTED_IMX95_FTPM_EK_HANDLE` hold the two values; the production image and `make platform-image-parse` accept
+   these defaults only.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
-3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock enclave attestation (the owner's decision). What it checks before it signs, and where it
-   stores the certificate, are go-xkms's; go-xkms was not read here.
+3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock
+   enclave attestation. What it checks before it signs, and where it stores the certificate, are go-xkms's; go-xkms was
+   not read here.
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
    EK, and the issued certificate no longer matches it ([question 4](#open-questions-for-the-owner)).
@@ -167,8 +187,9 @@ The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
 
 ## Checking a capture
 
-`make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb]` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
-captured on the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
+`make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb]` (`scripts/ftpm-capture-check.py`,
+[cli.md](cli.md#ftpm-capture-check)) checks, on the host, text and files captured on the board from read-only tpm2-tools
+commands. It talks to no TPM and no board. `<dir>` holds:
 
 | File | Command on the board |
 |---|---|
@@ -183,12 +204,13 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `fuses-after.txt` | the same read after the last boot command of the run |
 | `nv-level.txt` | `cat /usr/share/trusted-imx95/ftpm-nv-level > nv-level.txt` |
 
-The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
+The image's EK is at 0x81010001 ([EK lifecycle](#ek-lifecycle)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
 `systemctl is-active`, `cat` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
-The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all nine pass:
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`. It exits 0 only when all nine pass, 1 when
+any is `FAIL` or `UNKNOWN`, and 2 on a usage error or when `<dir>` is not a directory:
 
 - `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
   answers is the fTPM TA and not another TPM;
@@ -236,9 +258,9 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
   compares them.
 - **The capture, read-only.** The console log of the boot and the runtime transcript of
   [board-check.md](../secure-world/board-check.md#the-capture-read-only), and the files of
-  [Checking a capture](#checking-a-capture). The EK files follow the plan's step 3: once an image creates the EK on
-  first boot, `ek-before.pub` is read, the board rebooted, and `ek-after.pub` read. Before that, `ek-stable` is
-  `UNKNOWN` and the other checks stand.
+  [Checking a capture](#checking-a-capture). The image creates the EK on its first boot, so
+  `ek-before.pub` is read, the board rebooted, and `ek-after.pub` read (the plan's step 3). Without both files
+  `ek-stable` is `UNKNOWN` and the other checks stand.
 - **On the host.** `python3 scripts/secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` and
   `make ftpm-capture-check FTPM_CAPTURE=<dir>`.
 - **Never committed.** The capture carries the device's EK and fuse words; it is never committed to this
@@ -246,10 +268,10 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
 
 ## Later steps, not this design
 
-On main: the image configuration ([build.md](build.md), provisional), its parse under both NV selections
-([rpmb-parse.md](rpmb-parse.md)) and the capture checker ([Checking a capture](#checking-a-capture)). Left to
-issue #378's plan: a first-boot EK, installed in the production image ([question 3](#open-questions-for-the-owner), decided); a
-`make integration-test-ftpm` that drives it with the evidence collector on a TPM double; and the board test
+On main: the image configuration ([build.md](build.md), provisional) with the first-boot EK in the production image,
+its parse under both NV selections ([rpmb-parse.md](rpmb-parse.md)), the capture checker
+([Checking a capture](#checking-a-capture)), and `make integration-test-ftpm`, which drives the EK creation and the
+evidence collector on a TPM double. Left to issue #378's plan: the board test
 ([ROADMAP.md](../../ROADMAP.md), `ftpm` step (c)), whose capture the checker reads. Provisioning through go-xkms and
 measured boot (steps (d) and (e)) wait on other rows and on the owner. The redeploy goes together with the xkmsd
 web-console build and the barrier re-init. The boot media does not change.
@@ -263,12 +285,9 @@ web-console build and the barrier re-init. The boot media does not change.
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds
    unchanged; OP-TEE 4.10 carries no fTPM of its own.
-3. **EK template. Accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
-   accepted as written).** The plan's recommended answer ([plans/378.md](../plans/378.md#owner-questions)): the RSA 2048 default template of the TCG EK Credential
-   Profile, persistent at 0x81010001 (`TRUSTED_IMX95_FTPM_EK_ALG` `rsa2048`, `TRUSTED_IMX95_FTPM_EK_HANDLE`
-   0x81010001, the defaults of `trusted-imx95-ftpm-ek_1.0.bb`), with empty endorsement authorisation at creation;
-   hierarchy authorisations are go-xkms provisioning's. go-xkms endorse-01 takes an EK of either algorithm, so the
-   ECC P-256 exception does not apply. tpm2-tools is in the production image (owner decision 1873, queue item 463).
+
+The EK template is not an open question: [EK lifecycle](#ek-lifecycle) states it. No question has the number 3.
+
 4. **Re-provisioning.** What clears the TPM (`TPM2_Clear`, a secure-storage wipe, a full-image flash under REE FS),
    who may do it, and what happens to the issued EK certificate: revoked, or reissued through endorse-01.
 5. **Image scope for the redeploy.** The full image, or only `flash.bin`, `tee.bin` and the kernel. The boot media

@@ -1,12 +1,41 @@
 # hsm-self-defence
 
-The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, 2026-11-30): the detector is #283 and the IMA log is #284. The NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` stay blocked until those rows land (owner decision, #26). The SPEC sentence that `make hsm-self-defence-check` refuses any build of the feature while it is blocked is owner approved (2026-11-30); it now covers the blocked parts.
+> **Status: NORMATIVE** · Scope: trusted-imx95
+> Conflicts with this document are defects. Fix them here first.
 
-`make hsm-self-defence-check` lets the A55 detector (`hsm-self-defence/a55/detector*` and `reader*`) and the measurement-only IMA log be built, and refuses the M7-facing parts that stay blocked: a build file (the Makefile and its includes, `scripts/`, or a `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` or `.sh` file under `platform-image/`) naming `tamper_event`, `quarantine` or any other path under `hsm-self-defence/`; a new file under `hsm-self-defence/` other than the detector's; and an IMA appraisal or EVM option or a rule other than `measure` and `dont_measure`.
+This repository builds two parts of the feature: the Cortex-A55 tamper detector and the measurement-only IMA log. The
+NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or
+`system-manager-config` are blocked until those rows land, and `make hsm-self-defence-check` refuses any build of them.
 
-The case-open switch of tamper stage 1 (#307): its pin, wiring, polarity and device-tree overlay source are in [case-switch.md](case-switch.md).
+## Pages
 
-Where each A55 detector input lives on the image: [a55-input-paths.md](a55-input-paths.md).
+| Page | Content |
+|---|---|
+| [cli.md](cli.md) | every make target, script and program, with flags, defaults and exit codes |
+| [a55-self-defence-design.md](a55-self-defence-design.md) | what the A55 side can and cannot do about tampering |
+| [a55-detector.md](a55-detector.md) | the detector: inputs, reader, command, collector, record, unit, board capture |
+| [a55-input-paths.md](a55-input-paths.md) | where each detector input lives on the image |
+| [case-switch.md](case-switch.md) | the case-open switch of tamper stage 1: pin, wiring, polarity, device-tree overlay |
+| [a55-tamper-response-design.md](a55-tamper-response-design.md) | the A55 HSM service's reaction to the M7's tamper event, and the message contract |
+| [tamper-vectors-check.md](tamper-vectors-check.md) | the check of the contract's test vectors |
+| [ima.md](ima.md) | the IMA log: options, policy, checks, board capture |
+| [ima-log-layout.md](ima-log-layout.md) | the layout of the measurement list |
+| [ima-policy-check.md](ima-policy-check.md) | the host check of the IMA policy |
+
+## What the check enforces
+
+`make hsm-self-defence-check` lets the A55 detector (`hsm-self-defence/a55/detector*` and `reader*`) and the
+measurement-only IMA log be built. It fails on:
+
+- a build file that names `tamper_event`, `quarantine` or any other path under `hsm-self-defence/`. Build files are the
+  Makefile and its includes, `scripts/`, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` and
+  `.sh` files under `platform-image/`;
+- a Makefile include that it cannot resolve;
+- a missing source file of the feature, or a new file under `hsm-self-defence/` other than the detector's;
+- another make target or script that carries the feature's name;
+- an IMA appraisal or EVM option, or an IMA rule other than `measure` and `dont_measure`;
+- a changed fixed sentence in the feature's row of `docs/SPEC.md` or its line in `ROADMAP.md`, or a missing-document
+  entry that is gone from `docs/references/README.md`.
 
 ## Security constraints
 
@@ -20,9 +49,10 @@ These are this project's design constraints for the folder, not vendor statement
   links before fitting the tamper links; fitting both would tie a 3.3 V bus to the 1.8 V tamper pads. The rework waits
   on the i.MX 95 Security Reference Manual and on the owner's explicit approval.
 - The Cortex-A55 is the side under attack, so it is a witness only: it never decides or issues a key deletion
-  ([a55-tamper-response-design.md](a55-tamper-response-design.md)), and the production image disables debugfs
-  ([a55-self-defence-design.md](a55-self-defence-design.md)).
+  ([a55-tamper-response-design.md](a55-tamper-response-design.md)).
+- A production image is to disable debugfs ([a55-self-defence-design.md](a55-self-defence-design.md)). The image does not
+  do this yet: no kernel fragment and no required kernel option of the image turns it off.
 - A key deletion counts only when the enclave acknowledges both the strict flag and the monotonic-counter flag, and it
   is not counted as irreversible until hardware shows a restored pre-deletion blob is rejected after a reset.
-- The board's long-term keys stay in the enclave; the fTPM's identity keys in OP-TEE are not board keys. Software cryptography on the A55 makes no claim against power, electromagnetic
-  or fault attacks.
+- The board's long-term keys stay in the enclave; the fTPM's identity keys in OP-TEE are not board keys. Software
+  cryptography on the A55 makes no claim against power, electromagnetic or fault attacks.
