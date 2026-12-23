@@ -1,66 +1,81 @@
 #!/usr/bin/env bash
 # A design note that says a fact is not confirmed, or that a design is only
 # proposed, must keep saying so until the fact is confirmed or the design is
-# decided. This test pins those marks in the notes whose rewrite dropped them,
-# so a later edit cannot turn an unconfirmed claim or a proposal into a fact.
+# decided. This test looks for each mark by its key terms in one sentence or
+# table row, so a rewording passes and an edit that turns an unconfirmed claim
+# or a proposal into a fact fails. Each mark is also tried on a scratch copy
+# that reverses it.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# flat FILE: the file on one line, one space between words (the notes wrap).
-flat() { tr -s '[:space:]' ' ' <"$ROOT/$1"; }
-
-# marks FILE TEXT...: each TEXT is in FILE.
-marks() {
-	local file=$1 body want
-	shift
-	body=$(flat "$file")
-	for want in "$@"; do
-		expect "$file keeps: $want" test "${body/"$want"/}" != "$body"
-	done
+# says FILE TERM...: one sentence or table row of FILE holds every TERM, a
+# Python regex. Emphasis, code marks and line wraps do not count. With
+# UNIT=paragraph the terms may be spread over one paragraph.
+says() {
+	python3 - "$@" <<'EOF'
+import os, re, sys
+whole = os.environ.get("UNIT") == "paragraph"
+text = re.sub(r"[*`]", "", open(sys.argv[1], encoding="utf-8").read())
+units = []
+for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-|#>]|[0-9]+\. |[A-Z]+ = ))", text):
+    flat = " ".join(block.split())
+    units += [flat] if whole or flat.startswith("|") else re.split(r"(?:(?<=[.!?])|(?<=[.!?]\)))\s+(?=[A-Z(\[])", flat)
+sys.exit(not any(all(re.search(t, u) for t in sys.argv[2:]) for u in units))
+EOF
 }
 
-marks docs/hsm-self-defence/a55-self-defence-design.md \
-	"it is designed, as a proposal, in the" \
-	"Which watchdog the i.MX 95 uses in the tree is not confirmed" \
-	"whether the list was altered by a compromised kernel; not confirmed from source" \
-	"the last four are general kernel knowledge and **not confirmed** for this kernel" \
-	"The kernel's BBSM tamper code is wired for the i.MX 93 only" \
-	"Whether any i.MX 95 tamper source reaches the A55 at all is **not confirmed**" \
-	"and that mapping is **not confirmed**" \
-	"the value for this board is **unconfirmed**" \
-	"where this board's SM stores the record is **unconfirmed**" \
-	"Whether this board's SM configuration has those reactions is **unconfirmed**" \
-	"The notification path for Linux and for the M7 is partly **unconfirmed**" \
-	"Whether the non-secure A55 agent may read it on this board is **unconfirmed**" \
-	"Which rung applies to which input is not decided" \
-	"Each is a provisional default, not a decision." \
-	"a fact an answer rests on that is marked **unconfirmed** or not confirmed stays so." \
-	"its read grant is **unconfirmed**" \
-	"the dm-verity, lockdown, audit and IMA rows are not confirmed"
+# reversed FILE MARK WORD: a scratch copy of FILE with every MARK now WORD.
+reversed() {
+	local out
+	out=$(mktemp "$TMP_ROOT/page.XXXXXX")
+	python3 - "$1" "$2" "$3" >"$out" <<'EOF'
+import re, sys
+sys.stdout.write(re.sub(sys.argv[2], sys.argv[3], open(sys.argv[1], encoding="utf-8").read()))
+EOF
+	echo "$out"
+}
 
-marks docs/hsm-self-defence/a55-tamper-response-design.md \
-	"Status: design note, **proposed, pending owner approval** (issue #26)" \
-	"message contract is **proposed**, not decided" \
-	"versioned record. **Proposed.** Version 1" \
-	"Status: **proposed, pending owner approval**. Portable C99" \
-	"Question 6 has no recommendation and stays open."
+# mark NAME FILE MARK WORD TERM...: FILE says TERM... with MARK in the same
+# sentence, and the copy that says WORD for MARK does not.
+mark() {
+	local name=$1 file=$ROOT/$2 mark=$3 word=$4 copy
+	shift 4
+	expect "$name" says "$file" "$mark" "$@"
+	copy=$(reversed "$file" "$mark" "$word")
+	expect "negative: $name: the copy still has the sentence" says "$copy" "$word" "$@"
+	run says "$copy" "$mark" "$@"
+	check "negative: $name: '$word' instead is noticed" 1
+}
 
-expect "the enclave-access recipe summary stays proposed, pending owner approval" \
-	grep -qF 'reserving the enclave node for xkmsd (proposed, pending owner approval)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"
+UNCONFIRMED='(?<!no longer )(?:\bnot(?: yet)?\s+confirmed|\bunconfirmed)'
+PROPOSED='(?<!no longer )\b[Pp]ropos(?:ed|al)\b'
+note=docs/hsm-self-defence/a55-self-defence-design.md
+unconfirmed() { mark "$1 stays unconfirmed" "$note" "$UNCONFIRMED" confirmed "${@:2}"; }
 
-# Negative: the check notices a dropped mark (run on a scratch copy).
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-mkdir -p "$scratch/docs"
-sed 's/ and that mapping is \*\*not confirmed\*\*//' \
-	"$ROOT/docs/hsm-self-defence/a55-self-defence-design.md" >"$scratch/docs/n.md"
-body=$(tr -s '[:space:]' ' ' <"$scratch/docs/n.md")
-want="and that mapping is **not confirmed**"
-# The edit must have removed something: a copy equal to the page would pass the
-# next line only because the mark was already missing.
-expect "negative: the edit changed the copy" \
-	test "$(tr -s '[:space:]' ' ' <"$ROOT/docs/hsm-self-defence/a55-self-defence-design.md")" != "$body"
-expect "negative: a dropped 'not confirmed' mark is noticed" test "${body/"$want"/}" == "$body"
+unconfirmed "whether a compromised kernel altered the IMA list" 'IMA' 'list' 'compromised kernel'
+unconfirmed "the general kernel knowledge in the inputs table" 'kernel knowledge'
+unconfirmed "whether a tamper source reaches the A55" 'tamper source' 'A55'
+unconfirmed "the mapping of the SM's faults to a reset reason" 'reset reason' 'mapping' '[Dd]ebug-activation'
+unconfirmed "the value for this board" 'value' 'this board'
+unconfirmed "where the SM stores the reset record" 'SM' 'stores?' 'record'
+unconfirmed "whether this board's SM has the watchdog reactions" 'SM' 'this board' 'reactions?'
+unconfirmed "the notification path" 'notification path' 'M7'
+unconfirmed "whether the non-secure A55 agent may read the reason" 'non-secure' 'A55' 'read'
+unconfirmed "the M7's read grant" 'read grant'
+unconfirmed "the dm-verity, lockdown, audit and IMA rows" 'dm-verity' 'lockdown' 'audit' 'IMA'
+unconfirmed "a fact an answer rests on" '\bfact\b' 'stays?|remains?'
+mark "the kernel's BBSM tamper code is for the i.MX 93 only" "$note" '\bonly\b' also 'BBSM' 'i\.MX 93'
+mark "the A55's reaction to the M7's event is a proposal" "$note" "$PROPOSED" decided 'tamper-response note'
+
+note=docs/hsm-self-defence/a55-tamper-response-design.md
+mark "the tamper-response note is proposed" "$note" "$PROPOSED" decided 'Status:' 'design note'
+mark "the message contract is proposed" "$note" "$PROPOSED" decided 'message contract'
+UNIT=paragraph mark "the message's versioned record is proposed" "$note" "$PROPOSED" decided 'versioned record'
+UNIT=paragraph mark "the A55 parser is built to a proposal" "$note" "$PROPOSED" decided 'Portable C99' 'host-tested'
+mark "question 6 stays open" "$note" '\bopen\b' answered '[Qq]uestion 6'
+
+mark "the enclave-access recipe summary says proposed" \
+	platform-image/recipes-security/enclave-access/enclave-access.bb "$PROPOSED" decided '^SUMMARY = '
 
 finish
