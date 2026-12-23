@@ -17,12 +17,18 @@ check "hsm-self-defence-check: no root is a usage error" 2 "usage: hsm-self-defe
 # A minimal tree: the row, its ROADMAP line and its missing documents.
 t="$TMP_ROOT/min"
 mkdir -p "$t/docs/references"
-old_opening="Later (owner rulings 1243 and 1244, #26): it stays blocked."
-opening="The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row."
-spec="| hsm-self-defence | in progress | $opening The parts that need trusted-firmware's or go-xkms's \`hsm-self-defence\` row or \`system-manager-config\` stay blocked until those rows land (owner rulings 1243 and 1244, #26; #284, #297, #307, #311, #362), and \`make hsm-self-defence-check\` refuses any build of them. The HSM device side of the tamper response that trusted-firmware's \`hsm-self-defence\` row enforces on the Cortex-M7 and go-xkms's \`hsm-self-defence\` row names. The M7 acts through NXP's System Manager, whose configuration is this repository's (\`system-manager-config\`), and the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown. No document gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files, are with the owner to download. | [hsm-self-defence/](hsm-self-defence/README.md) |"
-printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$spec" >"$t/docs/SPEC.md"
-printf '%s\n' "- **hsm-self-defence** — x — in progress: the A55 tamper detector (#283) and the IMA log (#284); the M7-facing parts blocked on the lower rows" \
-	"  - NPU model: a later row — no issue yet" >"$t/ROADMAP.md"
+# spec_row <status> <requirements> <detail>: a docs/SPEC.md table with the row.
+spec_row() {
+	printf '%s\n' "| Feature | Status | Requirements | Detail |" "|---|---|---|---|" "| hsm-self-defence | $1 | $2 | $3 |"
+}
+# road <section> <status>: a ROADMAP.md with the row's line under the section.
+road() {
+	printf '%s\n' "## $1" "" "- **hsm-self-defence** — the HSM side of the tamper response — issue #26 — $2"
+}
+said="The A55 tamper detector and the IMA log are built here; the Cortex-M7 parts are trusted-firmware's and are not built here."
+detail="[hsm-self-defence/](hsm-self-defence/README.md)"
+spec_row "in progress" "$said" "$detail" >"$t/docs/SPEC.md"
+road Now open >"$t/ROADMAP.md"
 printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-self-defence | x | x |" \
 	"| i.MX 95 Security Reference Manual | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
 printf 'build:\n\t@true\n' >"$t/Makefile"
@@ -51,7 +57,7 @@ run python3 "$CHECK" "$t"
 check "hsm-self-defence-check: a references cell with other trailing text fails" 1 "IMX95RM, i.MX 95 Applications Processor Reference Manual"
 mv "$t/refs.keep" "$t/docs/references/README.md"
 
-printf '%s\n' "$spec" >>"$t/docs/SPEC.md"
+spec_row "in progress" "$said" "$detail" >>"$t/docs/SPEC.md"
 run python3 "$CHECK" "$t"
 check "hsm-self-defence-check: two rows fail" 1 "FAIL 1 SPEC.md: one hsm-self-defence row: found 2"
 
@@ -61,16 +67,77 @@ check "hsm-self-defence-check: a row without four cells fails" 1 "the row has fo
 
 # The no-build guard reads the build integration, not target names: a minimal
 # tree that passes, then a copy per way of compiling an A55 source.
-printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$spec" >"$t/docs/SPEC.md"
+spec_row "in progress" "$said" "$detail" >"$t/docs/SPEC.md"
 MSG="build files: nothing compiles the hsm-self-defence A55 sources but the detector"
 fixture() { rm -rf "${TMP_ROOT:?}/$1"; cp -R "$t" "$TMP_ROOT/$1"; echo "$TMP_ROOT/$1"; }
 
-# Item 372 (a): the old blocked opening fails; the detector (#283) may be in
-# the tree and named by a build file; the blocked A55 sources may not.
-b=$(fixture oldopening)
-printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "${spec/"$opening"/"$old_opening"}" >"$b/docs/SPEC.md"
+# The row and its ROADMAP line agree, whatever the status and the words.
+while IFS='|' read -r status section words; do
+	b=$(fixture agree)
+	spec_row "$status" "$said" "$detail" >"$b/docs/SPEC.md"
+	road "$section" "$words" >"$b/ROADMAP.md"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: $status under $section ($words) passes" 0 "hsm-self-defence-check: OK"
+done <<'EOF'
+in progress|Now|in progress: the detector
+in progress|Next|open
+planned|Later|blocked: vendor documents
+shipped|Complete|done
+future|Future|open
+EOF
+while IFS='|' read -r status section words want; do
+	b=$(fixture disagree)
+	spec_row "$status" "$said" "$detail" >"$b/docs/SPEC.md"
+	road "$section" "$words" >"$b/ROADMAP.md"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: $status under $section ($words) fails" 1 "$want"
+done <<'EOF'
+shipped|Now|open|it is under 'Now', the status is 'shipped'
+in progress|Later|open|it is under 'Later', the status is 'in progress'
+in progress|Now|planned: later|it says 'planned', the status is 'in progress'
+blocked|Now|open|status is 'blocked'
+EOF
+
+b=$(fixture noline)
+printf '## Now\n' >"$b/ROADMAP.md"
 run python3 "$CHECK" "$b"
-check "hsm-self-defence-check: the old blocked opening fails" 1 "SPEC.md: the row opens with item 372 (a): requirements do not open with"
+check "hsm-self-defence-check: a ROADMAP without the row's line fails" 1 "ROADMAP.md: one hsm-self-defence line: found 0"
+
+b=$(fixture nolink)
+spec_row "in progress" "$said" "[other/](other/README.md)" >"$b/docs/SPEC.md"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a row that does not link the feature folder fails" 1 "SPEC.md: the row links hsm-self-defence/"
+
+# The Cortex-M7 parts are not built here: any wording that says so passes; a
+# row that says nothing, or the opposite, fails.
+while IFS= read -r words; do
+	b=$(fixture m7said)
+	spec_row "in progress" "$words" "$detail" >"$b/docs/SPEC.md"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: passes on: $words" 0 "hsm-self-defence-check: OK"
+done <<'EOF'
+The A55 detector is built here, the M7-facing parts are not built.
+The A55 detector is built here; the Cortex-M7 parts are not.
+Nothing here builds the Cortex-M7 parts.
+The parts that need trusted-firmware's `hsm-self-defence` row stay blocked.
+The Cortex-M7 side is built by trusted-firmware and is not built here.
+EOF
+while IFS= read -r words; do
+	b=$(fixture m7lost)
+	spec_row "in progress" "$words" "$detail" >"$b/docs/SPEC.md"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: fails on: $words" 1 "SPEC.md: the row says the Cortex-M7 parts are not built here"
+done <<'EOF'
+The A55 tamper detector and the IMA log are built here.
+The Cortex-M7 enforces the tamper response.
+The Cortex-M7 parts are built here.
+The Cortex-M7 parts are no longer blocked.
+The parts that need trusted-firmware's row are built, and the check refuses any build of them.
+The Cortex-M7 parts are not built here. The Cortex-M7 parts are built here.
+EOF
+
+# The detector (#283) may be in the tree and named by a build file; the blocked
+# A55 sources may not.
 
 b=$(fixture detector)
 : >"$b/hsm-self-defence/a55/detector.c"
@@ -110,11 +177,6 @@ b=$(fixture m7)
 printf 'build:\n\tcc -c hsm-self-defence/m7/response.c\n' >"$b/Makefile"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a build file naming another hsm-self-defence/ source fails" 1 "$MSG" "named by Makefile"
-
-b=$(fixture npu)
-printf '%s\n' "- **hsm-self-defence** — x — in progress: the A55 tamper detector (#283) and the IMA log (#284); the M7-facing parts blocked on the lower rows" >"$b/ROADMAP.md"
-run python3 "$CHECK" "$b"
-check "hsm-self-defence-check: a ROADMAP without the NPU model line fails" 1 "ROADMAP.md: the NPU model is a later row"
 
 b=$(fixture recipe)
 printf 'build:\n\tcc -o /tmp/q hsm-self-defence/a55/quarantine.c\n' >"$b/Makefile"
