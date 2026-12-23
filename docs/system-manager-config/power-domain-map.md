@@ -17,8 +17,8 @@ The machine-readable form is [`system-manager/power-domains.txt`](../../system-m
 after the grants checks ([build.md](build.md)), and fails the build when the map and the patched configuration
 disagree. `scripts/sm-pd-map-check.sh --print system-manager/power-domains.txt` prints it as a table.
 
-This page states facts only. What the Cortex-M7 does to the network on tamper is an open owner question
-and is not decided here.
+This page states facts only. What the Cortex-M7 does to the network on tamper is in
+[architecture.md](architecture.md): it shuts the AP LM down, and holds no grant on `PD_NETC` or on a PHY.
 
 ## Sources
 
