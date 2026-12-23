@@ -31,7 +31,7 @@ Choose the image:
 | Remote login | None: no ssh server | ssh as root, by key only |
 | xkmsd | Installed, not started | Started at boot with development keys |
 | Evidence of a boot | The serial log | The serial log and ssh |
-| Production keys | See [xkmsd.md](xkmsd.md#key-custody-which-case-applied) | Never |
+| Production keys | See [xkmsd.md](xkmsd.md#key-custody) | Never |
 
 ## First run
 
