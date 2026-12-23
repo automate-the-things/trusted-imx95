@@ -46,6 +46,24 @@ EOF
 run python3 "$CHK" "$t"
 check "B1: a row that drops go-xkms #1521 fails" 1 "FAIL B1 row" "go-xkms #1521 owns the open questions"
 
+# The row and the documents may name the open issue go-xkms#1573 instead; another number does not count.
+for n in 1573 15731; do
+	t="$TMP_ROOT/successor-$n"
+	tree "$t"
+	python3 - "$n" "$t/docs/SPEC.md" "$t"/docs/hsm-device-protocol/*.md <<'EOF'
+import re, sys
+for p in sys.argv[2:]:
+    s = open(p, encoding="utf-8").read()
+    s, n = re.subn(r"go-xkms ?#(?:1521|1573)\b", "go-xkms#" + sys.argv[1], s)
+    assert n, p
+    open(p, "w", encoding="utf-8").write(s)
+EOF
+done
+run python3 "$CHK" "$TMP_ROOT/successor-1573"
+check "B1 and B4: go-xkms#1573 in place of go-xkms #1521 passes" 0 "ok B1 row" "ok B4 owner"
+run python3 "$CHK" "$TMP_ROOT/successor-15731"
+check "B1 and B4: another issue number fails" 1 "FAIL B1 row" "FAIL B4 owner"
+
 # The ruling numbers and the issue reference are cited, but not with the statements they back.
 t="$TMP_ROOT/b1-statements"
 tree "$t"
