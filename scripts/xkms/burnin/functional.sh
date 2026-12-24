@@ -15,7 +15,8 @@ copy, export and delete for keys, and generate-ca, issue, save, exists, get,
 list and delete for certificates, plus the read-only status calls. Wrong
 signatures and tampered ciphertext must be refused. Every key and certificate
 it makes on the server is deleted at the end, and the private keys in the work
-directory too. The board target is not needed.
+directory too. The board target is not needed. It does not start when the work
+directory already holds ca.key, s.key, c.key, exported.bin or refused.bin.
 
   --prefix <id>   key id prefix (default bi-func-<pid>)
 EOF
@@ -48,15 +49,22 @@ bi_need ctl work
 C() { bi_ctl "$@"; }
 made=()
 # the private keys this script makes in the work directory, by name
-rm_keys() {
-	rm -f "$BI_WORK/ca.key" "$BI_WORK/s.key" "$BI_WORK/c.key" \
-		"$BI_WORK/exported.bin" "$BI_WORK/refused.bin"
-}
+keys=("$BI_WORK/ca.key" "$BI_WORK/s.key" "$BI_WORK/c.key"
+	"$BI_WORK/exported.bin" "$BI_WORK/refused.bin")
+rm_keys() { rm -f "${keys[@]}"; }
+# before the trap below: a file that is already there is the caller's
+for k in "${keys[@]}"; do
+	if [ -e "$k" ] || [ -L "$k" ]; then
+		bi_die "$k already exists, and this script would delete it: use another work directory or delete the file"
+	fi
+done
 cleanup() {
 	local k
 	trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed output does not stop it
 	BI_CTL_KILL=5             # the clients ignore TERM too, so a timeout must KILL
 	rm_keys                   # first: each call below can take BI_CTL_TIMEOUT seconds
+	# at most 10 each, as no signal ends this; 0 would be no limit at all
+	[ "${BI_CTL_TIMEOUT:-60}" -gt 0 ] && [ "${BI_CTL_TIMEOUT:-60}" -le 10 ] || BI_CTL_TIMEOUT=10
 	for k in "${made[@]}"; do C key delete "$k" >/dev/null 2>&1; done
 	C cert delete "$pfx-cert" >/dev/null 2>&1
 	C cert delete "$pfx-cert2" >/dev/null 2>&1

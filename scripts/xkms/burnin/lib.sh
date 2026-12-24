@@ -203,8 +203,12 @@ bi_need() { # bi_need ctl|board|work
 		ctl) command -v "$BI_CTL" >/dev/null 2>&1 || bi_die "xkmsctl not found ($BI_CTL); see docs/xkms-board/burn-in.md" ;;
 		board) [ -n "$BI_BOARD" ] || bi_die "this test needs the board's ssh target as an argument" ;;
 		work)
-			if [ -z "$BI_WORK" ]; then BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX"); fi
-			mkdir -p "$BI_WORK"
+			# without a directory here, "$BI_WORK/<file>" would be a path in /
+			if [ -z "$BI_WORK" ]; then
+				BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX") || bi_die "cannot make a work directory in ${TMPDIR:-/tmp}"
+			fi
+			mkdir -p "$BI_WORK" || bi_die "cannot make the work directory $BI_WORK"
+			[ -n "$BI_WORK" ] && [ -d "$BI_WORK" ] || bi_die "no work directory ('$BI_WORK')"
 			;;
 		esac
 	done

@@ -73,9 +73,12 @@ EOF
 # FAKE_SIG is a list of <signal>:<step>[:<verb>]: the signal is sent while the
 # deploy's step r_<step> (or "upload") runs, right after systemctl <verb> when
 # a verb is named, else as the step begins. FAKE_SIG_DIR holds pid, the
-# deploy's process id, and gets a fired.<item> file for each signal sent.
+# deploy's process id, and gets a fired.<item> file for each signal sent,
+# with the time in seconds.
 # The stub xkmsctl calls it too, with the steps key and cert (cert:issue), once
 # the verb's files are written; pid is then the burn-in script's process id.
+# The stub rm calls it with the step rm and a file's name (rm:ca.key), before
+# it removes anything.
 # FAKE_SIG_GROUP=1 signals the deploy's whole process group. FAKE_SIG_TOUCH
 # is a file made just before the signal. When FAKE_SIG_DIR/reader exists, the
 # process it names, the reader of the deploy's output, is ended first.
@@ -85,7 +88,7 @@ for i in ${FAKE_SIG:-}; do
 	want=${i#*:}
 	[ "$want" = "${FAKE_STEP:-}${1:+:$1}" ] || continue
 	# once, also when two processes get here together
-	(set -C; : >"$FAKE_SIG_DIR/fired.$i") 2>/dev/null || continue
+	(set -C; date +%s >"$FAKE_SIG_DIR/fired.$i") 2>/dev/null || continue
 	[ -z "${FAKE_SIG_TOUCH:-}" ] || : >"$FAKE_SIG_TOUCH"
 	if [ -s "$FAKE_SIG_DIR/reader" ]; then
 		p=$(cat "$FAKE_SIG_DIR/reader")
@@ -449,20 +452,27 @@ echo /
 for m in ${FAKE_MOUNTS:-}; do echo "$m"; done
 EOF
 # Stub mv and rm: fail, touching nothing, when an argument matches the glob in
-# FAKE_MV_FAIL or FAKE_RM_FAIL; otherwise the host's tool.
+# FAKE_MV_FAIL or FAKE_RM_FAIL; otherwise the host's tool. FAKE_RM_LOG lists
+# the arguments of every rm, one on a line.
 for tool in mv rm; do
 	cat >"$fakebin/$tool" <<'EOF'
 #!/bin/bash
 tool=${0##*/}
 var=FAKE_${tool^^}_FAIL
 pat=${!var:-}
+if [ "$tool" = rm ]; then
+	[ -z "${FAKE_RM_LOG:-}" ] || printf '%s\n' "$@" >>"$FAKE_RM_LOG"
+	case ${FAKE_SIG:-} in *:rm:*) for a; do FAKE_STEP=rm fakesig "${a##*/}"; done ;; esac
+fi
 if [ -n "$pat" ]; then
 	for a; do
 		# shellcheck disable=SC2053 # $pat is a glob on purpose
 		[[ $a != $pat ]] || { echo "$tool: stub failure on $a" >&2; exit 1; }
 	done
 fi
-exec "${0%/*}/../hosttools/$tool" "$@"
+# with the PATH the test started with: a host tool that is itself a wrapper
+# looks for the next one on PATH, and must not find this stub again
+exec env PATH="$FAKE_HOST_PATH" "$tool" "$@"
 EOF
 done
 chmod +x "$fakebin"/*
@@ -477,6 +487,7 @@ for d in "${pdirs[@]}"; do
 		[ -e "$tmp/hosttools/${f##*/}" ] || ln -s "$f" "$tmp/hosttools/${f##*/}"
 	done
 done
+export FAKE_HOST_PATH=$PATH
 export PATH=$fakebin:$tmp/hosttools
 
 mkbin() { # mkbin <file> <commit> [marker...]: a fake xkmsd
