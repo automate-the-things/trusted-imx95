@@ -96,7 +96,7 @@ and `test/platform_image_kernel_config_test.sh`, run in `make test`.
 |---|---|
 | Build system | Yocto with NXP meta-imx |
 | BSP baseline | manifest imx-6.18.37-2.1.0, every layer at the manifest's commit; the release `system-manager/sm.lock` already pins |
-| Distro | our own headless distro, based on poky.conf with the fsl-imx-base settings it needs |
+| Distro | our own headless distro, based on `poky.conf`; it sets the `fsl` override, the generic Armv8.2-A tuning with the crypto extension, and PAM |
 | Signing | AHAB signing a separate step after the build, not inside it |
 
 ## The image recipes
@@ -106,7 +106,8 @@ Every setting below is a provisional default, pending the owner's answer on #14.
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
 holds production keys). `conf/layer.conf` adds the layer's recipes and its
 bbappends to `BBFILES`. Each assignment in the recipes and the distro file has
-a comment that cites a design note or says MISSING;
+a comment that cites a design note, a page of the Yocto documentation or a
+class or README of a pinned layer, or says MISSING;
 `test/platform_image_test.sh` checks that.
 
 | Setting | Where | Why |

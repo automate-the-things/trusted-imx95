@@ -138,7 +138,7 @@ has secure-key-handling/architecture.md "Security constraints" \
 # EK portability depends on chip-bound storage encryption; it is never asserted.
 has device-lifecycle/architecture.md "Security constraints" \
 	"Whether a copy of that storage carries the EK to another board depends on its encryption" \
-	"whether the i.MX 95 port derives it from the enclave is **unconfirmed**" \
+	"The pinned i.MX 95 port has the enclave derive that key, but whether its value is unique to the device is **unconfirmed**" \
 	"Copying the encrypted files is not the same as obtaining the decrypted seed"
 dl=$(section "$DOCS/device-lifecycle/architecture.md" "Security constraints")
 expect "device-lifecycle does not assert that a storage copy carries the EK" \
