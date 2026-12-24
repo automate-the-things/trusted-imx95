@@ -233,3 +233,9 @@ behind the lint, documentation, coverage and secret checks, and what to do when 
 | `docker-build-toolchain`, `docker-build-it`, `docker-build-sw` | Build the toolchain, integration or secure-world image alone; call them on the host |
 | `toolchain-image`, `it-image`, `sw-image` | Print the name and tag of an image |
 | `docker-run` | Runs `CMD` in the toolchain image; call it on the host |
+
+## License
+
+trusted-imx95 is available under a dual-license model: the open-source [AGPL-3.0](LICENSE), or a
+[commercial license](LICENSE-COMMERCIAL.md) for use without the source disclosure requirements of the AGPL-3.0. For a
+commercial license, write to licensing@automatethethings.com. [NOTICE](NOTICE) lists the third-party components.
