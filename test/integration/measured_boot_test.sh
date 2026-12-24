@@ -3,8 +3,8 @@
 # captures written at run time: a log that replays to the PCR values, a quote over
 # them and a list of stages that names each event pass, a copy with one event
 # altered fails, the repository's own list keeps the check UNKNOWN until its stages
-# are measured, and MB_CAPTURE and MB_STAGES are paths, never source. Host-side only: no board, no TPM. Where openssl is not on PATH the
-# captures are unsigned, and the test requires that the quote's signature is
+# are measured, and MB_CAPTURE and MB_STAGES are paths, never source. Host-side
+# only: no board, no TPM. Where openssl is not on PATH the captures are unsigned, and the test requires that the quote's signature is
 # UNKNOWN and the check fails; test/measured_boot_check_test.sh always needs openssl
 # and runs the target on a signed capture.
 set -uo pipefail
@@ -44,6 +44,9 @@ accepted "make measured-boot-check: MB_CAPTURE and MB_STAGES from the environmen
 run env -u MB_STAGES make -s -C "$ROOT" measured-boot-check MB_CAPTURE="$good"
 check "make measured-boot-check: the repository's list has unset stages and is UNKNOWN" nonzero \
 	"PASS log-replay:" "UNKNOWN stage-events: stages.txt does not say yet which event measures: bl31,"
+
+run env -u MB_STAGES make -s -C "$ROOT" measured-boot-check MB_CAPTURE=gaps
+check "make measured-boot-check: a capture named gaps is a directory, not the sub-command" 2 "gaps is not a directory"
 
 # The first event's SHA-256 digest starts at offset 83 of this log.
 bad="$TMP_ROOT/bad"

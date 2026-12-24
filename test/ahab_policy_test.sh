@@ -327,6 +327,16 @@ for i in 0 1 2 3 4 5 6 7; do
 	wait "${keygen_pids[i]}" ||
 		{ tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
 done
+# Four ML-DSA keys for the second SRK table of the hybrid containers.
+keygen_pids=()
+for i in 0 1 2 3; do
+	"$venv/bin/nxpcrypto" key generate -k mldsa65 -o "$pki/pqc$i.pem" >/dev/null 2>"$pki/keygen-pqc$i.log" &
+	keygen_pids+=("$!")
+done
+for i in 0 1 2 3; do
+	wait "${keygen_pids[i]}" ||
+		{ tail -n 3 "$pki/keygen-pqc$i.log"; fail "nxpcrypto key generate failed for pqc$i"; finish; exit 1; }
+done
 head -c 4096 /dev/urandom >"$pki/payload.bin"
 head -c 4096 /dev/urandom >"$pki/payload2.bin"
 PAY_SHA=$(sha256sum "$pki/payload.bin")
@@ -336,13 +346,15 @@ A55_SHA=$PAY_SHA A55_LOAD=0x90000000 M7_SHA=$PAY_SHA
 mkman "$TMP_ROOT/single.yaml" a55
 
 # ymlc <fuse_version> <first SRK of the table, 0 or 4> [srk_set]: one container
-# block (srk_set oem, nxp or none; default oem).
+# block (srk_set oem, nxp or none; default oem). An eighth argument, 0..3, adds
+# a second SRK table: the four ML-DSA keys in turn from that one, which signs.
 ymlc() {
 	local core=cortex-a55 type=data load=0x90000000 entry=0x90000000
 	if [ "${4:-a55}" = m7 ]; then
 		core=cortex-m7-1 type=executable load=0x00000000 entry=0x303C0000
 	fi
 	[ -z "${6:-}" ] || load=$6
+	local n
 	echo "  - container:"
 	echo "      srk_set: ${3:-oem}"
 	echo "      used_srk_id: 0"
@@ -350,6 +362,7 @@ ymlc() {
 	echo "      fuse_version: $1"
 	echo "      sw_version: ${7:-0}"
 	echo "      signer: type=file;file_path=srk$2.pem"
+	[ -z "${8:-}" ] || echo "      signer_#2: type=file;file_path=pqc$8.pem"
 	echo "      images:"
 	echo "        - image_path: ${5:-payload.bin}"
 	echo "          load_address: '$load'"
@@ -363,17 +376,23 @@ ymlc() {
 	echo "          - srk$(($2 + 1)).pub"
 	echo "          - srk$(($2 + 2)).pub"
 	echo "          - srk$(($2 + 3)).pub"
+	if [ -n "${8:-}" ]; then
+		echo "        srk_table_#2:"
+		echo "          srk_array:"
+		for n in 0 1 2 3; do echo "            - pqc$((($8 + n) % 4)).pub"; done
+	fi
 }
 # mkbin <name> <container spec>...: builds $pki/<name>.bin, one
-# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first OEM container's SRK table hash goes to $pki/<name>.hash.
+# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>[:<sw_version>[:<first ML-DSA SRK>]]]]]]" per container; the first OEM container's SRK table hash goes to $pki/<name>.hash.
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
-	local name=$1 spec sf sb ss sk sp sl sv
+	local name=$1 spec sf sb ss sk sp sl sv sq bcf
 	shift
 	mkdir "$pki/$name.d"
 	cp "$pki"/*.pem "$pki"/payload.bin "$pki"/payload2.bin "$pki/$name.d/"
 	for i in 0 1 2 3 4 5 6 7; do cp "$pki/srk$i.pub" "$pki/$name.d/" 2>/dev/null || true; done
+	cp "$pki"/pqc[0-3].pub "$pki/$name.d/"
 	{
 		echo "family: mimx9596"
 		echo "revision: b0"
@@ -381,14 +400,16 @@ mkbin_export() {
 		echo "output: $name.bin"
 		echo "containers:"
 		for spec in "$@"; do
-			IFS=: read -r sf sb ss sk sp sl sv <<<"$spec"
-			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
+			IFS=: read -r sf sb ss sk sp sl sv sq <<<"$spec"
+			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}" "${sq:-}"
 		done
 	} >"$pki/$name.d/c.yaml"
 	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
 	# srkh.py reads the first OEM container's SRK table hash from the binary.
 	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
-		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log"
+		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log" || return 1
+	bcf=$(find "$pki/$name.d" -name '*.bcf' 2>&1) || { echo "cannot search $name.d for fuse scripts: ${bcf//$'\n'/ }" >>"$pki/$name.log"; return 1; }
+	[ -z "$bcf" ] || { echo "the export left a fuse script: ${bcf//$'\n'/ }" >>"$pki/$name.log"; return 1; }
 }
 # mkbin_start <name> <container spec>...: runs that export in the
 # background; mkbin with the same arguments waits for it and checks it.
@@ -408,7 +429,7 @@ mkbin() {
 		mkbin_export "$@" || rc=$?
 	fi
 	[ "$rc" -eq 0 ] ||
-		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed for $name"; return 1; }
+		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed, or the export left a fuse script, for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
 	[[ $(<"$pki/$name.hash") =~ ^[0-9A-F]{128}$ ]] || { fail "no 64-byte SRK table hash for $name"; return 1; }
 }
@@ -431,7 +452,33 @@ for c in image.ahab_containers:
 print("srkh.py: no OEM container in " + sys.argv[1], file=sys.stderr)
 sys.exit(1)
 PYEOF
-# Every image below is exported up front, side by side; each mkbin call then
+# pqch.py <container binary>: the hash of the first container's second SRK
+# table, read from the bytes without SPSDK: SHA-512 over the whole table. The
+# signature block offset is the u16 at byte 12, the SRK table array starts 16
+# bytes after it with an 8-byte header, and each table is followed by its SRK
+# data record; a table and a record each hold their length at byte 1.
+cat >"$pki/pqch.py" <<'PYEOF'
+import hashlib
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    d = f.read()
+
+
+def u16(o):
+    return struct.unpack_from("<H", d, o)[0]
+
+
+t = u16(12) + 16
+if d[t + 4] != 2:
+    sys.exit("pqch.py: %d SRK tables, want 2" % d[t + 4])
+t += 8
+t += u16(t + 1)  # the first table
+t += u16(t + 1)  # its SRK data record
+print(hashlib.sha512(d[t:t + u16(t + 1)]).hexdigest().upper())
+PYEOF
+# Every image below but the hybrid ones is exported up front, side by side; each mkbin call then
 # waits for its own export (mkbin refuses arguments that differ from these).
 mkbin_start f3 3:0
 mkbin_start two-ok 3:0 3:0
@@ -705,6 +752,136 @@ if mkbin distinct 0:4:nxp:a55 0:0:oem:m7 0:4:oem:a55 && nxpdigest distinct && dg
 		"policy: srk_table_hash [container 2] MISMATCH" "policy: FAILED"
 fi
 
+# The second (ML-DSA) SRK table against the optional PQC_SRK_TABLE_HASH.
+# lacks <label> <text>: the last output does not hold <text>.
+lacks() { case "$OUT" in *"$2"*) fail "$1" "$OUT" ;; *) pass "$1" ;; esac; }
+# Exported side by side here, once the exports above have ended.
+mkbin_start hyb 0:0:oem:a55::::0
+mkbin_start hyb-two 0:0:oem:a55::::0 0:0:oem:a55::::0
+mkbin_start hyb-diff 0:0:oem:a55::::0 0:0:oem:a55::::1
+mkbin_start hyb-one 0:0:oem:a55::::0 0:0:oem:a55
+mkbin_start hyb-nxp 0:4:nxp:a55::::0 0:0:oem:m7 0:0:oem:a55
+RAN_hyb=0 RAN_hyb_two=0 RAN_hyb_diff=0 RAN_hyb_one=0 RAN_hyb_nxp=0
+ph=
+if mkbin hyb 0:0:oem:a55::::0 && ph=$("$venv/bin/python" -I "$pki/pqch.py" "$pki/hyb.bin"); then
+	RAN_hyb=1
+	h=$(<"$pki/hyb.hash")
+	mkpol "$pki/hyb-none.policy" "$h" 0 0 0
+	{ cat "$pki/hyb-none.policy"; echo "PQC_SRK_TABLE_HASH=$ph"; } >"$pki/hyb.policy"
+	run env SPSDK_VENV="$venv" "$POLICY" "$pki/hyb.bin" "$pki/hyb.policy"
+	check "a hybrid container passes under a policy of its own two hashes" 0 \
+		"policy: srk_table_hash OK" "policy: pqc_srk_table_hash OK" "policy: OK"
+	{ cat "$pki/hyb-none.policy"; echo "PQC_SRK_TABLE_HASH=${ph,,}"; } >"$pki/hyb-lc.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-lc.policy"
+	check "PQC_SRK_TABLE_HASH compares case-insensitively" 0 "policy: pqc_srk_table_hash OK" "policy: OK"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-none.policy"
+	check "a hybrid container fails under a policy without PQC_SRK_TABLE_HASH" 1 \
+		"policy: srk_table_hash OK" "policy: pqc_srk_table_hash MISMATCH (container $ph, policy none)" "policy: FAILED"
+	[ "${ph:0:1}" = 0 ] && flipped=1 || flipped=0
+	{ cat "$pki/hyb-none.policy"; echo "PQC_SRK_TABLE_HASH=$flipped${ph:1}"; } >"$pki/hyb-other.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-other.policy"
+	check "a hybrid container fails under another PQC_SRK_TABLE_HASH" 1 \
+		"policy: pqc_srk_table_hash MISMATCH (container $ph, policy $flipped${ph:1})" "policy: FAILED"
+	# The right second table does not excuse a wrong first one.
+	mkpol "$pki/hyb-first.policy" "$ph" 0 0 0
+	echo "PQC_SRK_TABLE_HASH=$ph" >>"$pki/hyb-first.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-first.policy"
+	check "a matching second SRK table does not excuse the first" 1 \
+		"policy: srk_table_hash MISMATCH" "policy: pqc_srk_table_hash OK" "policy: FAILED"
+	# A classical container: without the key as before, with it a failure.
+	{ cat "$pki/f3-1.policy"; echo "PQC_SRK_TABLE_HASH=$ph"; } >"$pki/f3-pqc.policy"
+	run "$POLICY" "$pki/f3.bin" "$pki/f3-pqc.policy"
+	check "a classical container fails under a policy with PQC_SRK_TABLE_HASH" 1 \
+		"policy: srk_table_hash OK" "policy: pqc_srk_table_hash MISMATCH (container none, policy $ph)" "policy: FAILED"
+	run "$POLICY" "$pki/f3.bin" "$pki/f3-1.policy"
+	check "a classical container passes under a policy without it" 0 "policy: srk_table_hash OK" "policy: OK"
+	lacks "a classical run without the key prints no pqc_srk_table_hash line" pqc_srk_table_hash
+	# A malformed value is a policy error, whatever the container.
+	for v in "${ph:0:127}g" "${ph:0:127}" "${ph:0:126}" "${ph:0:96}" "${ph}0" "0x${ph:2}" none; do
+		{ cat "$pki/hyb-none.policy"; echo "PQC_SRK_TABLE_HASH=$v"; } >"$pki/hyb-bad.policy"
+		run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
+		check "a PQC_SRK_TABLE_HASH of ${#v} characters ending in ${v: -1} is a policy error" 1 "policy-check: PQC_SRK_TABLE_HASH is not 128 hex digits" "policy: FAILED"
+	done
+	{ cat "$pki/hyb-none.policy"; echo "PQC_SRK_TABLE_HASH="; } >"$pki/hyb-bad.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
+	check "an empty PQC_SRK_TABLE_HASH is a policy error" 1 "empty value for policy key: PQC_SRK_TABLE_HASH" "policy: FAILED"
+	{ cat "$pki/hyb.policy"; echo "PQC_SRK_TABLE_HASH=$ph"; } >"$pki/hyb-bad.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
+	check "a repeated PQC_SRK_TABLE_HASH fails" 1 "repeated policy key: PQC_SRK_TABLE_HASH" "policy: FAILED"
+	{ cat "$pki/hyb-none.policy"; printf 'PQC_SRK_TABLE_HASH=%s\0%s\n' "${ph:0:64}" "${ph:64}"; } >"$pki/hyb-bad.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
+	check "a PQC_SRK_TABLE_HASH with an embedded NUL byte fails" 1 "policy-check: the policy file holds a NUL byte" "policy: FAILED"
+	# The hash files of nxpimage ahab parse are a cross-check of the computed
+	# hashes: an nxpimage whose files are changed after the parse ($HASH_EDIT,
+	# run in its output directory) fails, under the policy that passes above.
+	edit="$TMP_ROOT/spsdk-edit"
+	mkdir -p "$edit/bin"
+	{
+		printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\n' "$shim/bin/nxpimage"
+		cat <<'EOF'
+"$real" "$@"
+[ "${2:-}" = parse ] || exit 0
+while [ "$1" != -o ]; do shift; done
+cd "$2"
+eval "$HASH_EDIT"
+EOF
+	} >"$edit/bin/nxpimage"
+	chmod +x "$edit/bin/nxpimage"
+	ln -s "$shim/bin/python" "$edit/bin/python"
+	# hashedit <label> <edit> <text>: that run fails, saying <text>.
+	hashedit() {
+		run env SPSDK_VENV="$edit" HASH_EDIT="$2" "$POLICY" "$pki/hyb.bin" "$pki/hyb.policy"
+		check "$1" 1 "$3" "policy: FAILED"
+	}
+	run env SPSDK_VENV="$edit" HASH_EDIT=: "$POLICY" "$pki/hyb.bin" "$pki/hyb.policy"
+	check "the hash files as SPSDK wrote them pass the cross-check" 0 "policy: OK"
+	hashedit "a second-table hash file that holds the first table's hash fails" \
+		"cp ahab_oem0_srk0_hash.txt ahab_oem0_srk1_hash.txt" "the second SRK table hash file ahab_oem0_srk1_hash.txt matches no OEM container's own second SRK table"
+	hashedit "a first-table hash file that holds the second table's hash fails" \
+		"cp ahab_oem0_srk1_hash.txt ahab_oem0_srk0_hash.txt" "the SRK table hash file ahab_oem0_srk0_hash.txt matches no OEM container's own SRK table"
+	hashedit "a missing second-table hash file fails" "rm ahab_oem0_srk1_hash.txt" "wrote no second SRK table hash"
+	hashedit "a missing first-table hash file fails" "rm ahab_oem0_srk0_hash.txt" "wrote no SRK table hash"
+	hashedit "more second-table hash files than second tables fail" \
+		"cp ahab_oem0_srk1_hash.txt ahab_oem1_srk1_hash.txt; cp ahab_oem0_srk1_hash.txt ahab_oem2_srk1_hash.txt" "1 OEM container(s) with a second SRK table but 3 second SRK table hash file(s)"
+	hashedit "a hash file of a third table fails" "cp ahab_oem0_srk1_hash.txt ahab_oem0_srk2_hash.txt" "names neither the first nor the second SRK table"
+	for t in 0 1; do
+		hashedit "an ahab_oem0_srk${t}_hash.txt with an embedded NUL byte fails" \
+			"f=ahab_oem0_srk${t}_hash.txt; { head -c 64 \$f; printf '\\000'; tail -c +65 \$f; } >nul.tmp; mv nul.tmp \$f" \
+			"policy-check: the SRK table hash file ahab_oem0_srk${t}_hash.txt holds a NUL byte"
+	done
+fi
+# Several OEM containers: each one's second table is checked.
+if [ -n "$ph" ] && mkbin hyb-two 0:0:oem:a55::::0 0:0:oem:a55::::0; then
+	RAN_hyb_two=1
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/hyb-two.bin" "$pki/hyb.policy"
+	check "two hybrid containers sharing both SRK tables pass" 0 \
+		"policy: pqc_srk_table_hash [container 0] OK" "policy: pqc_srk_table_hash [container 1] OK" "policy: OK"
+fi
+if [ -n "$ph" ] && mkbin hyb-diff 0:0:oem:a55::::0 0:0:oem:a55::::1; then
+	RAN_hyb_diff=1
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/hyb-diff.bin" "$pki/hyb.policy"
+	check "a second hybrid container with another ML-DSA SRK table fails" 1 \
+		"policy: pqc_srk_table_hash [container 0] OK" "policy: srk_table_hash [container 1] OK" "policy: pqc_srk_table_hash [container 1] MISMATCH" "policy: FAILED"
+fi
+if [ -n "$ph" ] && mkbin hyb-one 0:0:oem:a55::::0 0:0:oem:a55; then
+	RAN_hyb_one=1
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/hyb-one.bin" "$pki/hyb.policy"
+	check "a hybrid and a classical container fail with the key, on the classical one" 1 \
+		"policy: pqc_srk_table_hash [container 0] OK" "policy: pqc_srk_table_hash [container 1] MISMATCH (container none, policy $ph)" "policy: FAILED"
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/hyb-one.bin" "$pki/hyb-none.policy"
+	check "a hybrid and a classical container fail without the key, on the hybrid one" 1 \
+		"policy: pqc_srk_table_hash [container 0] MISMATCH (container $ph, policy none)" "policy: FAILED"
+	lacks "the classical one has no pqc_srk_table_hash line without the key" "pqc_srk_table_hash [container 1]"
+fi
+# The vendor container is held to its pin and its own record, not to the key.
+if mkbin hyb-nxp 0:4:nxp:a55::::0 0:0:oem:m7 0:0:oem:a55 && nxpdigest hyb-nxp && dg=$DG; then
+	RAN_hyb_nxp=1
+	mixpol "$pki/hyb-nxp.policy" "$(<"$pki/hyb-nxp.hash")" "$dg" hyb-nxp
+	run "$REAL" "$pki/hyb-nxp.bin" "$pki/hyb-nxp.policy" "$pki/mix.yaml"
+	check "a vendor container's second SRK table is not held to the OEM key" 0 "policy: nxp_srk_table_hash [container 0] OK" "policy: OK"
+	lacks "a vendor container has no pqc_srk_table_hash line" pqc_srk_table_hash
+fi
+
 # A manifest that is missing, empty or malformed fails; never a skip.
 run "$REAL" "$bin" "$good" "$TMP_ROOT/no-such.yaml"
 check "a missing manifest fails" 1 "cannot be read" "policy: FAILED"
@@ -802,6 +979,7 @@ expect "the mixed-signer block fullf ran" test "$RAN_fullf" -eq 1
 expect "the mixed-signer block nom7 ran" test "$RAN_nom7" -eq 1
 expect "the mixed-signer block swapped ran" test "$RAN_swapped" -eq 1
 expect "the mixed-signer block distinct ran" test "$RAN_distinct" -eq 1
+expect "every hybrid block ran" test "$RAN_hyb$RAN_hyb_two$RAN_hyb_diff$RAN_hyb_one$RAN_hyb_nxp" = 11111
 
 # An export no check waited for (its case was skipped) ends before cleanup.
 for job in "${mkbin_job[@]}"; do wait "${job%% *}" || true; done

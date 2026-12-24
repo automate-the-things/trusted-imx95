@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # policy-check.sh <container.bin> <policy file> [<manifest>]: checks a signed AHAB image against the manifest and the KEY=VALUE policy file; any difference, missing field or unaccounted non-zero byte fails.
 # Policy keys: SRK_TABLE_HASH, USED_SRK_ID, SRK_REVOKE_MASK, FUSE_VERSION_MIN, SW_VERSION_MIN, NXP_CONTAINER_SHA256, NXP_SRK_TABLE_HASH, NXP_USED_SRK_ID, NXP_SRK_REVOKE_MASK, NXP_FUSE_VERSION, NXP_SW_VERSION, <NAME>_IMAGE_SHA256, <NAME>_LOAD_ADDRESS, <NAME>_ENTRY_POINT.
+# Optional: PQC_SRK_TABLE_HASH, the device's PQC SRK hash fuse; absent means that fuse is not programmed, and an OEM container with a second (ML-DSA) SRK table fails.
 # Never touches a board, fuse or key; exit 0 "policy: OK" or 1 "policy: FAILED".
 set -euo pipefail
 
@@ -22,6 +23,10 @@ manifest=${3:-$here/boot-image-manifest.yaml}
 [ -f "$bin" ] && [ -r "$bin" ] || fail "no such container: $bin"
 [ -f "$policy" ] && [ -r "$policy" ] || fail "no such (or unreadable) policy file: $policy"
 [ -s "$policy" ] || fail "empty policy file: $policy"
+# has_nul <file>: true when the file holds a NUL byte, which Bash drops on reading, or cannot be read.
+# shellcheck disable=SC2094 # both sides only read the file
+has_nul() { ! tr -d '\000' <"$1" | cmp -s - "$1"; }
+! has_nul "$policy" || fail "the policy file holds a NUL byte: $policy"
 bin=$(realpath "$bin")
 
 # num <text> <max>: the policy number parser, shared with accept.sh.
@@ -51,7 +56,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 	k=$(trim "${line%%=*}")
 	v=$(trim "${line#*=}")
 	case "$k" in
-	SRK_TABLE_HASH | USED_SRK_ID | SRK_REVOKE_MASK | FUSE_VERSION_MIN | SW_VERSION_MIN) ;;
+	SRK_TABLE_HASH | USED_SRK_ID | SRK_REVOKE_MASK | FUSE_VERSION_MIN | SW_VERSION_MIN | PQC_SRK_TABLE_HASH) ;;
 	NXP_CONTAINER_SHA256 | NXP_SRK_TABLE_HASH | NXP_USED_SRK_ID | NXP_SRK_REVOKE_MASK | NXP_FUSE_VERSION | NXP_SW_VERSION) ;;
 	[A-Z0-9_]*_IMAGE_SHA256 | [A-Z0-9_]*_LOAD_ADDRESS | [A-Z0-9_]*_ENTRY_POINT) ;;
 	*) fail "unknown policy key: $k" ;;
@@ -64,6 +69,10 @@ for k in SRK_TABLE_HASH USED_SRK_ID SRK_REVOKE_MASK FUSE_VERSION_MIN SW_VERSION_
 	[ -n "${pol[$k]+x}" ] || fail "missing policy key: $k"
 done
 [[ "${pol[SRK_TABLE_HASH]}" =~ ^[0-9a-fA-F]+$ ]] || fail "SRK_TABLE_HASH is not hex"
+# The hash of a second SRK table is always SHA-512, so its length is known.
+if [ -n "${pol[PQC_SRK_TABLE_HASH]+x}" ]; then
+	[[ "${pol[PQC_SRK_TABLE_HASH]}" =~ ^[0-9a-fA-F]{128}$ ]] || fail "PQC_SRK_TABLE_HASH is not 128 hex digits"
+fi
 num "${pol[USED_SRK_ID]}" "$MAX_ID" >/dev/null || fail "USED_SRK_ID is not an integer in 0..$MAX_ID"
 num "${pol[SRK_REVOKE_MASK]}" "$MAX_MASK" >/dev/null || fail "SRK_REVOKE_MASK is not hex or an integer in 0..$MAX_MASK (0xF)"
 num "${pol[FUSE_VERSION_MIN]}" "$MAX_FUSE" >/dev/null || fail "FUSE_VERSION_MIN is not an integer in 0..$MAX_FUSE"
@@ -97,7 +106,7 @@ for k in "${!pol[@]}"; do
 	case "$k" in *_IMAGE_SHA256 | *_LOAD_ADDRESS | *_ENTRY_POINT) printf '%s=%s\n' "$k" "${pol[$k]}" >>"$work/extras" ;; esac
 done
 
-# Account for every container against the manifest; output "I <text>" lines and one "R <index> <role> <used_srk_id> <revoke mask> <fuse_version> <sw_version> <srk table hash>" record per container.
+# Account for every container against the manifest; output "I <text>" lines and one "R <index> <role> <used_srk_id> <revoke mask> <fuse_version> <sw_version> <srk table hash> <srk table count> <second srk table hash, or none>" record per container.
 pcfg=$work/parsed/parsed_config.yaml
 [ -f "$pcfg" ] || fail "nxpimage ahab parse wrote no parsed_config.yaml"
 records=$("$venv/bin/python" -I -c '
@@ -240,45 +249,66 @@ for pos, ((role, members), w) in enumerate(zip(groups, want)):
                 sys.exit("position %d image %d: entry_point 0x%x differs from the manifest 0x%x" % (pos, j, hv[4], wv[4]))
         print("I position %d oem image entries OK" % pos)
     for k, c in members:
-        h = c.signature_block.srk_assets.compute_srk_hash().hex().upper()
-        print("R %d %s %d %d %d %d %s" % (k, role, int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), int(str(c.sw_version), 0), h))
+        srk = c.signature_block.srk_assets
+        h = srk.compute_srk_hash().hex().upper()
+        nt = srk.srk_count
+        if role == "oem" and nt not in (1, 2):
+            sys.exit("container %d: %d SRK tables, want one or two" % (k, nt))
+        h2 = srk.compute_srk_hash(1).hex().upper() if nt > 1 else "none"
+        print("R %d %s %d %d %d %d %s %d %s" % (k, role, int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), int(str(c.sw_version), 0), h, nt, h2))
 ' "$FAMILY" "$REVISION" "$bin" "$manifest" "$work/parsed" "$nxp_pin" "$work/extras" 2>"$work/inspect.log") ||
 	{ tail -n 3 "$work/inspect.log" >&2; fail "the image does not satisfy the container manifest $manifest"; }
 
-declare -a r_role=() r_id=() r_mask=() r_fuse=() r_sw=() r_hash=()
+declare -a r_role=() r_id=() r_mask=() r_fuse=() r_sw=() r_hash=() r_pqc=()
 count=0
 n_oem=0
+n_pqc=0 # OEM containers with a second SRK table
 while IFS=' ' read -r t rest; do
 	case "$t" in
 	I) echo "policy: $rest" ;;
 	R)
-		IFS=' ' read -r a b c d e g f <<<"$rest"
-		r_role[a]=$b r_id[a]=$c r_mask[a]=$d r_fuse[a]=$e r_sw[a]=$g r_hash[a]=$f
+		IFS=' ' read -r a b c d e g f nt h2 <<<"$rest"
+		r_role[a]=$b r_id[a]=$c r_mask[a]=$d r_fuse[a]=$e r_sw[a]=$g r_hash[a]=$f r_pqc[a]=$h2
 		count=$((count + 1))
-		[ "$b" != oem ] || n_oem=$((n_oem + 1))
+		if [ "$b" = oem ]; then
+			n_oem=$((n_oem + 1))
+			[ "$nt" -lt 2 ] || n_pqc=$((n_pqc + 1))
+		fi
 		;;
 	esac
 done <<<"$records"
 [ "$count" -ge 1 ] || fail "the image holds no container"
 [ "$n_oem" -ge 1 ] || fail "no OEM container: nothing in the image is signed with the OEM SRK table"
 
-# Each SPSDK srk0_hash file must match a hash computed from an OEM container's own SRK table.
+# Each SPSDK srk0_hash (srk1_hash) file must match a hash computed from an OEM container's own first (second) SRK table.
 nf=0
+nf2=0
 for f in "$work"/parsed/ahab_*_hash.txt; do
 	[ -f "$f" ] || continue
 	[ -s "$f" ] || fail "an SRK table hash file is empty: $(basename "$f")"
+	! has_nul "$f" || fail "the SRK table hash file $(basename "$f") holds a NUL byte"
 	h=$(tr -d '[:space:]' <"$f")
 	h=${h^^}
 	[[ "$h" =~ ^[0-9A-F]+$ ]] || fail "the SRK table hash in $(basename "$f") is not hex"
+	case "$(basename "$f")" in
+	*_srk0_hash.txt) t=0 what="SRK table" ;;
+	*_srk1_hash.txt) t=1 what="second SRK table" ;;
+	*) fail "$(basename "$f") names neither the first nor the second SRK table" ;;
+	esac
 	found=1
 	for ((i = 0; i < count; i++)); do
-		{ [ "${r_role[$i]}" = oem ] && [ "${r_hash[$i]}" = "$h" ]; } && found=0
+		[ "$t" = 0 ] && own=${r_hash[$i]} || own=${r_pqc[$i]}
+		{ [ "${r_role[$i]}" = oem ] && [ "$own" = "$h" ]; } && found=0
 	done
-	[ "$found" = 0 ] || fail "the SRK table hash file $(basename "$f") matches no OEM container's own SRK table"
-	nf=$((nf + 1))
+	[ "$found" = 0 ] || fail "the $what hash file $(basename "$f") matches no OEM container's own $what"
+	[ "$t" = 0 ] && nf=$((nf + 1)) || nf2=$((nf2 + 1))
 done
 [ "$nf" -ge 1 ] || fail "nxpimage ahab parse wrote no SRK table hash"
 [ "$nf" -eq "$n_oem" ] || [ "$nf" -eq 1 ] || fail "$n_oem OEM container(s) but $nf SRK table hash file(s)"
+if [ "$n_pqc" -ge 1 ]; then
+	[ "$nf2" -ge 1 ] || fail "nxpimage ahab parse wrote no second SRK table hash"
+	[ "$nf2" -eq "$n_pqc" ] || [ "$nf2" -eq 1 ] || fail "$n_pqc OEM container(s) with a second SRK table but $nf2 second SRK table hash file(s)"
+fi
 
 # --- Compare, one line per field per container.
 bad=0
@@ -319,10 +349,20 @@ cmp_role() {
 		report "${pre}sw_version$sfx" "$r" "${r_sw[$i]}" ">= $psw"
 	fi
 }
+# cmp_pqc <index> <suffix>: an OEM container's second SRK table against
+# PQC_SRK_TABLE_HASH, each "none" when absent; no line when both are.
+cmp_pqc() {
+	local have=${r_pqc[$1]} want=${pol[PQC_SRK_TABLE_HASH]:-none} r
+	[ "$want" = none ] || want=${want^^}
+	[ "$have $want" != "none none" ] || return 0
+	[ "$have" = "$want" ] && r=0 || r=1
+	report "pqc_srk_table_hash$2" "$r" "$have" "$want"
+}
 for ((i = 0; i < count; i++)); do
 	[ "$count" -eq 1 ] && sfx= || sfx=" [container $i]"
 	if [ "${r_role[$i]}" = oem ]; then
 		cmp_role "$i" "$sfx" "${pol[SRK_TABLE_HASH]}" "${pol[USED_SRK_ID]}" "${pol[SRK_REVOKE_MASK]}" "${pol[FUSE_VERSION_MIN]}" "${pol[SW_VERSION_MIN]}" ""
+		cmp_pqc "$i" "$sfx"
 	else
 		cmp_role "$i" "$sfx" "${pol[NXP_SRK_TABLE_HASH]}" "${pol[NXP_USED_SRK_ID]}" "${pol[NXP_SRK_REVOKE_MASK]}" "${pol[NXP_FUSE_VERSION]}" "${pol[NXP_SW_VERSION]}" "nxp_"
 	fi

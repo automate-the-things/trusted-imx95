@@ -411,6 +411,16 @@ tree gaps-row-added; swap "$DESIGN" "| Secure monitor (TF-A BL31) |" "| U-Boot S
 gaps "a row added to the stage table" FAIL "knows no row 'U-Boot SPL'"
 tree gaps-row-renamed; swap "$DESIGN" "| Cortex-M7 image |" "| Cortex-M7 firmware |"
 gaps "a row renamed" FAIL "knows no row 'Cortex-M7 firmware'" "has no row 'Cortex-M7 image'"
+tree gaps-row-missing; swap "$DESIGN" "$NL| First boot loader (U-Boot SPL) |" "$NL$NL| First boot loader (U-Boot SPL) |"
+gaps "a stage table cut in two" UNKNOWN "the section has 2 tables"
+python3 -I - "$D/$DESIGN" <<'EOF'
+import sys
+from pathlib import Path
+page = Path(sys.argv[1])
+lines = page.read_text().replace("\n\n| First boot loader", "\n| First boot loader").splitlines(True)
+page.write_text("".join(line for line in lines if not line.startswith("| First boot loader (U-Boot SPL) |")))
+EOF
+gaps "no row for U-Boot SPL" FAIL "the stage table has no row 'First boot loader (U-Boot SPL)'"
 tree gaps-row-twice; swap "$DESIGN" "| Cortex-M7 image |" "| System Manager |"
 gaps "a row given twice" FAIL "the row 'System Manager' twice"
 tree gaps-no-table; swap "$DESIGN" "## Stage table" "## Stages"

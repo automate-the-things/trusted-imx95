@@ -1,5 +1,8 @@
 # The xkmsd board run
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 The host and board steps of row 382's plan (`docs/plans/382.md`, "Host and
 board steps"), in order. Each step gives its command, what it proves, what it
 leaves on the board and how to put the board back. Targets, directories,
@@ -21,11 +24,9 @@ partition, needs rework or arms tamper detection. A record or a note taken
 from a step names none of the placeholders' values: no address, host name,
 passphrase or key goes into this repository.
 
-Plan 382's question Q1 asks whether a full restore may be run on the real
-board as evidence for this row. Its recommended answer is no, and it is
-accepted (owner decision 1873, queue item 456: every recommendation of the
-board-row plans accepted as written): a full restore (the eMMC user area and
-both boot partitions) is not a step of this run. It returns the board to
+A full restore is not run on the real board as evidence for this row: a full
+restore (the eMMC user area and both boot partitions) is not a step of this
+run. It returns the board to
 stock, which erases xkmsd, its configuration, the key store and the deploy
 backups (they are on the same eMMC), and a boot-partition write that is
 interrupted leaves a board that starts only from another boot source. The
@@ -50,8 +51,10 @@ as its own step that needs the owner's approval.
     scripts/xkms/xkmsd-deploy.sh --dry-run <target> <dir>/repro-1/<commit>
     scripts/xkms/xkmsd-deploy.sh --barrier-status <target>
 
-Then, on the board, check that `kexec` and `/boot/Image` are present and that
-the free space the dry run asks for is there.
+Then, on the board, check that `kexec` and `/boot/Image` are present. The dry
+run contacts nothing and gives no free-space figure. The deploy in B2 measures
+the space itself and refuses, with xkmsd still running, when there is too
+little.
 
 - Proves: the board is fit for the steps below.
 - Leaves on the board: nothing.
@@ -64,7 +67,8 @@ the free space the dry run asks for is there.
 
 - Proves: the deploy takes a backup with its `SHA256SUMS`, installs the H1
   binary and passes its health check; xkmsd is unsealed afterwards.
-- Leaves on the board: the new binary and a new backup directory `<stamp>`.
+- Leaves on the board: the new binary and a new backup directory `<stamp>`. A
+  successful deploy deletes all but the newest 5 backups (`XKMS_KEEP`).
 - Put back: `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <target>`, then
   unseal with `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file
   <passphrase file> <target>`.
@@ -72,11 +76,17 @@ the free space the dry run asks for is there.
 ## B3: automatic rollback
 
 A deploy made to fail its health check. The candidate trigger is a port no
-listener owns, shown first on the fake board in
-`test/xkms_board_tools_deploy_rollback_test.sh`:
+listener owns. On the fake board, `test/xkms_board_tools_deploy_probe_test.sh`
+shows that such a port fails the deploy, and
+`test/xkms_board_tools_deploy_rollback_test.sh` shows the restore after a
+failed health check:
 
     XKMS_PORT=<unused port> scripts/xkms/xkmsd-deploy.sh \
         --unseal-file <passphrase file> <target> <dir>/repro-1/<commit>
+
+The deploy exits 1. The check after the restore uses the same wrong port, so it
+also prints `restored, but the old build is unhealthy too`. Both are expected
+here.
 
 - Proves: the deploy rolls back by itself: the binary, `/etc/xkms` and
   `/var/lib/xkms` hash equal to the backup's `SHA256SUMS`, and the unit was
@@ -86,6 +96,9 @@ listener owns, shown first on the fake board in
   daemon is sealed.
 
 ## B4: manual rollback
+
+This erases every key and setting made since `<stamp>` and takes no backup
+first.
 
     scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <target>
 
@@ -116,9 +129,8 @@ Then check the record on the host:
 (its `go-xkms-commit:` line). `record-check.sh` passes only when the verdict is
 PASS, every script of the suite's order passed, `diskfull` and `powerloss`
 ran (the destructive run), the soak itself spans at least the soak hours
-asked, the
-record's go-xkms commit equals the manifest's, every line is one of the
-fields `suite.sh` writes (any other line fails by its number), and no line
+asked, the record's go-xkms commit equals the manifest's, every line is one of
+the fields `suite.sh` writes (any other line fails by its number), and no line
 holds an address, a host name or key material. `--soak-hours` is the checker's own option
 (default 1, as `suite.sh`'s). The soak's length comes only from the record's
 `soak-start:` and `soak-end:` stamps, which `soak.sh` writes around its load
@@ -130,17 +142,19 @@ contents into a log.
 
 - Proves: every acknowledged write survives a restart, `kill -9`, a sysrq
   reboot, a full disk and concurrent clients; the record is checked.
-- Leaves on the board: the `bi-*` test keys in the daemon; a temporary filler
-  file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
+- Leaves on the board: the `bi-*` test keys and certificates in the daemon; a
+  temporary filler file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
   reboot.
-- Put back: unseal after the reboot as in B2; the `bi-*` keys stay (they are
-  test keys and name themselves so).
+- Put back: the suite unseals xkmsd after each restart and the reboot; unseal
+  as in B2 only if that failed. The `bi-*` keys and certificates stay (they are
+  test data and name themselves so).
 
 ## B6: rescue boot, verify only (board, RAM only)
 
-With xkmsd stopped:
-
     scripts/board-rescue/restore.sh <target> <stock backup> --verify-only
+
+The script stops xkmsd itself. It exits 1 here, because the user area differs
+from the stock backup. Judge the step by the line for each device.
 
 - Proves: the board's own kernel boots the rescue system, its network and
   session key work, all three eMMC devices read, and the boot partitions hash
@@ -162,9 +176,10 @@ From Linux on the board, hash `mmcblk0boot0` and `mmcblk0boot1` and read their
 
 and the same reads again.
 
-- Proves: the whole write path on the real board (authenticated chunks,
-  read-back, the `force_ro` sequence, the reboot), and the reads before and
-  after are equal.
+- Proves: the restore's steps on the real board, against stand-ins in RAM
+  (authenticated chunks, read-back, the `force_ro` sequence, the reboot), and
+  the reads before and after are equal. It proves nothing about writes to the
+  real eMMC or its `force_ro` files.
 - Leaves on the board: RAM only; one reboot.
 - Put back: unseal after the reboot as in B2; remove `<rehearsal dir>` when
   the run is recorded.

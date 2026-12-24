@@ -14,8 +14,8 @@ SUMMARY = "root's authorized_keys for the debug image (key-only ssh), from a key
 # the file again and stops on a line that is not an OpenSSH public key.
 #
 # The production image does not name this recipe and installs no ssh server.
-LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 TRUSTED_IMX95_DEBUG_SSH_PUBKEY ??= ""
 

@@ -11,7 +11,7 @@ The host-side check of a captured board boot against the pinned build (step (c))
 
 ## Scope
 
-The owner's decision of 2026-11-17, recorded in [SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) and approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:
+The owner's decision recorded in [SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) settles the secure world's scope:
 
 - **Cortex-A55.** The secure world is Trusted Firmware-A (BL31) from NXP's `imx-atf`, at the revision the
   named NXP Linux BSP release carries (the owner's decision, `bsp.lock`), and NXP's BSP OP-TEE OS, at the revision that same release
@@ -36,7 +36,7 @@ What the scope leaves in force or does not settle:
   clear (RM00284 §2.4, §3.2), so those keys are not where the board's enclave-held keys go.
 - Whether the BSP release's `imx-atf` revision boots on the FRDM-IMX95-PRO is not confirmed here.
 - No document in the references gives the i.MX 95's TrustZone configuration in full; see [Missing](#missing)
-  ([references/README.md](../references/README.md), "Still missing").
+  ([references/README.md](../references/README.md), "Missing documents").
 
 ## The cores
 
@@ -75,8 +75,9 @@ state on the Cortex-A55 opens a session to the enclave is not given by RM00284 a
 
 ## The SE051 secure element
 
-The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Its documentation is missing, and
-whether it holds any key, or which world reaches it, is open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
+The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Where to get its
+documentation is listed in [references/README.md](../references/README.md). Whether it holds any key, or which world
+reaches it, is an open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## What trusted-firmware's `imx95` row assumes
 
@@ -117,7 +118,7 @@ step that breaks one stops; none of them is waived for a test.
 - Every DMA master behind the SMMU has an `iommu-map` entry, which `scripts/dma-posture-check.py` checks
   (`dt-master`). Requester ID `0x8` of `rcec@1,0` on the NETC bus is in no entry. This is an open finding, named in
   `platform-image/dt-open-findings.txt`, which `scripts/platform-image-dt-check.sh` reads and reports as open in place
-  of a failure until a board capture shows whether the collector is bound and issues DMA; no stream ID is guessed
+  of a failure until a capture shows whether the collector issues DMA; no stream ID is guessed
   (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
 - Unused PCIe and M.2 slots are disabled in the device tree. This is an open finding: which slots the product uses
   is not decided, and the device tree keeps the BSP's enablement.
@@ -156,12 +157,14 @@ step that breaks one stops; none of them is waived for a test.
   signing.
 - A production image ships no System Manager monitor: its build sets the monitor off explicitly rather than relying on
   a default. The development build's monitor setting ([system-manager-config/build.md](../system-manager-config/build.md))
-  is not a production setting (proposed, pending owner questions 260, 270, 281 and 296).
+  is not a production setting: a build with the monitor is never signed with the production key (accepted, owner
+  questions 260, 270 and 296, answered in [plan 379](../plans/379.md#open-questions), Q2). The debug domain of the
+  shipped System Manager is still open (owner question 281).
 - Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed,
   pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
-- Debug-disable fuses, the OEM locked state and field return are irreversible (IMX95RM §16.2.2) and are never
-  set without the owner's explicit approval. Development boards stay OEM open (proposed, pending owner question 82).
+- Debug-disable fuses, the OEM locked state and field return are irreversible (life-cycle states: IMX95RM §16.2.2)
+  and are never set without the owner's explicit approval. Development boards stay OEM open (proposed, pending owner question 82).
 
 ### TF-A release settings
 
@@ -199,7 +202,9 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 
 - No RPMB key is programmed before the life-cycle close, and nothing a production device must keep in the field is
   written to OP-TEE secure storage before it; programming the RPMB key is a provisioning-station step
-  ([ftpm/README.md](../ftpm/README.md#nv-storage)) (proposed, pending owner questions 229 and 230). This does not forbid the fTPM's persistent NV on development
+  ([ftpm/README.md](../ftpm/README.md#nv-storage)). The order, after the close and at the station, is settled (owner
+  question 230; [SPEC.md](../SPEC.md), row `ftpm`). Who writes the key, and how, is open (owner question 229), and the
+  rule on what may be stored before the close is proposed. This does not forbid the fTPM's persistent NV on development
   boards, which stay OEM open: [SPEC.md](../SPEC.md) (row `ftpm`) keeps it in OP-TEE secure storage on the REE file
   system, with no rollback protection, and a full-image flash erases it.
 - `CFG_RPMB_WRITE_KEY` and `CFG_RPMB_TESTKEY` are development settings only.
@@ -247,16 +252,16 @@ anything; such a change needs the owner's explicit approval first.
 
 - The i.MX 95 Security Reference Manual: the boot ROM's hand-off to each core and its security state, and the
   fuses that lock the configuration ([SPEC.md](../SPEC.md), `secure-world` row;
-  [references/README.md](../references/README.md), "Still missing").
-- The System Manager documentation: whether the System Manager assigns cores, memory or peripherals to a security
-  state, and how ([SPEC.md](../SPEC.md), `system-manager-config` row).
-- The NXP Linux BSP documentation: what secure-world software NXP's Linux BSP runs on the Cortex-A55, and the
-  interface between it and Linux ([SPEC.md](../SPEC.md), `platform-image` row).
-- The OP-TEE configuration that enables the PKCS#11 TA; the firmware TPM TA's configuration and revision are the
-  `ftpm` row's ([ftpm/](../ftpm/README.md)).
+  [references/README.md](../references/README.md), "Missing documents").
+- From the System Manager documentation, whose source [references/README.md](../references/README.md) lists:
+  whether the System Manager assigns cores, memory or peripherals to a security state, and how
+  ([SPEC.md](../SPEC.md), `system-manager-config` row).
+- From the NXP Linux BSP documentation (UG10163, UG10164, listed there too): what secure-world
+  software NXP's Linux BSP runs on the Cortex-A55, and the interface between it and Linux ([SPEC.md](../SPEC.md), `platform-image` row).
 - Which security state may open an enclave session, and whether the enclave distinguishes callers by core or
   security state: not in the RM00284 sections cited in [SPEC.md](../SPEC.md).
-- The SE051 documentation ([SPEC.md](../SPEC.md), `secure-key-handling` row).
+- What the SE051 offers beside the enclave: its documentation, whose source
+  [references/README.md](../references/README.md) lists, is not used here ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## Open questions
 

@@ -21,7 +21,7 @@ IMAGE_FEATURES += "tools-debug package-management"
 # leaves out (bash, gdb, strace, imx-test).
 IMAGE_INSTALL:append = " bash gdb strace imx-test"
 
-# SPEC row ftpm, issue #378 (provisional; the fTPM design,
+# SPEC row ftpm, issue #378 (the fTPM design,
 # docs/ftpm/build.md): tpm2-tools to talk to /dev/tpmrm0 during
 # bring-up. The production image already carries tpm2-tools through the
 # fTPM EK provisioning package (recipes-security/ftpm), which needs it; the

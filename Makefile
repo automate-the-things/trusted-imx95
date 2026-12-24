@@ -79,7 +79,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	measured-boot-check integration-test-measured-boot \
@@ -317,7 +317,7 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
 
-platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; the node is initialised and unsealed first, every netface.sh phase runs, and a step that fails fails the run, never SKIP (needs network, Go, gcc, libusb headers, openssl, ss, ip, setpriv, python3 and user namespaces; not in integration-test-platform-image)
 	@scripts/platform-image-xkmsd-netface.sh
 
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
@@ -665,7 +665,7 @@ export MB_CAPTURE MB_STAGES
 
 measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list and no other; UNKNOWN while a stage is unset); host-side, no TPM
 	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
-	@set --; [ -z "$$MB_STAGES" ] || set -- --stages "$$MB_STAGES"; python3 -I scripts/measured-boot-check.py "$$@" "$$MB_CAPTURE"
+	@python3 -I scripts/measured-boot-check.py --stages "$${MB_STAGES:-measured-boot/stages.txt}" "$$MB_CAPTURE"
 
 integration-test-measured-boot: ## Integration test of the measured-boot-chain row: make measured-boot-check end to end on captures written at run time
 	@bash test/integration/measured_boot_test.sh
@@ -705,6 +705,20 @@ export DL_CAPTURE
 device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed); host-side, no board, verifies no signature
 	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
+
+# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# (as MB_CAPTURE above): Make expands a command-line value when it exports it, so one holding a
+# dollar sign is refused. A value from the environment is passed on as it is.
+ifeq ($(origin MBL_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MBL_CAPTURE)),)
+$(error manifest-evidence-capture-check: a command-line MBL_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MBL_CAPTURE='<dir>' make manifest-evidence-capture-check)
+endif
+endif
+export MBL_CAPTURE
+
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log and ima-list (each parses to its end), ek-certificate (its key is the EK of bundle.json), fuses-unchanged; host-side, no board, verifies no signature
+	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
 srk-hash-check: ## Compare the SRK table hash of four public SRK PEMs with an expected-hash file (SRK_EXPECTED=<file> SRK_FILES="<srk0> <srk1> <srk2> <srk3>"; pinned SPSDK; host-side only, no fuse)
 	@[ -n "$$SRK_EXPECTED" ] && [ -n "$$SRK_FILES" ] || { echo "srk-hash-check: set SRK_EXPECTED=<file> and SRK_FILES=\"<srk0> <srk1> <srk2> <srk3>\""; exit 2; }

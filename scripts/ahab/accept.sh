@@ -7,7 +7,8 @@
 #        container signed (an unsigned container passes nxpimage verify);
 #   2.2  the trust anchor: each container against the anchor of its role and
 #        each OEM container's image entries against the manifest
-#        (scripts/ahab/policy-check.sh: manifest, vendor pin, srk_table_hash);
+#        (scripts/ahab/policy-check.sh: manifest, vendor pin, srk_table_hash,
+#        pqc_srk_table_hash);
 #   2.3  revocation and the version floors (policy-check.sh: used_srk_id,
 #        srk_revoke_mask, fuse_version, sw_version), and the used SRK index
 #        not revoked by the policy's own revoke mask.
@@ -183,6 +184,9 @@ mismatches() {
 	return 0
 }
 
+# anchor_mismatches: the MISMATCH lines of the trust anchors, stage 2.2's.
+anchor_mismatches() { mismatches 'srk_table_hash|pqc_srk_table_hash'; }
+
 compared() {
 	local l
 	while IFS= read -r l; do
@@ -195,7 +199,7 @@ stage22() {
 	local m
 	policycheck
 	compared || early 2.2
-	m=$(mismatches srk_table_hash)
+	m=$(anchor_mismatches)
 	if [ -n "$m" ]; then
 		printf '%s\n' "$m" >"$work/policy.ev"
 		reject 2.2 anchor "${m%%$'\n'*}" "$work/policy.ev"
@@ -252,7 +256,7 @@ stage23() {
 	fi
 	# Anything else policy-check.sh refused is a rejection too: never accept
 	# on a failed check. Run alone, 2.3 leaves an anchor mismatch to 2.2.
-	[ "$pc_rc" = 0 ] || [ -n "$(mismatches srk_table_hash)" ] || { tail -n 5 "$work/policy.log" >"$work/policy.ev"; reject 2.3 policy "policy-check.sh failed" "$work/policy.ev"; }
+	[ "$pc_rc" = 0 ] || [ -n "$(anchor_mismatches)" ] || { tail -n 5 "$work/policy.log" >"$work/policy.ev"; reject 2.3 policy "policy-check.sh failed" "$work/policy.ev"; }
 	echo "stage 2.3: PASS"
 }
 

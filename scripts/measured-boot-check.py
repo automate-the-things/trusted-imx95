@@ -51,13 +51,13 @@ gaps reads no capture. It prints one line, PASS when the repository's list of
 stages and two pages agree: every stage section of docs/ftpm/measured-boot.md is
 named by a line of the list, every line names a stage section of that page, and
 the stages of the list are those of the stage table in
-docs/measured-boot-chain/README.md plus U-Boot SPL, which has no row there.
+docs/measured-boot-chain/README.md.
 
 EV_NO_ACTION events are parsed, not replayed and matched to no stage: they extend
-no PCR. log-replay
-is UNKNOWN when no event extends a PCR, when the log holds a startup-locality
-event (it changes the start value of PCR 0), when pcr-values.txt lacks a bank of
-the header or a PCR the check needs, and when this Python has no hash for a bank.
+no PCR. log-replay is UNKNOWN when no event extends a PCR, when the log holds a
+startup-locality event (it changes the start value of PCR 0), when pcr-values.txt
+lacks a bank of the header or a PCR the check needs, and when this Python has no
+hash for a bank.
 
 No file names the hash of the quote. It is the hash of the signing scheme, and
 it is taken from the length of the PCR digest in quote.msg: 32 bytes is SHA-256,
@@ -144,6 +144,7 @@ STAGE_ROWS = {
     "Boot ROM, enclave firmware": ("enclave-firmware",),
     "System Manager": ("system-manager",),
     "Cortex-M7 image": ("cortex-m7",),
+    "First boot loader (U-Boot SPL)": ("u-boot-spl",),
     "Secure monitor (TF-A BL31)": ("bl31",),
     "Secure OS (OP-TEE OS)": ("op-tee",),
     "Firmware TPM trusted application": ("ftpm-ta",),
@@ -151,8 +152,6 @@ STAGE_ROWS = {
     "Kernel, command line, initrd": ("kernel", "command-line", "initrd"),
     "User space (IMA)": ("ima",),
 }
-# The stage that has a section on the gaps page and no row in the stage table.
-STAGE_WITHOUT_ROW = "u-boot-spl"
 # The sections of the gaps page that are about no stage.
 OTHER_SECTIONS = ("Sources", "Boot flow", "Summary")
 
@@ -814,7 +813,7 @@ def check_gaps():
     failed.extend(f"the stage table has the row '{r}' twice" for r in dict.fromkeys(rows) if rows.count(r) > 1)
 
     ids = [s.id for s in stages]
-    known = [i for row in STAGE_ROWS.values() for i in row] + [STAGE_WITHOUT_ROW]
+    known = [i for row in STAGE_ROWS.values() for i in row]
     differ(ids, known, f"{STAGES.name} has a stage {{}} that the stage table does not have")
     differ(known, ids, f"{STAGES.name} has no stage {{}}")
     if failed:

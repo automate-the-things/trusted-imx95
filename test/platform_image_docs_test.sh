@@ -155,8 +155,15 @@ for entry in "rootfs-audit.md|$stale_rootfs" "sbom-check.md|$stale_sbom" "build.
 		test "${OUT##*no link to real-build-checks.md*}" != "$OUT"
 done
 
-# The eMMC layout states the measured size of imx-boot.tagged, as recorded.
-expect "emmc-layout.md states the measured imx-boot.tagged size" grep -qF '3197992' "$ROOT/docs/platform-image/emmc-layout.md"
+# The eMMC layout states the measured size of imx-boot.tagged, as recorded: the
+# number is read from the record's wic layout check, so a new record needs the same
+# number here.
+size=$(sed -n '/--uboot-size [0-9]/{s/.*--uboot-size \([0-9][0-9]*\).*/\1/p;q;}' "$ROOT/docs/platform-image/real-build-checks.md")
+expect "real-build-checks.md records the imx-boot.tagged size" test -n "$size"
+expect "emmc-layout.md states the recorded imx-boot.tagged size" grep -qwF -e "${size:-no size recorded}" "$doc"
+sed "s/${size:-no size recorded}/1${size}/g" "$doc" >"$TMP_ROOT/emmc-size.md"
+run grep -wF -e "${size:-no size recorded}" "$TMP_ROOT/emmc-size.md"
+check "an emmc-layout.md copy with another size is reported" 1
 
 # section FILE HEADING: the lines of FILE under the level-2 HEADING, up to the
 # next level-2 heading. Exits 2 when it cannot read FILE.
@@ -258,8 +265,10 @@ run check_arch "$TMP_ROOT/arch-nomissing.md"
 check "an architecture.md copy without the Missing heading is reported (exit 1)" 1 "has no Missing section"
 
 # check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
-# merged pull request (#158 merged), and the page says that nothing writes the
-# eMMC boot partitions.
+# merged pull request (#158 merged), and the page says that a boot of the
+# test image does not write the eMMC boot partitions.
+# One sentence, so a "nothing" or "never" elsewhere does not count.
+EMMC_NO_WRITE_RE='(nothing|never|not |none )[^.]*(write|written)[^.]*boot partition'
 check_emmc_questions() {
 	local f=$1 q n=0
 	[ -f "$f" ] && [ -r "$f" ] || {
@@ -276,9 +285,8 @@ check_emmc_questions() {
 		n=$((n + 1))
 		;;
 	esac
-	# One sentence, so a "nothing" or "never" elsewhere does not count.
-	[[ $(tr -s '[:space:]' ' ' <"$f") =~ (nothing|never|"not "|"none ")[^.]*(write|written)[^.]*"boot partition" ]] || {
-		echo "emmc-layout.md does not say that nothing writes the boot partitions"
+	[[ $(tr -s '[:space:]' ' ' <"$f") =~ $EMMC_NO_WRITE_RE ]] || {
+		echo "emmc-layout.md does not say that a test boot leaves the boot partitions unwritten"
 		n=$((n + 1))
 	}
 	[ "$n" -eq 0 ] || return 1
@@ -286,17 +294,22 @@ check_emmc_questions() {
 
 run check_emmc_questions "$doc"
 check "check_emmc_questions exits 0 on emmc-layout.md" 0
-expect "emmc-layout.md's open questions wait on no merged PR, and nothing writes the boot partitions" test -z "$OUT"
+expect "emmc-layout.md's open questions wait on no merged PR, and a test boot writes no boot partition" test -z "$OUT"
 
 insert_after "$doc" '## Open questions' '3. Waits on PR #158.' "$TMP_ROOT/emmc-158.md"
 run check_emmc_questions "$TMP_ROOT/emmc-158.md"
 check "an emmc-layout.md copy whose questions wait on PR #158 is reported (exit 1)" 1 "merged PR #158"
 
-emmc=$(<"$doc")
-printf '%s\n' "${emmc//nothing writes/the test image writes}" >"$TMP_ROOT/emmc-writes.md"
+# The copy turns each sentence the check accepts into its opposite, whatever its words.
+# The new text does not hold "boot partition", so the loop ends.
+emmc=$(tr -s '[:space:]' ' ' <"$doc")
+while [[ $emmc =~ $EMMC_NO_WRITE_RE ]]; do
+	emmc=${emmc/"${BASH_REMATCH[0]}"/the test image writes boot0 and boot1}
+done
+printf '%s\n' "$emmc" >"$TMP_ROOT/emmc-writes.md"
 run check_emmc_questions "$TMP_ROOT/emmc-writes.md"
 check "an emmc-layout.md copy that lets a test image write the boot partitions is reported (exit 1)" 1 \
-	"does not say that nothing writes the boot partitions"
+	"does not say that a test boot leaves the boot partitions unwritten"
 
 rm -f "$TMP_ROOT/no-such-emmc.md"
 run check_emmc_questions "$TMP_ROOT/no-such-emmc.md"
