@@ -261,9 +261,12 @@ def secret_errors(rec):
         declared[path] = None
         if path.startswith("$.payload_hashes["):
             continue  # nested_errors checks these, lowercase included
-        if not (re.fullmatch(r"[0-9A-Fa-f]+", value) and len(value) in widths):
-            errs.append("%s: hash must be hex of exactly %s characters" % (
-                path, " or ".join(str(w) for w in widths)))
+        allowed = " or ".join(str(w) for w in widths)
+        if path == "$.boot_image_digest":
+            if not (LOWER_HEX_RE.fullmatch(value) and len(value) in widths):
+                errs.append("%s: must be a lowercase hex string of %s characters" % (path, allowed))
+        elif not (re.fullmatch(r"[0-9A-Fa-f]+", value) and len(value) in widths):
+            errs.append("%s: hash must be hex of exactly %s characters" % (path, allowed))
 
     def walk(node, path):
         if isinstance(node, dict):
