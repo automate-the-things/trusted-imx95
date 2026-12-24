@@ -87,6 +87,10 @@ free space or the build directory.
 **4. Deploy.** xkmsd stops while the script backs it up and installs the new
 program.
 
+Ctrl-C is safe: before the installation begins nothing is installed, and after it
+the script restores the backup. Let it finish; the exit code is then 130. Unseal
+xkmsd again if it was stopped.
+
     scripts/xkms/xkmsd-deploy.sh --unseal-file <passphrase file> \
         <board> build/xkms/<commit>
 
@@ -297,7 +301,10 @@ script here writes them.
 | Preflight refuses a mount point or a symlink | the deploy swaps these paths whole | use plain directories; on the platform image use a new image |
 | `staging failed; the board still runs the old binary` | the upload's hash or version is wrong, or the program does not run on the board | build again, then deploy again |
 | `backup failed; nothing was installed` | xkmsd did not stop, or the backup could not be written or does not verify | read the line above it; check free space; the script starts xkmsd again, so unseal it |
-| `FAILED: ...; restoring backup <stamp>` | the new build could not be installed, did not start, did not pass its health check, or could not be unsealed (a wrong passphrase, for example) | the old build is back but may be sealed; unseal it, then read `journalctl -u xkmsd` on the board |
+| `FAILED: ...; restoring backup <stamp>` | the new build could not be installed, did not start, did not pass its health check, or could not be unsealed (a wrong passphrase, for example), or the deploy was interrupted | the old build is back but may be sealed; unseal it, then read `journalctl -u xkmsd` on the board |
+| `interrupted by <signal> before backup <stamp>; the old xkmsd was never stopped` | the deploy was interrupted early | nothing changed; deploy again |
+| `interrupted by <signal> during backup <stamp>; nothing was installed; starting the old xkmsd` | the deploy was interrupted while it made the backup | the old xkmsd is started again, sealed; unseal it, then deploy again |
+| `START FAILED: xkmsd may be stopped; the old binary and data are in place; ...` | the old xkmsd could not be started again | start the unit on the board, then read `journalctl -u xkmsd` |
 | `restored, but the old build is unhealthy too` | the check fails for both builds, for example because `XKMS_PORT` is wrong | check the port, then the unit's log |
 | `RESTORE FAILED: the backup is in ...` | the automatic restore stopped | do not delete that backup; read the lines above it |
 | `invalid REST port: 0` | the configuration names no port | see [Configuration](#the-production-file-does-not-start) |

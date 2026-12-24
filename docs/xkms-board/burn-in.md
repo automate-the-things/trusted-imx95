@@ -131,7 +131,9 @@ is kept in `<work>/<script>.log`. The suite stops after the first script that
 prints a CRITICAL line and carries on after a plain FAIL. It prints
 `SUMMARY suite: PASS|FAIL|CRITICAL` and exits 0 only on PASS. `--dry-run`
 prints the plan and contacts nothing. The suite does not run `netface.sh` or
-`tlsposture.sh`; run them on their own.
+`tlsposture.sh`; run them on their own. Ctrl-C ends the suite once the
+running script has ended: no further script starts and no `SUMMARY suite` line is
+printed.
 
 The run record `<work>/suite-record.txt` has one `name: value` line each:
 
@@ -209,6 +211,9 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 The scripts' `--help` and `--dry-run` are tested. The unseal after each restart, `suite.sh` and its record are tested against a
 fake board that re-seals on every start (`test/xkms_board_tools_unseal_test.sh`).
+The removal of the private test keys and an interrupted `functional.sh`,
+`soak.sh` or `suite.sh` are tested against the same kind of fake board
+(`test/xkms_board_tools_burnin_keys_test.sh`).
 `functional.sh` has run against a local embedded keystore. `netface.sh` is
 tested against a local fake xkmsd (`test/xkms_burnin_netface_test.sh`) and
 `tlsposture.sh` against local TLS fakes and mutants

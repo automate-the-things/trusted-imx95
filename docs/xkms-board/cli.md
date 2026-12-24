@@ -129,7 +129,8 @@ that backup, keys included, and takes no backup first.** It checks the backup's
 hashes, puts all three back, starts xkmsd and checks its health. xkmsd is left
 sealed. If xkmsd was not running when the backup was taken, it is left stopped,
 and the command exits 1 at the health check. `<stamp>` is required and is the name of a directory in
-`/var/backups/xkms`.
+`/var/backups/xkms`. Once begun, a rollback is finished: Ctrl-C, a lost
+terminal or a TERM signal does not stop it.
 
     scripts/xkms/xkmsd-deploy.sh --rollback <stamp> --dry-run <board>
 
@@ -179,7 +180,7 @@ you. Its first line is the barrier passphrase and must not be empty.
 | Exit | Meaning |
 | --- | --- |
 | 0 | done; for `--barrier-status`, xkmsd answered, sealed or not |
-| 1 | any refusal or failure, a deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
+| 1 | any refusal or failure, a failed deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
 | 2 | the wrong number of arguments for a deploy or a rollback |
 | 129, 130, 143 | a deploy interrupted by HUP, INT (Ctrl-C) or TERM, whether or not the restore worked: read the last lines |
 
@@ -249,7 +250,7 @@ each one proves. `<board>` is the one positional argument.
 | `XKMS_READY_WAIT` | `120` | seconds a restarted xkmsd has to answer |
 | `XKMS_KILL_WAIT` | `3` | seconds after a `kill -9` before a start |
 | `XKMS_REBOOT_WAIT` | `15` | seconds after a hard reboot before the first poll |
-| `BI_CTL_TIMEOUT` | `60` | seconds for one client call |
+| `BI_CTL_TIMEOUT` | `60` | seconds for one client call; the clean-up of `functional.sh` allows at most 10 for each |
 | `BI_DRAIN_SECS` | 3 × `BI_CTL_TIMEOUT` + 10 | seconds to let the background writers finish; an interrupted `soak.sh` always gives its clients 10 |
 | `XKMS_DEPLOY` | `scripts/xkms/xkmsd-deploy.sh` | the script that unseals |
 | `XKMS_HEALTH_WAIT` | `30` | most seconds one unseal attempt after a restart waits for health |
@@ -263,7 +264,7 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 | --- | --- |
 | 0 | PASS, or `powerloss.sh` skipped |
 | 1 | FAIL or CRITICAL; also, in most scripts, one of the script's own options given without its value |
-| 2 | usage error |
+| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys already in the work directory |
 | 130 | interrupted: `functional.sh`, `soak.sh`, `netface.sh` (INT and TERM only), `suite.sh` (INT only), or a script while its background writers ran |
 
 ### suite.sh
@@ -271,7 +272,9 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 Runs `functional.sh`, `concurrency.sh`, `durability.sh`, `restart-load.sh` and
 `soak.sh` in that order, then with `--destructive` `diskfull.sh` and
 `powerloss.sh`. It stops after the first CRITICAL. It does not run `netface.sh`
-or `tlsposture.sh`. It writes `<work>/suite-record.txt`.
+or `tlsposture.sh`. It writes `<work>/suite-record.txt`. Ctrl-C ends it once the
+running script has ended, and no further script starts. The record then has no
+`end:` and no `verdict:` line, so `record-check.sh` refuses it.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

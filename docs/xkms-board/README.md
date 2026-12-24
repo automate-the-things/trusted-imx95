@@ -206,7 +206,8 @@ daemon can also be unsealed from the UI.
 `bash test/xkms_board_tools_deploy_test.sh` (and the other `test/xkms_board_tools_*_test.sh` files) runs the deploy against a fake board
 (stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
 netstat or /proc/net/tcp), the
-burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
+burn-in ledger, restart proofs, `concurrency.sh` and the removal of the private
+test keys against a stub xkmsctl,
 and every burn-in `--help` and `--dry-run`.
 It does not touch a real board.
 
@@ -234,7 +235,7 @@ status. It never deploys after a failed build, nor when the build directory's
 manifest names another commit. With `--apply` and an unknown version it
 refuses: installing over a board whose version is not known is done by hand
 with the deploy script. Every upgrade goes through the deploy, so its backup
-and its restore on a failed health check cover every upgrade. `--dry-run`
+and its restore on a failed health check or an interruption cover every upgrade. `--dry-run`
 contacts nothing.
 
 `make integration-test-xkms-board` runs every host-side test of this row in
