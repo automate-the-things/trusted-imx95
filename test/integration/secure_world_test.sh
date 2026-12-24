@@ -50,10 +50,10 @@ for c in \
 	IFS='|' read -r name from to want <<<"$c"
 	lock=$(badlock "$name" "$from" "$to")
 	run make -s -C "$repo" secure-world-check-lock SW_LOCK="$lock"
-	# A source or tag refusal names the owner's rule; a host refusal names the allow-list.
+	# A source or tag refusal names the refused key and value; a host refusal names the allow-list.
 	case "$want" in
 	*"allow-list"*) cite="(github.com, developer.arm.com)" ;;
-	*) cite="owner ruling" ;;
+	*) cite="${to/=/ }" ;;
 	esac
 	check "make secure-world-check-lock: a lock with $name is refused" nonzero "$want" "$cite"
 	# make secure-world stops at the lock: no work directory, nothing published.
