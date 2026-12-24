@@ -403,8 +403,8 @@ pool's `alloc-ranges` moved above it. What it reserves and why is in
 - With the case switch on (`TRUSTED_IMX95_CASE_SWITCH = "1"`, off by default), the kernel append adds
   `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. Its base is
   `imx95-19x19-frdm-pro-trusted.dtb`, so it carries the reservation and the CMA change, and nothing selects it at
-  boot. The device-tree gate checks every deployed `*.dtb`, this one included; a build with the switch on has not
-  been run ([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
+  boot. The device-tree gate checks every deployed `*.dtb`, this one included, and passed on a
+  build with the switch on ([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
 `KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy
