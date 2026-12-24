@@ -36,7 +36,7 @@ the output and that the clone is unchanged), in a `mktemp -d` directory outside 
    checks that the blob's last two items carry the wrapped-key and signature tags, derives the master key (P-256 ECDH,
    then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
    the key (RFC 3394) and compares its SHA-256. It prints no key: only that it accepted the blob, or
-   `enclave-double: refused at <step>` with the reason.
+   the step that refused it, with the reason.
 
 Six wrong inputs must each be refused:
 
