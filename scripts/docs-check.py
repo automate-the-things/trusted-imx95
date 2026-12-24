@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """docs-check.py [repo-dir]
+   docs-check.py --files FILE...
 
 `make docs-check`: an offline check of the published documentation, every
 Markdown file under docs/ (recursively), ROADMAP.md and README.md. It reads
@@ -22,6 +23,10 @@ nothing. It checks:
 The host, IP and path rules read every line, fenced code included. A finding
 prints the path, the line and the rule, never the matched text, and the
 script exits 1. ROADMAP.md and README.md must exist.
+
+With --files it applies the host, IP and path rules, and no link rule, to the
+files named, and prints nothing when they pass. It exits 1 on a finding, and 2
+on a usage error or a file it cannot read.
 """
 
 import importlib.util
@@ -81,7 +86,31 @@ def hygiene(line):
     return rules
 
 
+def check_files(paths):
+    """--files: the hygiene rules on the files named. Returns the exit code."""
+    if not paths:
+        print("usage: docs-check.py --files FILE...", file=sys.stderr)
+        return 2
+    rc = 0
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.readlines()
+        except (OSError, UnicodeDecodeError) as e:
+            reason = "not UTF-8" if isinstance(e, UnicodeDecodeError) else e.strerror
+            print(f"{path}: cannot read: {reason}", file=sys.stderr)
+            rc = 2
+            continue
+        for lineno, line in enumerate(lines, 1):
+            for rule in hygiene(line):
+                print(f"{path}:{lineno}: {rule}")
+                rc = rc or 1
+    return rc
+
+
 def main():
+    if sys.argv[1:2] == ["--files"]:
+        return check_files(sys.argv[2:])
     root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     bad = 0
     checked = files(root)
