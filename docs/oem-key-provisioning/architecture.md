@@ -94,8 +94,8 @@ provisioning interface: nothing in the provisioning flow calls it. It is the row
 JSONL trace of one provisioning run, one JSON record per step in the order the steps ran, named by `OKP_TRACE`
 (`make okp-policy-check OKP_TRACE=<file.jsonl>`) or passed as the script's argument. It performs no device step: it
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
-kept this row, and refuses (exit 1) when it did not. A trace it cannot read or parse, a trace with no record, and an
-SRK deny list it cannot load stop it with exit 2; a trace that is not UTF-8 ends with exit 1 and a Python traceback.
+kept this row, and refuses (exit 1) when it did not. A trace it cannot read or parse, a trace that is not UTF-8, a
+trace with no record, and an SRK deny list it cannot load stop it with exit 2.
 It prints `ok N` or `FAIL N` for record N, `FAIL end of trace` for
 an incomplete run, then a summary. The rules:
 

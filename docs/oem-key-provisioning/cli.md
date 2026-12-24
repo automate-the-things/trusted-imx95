@@ -132,8 +132,8 @@ public test SRKs, and nothing else.
 | Exit code of the script | Meaning |
 |---|---|
 | 0 | The run kept every rule |
-| 1 | A record breaks a rule, the run is incomplete, or the trace is not UTF-8 (a Python traceback) |
-| 2 | The trace cannot be read or parsed or holds no record, the list of public test SRKs cannot be loaded, or usage error |
+| 1 | A record breaks a rule, or the run is incomplete |
+| 2 | The trace cannot be read or parsed, is not UTF-8 or holds no record, the list of public test SRKs cannot be loaded, or usage error |
 
 Output: `ok N` or `FAIL N` for record N, `FAIL end of trace` for an incomplete run, then a summary.
 
