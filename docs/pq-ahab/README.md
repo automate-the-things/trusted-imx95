@@ -10,8 +10,8 @@ slices and the open questions are in [plan 763](../plans/763.md).
 ## What main does today
 
 No release container is signed with a hybrid set. `rm-layout-check.py` checks the layout of one when it is given `--pqc-srk-hash`; no script gives it that option. Every other container is signed with one ECDSA key set;
-one host test signs a hybrid container with throwaway keys
-([signing-pipeline.md](../boot-container/signing-pipeline.md#hybrid-container)). These files touch the hybrid set:
+two host tests sign hybrid containers with throwaway keys. `test/ahab_hsm_test.sh` signs through two test HSMs and checks both signatures
+([signing-pipeline.md](../boot-container/signing-pipeline.md#hybrid-container)); `test/ahab_policy_test.sh` signs with key files and runs the policy check on the result. These files touch the hybrid set:
 
 | File | What it does |
 |---|---|
