@@ -96,6 +96,12 @@ help: ## List the targets
 		fi; \
 	done < $(firstword $(MAKEFILE_LIST))
 
+## --- Developer targets ---
+
+.PHONY: clean
+clean: ## Remove the build output a target can make again, in its default place (scripts/make-clean.sh prints each path removed or kept)
+	@scripts/make-clean.sh
+
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
