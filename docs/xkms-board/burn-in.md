@@ -22,17 +22,19 @@ a host build of go-xkms's `xkmsctl` on the machine that runs the scripts),
 Output is one line per check (`PASS` or `FAIL`), `CRITICAL:` for each
 acknowledged write that is lost or changed, and a final
 `SUMMARY <name>: PASS|FAIL checks=<n> failed=<n> critical=<n>`. Exit status 0
-PASS, 1 FAIL or any CRITICAL, 2 usage, 130 when `netface.sh` or a script with
-background writers is interrupted.
+PASS, 1 FAIL or any CRITICAL, 2 usage, 130 when a script with background writers,
+`functional.sh` or `soak.sh` is interrupted, when `netface.sh` gets INT or TERM,
+or when `suite.sh` gets INT.
 `powerloss.sh` without `--hard-reboot` prints `SUMMARY powerloss: SKIP (not
 armed)` and exits 0.
 Test keys have ids `bi-*` and stay on the server, except those the tests delete:
 the keys of `functional.sh`, the throwaway keys of `soak.sh` and the shared ids
-of `concurrency.sh`. The work directory holds ledgers (ids, hashes, ciphertexts,
-signatures) and also **private test keys**: the scripts make throwaway CA and
-certificate keys there, and `functional.sh` leaves an exported key. Keep the
-directory private and delete it after the run. It never holds xkmsd's own
-credentials.
+of `concurrency.sh`. An interrupted `soak.sh` can leave a throwaway key on the
+server. The work directory holds ledgers (ids, hashes, ciphertexts, signatures)
+and test certificates. The scripts also make **private test keys** there, and
+remove them. A `kill -9`, a power cut or an interruption while a key is being
+made can leave one. Keep the directory private and delete it after the run. It
+never holds xkmsd's own credentials.
 
 A write counts as acknowledged only when xkmsctl returned success. The ledger
 records the key id at once, before any follow-up call, then an artefact made
@@ -46,9 +48,12 @@ between keys (a create and the calls that prove it). To stop them the script
 sets the flag and waits for each to finish the key it is on, so a create xkmsctl
 acknowledged is in the ledger before the verify. A writer still running after three xkmsctl timeouts plus
 10 s (`BI_DRAIN_SECS`) is killed with its whole process group, its xkmsctl
-included; when the script itself is interrupted they are killed at once. Each
-create is noted as tried before it is sent; one never acknowledged (failed, or
-cut off) is reported as unknown and never counted lost.
+included; when the script itself is interrupted, the writers are killed at once.
+Each create of a writer or of a key set is noted as tried before it is sent; one
+never acknowledged (failed, or cut off) is reported as unknown and never counted
+lost. An interrupted `soak.sh` lets each client finish its current round of a few
+requests, and kills a client still running after 10 s. The throwaway keys of
+`soak.sh` are not noted.
 
 A restart counts only when it is proven: every systemctl step must succeed, a
 graceful or `kill -9` restart must change xkmsd's MainPID, and a hard reboot

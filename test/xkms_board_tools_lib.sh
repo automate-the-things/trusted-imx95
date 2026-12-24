@@ -42,6 +42,21 @@ if [ -n "${FAKE_SSH_TAIL:-}" ] && [ "$*" = "bash -s" ]; then
 	{ cat; printf '%s\n' "$FAKE_SSH_TAIL"; } | sh -c "$*"
 	exit $?
 fi
+# FAKE_SIG (see fakesig): find the step, the r_<action> of the deploy's last
+# line, and pass it on; a step with no verb named gets its signal here
+if [ -n "${FAKE_SIG:-}" ]; then
+	FAKE_STEP=upload
+	export FAKE_STEP
+	if [ "$*" = "bash -s" ]; then
+		cat >"$FAKE_SIG_DIR/stdin.$$"
+		while IFS= read -r l; do
+			case $l in r_*'; exit $?') l=${l#r_} FAKE_STEP=${l%% *} ;; esac
+		done <"$FAKE_SIG_DIR/stdin.$$"
+		echo "$FAKE_STEP" >>"$FAKE_SIG_DIR/steps"
+		exec <"$FAKE_SIG_DIR/stdin.$$"
+	fi
+	fakesig
+fi
 # FAKE_REBOOT: a "b" written to the fake root's sysrq-trigger reboots the fake
 # board after the command: a new boot_id, xkmsd started again (so sealed)
 [ -n "${FAKE_REBOOT:-}" ] || exec sh -c "$*"
@@ -53,6 +68,37 @@ if [ "$(cat "$XKMS_FAKE_ROOT/proc/sysrq-trigger" 2>/dev/null)" = b ]; then
 	systemctl start
 fi
 exit $rc
+EOF
+# fakesig [<systemctl verb>]: send the signals FAKE_SIG asks for, each once.
+# FAKE_SIG is a list of <signal>:<step>[:<verb>]: the signal is sent while the
+# deploy's step r_<step> (or "upload") runs, right after systemctl <verb> when
+# a verb is named, else as the step begins. FAKE_SIG_DIR holds pid, the
+# deploy's process id, and gets a fired.<item> file for each signal sent,
+# with the time in seconds.
+# The stub xkmsctl calls it too, with the steps key and cert (cert:issue), once
+# the verb's files are written; pid is then the burn-in script's process id.
+# The stub rm calls it with the step rm and a file's name (rm:ca.key), before
+# it removes anything.
+# FAKE_SIG_GROUP=1 signals the deploy's whole process group. FAKE_SIG_TOUCH
+# is a file made just before the signal. When FAKE_SIG_DIR/reader exists, the
+# process it names, the reader of the deploy's output, is ended first.
+cat >"$fakebin/fakesig" <<'EOF'
+#!/bin/sh
+for i in ${FAKE_SIG:-}; do
+	want=${i#*:}
+	[ "$want" = "${FAKE_STEP:-}${1:+:$1}" ] || continue
+	# once, also when two processes get here together
+	(set -C; date +%s >"$FAKE_SIG_DIR/fired.$i") 2>/dev/null || continue
+	[ -z "${FAKE_SIG_TOUCH:-}" ] || : >"$FAKE_SIG_TOUCH"
+	if [ -s "$FAKE_SIG_DIR/reader" ]; then
+		p=$(cat "$FAKE_SIG_DIR/reader")
+		kill -KILL "$p" 2>/dev/null
+		n=0
+		while kill -0 "$p" 2>/dev/null && [ "$n" -lt 10 ]; do n=$((n + 1)); sleep 1; done
+	fi
+	kill -"${i%%:*}" "${FAKE_SIG_GROUP:+-}$(cat "$FAKE_SIG_DIR/pid")"
+done
+exit 0
 EOF
 # Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
 # board's first address. The host's own hostname may lack -I (BusyBox in the
@@ -78,6 +124,7 @@ echo "$*" >>"$R/run/systemctl.log"
 st=$R/run/state
 bin=$R/usr/local/bin/xkmsd
 body=$(cat "$bin")
+[ -z "${FAKE_SIG:-}" ] || trap 'fakesig "$1"' EXIT # keeps the verb's status
 # run/pid, when present, is the MainPID, and each start or restart changes it
 # unless run/samepid exists; run/restartfail and run/killfail fail those verbs
 bump() {
@@ -299,13 +346,44 @@ cat >"$fakebin/xkmsctl" <<'EOF'
 #!/bin/bash
 # Stub xkmsctl: keys are files in $FAKE_KMS. FAKE_CTL_FAIL lists the verbs
 # that fail (generate, encrypt, sign, get, list, verify); "badsig" makes sign
-# answer without a signature.
+# answer without a signature. Certificates are files in $FAKE_KMS/.certs, and a
+# key file it writes holds throwaway text. FAKE_CTL_LOG lists every call,
+# FAKE_CTL_KEYLOG the path of every private key file written.
 k=$FAKE_KMS
 a=()
 while [ $# -gt 0 ]; do case $1 in -o | --server) shift 2 ;; *) a+=("$1"); shift ;; esac; done
 set -- "${a[@]}"
-[ "$1" = key ] || exit 2
+[ -z "${FAKE_CTL_LOG:-}" ] || echo "$*" >>"$FAKE_CTL_LOG"
+case $1 in key | cert) ;; *) exit 2 ;; esac
 v=$2 id=${3:-}
+[ -z "${FAKE_SIG:-}" ] || trap 'FAKE_STEP=$1 fakesig "$2"' EXIT # keeps the verb's status
+keyfile() { # keyfile <path>: write a private key file
+	echo "throwaway private key text" >"$1"
+	[ -z "${FAKE_CTL_KEYLOG:-}" ] || echo "$1" >>"$FAKE_CTL_KEYLOG"
+}
+if [ "$1" = cert ]; then
+	crt="" key="" c=$k/.certs
+	mkdir -p "$c"
+	for ((i = 2; i < $#; i++)); do
+		n=$((i + 1))
+		case ${!i} in --output) crt=${!n} ;; --key-output) key=${!n} ;; esac
+	done
+	case $v in
+	generate-ca | issue)
+		# a failing one has written its key, but no certificate
+		keyfile "$key"
+		case " ${FAKE_CTL_FAIL:-} " in *" $v "*) echo "error: $v failed" >&2; exit 1 ;; esac
+		echo "throwaway certificate $RANDOM-$RANDOM" >"$crt"
+		;;
+	save) cp "$4" "$c/$id" ;;
+	get) cat "$c/$id" 2>/dev/null ;;
+	exists) if [ -e "$c/$id" ]; then echo "certificate $id exists"; else echo "certificate $id does not exist"; fi ;;
+	list) ls "$c" ;;
+	delete) [ -e "$c/$id" ] && rm -f "$c/$id" ;;
+	*) exit 2 ;;
+	esac
+	exit
+fi
 case " ${FAKE_CTL_FAIL:-} " in *" $v "*) echo "error: $v failed" >&2; exit 1 ;; esac
 # FAKE_CTL_SEALED: like xkmsd, a sealed barrier refuses every key request
 [ -z "${FAKE_CTL_SEALED:-}" ] || [ -e "$XKMS_FAKE_ROOT/run/unsealed" ] || { echo "error: barrier is sealed" >&2; exit 1; }
@@ -321,6 +399,7 @@ generate)
 	# one create of an id wins; the file holds the key material, which the
 	# ciphertexts and signatures below are bound to
 	(set -o noclobber; echo "mat-$RANDOM-$RANDOM-$$" >"$k/$id") 2>/dev/null || exit 1
+	case " $* " in *" --exportable "*) mkdir -p "$k/.exportable" && : >"$k/.exportable/$id" ;; esac
 	# FAKE_CTL_PIDS records this process; FAKE_CTL_SLOW delays the answer after
 	# the create succeeded; FAKE_CTL_ACKED lists each id as it is answered
 	[ -z "${FAKE_CTL_PIDS:-}" ] || echo "$$" >>"$FAKE_CTL_PIDS"
@@ -340,6 +419,10 @@ delete)
 	# FAKE_CTL_KEEP: the delete is acknowledged but the key stays
 	[ -e "$k/$id" ] || exit 1
 	[ -n "${FAKE_CTL_KEEP:-}" ] || rm -f "$k/$id"
+	;;
+export) # only a key made with --exportable
+	[ -e "$k/$id" ] && [ -e "$k/.exportable/$id" ] || { echo "error: key $id is not exportable" >&2; exit 1; }
+	keyfile "$4"
 	;;
 encrypt) [ -e "$k/$id" ] && echo "{\"ciphertext\":\"c-$(<"$k/$id")-$4\",\"nonce\":\"n\",\"tag\":\"t\"}" ;;
 decrypt)
@@ -369,20 +452,27 @@ echo /
 for m in ${FAKE_MOUNTS:-}; do echo "$m"; done
 EOF
 # Stub mv and rm: fail, touching nothing, when an argument matches the glob in
-# FAKE_MV_FAIL or FAKE_RM_FAIL; otherwise the host's tool.
+# FAKE_MV_FAIL or FAKE_RM_FAIL; otherwise the host's tool. FAKE_RM_LOG lists
+# the arguments of every rm, one on a line.
 for tool in mv rm; do
 	cat >"$fakebin/$tool" <<'EOF'
 #!/bin/bash
 tool=${0##*/}
 var=FAKE_${tool^^}_FAIL
 pat=${!var:-}
+if [ "$tool" = rm ]; then
+	[ -z "${FAKE_RM_LOG:-}" ] || printf '%s\n' "$@" >>"$FAKE_RM_LOG"
+	case ${FAKE_SIG:-} in *:rm:*) for a; do FAKE_STEP=rm fakesig "${a##*/}"; done ;; esac
+fi
 if [ -n "$pat" ]; then
 	for a; do
 		# shellcheck disable=SC2053 # $pat is a glob on purpose
 		[[ $a != $pat ]] || { echo "$tool: stub failure on $a" >&2; exit 1; }
 	done
 fi
-exec "${0%/*}/../hosttools/$tool" "$@"
+# with the PATH the test started with: a host tool that is itself a wrapper
+# looks for the next one on PATH, and must not find this stub again
+exec env PATH="$FAKE_HOST_PATH" "$tool" "$@"
 EOF
 done
 chmod +x "$fakebin"/*
@@ -397,6 +487,7 @@ for d in "${pdirs[@]}"; do
 		[ -e "$tmp/hosttools/${f##*/}" ] || ln -s "$f" "$tmp/hosttools/${f##*/}"
 	done
 done
+export FAKE_HOST_PATH=$PATH
 export PATH=$fakebin:$tmp/hosttools
 
 mkbin() { # mkbin <file> <commit> [marker...]: a fake xkmsd

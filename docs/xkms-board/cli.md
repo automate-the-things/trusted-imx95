@@ -99,8 +99,12 @@ do a first installation and does not work on the platform image; see
     scripts/xkms/xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <board> <build dir>
 
 Checks the build and the board, stops xkmsd, takes a backup, installs the
-program, starts it and checks its health. A failure after the installation
-begins restores the backup. An earlier failure installs nothing.
+program, starts it and checks its health. A failure or an interruption
+(Ctrl-C, a lost terminal, a TERM signal) after the installation begins restores
+the backup. An earlier one installs nothing, and starts xkmsd again if it was
+stopped. The step running on the board ends first. Once every check has passed,
+an interruption no longer stops the deploy. KILL, a lost network or a power cut
+cannot be caught; use `--rollback <stamp>` then.
 
 | Argument | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -177,6 +181,7 @@ you. Its first line is the barrier passphrase and must not be empty.
 | 0 | done; for `--barrier-status`, xkmsd answered, sealed or not |
 | 1 | any refusal or failure, a deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
 | 2 | the wrong number of arguments for a deploy or a rollback |
+| 129, 130, 143 | a deploy interrupted by HUP, INT (Ctrl-C) or TERM, whether or not the restore worked: read the last lines |
 
 ## Upgrade
 
@@ -234,7 +239,7 @@ each one proves. `<board>` is the one positional argument.
 | `--server <url>` | `XKMS_SERVER` | xkmsctl's own | xkmsd's URL or socket path |
 | `--ctl <path>` | `XKMS_CTL` | `xkmsctl` | the client program |
 | `--ctl-args "<args>"` | `XKMS_CTL_ARGS` | none | more client arguments, split at spaces |
-| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs and ledgers; also holds test keys, so keep it private |
+| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs, ledgers and test certificates; private test keys are made there and removed, but a killed run can leave one, so keep it private. `functional.sh` does not start when `ca.key`, `s.key`, `c.key`, `exported.bin` or `refused.bin` is already there |
 | `--unseal-file <file>` | `XKMS_UNSEAL_FILE` | none | unseal after each restart; the same rules as for the deploy |
 | `--dry-run` | | off | print the plan; contact nothing |
 | `-h`, `--help` | | | print the usage |
@@ -245,7 +250,7 @@ each one proves. `<board>` is the one positional argument.
 | `XKMS_KILL_WAIT` | `3` | seconds after a `kill -9` before a start |
 | `XKMS_REBOOT_WAIT` | `15` | seconds after a hard reboot before the first poll |
 | `BI_CTL_TIMEOUT` | `60` | seconds for one client call |
-| `BI_DRAIN_SECS` | 3 × `BI_CTL_TIMEOUT` + 10 | seconds to let the background writers finish |
+| `BI_DRAIN_SECS` | 3 × `BI_CTL_TIMEOUT` + 10 | seconds to let the background writers finish; an interrupted `soak.sh` always gives its clients 10 |
 | `XKMS_DEPLOY` | `scripts/xkms/xkmsd-deploy.sh` | the script that unseals |
 | `XKMS_HEALTH_WAIT` | `30` | most seconds one unseal attempt after a restart waits for health |
 | `TMPDIR` | `/tmp` | where the work directory is made when none is given |
@@ -259,7 +264,7 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 | 0 | PASS, or `powerloss.sh` skipped |
 | 1 | FAIL or CRITICAL; also, in most scripts, one of the script's own options given without its value |
 | 2 | usage error |
-| 130 | interrupted while background writers ran; `netface.sh`: interrupted at any time |
+| 130 | interrupted: `functional.sh`, `soak.sh`, `netface.sh` (INT and TERM only), `suite.sh` (INT only), or a script while its background writers ran |
 
 ### suite.sh
 

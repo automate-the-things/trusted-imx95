@@ -13,7 +13,8 @@
 # Seconds are each test's median over three CI pull request runs on 2026-12-11,
 # but no_lifecycle_close's, which is its time after its fix (PR #768 at 866145cc),
 # and key_exchange's, which adds the measured time of the
-# okp-fixed-vectors-regen.sh --check it now runs.
+# okp-fixed-vectors-regen.sh --check it now runs, and ahab_hsm's, which is its
+# CI median times the measured growth from its ML-DSA and hybrid cases.
 100 test/ahab_policy_test.sh spsdk
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
@@ -36,6 +37,8 @@
 31 test/xkms_board_tools_unseal_test.sh
 25 test/boot_container_fixtures_test.sh
 41 test/xkms_board_tools_deploy_probe_test.sh
+57 test/xkms_board_tools_deploy_interrupt_test.sh
+38 test/xkms_board_tools_burnin_keys_test.sh
 12 test/platform_image_audit_test.sh
 16 test/platform_image_rootfs_audit_test.sh
 17 test/tfa_posture_check_test.sh
@@ -48,7 +51,7 @@
 8 test/platform_image_recipe_check_test.sh
 7 test/sm_pd_map_test.sh
 1 test/sm_scmi_check_test.sh
-70 test/ahab_hsm_test.sh spsdk
+100 test/ahab_hsm_test.sh spsdk
 20 test/ahab_key_set_test.sh spsdk
 4 test/ahab_rm_layout_test.sh
 22 test/board_rescue_test.sh
@@ -67,7 +70,8 @@
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
-6 test/manifest_evidence_capture_check_test.sh
+17 test/manifest_evidence_capture_check_test.sh
+3 test/manifest_layer_collector_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
 3 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk

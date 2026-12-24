@@ -9,6 +9,14 @@
 D "$tmp/u.log" --help
 ok "deploy --help exits 0" [ "$RC" = 0 ]
 ok "deploy --help names --rollback" out_has "$tmp/u.log" "--rollback"
+ok "deploy --help: a failure or an interruption from the install on restores" out_has "$tmp/u.log" "from the install on restores the backup and restarts xkmsd"
+ok "deploy --help: an earlier one installs nothing" out_has "$tmp/u.log" "one installs nothing, and starts xkmsd again if it was stopped"
+ok "deploy --help: not every failure restores the backup" out_lacks "$tmp/u.log" "on any failure restore the backup"
+ok "deploy --help: the exit statuses of an interruption" out_has "$tmp/u.log" "after an interruption 129 (HUP),
+130 (INT, Ctrl-C) or 143 (TERM)"
+ok "deploy --help: what cannot be caught" out_has "$tmp/u.log" "KILL, a lost network or a power cut cannot be caught"
+ok "deploy --help: XKMS_UI_HOST applies to every listener" out_has "$tmp/u.log" "XKMS_UI_HOST replaces the address the probes use, whatever address the daemon"
+ok "deploy --help: XKMS_UI_HOST is not for a wildcard listener only" out_lacks "$tmp/u.log" "a wildcard address"
 : >"$FAKE_SSH_LOG"
 XKMS_STAMP=20260101T000000Z D "$tmp/dry.log" --dry-run board.invalid "$tmp/b-new"
 ok "deploy --dry-run exits 0" [ "$RC" = 0 ]

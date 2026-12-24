@@ -1,4 +1,4 @@
-SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV (provisional)"
+SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV"
 # SPEC row ftpm, issue #378; the design is docs/ftpm/README.md. Under
 # the reefs selection the fTPM's NV lives in OP-TEE's REE file system, which
 # tee-supplicant keeps under /data/tee. The root file system is read-only, so

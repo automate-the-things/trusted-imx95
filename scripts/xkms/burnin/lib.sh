@@ -91,7 +91,8 @@ Common options:
   --dry-run           print the plan; touch neither the board nor the server
   --help              this text
 <board>              ssh target of the board, as root (or XKMS_BOARD)
-Exit status: 0 PASS, 1 FAIL or any CRITICAL finding, 2 usage.
+Exit status: 0 PASS, 1 FAIL or any CRITICAL finding, 2 usage, 130 interrupted
+(see docs/xkms-board/cli.md).
 EOF
 }
 
@@ -101,8 +102,10 @@ bi_ctl() {
 	local a=("${BI_CTL_ARGS[@]}")
 	[ -z "$BI_SERVER" ] || a+=(--server "$BI_SERVER")
 	# --foreground keeps xkmsctl in the caller's process group, so stopping a
-	# writer's group (bi_stop_writers) reaches it.
-	env "${BI_CTL_ENV[@]}" timeout --foreground "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
+	# writer's group (bi_stop_writers) reaches it. BI_CTL_KILL: seconds after
+	# the timeout's TERM until a KILL, for a caller that ignores TERM, as its
+	# clients then do too (functional.sh's cleanup).
+	env "${BI_CTL_ENV[@]}" timeout --foreground ${BI_CTL_KILL:+-k "$BI_CTL_KILL"} "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
 }
 
 # bi_key_absent <id>: succeed only when xkmsctl answers that the key does not
@@ -200,8 +203,12 @@ bi_need() { # bi_need ctl|board|work
 		ctl) command -v "$BI_CTL" >/dev/null 2>&1 || bi_die "xkmsctl not found ($BI_CTL); see docs/xkms-board/burn-in.md" ;;
 		board) [ -n "$BI_BOARD" ] || bi_die "this test needs the board's ssh target as an argument" ;;
 		work)
-			if [ -z "$BI_WORK" ]; then BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX"); fi
-			mkdir -p "$BI_WORK"
+			# without a directory here, "$BI_WORK/<file>" would be a path in /
+			if [ -z "$BI_WORK" ]; then
+				BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX") || bi_die "cannot make a work directory in ${TMPDIR:-/tmp}"
+			fi
+			mkdir -p "$BI_WORK" || bi_die "cannot make the work directory $BI_WORK"
+			[ -n "$BI_WORK" ] && [ -d "$BI_WORK" ] || bi_die "no work directory ('$BI_WORK')"
 			;;
 		esac
 	done
@@ -394,11 +401,16 @@ bi_write_set() {
 		echo "meta|$id|$(printf '%s' "$j" | bi_sha)|||" >>"$L"
 	done
 	[ "${BI_WRITE_CERT:-1}" = 1 ] || return 0
-	# one certificate object per set
+	# one certificate object per set. Nothing reads the CA's private key, so it
+	# goes at once, with one an earlier run left in this directory.
 	if [ ! -f "$BI_WORK/$name.ca.crt" ]; then
-		bi_ctl cert generate-ca --cn "burnin-$name" --output "$BI_WORK/$name.ca.crt" --key-output "$BI_WORK/$name.ca.key" >/dev/null 2>&1 ||
-			{ bi_wfail "write $name: generate-ca"; return 0; }
+		bi_ctl cert generate-ca --cn "burnin-$name" --output "$BI_WORK/$name.ca.crt" --key-output "$BI_WORK/$name.ca.key" >/dev/null 2>&1 || {
+			rm -f "$BI_WORK/$name.ca.key"
+			bi_wfail "write $name: generate-ca"
+			return 0
+		}
 	fi
+	rm -f "$BI_WORK/$name.ca.key"
 	if bi_ctl cert save "$pfx-cert" "$BI_WORK/$name.ca.crt" >/dev/null 2>&1; then
 		echo "cert|$pfx-cert|$(bi_sha <"$BI_WORK/$name.ca.crt")|$BI_WORK/$name.ca.crt||" >>"$L"
 	else
