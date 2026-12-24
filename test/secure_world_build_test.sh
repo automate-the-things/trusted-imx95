@@ -1447,6 +1447,7 @@ expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_wit
 # One argument of each line of the bl31_args array.
 dg_spd=$(edited_copy bl31-spd.sh "$sw" 'SPD=opteed' 'SPD=tspd')
 expect "a changed BL31 argument on the array's first line fails the digest guard" not_tied_with "$good" "$dg_spd"
+# shellcheck disable=SC2016 # the script's own ${pin[...]} text, matched literally
 dg_size=$(edited_copy bl31-size.sh "$sw" 'BL32_SIZE="${pin[BL32_SIZE]}"' 'BL32_SIZE="${pin[BL32_BASE]}"')
 expect "a changed BL31 argument on the array's last line fails the digest guard" not_tied_with "$good" "$dg_size"
 dg_inc=$(edited_copy flags.inc "$nv_inc" 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
