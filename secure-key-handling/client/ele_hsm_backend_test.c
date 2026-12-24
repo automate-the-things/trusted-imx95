@@ -700,7 +700,7 @@ static void nonce_order(void)
 	ele_hsm_event_hook = NULL;
 }
 
-/* TENANT ASK 5, fail closed: through the shipped backend no generate or delete
+/* Fail closed: through the shipped backend no generate or delete
  * returns success or reports ELE_ROLLBACK_PROTECTED, for any vendor return code,
  * before and after the started marker. */
 static void fail_closed_default(void)
