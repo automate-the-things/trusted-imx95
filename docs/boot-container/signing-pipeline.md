@@ -226,15 +226,18 @@ with `nxpimage ahab parse` (pinned SPSDK) and fails unless the container's SRK t
 `used_srk_id`, `srk_revoke_mask` and `fuse_version` agree with the policy file. It prints one
 `policy: <field> OK` or `policy: <field> MISMATCH (container X, policy Y)` line per field, then
 `policy: OK` (exit 0) or `policy: FAILED` (exit 1). A missing, empty or unreadable policy file, a
-missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first). Every SRK table hash SPSDK writes (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. It
+missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first). Every SRK table hash SPSDK writes (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. The second table has its own
+`policy: pqc_srk_table_hash` line, printed when the container or the policy has one, with `none` for the side that lacks it. It
 touches no board, fuse or key, and deletes the `.bcf` files unread.
 
 The policy file is plain `KEY=VALUE` lines, parsed by the script and never sourced. `#` comments and
-blank lines are allowed. An unknown key, a repeated key or a missing key is an error.
+blank lines are allowed. An unknown key, a repeated key or a missing key is an error; only `PQC_SRK_TABLE_HASH` and the keys below
+with another source may be left out.
 
 | Key | Value | Check |
 |---|---|---|
 | `SRK_TABLE_HASH` | hex | equal to the container's SRK table hash (case-insensitive, full length) |
+| `PQC_SRK_TABLE_HASH` | optional; 128 hex digits (SHA-512) | the device's PQC SRK hash fuse: every OEM container must carry a second (ML-DSA) SRK table of this hash (case-insensitive). Absent means that the fuse is not programmed: an OEM container with a second table fails |
 | `USED_SRK_ID` | integer | equal to `used_srk_id` |
 | `SRK_REVOKE_MASK` | hex or integer | equal to `srk_revoke_mask`, compared numerically |
 | `FUSE_VERSION_MIN` | integer | every OEM container's `fuse_version` is at or above it |
@@ -249,15 +252,15 @@ Every container the image holds is accounted for, and the check fails closed (pr
 
 - An `srk_set: none` container fails; so does an entry or `srk_set` the check cannot classify.
 - The manifest (third argument, default `scripts/ahab/boot-image-manifest.yaml`) lists the containers in order. A missing, empty or malformed manifest fails; so does any container count, order or role that differs from it. Fields: `containers:` is a list; each entry has `role: nxp|oem`. An `oem` entry has `images:`, the exact ordered entries its container must carry, each `core_id` and `image_type` as SPSDK parses them (the OEM boot container carries `cortex-m7-1`/`executable`). An `nxp` entry has `sha256:`, 64 hex digits or `policy` (from `NXP_CONTAINER_SHA256`, policy file first, else environment); the vendor binary and digest are not in the repository.
-- Each OEM container is checked against the OEM policy: the hash of its own SRK table (SPSDK parser and SRK-hash API), `used_srk_id`, `srk_revoke_mask`, `fuse_version`. The SRK hash files stay a cross-check (their number is the OEM count or one, and each equals a computed OEM table hash).
+- Each OEM container is checked against the OEM policy: the hash of its own SRK table (SPSDK parser and SRK-hash API), `used_srk_id`, `srk_revoke_mask`, `fuse_version`. The SRK hash files stay a cross-check (their number is the OEM count or one, and each equals a computed OEM table hash; the files of the second table are held in the same way to the containers that have one).
 - The nxp container (SPSDK's merged binary container) is held to its pinned sha256, and to the vendor record keys if given; the OEM values are not applied to it.
 - Each OEM container carries exactly its role's image entries; a missing M7 image or swapped OEM containers fail.
 - Every non-zero byte of the image and of each nxp binary container must lie in a parsed container's header, signature block or referenced image; otherwise the check fails naming the offset.
 - An image with no OEM container fails.
 
 SPSDK 3.15.0 gives `used_srk_id`, `srk_revoke_mask` and `fuse_version` in `parsed_config.yaml`, and
-the SRK table hash as `ahab_oem0_srk0_hash.txt` in the same output directory (the same file name
-`nxpimage ahab export` writes), so no hash algorithm is chosen here.
+the SRK table hash as `ahab_oem0_srk0_hash.txt` (`ahab_oem0_srk1_hash.txt` for a second table) in the same
+output directory (the same file names `nxpimage ahab export` writes), so no hash algorithm is chosen here.
 
 - Each OEM image entry in the manifest carries `core_id`, `image_type`, `sha256` (of the image bytes the container header references, as SPSDK parses offset and size; 64 hex), `load_address` (`0x` hex string) and, optionally, `entry_point`. A substituted payload, a relocated image or a different entry point FAILS; a missing, empty or malformed field FAILS. Quote addresses in YAML (an unquoted number is rejected).
 - The vendor (nxp) record is mandatory and exact: SRK table hash, used SRK id, revoke mask, `NXP_FUSE_VERSION` and `NXP_SW_VERSION` must all be present and equal the container's own values; absent keys fail closed.
