@@ -9,15 +9,18 @@ slices and the open questions are in [plan 763](../plans/763.md).
 
 ## What main does today
 
-No release container is signed with a hybrid set. `rm-layout-check.py` checks the layout of one when it is given `--pqc-srk-hash`; no script gives it that option. Every container is signed with one ECDSA key set, as
-[signing-pipeline.md](../boot-container/signing-pipeline.md) describes. These files touch the hybrid set:
+No release container is signed with a hybrid set. `rm-layout-check.py` checks the layout of one when it is given `--pqc-srk-hash`; no script gives it that option. Every other container is signed with one ECDSA key set;
+one host test signs a hybrid container with throwaway keys
+([signing-pipeline.md](../boot-container/signing-pipeline.md#hybrid-container)). These files touch the hybrid set:
 
 | File | What it does |
 |---|---|
-| `scripts/ahab/key-set.py` | reads the type, curve and hash of a key set. With `--pqc` it reads a hybrid set: ECDSA P-384 keys before the option, ML-DSA-65 or ML-DSA-87 keys after it, and it also prints the parameter set. Without `--pqc` it refuses an ML-DSA key. No script passes `--pqc` |
+| `scripts/ahab/key-set.py` | reads the type, curve and hash of a key set. With `--pqc` it reads a hybrid set: ECDSA P-384 keys before the option, ML-DSA-65 or ML-DSA-87 keys after it, and it also prints the parameter set. Without `--pqc` it refuses an ML-DSA key. `hsm-sign-test.sh` passes `--pqc` when `AHAB_TEST_PQC` is set |
 | `test/ahab_key_set_test.sh` | holds both: the hybrid sets it reads and the keys and sets it refuses |
-| `scripts/ahab/test-hsm.py` | the test signer. With an ML-DSA key it signs whole data and refuses a pre-hashed digest; with an ECDSA P-256 or P-384 key it signs only a digest. It holds one key per process. No script signs a container with its ML-DSA side |
-| `test/ahab_hsm_test.sh` | signs a plain message, not a container, with an ML-DSA-65 and an ML-DSA-87 test key through SPSDK's `proxy` signature provider and verifies the signature |
+| `scripts/ahab/test-hsm.py` | the test signer. With an ML-DSA key it signs whole data and refuses a pre-hashed digest; with an ECDSA P-256 or P-384 key it signs only a digest. It holds one key per process. `hsm-sign-test.sh` starts a second one with an ML-DSA key for the hybrid test container |
+| `test/ahab_hsm_test.sh` | signs a plain message with an ML-DSA-65 and an ML-DSA-87 test key through SPSDK's `proxy` signature provider and verifies the signature; signs a hybrid test container with each and checks both of its signatures |
+| `scripts/ahab/hsm-sign-test.sh` | with `AHAB_TEST_PQC=mldsa65` or `mldsa87`, signs a test container with two SRK tables through two test HSMs |
+| `scripts/ahab/msg-sig-check.py` | with a third argument, checks the ECDSA and the ML-DSA signature of a container with two SRK tables |
 | `scripts/ahab/rm-layout-check.py` | with `--pqc-srk-hash`, holds each OEM container to the hybrid shape: an ECDSA P-384 table first, an ML-DSA-65 or ML-DSA-87 table second, the hash of each table and the length of each signature. It verifies no signature. Without the option it refuses a container with two tables. A single ML-DSA table always fails. No script passes the option |
 | `test/ahab_rm_layout_test.sh` | runs the layout check on hybrid fixtures it writes, good and bad. They hold no real signature |
 | `test/okp/record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
@@ -26,7 +29,8 @@ No release container is signed with a hybrid set. `rm-layout-check.py` checks th
 sign with an ML-DSA key.
 
 The provider string for an ML-DSA key has no `prehash`: with one, SPSDK sends a digest and the test signer refuses it.
-SPSDK's ML-DSA key class hashes the data with SHA-384 and signs that digest as the ML-DSA message. A check made without
+SPSDK's ML-DSA key class hashes the data and signs that digest as the ML-DSA message: for a container with the hash the
+SRK record names, SHA-384 for ML-DSA-65 and SHA-512 for ML-DSA-87. The key class's own default is SHA-384 for both. A check made without
 SPSDK must hash the data the same way first.
 
 ## What is not built
