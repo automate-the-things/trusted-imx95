@@ -1,12 +1,13 @@
 # ftpm — measured boot at the pinned sources
 
-> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
+> **Status: REFERENCE** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
+> Conflicts with this document are defects. Fix them here first.
 
 This page gives the source findings behind the [README's measured-boot table](README.md#measured-boot).
 It reads code only: nothing here is a board result, and it changes no flag and closes no gap. A finding that only the board can settle is
 marked **unconfirmed (board)**. On development boards every gap before Linux
 user space is accepted as listed ([README](README.md#measured-boot)); each
-"closing it" below is an option, not planned work. `CFG_CORE_TPM_EVENT_LOG` and
+"closing it" below is an option, not decided and not planned work. `CFG_CORE_TPM_EVENT_LOG` and
 `CFG_TA_MEASURED_BOOT` stay off until a stage writes an event log
 ([build.md](build.md#measured-boot-gaps)).
 
