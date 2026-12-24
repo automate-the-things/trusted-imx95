@@ -221,7 +221,7 @@ behind the lint, documentation, coverage and secret checks, and what to do when 
 | `gosec` | The same without the history scan |
 | `lint` | Runs `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` and `docs-check` |
 | `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` | Run one part of `lint` |
-| `references-check` | Checks that every vendor document cited in `docs/` is in the references list |
+| `references-check` | Checks that every vendor document cited in `docs/` and `README.md` is in the references list |
 | `check-tracked-cst` | Checks that no Code Signing Tool file is tracked |
 | `cst-check` | Checks that `CST_PATH` names an extracted Code Signing Tool |
 | `docs-check` | Checks the documentation's links, wording and vendor references; needs only `python3` |
