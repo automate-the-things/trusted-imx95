@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # check-script-tests.sh <threshold-percent>: share of project scripts the test/*_test.sh suite executes, recorded by interpreter shims; below the threshold it fails naming each untested script.
 #
+#   check-script-tests.sh --report
+#       runs the suite and prints each script as tested or untested, with no
+#       threshold (make coverage-report); a failing test still fails it.
+#
 # Sharded, for a CI matrix (make coverage-shard, make coverage-fan-in):
 #   check-script-tests.sh --plan <N>
 #       prints the N-shard plan, one `<shard> <weight> <test>` line per test,
@@ -136,6 +140,26 @@ report() {
 	pct=$((covered * 100 / total))
 	echo "check-script-tests: $covered of $total scripts tested ($pct%, threshold $threshold%)"
 	[ "$pct" -ge "$threshold" ]
+}
+
+# mode_report: the suite once, then every candidate script with its state.
+mode_report() {
+	local f total=0
+	local -A covered=()
+	list_tests
+	make_shims
+	run_tests "${tests[@]}" || exit 1
+	while IFS= read -r f; do covered[$f]=1; done < <(covered_from_trace)
+	while IFS= read -r f; do
+		total=$((total + 1))
+		if [ -n "${covered[$f]:-}" ]; then
+			echo "tested    $f"
+		else
+			echo "untested  $f"
+		fi
+	done < <(candidates)
+	[ "$total" -gt 0 ] || die "no project script found under scripts/"
+	echo "check-script-tests: ${#covered[@]} of $total scripts tested ($((${#covered[@]} * 100 / total))%)"
 }
 
 # load_weights: W[test]=seconds, S[test]=1 for a test tagged spsdk and
@@ -349,6 +373,7 @@ mode_fan_in() {
 }
 
 case ${1:-} in
+--report) mode_report ;;
 --plan) mode_plan "${2:-}" ;;
 --shard) mode_shard "${2:-}" ;;
 --fan-in)

@@ -153,6 +153,10 @@ test: check-tracked-cst ## Unit tests: the CST guard first, then every test/*_te
 coverage: check-tracked-cst ## Unit tests, once, and the share of project scripts a test runs (COVERAGE_THRESHOLD)
 	@scripts/check-script-tests.sh $(COVERAGE_THRESHOLD)
 
+.PHONY: coverage-report
+coverage-report: check-tracked-cst ## Unit tests, once, then each project script as tested or untested; no threshold
+	@scripts/check-script-tests.sh --report
+
 # CI runs make coverage as shards (ci.yml's Unit tests matrix): each shard runs
 # its share of the suite, planned longest first over test/shard-weights.txt,
 # and prints its trace block last; the fan-in reads every shard's log, fails
