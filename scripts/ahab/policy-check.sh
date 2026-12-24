@@ -23,6 +23,10 @@ manifest=${3:-$here/boot-image-manifest.yaml}
 [ -f "$bin" ] && [ -r "$bin" ] || fail "no such container: $bin"
 [ -f "$policy" ] && [ -r "$policy" ] || fail "no such (or unreadable) policy file: $policy"
 [ -s "$policy" ] || fail "empty policy file: $policy"
+# has_nul <file>: true when the file holds a NUL byte, which Bash drops on reading, or cannot be read.
+# shellcheck disable=SC2094 # both sides only read the file
+has_nul() { ! tr -d '\000' <"$1" | cmp -s - "$1"; }
+! has_nul "$policy" || fail "the policy file holds a NUL byte: $policy"
 bin=$(realpath "$bin")
 
 # num <text> <max>: the policy number parser, shared with accept.sh.
@@ -282,6 +286,7 @@ nf2=0
 for f in "$work"/parsed/ahab_*_hash.txt; do
 	[ -f "$f" ] || continue
 	[ -s "$f" ] || fail "an SRK table hash file is empty: $(basename "$f")"
+	! has_nul "$f" || fail "the SRK table hash file $(basename "$f") holds a NUL byte"
 	h=$(tr -d '[:space:]' <"$f")
 	h=${h^^}
 	[[ "$h" =~ ^[0-9A-F]+$ ]] || fail "the SRK table hash in $(basename "$f") is not hex"

@@ -382,7 +382,8 @@ scripts/ahab/policy-check.sh /path/to/container.bin /path/to/policy.txt
 #### The policy file
 
 One `KEY=VALUE` per line; blank lines and lines that start with `#` are
-skipped. An unknown, repeated or empty key fails. There is no default policy.
+skipped. An unknown, repeated or empty key fails, and so does a NUL byte
+anywhere in the file. There is no default policy.
 
 | Key | Value | Compared |
 |---|---|---|
