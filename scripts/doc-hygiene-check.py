@@ -5,15 +5,15 @@ Usage: doc-hygiene-check.py <root>
 
 Fails, naming file and line, on:
   - any file under docs/ whose name ends in -survey.md;
-  - process wording in README.md, ROADMAP.md and docs/**/*.md (docs/SPEC.md and
-    docs/plans/ excepted, the row plans being written under the plan-before-lane
-    process): the words "ruling", "Tenant", "lane " and "owner item", and
+  - process wording in README.md, ROADMAP.md, the agent guides AGENTS.md and
+    CLAUDE.md, and docs/**/*.md (docs/SPEC.md and docs/plans/ excepted,
+    the row plans being written under the plan-before-lane process): the words "ruling", "Tenant", "lane " and "owner item", and
     "owner decision" or "queue item" with a number after it;
   - an internal host, an IP literal outside the documentation ranges, or a
     /home/ path in the same files (the rules of scripts/docs-check.py).
 
-A root without README.md or ROADMAP.md is no error. A line is judged alone, so
-a phrase split over two lines is not seen.
+A root page that is absent is no error. A process phrase split over two lines
+of a paragraph is found, on the line where it starts.
 
 Vendor documents are cited by document, revision and section only; this check
 cannot judge paraphrase, so it guards the wording that marks process notes.
@@ -40,7 +40,7 @@ PROCESS_WORDS = [
     (re.compile(r"\bqueue items?\s+#?\d", re.IGNORECASE), "process wording: queue item number"),
 ]
 # The published pages outside docs/.
-ROOT_PAGES = ("README.md", "ROADMAP.md")
+ROOT_PAGES = ("README.md", "ROADMAP.md") + docs_check.AGENT_GUIDES
 # The owner's text: its words are not this check's to change.
 WORD_EXEMPT = {os.path.join("docs", "SPEC.md")}
 # Row plans are written under the plan-before-lane process; the vendor-text
@@ -80,8 +80,11 @@ def findings(root):
             lines = f.read().splitlines()
         for i, line in enumerate(lines, 1):
             if not word_exempt(rel):
+                # The next line of the paragraph, joined, shows a phrase split over the two.
+                after = lines[i].lstrip(" \t>") if i < len(lines) else ""
+                joined = f"{line.rstrip()} {after}" if after else line
                 for rx, rule in PROCESS_WORDS:
-                    if rx.search(line):
+                    if rx.search(line) or any(m.start() < len(line.rstrip()) for m in rx.finditer(joined)):
                         found.append((rel, i, rule))
             for rule in docs_check.hygiene(line):
                 found.append((rel, i, rule))

@@ -548,11 +548,28 @@ run python3 "$ROOT/scripts/docs-check.py" --files "$b" "$clean"
 check "docs-check --files: a file that is not UTF-8 exits 2" 2 "$clean: cannot read: not UTF-8"
 rm "$clean"
 rm -rf "$mk2/docs/sub"
+# The agent guides are checked where the tree has them; the runs above have none.
+{
+	printf '# Guide\n\nSee [gone](docs/none.md) at %s.\n' "10.20.$((15 * 2)).40"
+	printf 'Accepted, %s 12.\n\nAccepted by %s\n%s 12.\n' "owner ""decision" "owner" "decision"
+} >"$mk2/AGENTS.md"
+cp "$mk2/AGENTS.md" "$mk2/CLAUDE.md"
+run python3 "$ROOT/scripts/docs-check.py" "$mk2"
+check "docs-check: a broken link and an IP in an agent guide fail" 1 \
+	"AGENTS.md:3: link target does not exist" "AGENTS.md:3: an IP address" \
+	"CLAUDE.md:3: link target does not exist" "CLAUDE.md:3: an IP address"
+run python3 "$ROOT/scripts/doc-hygiene-check.py" "$mk2"
+check "doc-hygiene-check: a process phrase in an agent guide fails, on one line or split over two" 1 \
+	"AGENTS.md:4: process wording: owner decision number" "AGENTS.md:6: process wording: owner decision number" \
+	"CLAUDE.md:4: process wording: owner decision number" "doc-hygiene-check: FAIL, 6 finding(s)"
+rm "$mk2/AGENTS.md" "$mk2/CLAUDE.md"
+run python3 "$ROOT/scripts/doc-hygiene-check.py" "$mk2"
+check "doc-hygiene-check: a tree without the agent guides passes" 0 "doc-hygiene-check: OK"
 rm "$mk2/ROADMAP.md"
 run python3 "$ROOT/scripts/docs-check.py" "$mk2"
 check "docs-check: a missing ROADMAP.md fails" 1 "ROADMAP.md: missing"
 run python3 "$ROOT/scripts/docs-check.py" "$ROOT"
-check "docs-check: this repository's docs/, ROADMAP.md and README.md pass" 0 "docs-check: OK"
+check "docs-check: this repository's docs/, ROADMAP.md, README.md and agent guides pass" 0 "docs-check: OK"
 expect "make lint runs docs-check (so ci.yml's make lint enforces it)" \
 	grep -qE '^lint:.* docs-check( |$)' "$ROOT/Makefile"
 
