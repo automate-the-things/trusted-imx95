@@ -553,15 +553,23 @@ for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/dist
 done
 expect "no platform-image file overrides the epoch, the rootfs timestamp or create-spdx" test "$ovr" -eq 0
 
-# Every assignment is preceded by a comment citing docs/platform-image/build.md or another design note
-# (a path ending .md) or saying MISSING.
+# Every assignment is preceded by a comment that cites docs/platform-image/build.md or another path ending .md, a page
+# under https://docs.yoctoproject.org/ or a class of a layer manifest.lock pins (meta-x/classes/y.bbclass), or that says
+# MISSING.
+class_re='(^|[^A-Za-z0-9_/-])(meta-[a-z0-9-]+)/([a-z0-9-]+/)*classes[a-z-]*/[A-Za-z0-9_-]+\.bbclass'
+cites() { # comment line: does it name a source or say MISSING
+	case $1 in *.md* | *MISSING* | *https://docs.yoctoproject.org/[a-z0-9]*) return 0 ;; esac
+	[[ $1 =~ $class_re ]] || return 1
+	local name=${BASH_REMATCH[2]//-/_}
+	[ -n "${seen[layer_${name}_commit]:-}" ]
+}
 assign_re='^[A-Za-z_][A-Za-z0-9_.:-]*[[:space:]]*[?:+.]*='
 uncited_count() { # file: how many assignments lack a citing comment above them
 	local l cited=0 uncited=0 prev=
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		'#'*)
-			[[ $l == *.md* || $l == *MISSING* ]] && cited=1
+			if cites "$l"; then cited=1; fi
 			prev=c
 			continue
 			;;
@@ -575,13 +583,49 @@ uncited_count() { # file: how many assignments lack a citing comment above them
 	echo "$uncited"
 }
 for f in "$img" "$dbg" "$distro"; do
-	expect "every assignment in ${f##*/} cites a design note or MISSING" test "$(uncited_count "$f")" -eq 0
+	expect "every assignment in ${f##*/} cites a design note, a Yocto page, a pinned class or MISSING" test "$(uncited_count "$f")" -eq 0
 done
 uf=$(mktemp)
 printf '# a comment that cites nothing\nFOO = "bar"\n' >"$uf"
 neg "an assignment whose comment cites nothing is refused" test "$(uncited_count "$uf")" -eq 0
 printf '# docs/platform-image/build.md: the reason\nFOO = "bar"\n' >"$uf"
 expect "an assignment whose comment cites a docs/ path is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# https://docs.yoctoproject.org/6.0/ref-manual/variables.html#term-FOO\nFOO = "bar"\n' >"$uf"
+expect "an assignment whose comment cites a Yocto documentation page is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# meta-virtualization/classes/foo.bbclass at the pinned commit\nFOO = "bar"\n' >"$uf"
+expect "an assignment whose comment cites a class of a pinned layer is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# meta-nosuch/classes/foo.bbclass\nFOO = "bar"\n' >"$uf"
+neg "an assignment whose comment cites a class of a layer with no pin is refused" test "$(uncited_count "$uf")" -eq 0
+
+# The six settings the distro takes from the Yocto documentation and the layers' own files, as whole lines.
+check_settings() { # file: each setting is there once and is the only assignment of its name
+	local want l key n
+	for want in 'DISTROOVERRIDES = "fsl"' 'DEFAULTTUNE:mx95-nxp-bsp ?= "armv8-2a-crypto"' \
+		'DISTRO_FEATURES:append = " pam"' 'SKIP_META_SECURITY_SANITY_CHECK = "1"' \
+		'SKIP_META_TPM_SANITY_CHECK = "1"' 'SKIP_META_VIRT_SANITY_CHECK = "1"'; do
+		key=${want%% *} n=0
+		while IFS= read -r l || [ -n "$l" ]; do
+			case $l in
+			"$want") n=$((n + 1)) ;;
+			"$key"[\ :?+.=]*) return 1 ;;
+			esac
+		done <"$1"
+		[ "$n" -eq 1 ] || return 1
+	done
+}
+expect "the distro sets the six documented settings to their values" check_settings "$distro"
+sed 's/^DISTROOVERRIDES = .*/DISTROOVERRIDES = "other"/' "$distro" >"$uf"
+neg "a changed DISTROOVERRIDES is caught" check_settings "$uf"
+
+no_vendor_base() { # file: no comment names the vendor's base distro file
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*fsl-imx-base.inc*) return 1 ;; esac
+	done <"$1"
+}
+expect "no comment of the distro names fsl-imx-base.inc" no_vendor_base "$distro"
+{ cat "$distro"; printf '# from fsl-imx-base.inc\n'; } >"$uf"
+neg "a comment that names fsl-imx-base.inc is caught" no_vendor_base "$uf"
 rm -f "$uf"
 
 # scripts/platform-image-fetch.sh against a local file:// stub, no network.
