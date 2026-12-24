@@ -1433,7 +1433,7 @@ rehearsal_listener_needs_token() {
 }
 rehearsal_listener_needs_token
 
-# owner decision 1876: board-rescue refuses when it cannot read its command
+# board-rescue refuses when it cannot read its command
 # line and never defaults to the eMMC-writing mode from an unreadable input.
 # Proved by exit statuses: for each unreadable command line, select_mode
 # (init --select-mode) exits 3 and names no emmc mode, and the mode it gives,
