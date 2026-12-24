@@ -18,7 +18,12 @@
 #       any other curve is refused by name before a key is made;
 #   (i) the test HSM on an ML-DSA key signs the whole data the pinned SPSDK's
 #       own proxy client sends, refuses a pre-hashed digest and logs why, and
-#       refuses an RSA key at start.
+#       refuses an RSA key at start;
+#   (j) AHAB_TEST_PQC=mldsa65: a hybrid container is signed through two test
+#       HSMs, one request each, and msg-sig-check.py accepts both signatures;
+#       one flipped byte in either is named; no second HSM, or one on another
+#       key, fails the export; a setting the run does not hold is refused before
+#       a key is made, and a table without four keys before anything is signed.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -272,6 +277,132 @@ done
 run env AHAB_TEST_CURVE=secp521r1 "$HSMSIGN"
 check "(h) AHAB_TEST_CURVE=secp521r1 is refused by name" nonzero "AHAB_TEST_CURVE=secp521r1"
 if [[ "$OUT" == *"test HSM:"* ]]; then fail "(h) the refused curve started a test HSM" "$OUT"; fi
+
+# (j) A hybrid set. The runs do not depend on each other: they run side by side,
+# each output kept in a file, and are judged one after the other below.
+hy="$TMP_ROOT/hybrid"
+mkdir -p "$hy/five/bin"
+# bg <name> <command>...: the command in the background; saved <name>: its rc and output.
+bg() {
+	local n=$1
+	shift
+	{
+		rc=0
+		"$@" >"$hy/$n.log" 2>&1 || rc=$?
+		echo "$rc" >"$hy/$n.rc"
+	} &
+}
+saved() { cat "$hy/$1.log"; return "$(<"$hy/$1.rc")"; }
+# A key tool that leaves a fifth ML-DSA public key beside the four.
+cp "$shim/bin/python" "$hy/five/bin/python"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/nxpimage" >"$hy/five/bin/nxpimage"
+cat >"$hy/five/bin/nxpcrypto" <<EOF
+#!/usr/bin/env bash
+"$venv/bin/nxpcrypto" "\$@" || exit
+f=\${@: -1}
+case "\$f" in */pqc-srk3.pem) cp "\${f%3.pem}3.pub" "\${f%3.pem}4.pub" ;; esac
+EOF
+chmod +x "$hy/five/bin/"*
+# An ML-DSA-87 container, whose signed digest is SHA-512. The test HSM does not
+# sign it, so its throwaway keys sign from files: a check of msg-sig-check.py only.
+mldsa87_container() {
+	local d="$hy/m87" i p pids=()
+	mkdir "$d"
+	for i in 0 1 2 3; do
+		"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$d/srk$i.pem" >/dev/null &
+		pids+=("$!")
+		"$venv/bin/nxpcrypto" key generate -k mldsa87 -o "$d/pqc$i.pem" >/dev/null &
+		pids+=("$!")
+	done
+	for p in "${pids[@]}"; do wait "$p" || return 1; done
+	head -c 4096 /dev/urandom >"$d/payload.bin"
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^([[:space:]]+)srk_array:$ ]]; then
+			printf '%ssrk_table_#2: {srk_array: [pqc0.pub, pqc1.pub, pqc2.pub, pqc3.pub]}\n' "${BASH_REMATCH[1]}"
+		elif [[ "$l" =~ ^([[:space:]]+)signer: ]]; then
+			printf '%ssigner_#2: type=file;file_path=pqc0.pem\n' "${BASH_REMATCH[1]}"
+		fi
+		printf '%s\n' "$l"
+	done <"$ROOT/scripts/ahab/m7-container.yaml" >"$d/c.yaml"
+	(cd "$d" && "$venv/bin/nxpimage" ahab export -c c.yaml --no-fuse-scripts) || return 1
+	for i in "$d"/*.bcf; do [ ! -e "$i" ] || { echo "a fuse script was left: $i"; return 1; }; done
+	"$venv/bin/python" -I "$ROOT/scripts/ahab/msg-sig-check.py" "$d/m7-container.bin" "$d/srk0.pub" "$d/pqc0.pub"
+}
+bg ok env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/out" "$HSMSIGN"
+bg none env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/none-out" "$HSMSIGN" --no-pqc-hsm
+bg wrong env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/wrong-out" "$HSMSIGN" --pqc-hsm-key 1
+bg five env AHAB_TEST_PQC=mldsa65 SPSDK_VENV="$hy/five" "$HSMSIGN"
+bg m87 mldsa87_container
+wait
+
+run saved ok
+check "(j) a hybrid container is signed through two test HSMs and both signatures verify" 0 \
+	"ML-DSA test HSM: 127.0.0.1:" "holds pqc-srk0 (the build holds public keys only)" \
+	"custody: no private key in the build directory (after export)" \
+	"test HSM: signed a SHA-384 digest (1 request(s))" "ML-DSA test HSM: signed with mldsa65 (1 request(s))" \
+	"verify: OK (HSM-signed Cortex-M7 container)" "msg-sig-check: valid; signature at offset " "ahab-hsm-test: OK"
+at=${OUT#*valid; signature at offset }
+ecdsa_at=${at%%;*}
+at=${at#*ML-DSA signature at offset }
+mldsa_at=${at%%$'\n'*}
+# flip <offset> <out>: the hybrid container with the byte at <offset> inverted.
+flip() {
+	local v
+	cp "$hy/out/m7-container.bin" "$2"
+	v=$(od -An -tu1 -j"$1" -N1 "$2" | tr -d ' ')
+	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
+	printf "$(printf '\\%03o' $((v ^ 0xff)))" | dd of="$2" bs=1 seek="$1" conv=notrunc status=none
+}
+sigcheck() { "$venv/bin/python" -I "$ROOT/scripts/ahab/msg-sig-check.py" "$@"; }
+if [ -s "$hy/out/m7-container.bin" ] && [[ "$ecdsa_at" =~ ^[0-9]+$ && "$mldsa_at" =~ ^[0-9]+$ ]]; then
+	pubs=("$hy/out/srk0.pub" "$hy/out/pqc-srk0.pub")
+	flip $((ecdsa_at + 5)) "$hy/flip-ecdsa.bin"
+	flip $((mldsa_at + 5)) "$hy/flip-mldsa.bin"
+	bg verify-ecdsa "$SIGN" verify "$hy/flip-ecdsa.bin"
+	bg verify-mldsa "$SIGN" verify "$hy/flip-mldsa.bin"
+	run sigcheck "$hy/flip-mldsa.bin" "${pubs[@]}"
+	check "(j) a flipped ML-DSA signature byte is named by msg-sig-check.py" 1 "invalid signature (ML-DSA)"
+	expect "(j) with the ML-DSA byte flipped, ECDSA is not named" [ "${OUT#*(ECDSA)}" = "$OUT" ]
+	run sigcheck "$hy/flip-ecdsa.bin" "${pubs[@]}"
+	check "(j) a flipped ECDSA signature byte is named by msg-sig-check.py" 1 "invalid signature (ECDSA)"
+	expect "(j) with the ECDSA byte flipped, ML-DSA is not named" [ "${OUT#*(ML-DSA)}" = "$OUT" ]
+	run sigcheck "$hy/out/m7-container.bin" "${pubs[0]}"
+	check "(j) two SRK tables without the ML-DSA key are unusable" 2 "two SRK tables"
+	run sigcheck "$hy/out/m7-container.bin" "${pubs[0]}" "${pubs[0]}"
+	check "(j) an ECDSA key as the third argument is unusable" 2 "not an ML-DSA public key"
+	run sigcheck "$bin" "${pubs[@]}"
+	check "(j) the ML-DSA key with a one-table container is unusable" 2 "one SRK table"
+	run sigcheck "$bin" "${pubs[0]}"
+	check "(j) a one-table container under another key is an invalid ECDSA signature" 1 "invalid signature (ECDSA)"
+	wait
+	# What the pinned nxpimage ahab verify does with each altered copy.
+	for n in ecdsa mldsa; do
+		run saved "verify-$n"
+		check "(j) nxpimage ahab verify rejects the copy with the $n signature altered" nonzero "verify: FAILED"
+	done
+else
+	fail "(j) the hybrid run handed back no container and signature offsets" "$OUT"
+fi
+run saved none
+check "(j) with no ML-DSA HSM the export fails" nonzero "ML-DSA test HSM: none started" "nxpimage ahab export failed"
+run saved wrong
+check "(j) an ML-DSA HSM holding pqc-srk1 cannot sign for ML-DSA SRK 0" nonzero \
+	"holds pqc-srk1" "nxpimage ahab export failed"
+expect "(j) the failed hybrid runs hand back nothing" [ ! -e "$hy/none-out" -a ! -e "$hy/wrong-out" ]
+run saved five
+check "(j) five ML-DSA public keys are refused before anything is signed" nonzero \
+	"the pqc-srk set has 5 public keys" "nothing signed"
+run saved m87
+check "(j) msg-sig-check.py takes the ML-DSA-87 digest (SHA-512) from the SRK record" 0 \
+	"msg-sig-check: valid; signature at offset " "ML-DSA signature at offset "
+run env AHAB_TEST_PQC=mldsa65 AHAB_TEST_CURVE=secp256r1 "$HSMSIGN"
+check "(j) a hybrid set on secp256r1 is refused before a key is made" nonzero "needs AHAB_TEST_CURVE=secp384r1" "no key made"
+run env AHAB_TEST_PQC=mldsa87 "$HSMSIGN"
+check "(j) AHAB_TEST_PQC=mldsa87 is refused by name before a key is made" nonzero "AHAB_TEST_PQC=mldsa87" "no key made"
+run env AHAB_TEST_PQC=rsa3072 "$HSMSIGN"
+check "(j) AHAB_TEST_PQC=rsa3072 is refused by name before a key is made" nonzero "AHAB_TEST_PQC=rsa3072" "no key made"
+run "$HSMSIGN" --no-pqc-hsm
+check "(j) --no-pqc-hsm without AHAB_TEST_PQC is refused" nonzero "--no-pqc-hsm needs AHAB_TEST_PQC"
 
 # (f)
 changed=$(find "$ROOT" -path "$ROOT/.git" -prune -o -newer "$stamp" -print)
