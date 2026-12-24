@@ -26,15 +26,13 @@
 # (used_srk_id 0); --no-hsm starts no HSM. Both must fail: there is no
 # fallback to a key file. AHAB_OUT_DIR, if set, receives m7-container.bin.
 #
-# AHAB_TEST_PQC=mldsa65 makes the container hybrid: four throwaway ML-DSA test
-# SRKs of that key type fill a second SRK table and a second test HSM, on ML-DSA
-# SRK 0, makes the second signature. It needs the secp384r1 curve; anything else
-# is refused before a key is made. So is mldsa87: SPSDK writes SHA-512 into an
-# ML-DSA-87 SRK record and checks the signature over that digest, and test-hsm.py
-# signs the SHA-384 digest whatever the key. key-set.py checks the hybrid set,
-# and each table must hold four keys. The second signer's provider
-# string has no prehash: that HSM is sent the signed bytes of the container
-# (test-hsm.py says why). The run then also requires that the second HSM logged
+# AHAB_TEST_PQC=<mldsa65|mldsa87> makes the container hybrid: four throwaway
+# ML-DSA test SRKs of that key type fill a second SRK table and a second test
+# HSM, on ML-DSA SRK 0, makes the second signature. It needs the secp384r1
+# curve; anything else is refused before a key is made. key-set.py checks the
+# hybrid set, and each table must hold four keys. The second signer's provider
+# string has no prehash: that HSM is sent the signed bytes of the container and
+# hashes them itself (test-hsm.py says why, and with which hash). The run then also requires that the second HSM logged
 # a sign request and that msg-sig-check.py accepts both signatures against the
 # two SRK 0 public keys, which AHAB_OUT_DIR receives as well (srk0.pub,
 # pqc-srk0.pub). --pqc-hsm-key and --no-pqc-hsm are --hsm-key and --no-hsm for
@@ -64,9 +62,8 @@ curve=${AHAB_TEST_CURVE:-secp384r1}
 # The ML-DSA key type of a hybrid set's second SRK table; empty: a classical set.
 pqc=${AHAB_TEST_PQC:-}
 if [ -n "$pqc" ]; then
-	[ "$pqc" != mldsa87 ] ||
-		die "AHAB_TEST_PQC=mldsa87: an ML-DSA-87 container is signed over a SHA-512 digest, the test HSM signs SHA-384 only; no key made"
-	[ "$pqc" = mldsa65 ] || die "AHAB_TEST_PQC=$pqc: the test PKI's ML-DSA key type is mldsa65; no key made"
+	[[ "$pqc" =~ ^mldsa(65|87)$ ]] ||
+		die "AHAB_TEST_PQC=$pqc: the test PKI's ML-DSA key type is mldsa65 or mldsa87; no key made"
 	[ "$curve" = secp384r1 ] ||
 		die "AHAB_TEST_PQC=$pqc needs AHAB_TEST_CURVE=secp384r1, not $curve; no key made"
 fi

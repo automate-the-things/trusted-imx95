@@ -12,9 +12,10 @@ reads from its own directory, which the build never sees.
 
 It binds an ephemeral port on 127.0.0.1, writes the port to <port-file> once
 it listens, and appends one line per request to <log-file>. The key is ECDSA
-P-256 or P-384, or ML-DSA; any other key is refused at start. Run it with the
-pinned SPSDK venv's python (it uses the `cryptography` package that venv pins
-and, for an ML-DSA key, SPSDK's key class). Not a production signer.
+P-256 or P-384, or ML-DSA-65 or ML-DSA-87; any other key is refused at start.
+Run it with the pinned SPSDK venv's python (it uses the `cryptography` package
+that venv pins and, for an ML-DSA key, SPSDK's key class). Not a production
+signer.
 
 An ECDSA key signs only a pre-hashed digest of its curve's hash ("prehashed":
 "sha256", 32 bytes, for P-256; "prehashed": "sha384", 48 bytes, for P-384), so
@@ -26,10 +27,11 @@ on its `prehash` option: without it, the whole data and "prehashed": null; with
 prehash=<hash>, the digest and "prehashed": "<hash>". An ML-DSA signer's
 provider string therefore has no `prehash`, and the signer is sent the signed
 part of the container. SPSDK's ML-DSA signature of data is not ML-DSA over the
-data itself: its key class hashes the data with SHA-384 and signs that digest
-as the ML-DSA message (empty context), and verifies the same way. This signer
-signs with that key class, so SPSDK accepts its signatures; a check made
-without SPSDK must hash the data with SHA-384 first.
+data itself: its key class hashes the data and signs that digest as the ML-DSA
+message (empty context). For a container the hash is the one the SRK record
+names: SHA-384 for ML-DSA-65, SHA-512 for ML-DSA-87. This signer signs that
+digest; a check of its signature must name the hash, as the key class's own
+default is SHA-384 for both.
 """
 
 import hashlib
@@ -46,6 +48,12 @@ CURVE_HASH = {
     "secp256r1": ("sha256", hashes.SHA256),
     "secp384r1": ("sha384", hashes.SHA384),
 }
+# The ML-DSA parameter sets, by the key's NIST level: the name `nxpcrypto key
+# generate -k` takes, and the hash of the digest that is signed. As in the pinned
+# SPSDK 3.15.0: spsdk/image/ahab/ahab_srk.py (_get_mldsa_parameters) writes that
+# hash into the SRK record, spsdk/image/ahab/ahab_sign_block.py verifies a
+# container signature with the record's hash. Level 2 (ML-DSA-44) has no record.
+MLDSA_LEVEL = {3: ("mldsa65", "sha384"), 5: ("mldsa87", "sha512")}
 PREFIX = "/api"
 
 
@@ -60,10 +68,11 @@ def load_key(path):
         from spsdk.crypto.keys import PrivateKey, PrivateKeyMLDSA
 
         key = PrivateKey.load(path)
-        if isinstance(key, PrivateKeyMLDSA):
+        if isinstance(key, PrivateKeyMLDSA) and key.level in MLDSA_LEVEL:
             return MlDsaSigner(key)
     raise SystemExit(
-        "test-hsm: the key must be an ECDSA P-256 or P-384 private key or an ML-DSA private key"
+        "test-hsm: the key must be an ECDSA P-256 or P-384 private key"
+        " or an ML-DSA-65 or ML-DSA-87 private key"
     )
 
 
@@ -107,13 +116,10 @@ class MlDsaSigner:
     """Signs the whole data with SPSDK's ML-DSA key class (see the header)."""
 
     def __init__(self, key):
-        from spsdk.crypto.keys import MLDSA_NIST_LEVEL_TO_KEY_LENGTH
-
         self.key = key
         self.public_key = key.key.public_key()
         self.sig_len = key.signature_size
-        # The name `nxpcrypto key generate -k` takes: mldsa44, mldsa65, mldsa87.
-        self.param = "mldsa%d" % MLDSA_NIST_LEVEL_TO_KEY_LENGTH[key.level]
+        self.param, self.hash_name = MLDSA_LEVEL[key.level]
 
     def sign(self, req):
         """The signature and the log line of one sign request."""
@@ -126,7 +132,7 @@ class MlDsaSigner:
         if not data:
             raise Refused("no data for an ML-DSA key", "the data must be non-empty hex")
         line = "sign ml-dsa %s %s" % (self.param, hashlib.sha256(data).hexdigest())
-        return self.key.sign(data), line
+        return self.key.sign(hashlib.new(self.hash_name, data).digest(), prehashed=True), line
 
 
 def hex_data(req):

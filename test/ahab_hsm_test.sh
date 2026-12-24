@@ -17,9 +17,10 @@
 #       with the key set's hash (SHA-256, SHA-384) and the container verifies;
 #       any other curve is refused by name before a key is made;
 #   (i) the test HSM on an ML-DSA key signs the whole data the pinned SPSDK's
-#       own proxy client sends, refuses a pre-hashed digest and logs why, and
-#       refuses an RSA key at start;
-#   (j) AHAB_TEST_PQC=mldsa65: a hybrid container is signed through two test
+#       own proxy client sends, over its parameter set's digest (SHA-384 for
+#       ML-DSA-65, SHA-512 for ML-DSA-87) and no other, refuses a pre-hashed
+#       digest and logs why, and refuses an ML-DSA-44 or RSA key at start;
+#   (j) AHAB_TEST_PQC=mldsa65 and mldsa87: a hybrid container is signed through two test
 #       HSMs, one request each, and msg-sig-check.py accepts both signatures;
 #       one flipped byte in either is named; no second HSM, or one on another
 #       key, fails the export; a setting the run does not hold is refused before
@@ -155,17 +156,21 @@ expect "(e) the test HSM on a P-521 key never listens" [ ! -e "$hsm/secp521r1/po
 
 # (i) The test HSM on an ML-DSA key, reached through the pinned SPSDK's own
 # proxy client, built from the provider string as nxpimage builds it.
-# mldsa_client <key type> <signature bytes>: one signature of a message, checked
-# with SPSDK's key class and, without it, as ML-DSA over the SHA-384 digest.
+# mldsa_client <key type> <signature bytes> <hash> <other hash>: one signature of
+# a message, checked with SPSDK's key class and, without it, as ML-DSA over the
+# <hash> digest. A signature by the same key over the <other hash> digest must
+# not pass as one over <hash>.
 mldsa_client() {
-	"$venv/bin/python" -I - "$port" "$hsm/$1/k.pub" "$hsm/other.pub" "$2" <<'EOF'
+	"$venv/bin/python" -I - "$port" "$hsm/$1/k.pub" "$hsm/other.pub" "$hsm/$1/k.pem" "$2" "$3" "$4" <<'EOF'
 import hashlib, sys
 from cryptography.exceptions import InvalidSignature
 from requests import HTTPError
-from spsdk.crypto.keys import PublicKey
+from spsdk.crypto.hash import EnumHashAlgorithm
+from spsdk.crypto.keys import PrivateKey, PublicKey
 from spsdk.crypto.signature_provider import SignatureProvider
 
-port, pub, other, size = sys.argv[1:]
+port, pub, other, key, size, good, bad = sys.argv[1:]
+good_alg, bad_alg = EnumHashAlgorithm.from_label(good), EnumHashAlgorithm.from_label(bad)
 pub, other = PublicKey.load(pub), PublicKey.load(other)
 url = "type=proxy;host=127.0.0.1;port=%s;url_prefix=api" % port
 sp = SignatureProvider.create(url)
@@ -174,11 +179,14 @@ print("signature_length", "ok" if sp.signature_length == int(size) else sp.signa
 print("own public key", sp.verify_public_key(pub), "other", sp.verify_public_key(other))
 sig = sp.get_signature(msg)
 print("signature size", "ok" if len(sig) == int(size) else len(sig))
-print("message verifies", pub.verify_signature(sig, msg))
-print("changed message verifies", pub.verify_signature(sig, b"\xff" + msg[1:]))
-print("other key verifies", other.verify_signature(sig, msg))
-pub.key.verify(sig, hashlib.sha384(msg).digest())
-print("ML-DSA message is the SHA-384 digest")
+print("message verifies", pub.verify_signature(sig, msg, good_alg))
+print("message verifies with the other hash", pub.verify_signature(sig, msg, bad_alg))
+wrong = PrivateKey.load(key).sign(msg, bad_alg)
+print("signature over the other digest verifies", pub.verify_signature(wrong, msg, good_alg))
+print("changed message verifies", pub.verify_signature(sig, b"\xff" + msg[1:], good_alg))
+print("other key verifies", other.verify_signature(sig, msg, good_alg))
+pub.key.verify(sig, hashlib.new(good, msg).digest())
+print("ML-DSA message is the", good, "digest")
 try:
     pub.key.verify(sig, msg)
     print("ML-DSA message is the data")
@@ -193,15 +201,17 @@ except HTTPError as e:
 EOF
 }
 "$venv/bin/nxpcrypto" key generate -k mldsa65 -o "$hsm/other.pem" >/dev/null 2>&1
-for t in mldsa65:3309 mldsa87:4627; do
-	param=${t%:*}
+for t in "mldsa65 3309 sha384 sha512" "mldsa87 4627 sha512 sha384"; do
+	read -r param size good bad <<<"$t"
 	hsm_start "$param"
 	if [ -n "$port" ]; then
-		run mldsa_client "$param" "${t#*:}"
+		run mldsa_client "$param" "$size" "$good" "$bad"
 		check "(i) $param: SPSDK's proxy client gets a signature that verifies, and fails on a changed message" 0 \
 			"signature_length ok" "own public key True other False" "signature size ok" \
 			"message verifies True" "changed message verifies False" "other key verifies False" \
-			"ML-DSA message is the SHA-384 digest"
+			"ML-DSA message is the $good digest"
+		check "(i) $param: a signature over the $bad digest does not verify, and the HSM's is not one" 0 \
+			"signature over the other digest verifies False" "message verifies with the other hash False"
 		check "(i) $param: a client with prehash=sha384 gets no signature" 0 "prehash=sha384 refused with 400"
 		expect "(i) $param: the signature is not over the data itself" [ "${OUT#*ML-DSA message is the data}" = "$OUT" ]
 		sha=${OUT#*request sha256 }
@@ -220,12 +230,14 @@ refused sign: a pre-hashed digest for an ML-DSA key" ]
 	fi
 	hsm_stop
 done
-mkdir -p "$hsm/rsa3072"
-"$venv/bin/nxpcrypto" key generate -k rsa3072 -o "$hsm/rsa3072/k.pem" >/dev/null 2>&1
-run timeout 30 "$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" \
-	"$hsm/rsa3072/k.pem" "$hsm/rsa3072/port" "$hsm/rsa3072/log"
-check "(i) the test HSM refuses an RSA key at start" nonzero "or an ML-DSA private key"
-expect "(i) the test HSM on an RSA key never listens" [ ! -e "$hsm/rsa3072/port" ]
+for t in rsa3072 mldsa44; do
+	mkdir -p "$hsm/$t"
+	"$venv/bin/nxpcrypto" key generate -k "$t" -o "$hsm/$t/k.pem" >/dev/null 2>&1
+	run timeout 30 "$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" \
+		"$hsm/$t/k.pem" "$hsm/$t/port" "$hsm/$t/log"
+	check "(i) the test HSM refuses an $t key at start" nonzero "or an ML-DSA-65 or ML-DSA-87 private key"
+	expect "(i) the test HSM on an $t key never listens" [ ! -e "$hsm/$t/port" ]
+done
 
 # (g) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
 # records the arguments of each "ahab export", and after a real export puts a
@@ -303,36 +315,11 @@ f=\${@: -1}
 case "\$f" in */pqc-srk3.pem) cp "\${f%3.pem}3.pub" "\${f%3.pem}4.pub" ;; esac
 EOF
 chmod +x "$hy/five/bin/"*
-# An ML-DSA-87 container, whose signed digest is SHA-512. The test HSM does not
-# sign it, so its throwaway keys sign from files: a check of msg-sig-check.py only.
-mldsa87_container() {
-	local d="$hy/m87" i p pids=()
-	mkdir "$d"
-	for i in 0 1 2 3; do
-		"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$d/srk$i.pem" >/dev/null &
-		pids+=("$!")
-		"$venv/bin/nxpcrypto" key generate -k mldsa87 -o "$d/pqc$i.pem" >/dev/null &
-		pids+=("$!")
-	done
-	for p in "${pids[@]}"; do wait "$p" || return 1; done
-	head -c 4096 /dev/urandom >"$d/payload.bin"
-	while IFS= read -r l; do
-		if [[ "$l" =~ ^([[:space:]]+)srk_array:$ ]]; then
-			printf '%ssrk_table_#2: {srk_array: [pqc0.pub, pqc1.pub, pqc2.pub, pqc3.pub]}\n' "${BASH_REMATCH[1]}"
-		elif [[ "$l" =~ ^([[:space:]]+)signer: ]]; then
-			printf '%ssigner_#2: type=file;file_path=pqc0.pem\n' "${BASH_REMATCH[1]}"
-		fi
-		printf '%s\n' "$l"
-	done <"$ROOT/scripts/ahab/m7-container.yaml" >"$d/c.yaml"
-	(cd "$d" && "$venv/bin/nxpimage" ahab export -c c.yaml --no-fuse-scripts) || return 1
-	for i in "$d"/*.bcf; do [ ! -e "$i" ] || { echo "a fuse script was left: $i"; return 1; }; done
-	"$venv/bin/python" -I "$ROOT/scripts/ahab/msg-sig-check.py" "$d/m7-container.bin" "$d/srk0.pub" "$d/pqc0.pub"
-}
 bg ok env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/out" "$HSMSIGN"
 bg none env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/none-out" "$HSMSIGN" --no-pqc-hsm
 bg wrong env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/wrong-out" "$HSMSIGN" --pqc-hsm-key 1
 bg five env AHAB_TEST_PQC=mldsa65 SPSDK_VENV="$hy/five" "$HSMSIGN"
-bg m87 mldsa87_container
+bg ok87 env AHAB_TEST_PQC=mldsa87 AHAB_OUT_DIR="$hy/out87" "$HSMSIGN"
 wait
 
 run saved ok
@@ -345,10 +332,11 @@ at=${OUT#*valid; signature at offset }
 ecdsa_at=${at%%;*}
 at=${at#*ML-DSA signature at offset }
 mldsa_at=${at%%$'\n'*}
-# flip <offset> <out>: the hybrid container with the byte at <offset> inverted.
+# flip <offset> <out> [<container>]: <container>, by default the ML-DSA-65 one,
+# with the byte at <offset> inverted.
 flip() {
 	local v
-	cp "$hy/out/m7-container.bin" "$2"
+	cp "${3:-$hy/out/m7-container.bin}" "$2"
 	v=$(od -An -tu1 -j"$1" -N1 "$2" | tr -d ' ')
 	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
 	printf "$(printf '\\%03o' $((v ^ 0xff)))" | dd of="$2" bs=1 seek="$1" conv=notrunc status=none
@@ -392,13 +380,24 @@ expect "(j) the failed hybrid runs hand back nothing" [ ! -e "$hy/none-out" -a !
 run saved five
 check "(j) five ML-DSA public keys are refused before anything is signed" nonzero \
 	"the pqc-srk set has 5 public keys" "nothing signed"
-run saved m87
-check "(j) msg-sig-check.py takes the ML-DSA-87 digest (SHA-512) from the SRK record" 0 \
-	"msg-sig-check: valid; signature at offset " "ML-DSA signature at offset "
+run saved ok87
+check "(j) mldsa87: a hybrid container is signed through two test HSMs and both signatures verify" 0 \
+	"custody: no private key in the build directory (after export)" \
+	"ML-DSA test HSM: signed with mldsa87 (1 request(s))" "verify: OK (HSM-signed Cortex-M7 container)" \
+	"msg-sig-check: valid; signature at offset " "ahab-hsm-test: OK"
+at=${OUT#*ML-DSA signature at offset }
+at=${at%%$'\n'*}
+if [ -s "$hy/out87/m7-container.bin" ] && [[ "$at" =~ ^[0-9]+$ ]]; then
+	flip $((at + 5)) "$hy/flip-87.bin" "$hy/out87/m7-container.bin"
+	run "$SIGN" verify "$hy/flip-87.bin"
+	check "(j) mldsa87: nxpimage ahab verify rejects a flipped ML-DSA signature byte" nonzero "verify: FAILED"
+	run sigcheck "$hy/flip-87.bin" "$hy/out87/srk0.pub" "$hy/out87/pqc-srk0.pub"
+	check "(j) mldsa87: msg-sig-check.py names the flipped ML-DSA signature" 1 "invalid signature (ML-DSA)"
+else
+	fail "(j) mldsa87: the hybrid run handed back no container and signature offset" "$OUT"
+fi
 run env AHAB_TEST_PQC=mldsa65 AHAB_TEST_CURVE=secp256r1 "$HSMSIGN"
 check "(j) a hybrid set on secp256r1 is refused before a key is made" nonzero "needs AHAB_TEST_CURVE=secp384r1" "no key made"
-run env AHAB_TEST_PQC=mldsa87 "$HSMSIGN"
-check "(j) AHAB_TEST_PQC=mldsa87 is refused by name before a key is made" nonzero "AHAB_TEST_PQC=mldsa87" "no key made"
 run env AHAB_TEST_PQC=rsa3072 "$HSMSIGN"
 check "(j) AHAB_TEST_PQC=rsa3072 is refused by name before a key is made" nonzero "AHAB_TEST_PQC=rsa3072" "no key made"
 run "$HSMSIGN" --no-pqc-hsm
