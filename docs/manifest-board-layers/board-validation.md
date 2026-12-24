@@ -5,7 +5,8 @@
 The steps that take one capture of the evidence of every attestation-manifest layer on the reference board, and a
 second capture under another nonce ([plan](../plans/762.md), "Board steps"). An operator runs them by hand; CI runs
 none of them. Every step reads. None writes a fuse, the life cycle, the RPMB, a boot partition or a TPM NV index, and
-none persists a key or extends a register.
+none persists a key or extends a register. A TPM command can still make the firmware TPM save its own state, as
+[the plan](../plans/762.md) says under its risks.
 
 A capture is never committed to this repository: it carries the device's endorsement key (EK), the enclave's
 identifiers and the fuse words.
@@ -13,7 +14,8 @@ identifiers and the fuse words.
 ## Before the steps
 
 - The conditions of [device-lifecycle board validation](../device-lifecycle/board-validation.md#before-the-steps)
-  hold here too.
+  hold here too, with two exceptions: this capture holds the twelve files that [cli.md](cli.md) lists, and a TPM
+  command can make the firmware TPM save its own state, as said below.
 - No image recipe installs the layer collector. Copy `scripts/manifest-board-layers/collect-layers.sh`,
   `scripts/device-lifecycle/collect-evidence.sh` and the enclave client to a tmpfs on the board and run them from
   there. The collector needs `bash`, `coreutils` and `tpm2-tools`.
@@ -62,7 +64,8 @@ but `tpm2_quote` and `tpm2_readpublic`. A failed step is named on stderr, the ex
 directory is left.
 
 `tpm2_quote` 5.7 has been run with a software TPM, with the collector's `-F serialized`, and the check of M6 reads the
-quotes it wrote (`test/testdata/manifest-evidence-quote/`). That run did not pass the collector's `-f tss`.
+quotes it wrote (`test/testdata/manifest-evidence-quote/`). That run did not pass the collector's `-f tss`, and it passed `-g sha256`, which
+the collector does not.
 `tpm2_quote` has not been run against the firmware TPM.
 
 **M4.** The second run supplies the different-nonce case. On the host, once the first directory holds the fuse

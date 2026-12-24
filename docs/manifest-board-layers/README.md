@@ -4,14 +4,18 @@
 > Conflicts with this document are defects. Fix them here first.
 
 **Not complete.** This page is the target of the `manifest-board-layers` row of [SPEC.md](../SPEC.md); the slices are in
-[plan 762](../plans/762.md). No slice has built the collector on the board, and there is no capture of the board. Today the board can compose only the enclave attestation and the TPM's endorsement key
-([collect-evidence.sh](../device-lifecycle/cli.md#collect-evidencesh)). Nothing collects the quote, the event log, the
-IMA list and the endorsement-key certificate into one capture. The firmware and boot layers also wait on
+[plan 762](../plans/762.md). The collector is written, but no image recipe installs it and it has not been run on the board. There is no capture of the board. Today the board can compose only the enclave attestation and the TPM's endorsement key
+([collect-evidence.sh](../device-lifecycle/cli.md#collect-evidencesh)). The collector, `scripts/manifest-board-layers/collect-layers.sh`,
+puts that evidence, the quote, the event log, the IMA list and the endorsement-key certificate into one capture directory
+for one nonce. It refuses a missing event log, so it can take no capture of the board until the boot stages measure. Its test
+runs it on a host with doubles of the enclave command and the TPM tools; `tpm2_quote` has not been run against the
+firmware TPM. [board-validation.md](board-validation.md) gives the steps for the board. The firmware and boot layers also wait on
 [measured-boot-chain](../measured-boot-chain/README.md): its host check of a captured event log is built, and no boot
 stage measures anything yet.
 
 The host check of such a capture is built: `make manifest-evidence-capture-check` judges a directory of twelve named
-files and verifies no signature. [cli.md](cli.md) lists the files and the checks.
+files and verifies no signature. The collector writes ten of them; the operator adds the two fuse readings.
+[cli.md](cli.md) lists the files and the checks.
 
 When built, the row gives the verifier, for one nonce, enough hardware evidence to write
 every layer of an attestation manifest for the board. The board
