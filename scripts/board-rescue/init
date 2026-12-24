@@ -401,7 +401,7 @@ handle() {
 	if ! mode=$(system_mode); then
 		log "no usable mode (RESCUE_MODE ${RESCUE_MODE:-}): refused"
 		say "ERR refused: no usable mode"
-		# owner decision 1876: the refusal is an exit status too (3, see
+		# The refusal is an exit status as well as a message (3, see
 		# --handle), so no write, hash or boot-partition command of this
 		# mode ends as a success.
 		handle_rc=3
@@ -439,8 +439,8 @@ EOF
 # regular file, or cannot be read to its end (cat fails, saying why on
 # stderr, even after printing part of it): an unreadable command line is no
 # command line at all, and select_mode refuses every command
-# (owner decision 1876: board-rescue refuses when it cannot read its command
-# line). An empty readable file is a command line without words.
+# (board-rescue refuses when it cannot read its command line, which says
+# whether it may write the eMMC). An empty readable file is a command line without words.
 cmdline_read() {
 	cmdline_line="" cmdline_state=unreadable _cl=""
 	{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1
@@ -536,7 +536,7 @@ rehearse_setup() {
 # select_mode: sets RESCUE_MODE, RESCUE_DEV_DIR and RESCUE_SYS_DIR from the
 # command line, which it reads once (cmdline_read). A missing or unreadable
 # command line: mode "refused", in which the handler refuses every command
-# (owner decision 1876: the mode that writes the eMMC is never chosen from an
+# (the mode that writes the eMMC is never chosen from an
 # unreadable input). The emmc mode is set only where cmdline_has answers
 # "absent" (status 1) from a command line it read to its end; any other answer
 # leaves mode "refused". A readable one without rescue.rehearse: emmc on /dev
@@ -986,8 +986,8 @@ case ${1:-} in
 	echo "mode=$RESCUE_MODE dev=$RESCUE_DEV_DIR sys=$RESCUE_SYS_DIR"
 	# Status 3 when the mode is no usable mode (system_mode fails: a missing
 	# or unreadable command line, a failed rehearsal setup), so a test proves
-	# by the status that such an input never yields the emmc mode
-	# (owner decision 1876).
+	# by the status that such an input never yields the emmc mode,
+	# the one that writes the eMMC.
 	system_mode >/dev/null || exit 3
 	exit 0
 	;;
