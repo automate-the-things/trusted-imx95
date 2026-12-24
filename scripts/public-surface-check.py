@@ -260,11 +260,13 @@ def golden_path_fault(rel):
 
 
 def load_freeze(tree):
-    """The freeze record of the tree, or None when it holds none; raises OSError when it is unreadable."""
+    """The freeze record of the tree, or None when it holds none; raises OSError when it cannot be read as a file of the tree."""
     try:
         os.lstat(os.path.join(tree, FREEZE_PATH))
     except (FileNotFoundError, NotADirectoryError):
         return None
+    if not os.path.isfile(os.path.join(tree, FREEZE_PATH)) or not in_tree(tree, FREEZE_PATH):
+        raise OSError(f"{FREEZE_PATH} is not a regular file of the tree")
     sections = []
     faults = []
     # Split on newlines only: a value or a path may hold another line separator.
@@ -372,6 +374,7 @@ def golden_files(tree):
         return [], [f"{GOLDEN_ROOT} is reached through a symbolic link"]
     files = []
     faults = []
+    empty = []
     for base, dirs, names in os.walk(os.path.join(tree, GOLDEN_ROOT), onerror=stop):
         for name in dirs + names:
             path = os.path.join(base, name)
@@ -387,9 +390,11 @@ def golden_files(tree):
                     files.append(rel)
                 else:
                     faults.append(f"{rel} is not a regular file")
+            elif not os.listdir(path):
+                empty.append(f"{rel} is an empty directory")
     if not files and not faults:
         faults.append(f"{GOLDEN_ROOT} holds no file")
-    return sorted(files), sorted(faults)
+    return sorted(files), sorted(faults + empty)
 
 
 def freeze_record(tree, release):

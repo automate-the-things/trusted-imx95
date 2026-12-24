@@ -31,19 +31,21 @@ once. It is parsed and never sourced.
 | Each surface listed with its version | Binds | Binds |
 | Vendor formats pinned, not versioned | Binds | Binds |
 | A surface may change with no compatibility or migration code | Yes: a change replaces the version in the list in one commit | No |
-| No removal or incompatible change within a major version | Not yet | Built for the list and for the goldens' digests; binds from the commit that adds the freeze record |
+| No removal or incompatible change within a major version | Not yet | Built for the list, for the goldens' digests and for the tools that read and write the goldens; binds from the commit that adds the freeze record |
 | A deprecation period stated in the release notes | Not yet | Binds |
 | An upgrade from the previous release tested in CI | Not yet | Binds |
 
 The first two rules are built and bind. The no-removal rule is built for the list
-and for the goldens' digests (F1 to F3 under [Guards](#guards)), and binds from the
-commit that adds the [freeze record](#the-freeze-record). The deprecation and
+and for the goldens' digests (F1 to F3 under [Guards](#guards)) and for the tools
+that read and write the goldens ([Goldens from the freeze](#goldens-from-the-freeze)).
+It binds from the commit that adds the [freeze record](#the-freeze-record). The deprecation and
 upgrade rules are not built. The freeze is not declared in this tree.
 
 ## The freeze record
 
 The freeze record is one file, `public-surface/freeze.lock`. This tree has none, so
-its rules bind nothing yet. The file is UTF-8 text, parsed and never sourced; blank
+its rules bind nothing yet. The record has to be a regular file of the tree, not a
+link. The file is UTF-8 text, parsed and never sourced; blank
 lines and `#` lines are ignored. The fields of a line are separated by one space:
 
 | Line | Holds |
@@ -60,8 +62,8 @@ python3 -I scripts/public-surface-check.py --freeze-record <release> <tree>
 
 It refuses an empty name and a name that holds whitespace or a control character.
 It prints no section when L1 or G1 fails, or when an entry under
-`test/fixtures/golden/` is a symbolic link, is not a regular file or directory, or
-has a control character in its name.
+`test/fixtures/golden/` is a symbolic link, is not a regular file or directory, is
+an empty directory, or has a control character in its name.
 
 The list is compared with the first section. A later release appends a section,
 whose goldens are held too. A commit for the next major version replaces the
@@ -122,7 +124,25 @@ for the last), and every top-level key of each is in the output of its
 From the freeze a recorded golden, bundle or record, is never edited or removed.
 New cases go beside the recorded ones.
 
+`test/public_surface_golden_test.sh` judges a tree in three parts: the bundle
+reader, the collector and the record checker. This tree holds no freeze record, so
+the test names the cases itself and compares each bundle byte for byte. On a tree
+with a record:
+
+- The cases are the `golden` lines of every section, each case once. A recorded path
+  that is gone fails, and so does a line that names no bundle or record case. A
+  golden the record does not name is not run.
+- The reader passes every bundle case. The record checker accepts every record case,
+  with `--pre-close` when the case's name starts with `before-`, and its `--fields`
+  output holds each top-level key of the case.
+- The collector's bundle holds every key and value of the golden, with the same
+  types. It may hold more keys, at any level. The test does not run the bundle
+  reader on the new bundle. The reader accepts only the keys it knows, at each
+  level, so an added key needs a change of the reader too.
+
+The test runs these rules on scratch copies of the tree that hold a record.
+
 Tests: `test/public_surface_check_test.sh`,
 `test/public_surface_golden_test.sh` (the reader passes every case; the collector
-writes each bundle byte for byte) and
+writes each bundle, byte for byte on a tree without a freeze record) and
 `test/integration/public_surface_stability_test.sh`.
