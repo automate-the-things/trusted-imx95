@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/skh-policy-check.py: the secure-key-handling row of docs/SPEC.md as
 # a fail-closed check of a trace of enclave operations. Each vector is one
-# record; the two-flag rule (RM00284 §2.4.2, owner decision 241) is checked
+# record; the two-flag rule (RM00284 §2.4.2) is checked
 # flag by flag, so a record with one flag alone fails.
 set -uo pipefail
 # shellcheck source=test/lib.sh

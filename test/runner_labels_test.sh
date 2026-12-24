@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The "Runner labels (ruling 633)" step of ci.yml (ci-template v1.54, #159),
+# The "Runner labels" step of ci.yml (ci-template v1.54, #159),
 # run on fixture workflows. The step is a python script inside ci.yml; it is
 # extracted here and run in a directory holding the fixtures.
 #
