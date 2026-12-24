@@ -9,22 +9,29 @@ slices and the open questions are in [plan 763](../plans/763.md).
 
 ## What main does today
 
-Nothing signs or checks a hybrid set. Every container is signed with one ECDSA key set, as
+No release container is signed with a hybrid set. `rm-layout-check.py` checks the layout of one when it is given `--pqc-srk-hash`; no script gives it that option. Every container is signed with one ECDSA key set, as
 [signing-pipeline.md](../boot-container/signing-pipeline.md) describes. These files touch the hybrid set:
 
 | File | What it does |
 |---|---|
-| `scripts/ahab/key-set.py` | reads the type, curve and hash of a key set; refuses an ML-DSA key and names this row |
-| `test/ahab_key_set_test.sh` | holds that refusal |
-| `scripts/ahab/rm-layout-check.py` | knows the SRK record algorithm `0xD2` as `ml-dsa`; it holds no hybrid rule |
+| `scripts/ahab/key-set.py` | reads the type, curve and hash of a key set. With `--pqc` it reads a hybrid set: ECDSA P-384 keys before the option, ML-DSA-65 or ML-DSA-87 keys after it, and it also prints the parameter set. Without `--pqc` it refuses an ML-DSA key. No script passes `--pqc` |
+| `test/ahab_key_set_test.sh` | holds both: the hybrid sets it reads and the keys and sets it refuses |
+| `scripts/ahab/test-hsm.py` | the test signer. With an ML-DSA key it signs whole data and refuses a pre-hashed digest; with an ECDSA P-256 or P-384 key it signs only a digest. It holds one key per process. No script signs a container with its ML-DSA side |
+| `test/ahab_hsm_test.sh` | signs a plain message, not a container, with an ML-DSA-65 and an ML-DSA-87 test key through SPSDK's `proxy` signature provider and verifies the signature |
+| `scripts/ahab/rm-layout-check.py` | with `--pqc-srk-hash`, holds each OEM container to the hybrid shape: an ECDSA P-384 table first, an ML-DSA-65 or ML-DSA-87 table second, the hash of each table and the length of each signature. It verifies no signature. Without the option it refuses a container with two tables. A single ML-DSA table always fails. No script passes the option |
+| `test/ahab_rm_layout_test.sh` | runs the layout check on hybrid fixtures it writes, good and bad. They hold no real signature |
+| `test/okp/record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
 
-`scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys before it signs, so `make boot-image` cannot
+`scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys, without `--pqc`, before it signs, so `make boot-image` cannot
 sign with an ML-DSA key.
+
+The provider string for an ML-DSA key has no `prehash`: with one, SPSDK sends a digest and the test signer refuses it.
+SPSDK's ML-DSA key class hashes the data with SHA-384 and signs that digest as the ML-DSA message. A check made without
+SPSDK must hash the data the same way first.
 
 ## What is not built
 
-- a test signer that signs with ML-DSA (`scripts/ahab/test-hsm.py` serves ECDSA P-256 and P-384);
-- the export, layout check, policy anchor and acceptance of a container with two SRK tables;
+- the export, policy anchor and acceptance of a container with two SRK tables, and the layout check of one in `make boot-image`;
 - the statement in a manifest of which SRK set an image carries;
 - the check of a board capture.
 
@@ -35,5 +42,7 @@ sign with an ML-DSA key.
 - Signing with real keys needs a go-xkms release that signs with an ML-DSA key through an SPSDK signature provider.
 - Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, how the signer reaches
   go-xkms, and what counts as a refusal by the enclave ([plan 763](../plans/763.md#open-questions)).
-- Unconfirmed: the place of the second signature, how the post-quantum SRK hash is computed, and the fuse words that
-  hold it. The i.MX 95 Security Reference Manual is not held.
+- Not confirmed on a board: the place of the second signature, how the post-quantum SRK hash is computed, and the fuse
+  words that hold it. The layout check takes the second signature to start where the first ends, as the pinned SPSDK
+  3.15.0 writes it, and the hash to be the SHA-512 of the whole second table (IMX95RM §13.6.1.1, §13.6.1.3). The
+  i.MX 95 Security Reference Manual is not held.
