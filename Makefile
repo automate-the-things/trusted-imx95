@@ -642,12 +642,12 @@ okp-policy-check: ## Check the trace of a provisioning run against the oem-key-p
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
 
-# FTPM_CAPTURE and FTPM_NV reach the recipe through the environment, never expanded into its shell source.
-export FTPM_CAPTURE FTPM_NV
+# FTPM_CAPTURE, FTPM_NV and FTPM_MEASURED_BOOT reach the recipe through the environment, never expanded into its shell source.
+export FTPM_CAPTURE FTPM_NV FTPM_MEASURED_BOOT
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset; with FTPM_MEASURED_BOOT=on pcr-measured instead: at least one of them extended), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result), measured-boot-level (measured-boot-level.txt is the image's statement of the expected FTPM_MEASURED_BOOT=off|on, default off; no line when it is off and the file is absent); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
-	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
+	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; [ -z "$$FTPM_MEASURED_BOOT" ] || set -- "$$@" --measured-boot "$$FTPM_MEASURED_BOOT"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
 
 # MB_CAPTURE reaches the recipe through the environment, never expanded into its shell source
 # (as HDP_TREE above): a command-line value holding a dollar sign is refused.
@@ -701,10 +701,17 @@ device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board
 	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
 
-# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# (as MB_CAPTURE above): Make expands a command-line value when it exports it, so one holding a
+# dollar sign is refused. A value from the environment is passed on as it is.
+ifeq ($(origin MBL_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MBL_CAPTURE)),)
+$(error manifest-evidence-capture-check: a command-line MBL_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MBL_CAPTURE='<dir>' make manifest-evidence-capture-check)
+endif
+endif
 export MBL_CAPTURE
 
-manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>; docs/plans/762.md): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), fuses-unchanged; host-side, no board, verifies no signature
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), fuses-unchanged; host-side, no board, verifies no signature
 	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 

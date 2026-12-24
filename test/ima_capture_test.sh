@@ -51,12 +51,13 @@ while IFS= read -r line; do
 	esac
 done <platform-image/kernel-required.txt >"$F/config"
 printf '# CONFIG_EVM is not set\nCONFIG_INTEGRITY=y\n' >>"$F/config"
-printf '[    1.000000] ima: %s\n' 'No TPM chip found, activating TPM-bypass!' >"$F/dmesg"
+printf '[    1.000000] ima: %s\n[    2.500000] systemd[1]: %s\n' 'No TPM chip found, activating TPM-bypass!' \
+	'Successfully loaded the IMA custom policy /etc/ima/ima-policy.' >"$F/dmesg"
 while IFS= read -r line; do
 	line=${line%%#*}
-	[ -n "${line// /}" ] && printf '%s\n' "$line"
+	# The kernel prints the FILE_MMAP hook as MMAP_CHECK.
+	[ -n "${line// /}" ] && printf '%s\n' "${line/func=FILE_MMAP/func=MMAP_CHECK}"
 done <platform-image/recipes-security/ima/files/ima-policy >"$F/policy"
-printf 'systemd[1]: Successfully loaded the IMA custom policy /etc/ima/ima-policy.\n' >"$F/journal"
 python3 "$T/gen.py" "$F/ascii" "$F/binary" boot_aggregate "/usr/bin/xkmsd=$R/usr/bin/xkmsd" \
 	"/etc/xkms/xkmsd.yaml=$R/etc/xkms/xkmsd.yaml" "$EDIT=$T/edited" || exit 1
 echo 4 >"$F/count"
@@ -85,7 +86,6 @@ case $s in
 "gzip -dc /proc/config.gz") k=config ;;
 dmesg) k=dmesg ;;
 "cat $SEC/policy") k=policy ;;
-"journalctl -b --no-pager _PID=1") k=journal ;;
 "systemd-analyze time") k=boot-time ;;
 "cat /sys/class/tpm/tpm0/pcr-sha1/10") k=sysfs-sha1 ;;
 "cat /sys/class/tpm/tpm0/pcr-sha256/10") k=sysfs-sha256 ;;
@@ -140,7 +140,7 @@ capture() {
 	run env PATH="$B:$PATH" FAKE_DIR="$T/$name.ssh" FAKE_FIX="$F" IMA_TARGET_HOST=root@board.invalid \
 		IMA_CAPTURE="$T/$name" "$@" bash "$CAPS"
 }
-TABLE=(config dmesg policy journal ascii_runtime_measurements binary_runtime_measurements pcr10-sha1
+TABLE=(config dmesg policy ascii_runtime_measurements binary_runtime_measurements pcr10-sha1
 	pcr10-sha256 count violations uptime boot-time edited-run)
 has_all() {
 	local f
@@ -192,12 +192,12 @@ allowed() {
 		esac
 		w=${s%% *}
 		case $w in
-		cat | dmesg | journalctl | systemd-analyze | gzip | tpm2_pcrread) ;;
+		cat | dmesg | systemd-analyze | gzip | tpm2_pcrread) ;;
 		*) echo "not an allowed read: $s" >&2 && ok=1 ;;
 		esac
 		case $w:$s in
 		cat:*' /sys/'* | cat:*' /proc/uptime' | gzip:'gzip -dc /proc/config.gz' | dmesg:dmesg | \
-			journalctl:'journalctl -b --no-pager _PID=1' | systemd-analyze:'systemd-analyze time' | \
+			systemd-analyze:'systemd-analyze time' | \
 			tpm2_pcrread:'tpm2_pcrread sha'*':10') ;;
 		*) echo "not an allowed read: $s" >&2 && ok=1 ;;
 		esac
@@ -209,6 +209,7 @@ allowed() {
 capture good
 check "the good board: exit 0" 0 "wrote the capture to $T/good"
 expect "the good board: every file of the table" has_all "$T/good"
+expect "the good board: no journal file" [ ! -e "$T/good/journal" ]
 expect "the good board: no part files left" leftovers "$T/good"
 expect "the good board: only allowed remote commands" allowed "$T/good.ssh"
 expect "the good board: every ssh is BatchMode to sh -s" \
@@ -232,7 +233,7 @@ printf '# synthetic fixture: not a reading of any board\nword 0: 0x%s\nword 1: 0
 cp "$T/fuses-before.txt" "$T/fuses-after.txt"
 cp "$T/fuses-before.txt" "$T/fuses-after.txt" "$T/good/"
 run env IMA_CAPTURE="$T/good" IMA_MANIFEST="$T/manifest" python3 -I scripts/ima-capture-check.py
-check "the good capture passes ima-capture-check" 0 "PASS 7 edited-run" "PASS 8 fuses-unchanged"
+check "the good capture passes ima-capture-check" 0 "PASS 3 policy" "PASS 7 edited-run" "PASS 8 fuses-unchanged"
 run env -u MAKEFLAGS -u MAKELEVEL make -C "$ROOT" -s --no-print-directory ima-capture-check \
 	IMA_CAPTURE="$T/good" IMA_MANIFEST="$T/manifest"
 check "the good capture passes make ima-capture-check" 0 "PASS 1 config" "PASS 7 edited-run"
@@ -265,7 +266,7 @@ check "IMA_TARGET_SSH_OPTS: exit 0" 0
 expect "IMA_TARGET_SSH_OPTS: passed before the host" grep -q -- '-p 2222 -o StrictHostKeyChecking=yes -- root@board.invalid sh -s' "$T/opts.ssh/log"
 
 # --- a remote step that fails leaves its file out ---
-for spec in dmesg:dmesg config:config policy:policy journal:journal boot-time:boot-time \
+for spec in dmesg:dmesg config:config policy:policy boot-time:boot-time \
 	violations:violations uptime:uptime edited-run:edited-run; do
 	k=${spec%%:*} f=${spec#*:}
 	capture "fail-$k" FAKE_FAIL="$k"
@@ -287,7 +288,7 @@ capture fail-count FAKE_FAIL=count
 check "the count fails: exit 1, count left out" 1 "count left out"
 expect "the count fails: no count file" [ ! -e "$T/fail-count/count" ]
 expect "the count fails: tried a bounded number of times" [ "$(grep -c '^REMOTE ascii' "$T/fail-count.ssh/log")" -eq 5 ]
-capture down FAKE_FAIL="config dmesg policy journal boot-time sysfs-sha1 sysfs-sha256 tpm2-sha1 tpm2-sha256 edited-run count ascii binary violations uptime"
+capture down FAKE_FAIL="config dmesg policy boot-time sysfs-sha1 sysfs-sha256 tpm2-sha1 tpm2-sha256 edited-run count ascii binary violations uptime"
 check "nothing answers: exit 1" 1 "incomplete capture"
 expect "nothing answers: the capture directory is empty" [ -z "$(ls -A "$T/down")" ]
 
