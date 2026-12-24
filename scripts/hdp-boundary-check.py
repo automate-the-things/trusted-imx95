@@ -4,7 +4,7 @@
 The hsm-device-protocol row of docs/SPEC.md as a fail-closed check of a
 repository tree. The row is the device side of go-xkms's hsm-device-protocol:
 go-xkms defines the wire protocol and implements xkmsd, and this repository
-never does (SPEC Boundaries; #24). The check
+never does (SPEC Boundaries, the owner's decision; #24). The check
 decides whether a tree keeps that boundary and states the row's facts; it
 talks to no board and to no xkmsd.
 

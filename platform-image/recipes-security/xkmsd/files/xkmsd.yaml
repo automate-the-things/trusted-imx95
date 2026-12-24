@@ -24,7 +24,7 @@
 # provisioning step (go-trusted-platform), not set here.
 #
 # Listeners (docs/hsm-device-protocol/xkmsd-node.md R7 and R10, both
-# decided): REST and gRPC on every interface
+# the owner's decision): REST and gRPC on every interface
 # (the unspecified address; no port is named, and go-xkms at the pinned tag
 # has no default port, so it reads port 0 and refuses the file), with TLS,
 # client certificates required and verified, authentication and the rate

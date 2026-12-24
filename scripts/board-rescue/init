@@ -439,8 +439,8 @@ EOF
 # regular file, or cannot be read to its end (cat fails, saying why on
 # stderr, even after printing part of it): an unreadable command line is no
 # command line at all, and select_mode refuses every command
-# (board-rescue refuses when it cannot read its command line, which says
-# whether it may write the eMMC). An empty readable file is a command line without words.
+# (the owner's decision: board-rescue refuses when it cannot read its command
+# line, which says whether it may write the eMMC). An empty readable file is a command line without words.
 cmdline_read() {
 	cmdline_line="" cmdline_state=unreadable _cl=""
 	{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1
