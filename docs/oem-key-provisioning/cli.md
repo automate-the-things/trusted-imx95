@@ -69,12 +69,13 @@ argument and exit 0 when every check holds, or 1 on a failed check or a setup fa
 
 ### Helpers of the exercises
 
-The exercises call these Python helpers. They use the `cryptography` package and not SPSDK, so run them with the
+The exercises call these Python helpers. They use the `cryptography` package and not SPSDK, except that
+`msg-sig-check.py` with a third argument reads the ML-DSA key with SPSDK's key class. Run them with the
 `python` of the SPSDK environment. All are for test keys only.
 
 | Command | Purpose | Exit codes |
 |---|---|---|
-| `msg-sig-check.py <message.bin> <signer public key PEM>` | Check the signature of a signed message | 0 valid; 1 invalid; 2 message or key unusable, or usage error |
+| `msg-sig-check.py <message.bin> <signer public key PEM> [<ML-DSA signer public key>]` | Check the signature of a signed message, or with the third argument both signatures of a container with two SRK tables | 0 every signature valid; 1 a signature invalid, each one named; 2 message or key unusable, two SRK tables without the third argument, the third argument with one SRK table, or usage error |
 | `key-import-check.py derive <own private key PEM> <peer public key PEM>` | Print the test master key as 64 hex digits | 0 printed; 2 input unusable or usage error |
 | `key-import-check.py check <blob> <MK_SK hex file> <raw key file>` | Check a wrapped-key blob | 0 valid; 1 CMAC or key mismatch; 2 input unusable or usage error |
 | `key-import-check.py kat <vectors JSON>` | Check the primitives against published vectors | 0 all match; 1 one differs; 2 file unusable or usage error |
