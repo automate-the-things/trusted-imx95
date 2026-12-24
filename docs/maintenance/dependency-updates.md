@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-How a pin moves on `row/178-maintenance`, the standing maintenance branch. It applies to a dependabot bump, a `deps/*` branch and a manual one. Every step is offline except where it says so.
+How a pin moves. It applies to a dependabot bump, a `deps/*` branch and a manual one. The change is made on a branch of the maintenance row and lands as a pull request: see [Landing it](#landing-it). Every step is offline except where it says so.
 
 ## Two checks, two questions
 
@@ -12,7 +12,7 @@ How a pin moves on `row/178-maintenance`, the standing maintenance branch. It ap
 
 Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps-check`: it prints, from the files in the tree only, every tool with its version, repo, release tag (`v<VERSION> (src)` for a tool built from source) and `_HOLD` reason, the Alpine, Python, uv and Debian snapshot pins, the requirement count of each requirements file, and every workflow action as `owner/repo@<12 hex> # <tag>`. It does not print the Go and gosec pins. It reports and does not judge; it exits 1 only when a file is missing.
 
-`make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.25` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name.
+`make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.25` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name. One of them, `test/pins_drift_check_test.sh`, holds the current Alpine and Python versions in its cases: change them there in the same commit, or `make test` fails.
 
 A bump is done when `make pins-check` passes and `make deps-check` prints `OK` for the pin (or `HELD`, when the pin carries a `_HOLD` reason).
 
@@ -94,4 +94,4 @@ Every remote `uses:` in `.github/workflows/*.yml` and `*.yaml` is `owner/repo@<4
 
 ## Landing it
 
-A `dependabot/*` or `deps/*` branch is merged into `row/178-maintenance` and then deleted; it is never force-pushed, rebased away or lost. The PR from the row carries the checks above; the commit message says `Refs #178`, never a closing keyword.
+A pin change lands as a pull request from a branch of the maintenance row, named `row/178-<what>`. No pin moves on a branch outside the row. An open `dependabot/*` or `deps/*` branch is merged into the row's branch and then deleted; it is never force-pushed, rebased away or lost. A branch whose commits `main` already carries is just deleted. The pull request carries the checks above; the commit message says `Refs #178`, never a closing keyword.
