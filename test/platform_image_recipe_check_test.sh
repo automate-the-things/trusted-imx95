@@ -129,7 +129,7 @@ check "real layer: image licence is INFO (inherited)" 0 \
 	"INFO licence recipes-core/images/trusted-imx95-image.bb: sets no SRC_URI and no LICENSE; inherited from recipes-core/images/core-image-minimal.bb" \
 	"INFO licence recipes-core/images/trusted-imx95-image-debug.bb: sets no SRC_URI and no LICENSE; inherited from recipes-core/images/core-image-minimal.bb" \
 	"INFO require recipes-core/images/trusted-imx95-image.bb: require recipes-core/images/core-image-minimal.bb (" \
-	"INFO expand recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: \${COREBASE} in LIC_FILES_CHKSUM"
+	"INFO expand recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: \${COMMON_LICENSE_DIR} in LIC_FILES_CHKSUM"
 
 # linux/files also holds the case-open switch overlay source
 # (docs/hsm-self-defence/case-switch.md). The kernel append names it in a plain
@@ -353,8 +353,8 @@ check "http:// entry fails archive-checksum" 1 \
 L=$(fresh no-lic-chksum)
 drop_line "$L/recipes-security/ima/trusted-imx95-ima-policy_1.0.bb" "LIC_FILES_CHKSUM"
 checker "$L"
-check "MIT recipe without LIC_FILES_CHKSUM fails licence" 1 \
-	"FAIL licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: LICENSE = \"MIT\" (recipes-security/ima/trusted-imx95-ima-policy_1.0.bb:" \
+check "AGPL-3.0-only recipe without LIC_FILES_CHKSUM fails licence" 1 \
+	"FAIL licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: LICENSE = \"AGPL-3.0-only\" (recipes-security/ima/trusted-imx95-ima-policy_1.0.bb:" \
 	") but no LIC_FILES_CHKSUM" "SUMMARY $SUM: FAIL"
 
 L=$(fresh append-licence)

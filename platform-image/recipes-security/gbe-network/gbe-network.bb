@@ -11,8 +11,8 @@
 # The name carries no "xkmsd": scripts/hdp-boundary-check.py check B5 takes
 # every xkmsd* or go-xkms* recipe for one that fetches go-xkms.
 SUMMARY = "systemd-networkd configuration for the two 1 GbE ports (R7, owner decision)"
-# MISSING: no license is chosen for image configuration; documentation only.
-LICENSE = "CLOSED"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://10-xkmsd-port0.network \
            file://10-xkmsd-port1.network"
