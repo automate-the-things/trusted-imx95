@@ -203,7 +203,7 @@ These targets belong to other rows, whose pages give their variables and exit co
 | `make platform-image-parse` | Checks the NV selection, the level line and the EK values that BitBake holds | [rpmb-parse.md](rpmb-parse.md) |
 | `make platform-image-kernel-config` | Checks the kernel's fTPM driver symbols. Needs `make platform-image-parse` first | [platform-image/build.md](../platform-image/build.md) |
 | `make platform-image` | Builds the image with the TA, the `tee-data` partition and the EK unit | [platform-image/build.md](../platform-image/build.md) |
-| `make platform-image-repro-check` | Compares two builds, the fTPM TA's ELF among the files | [platform-image/build.md](../platform-image/build.md) |
+| `make platform-image-repro-check` | Compares the two builds in `REPRO_A=<dir>` and `REPRO_B=<dir>`, both required, the fTPM TA's ELF among the files | [platform-image/build.md](../platform-image/build.md) |
 
 Examples, on a build host:
 

@@ -110,7 +110,7 @@ Open, all **unconfirmed**: how OP-TEE's RPMB frames reach the eMMC (`tee-supplic
 routing and `CONFIG_RPMB`); U-Boot's RPMB path on this board; RPMB access at runtime (no board has run the
 `rpmb` `tee.bin`).
 
-**Where the NV lives (provisional).** `tee-supplicant` (the BSP's OP-TEE client, enabled in the image) keeps OP-TEE's
+**Where the NV lives.** `tee-supplicant` (the BSP's OP-TEE client, enabled in the image) keeps OP-TEE's
 REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate writable partition, GPT name `tee-data`
 (`platform-image/files/wic/trusted-imx95.wks.in`), mounted by `tee-data-mount.service` before the supplicant starts; the root file system
 stays read-only, which is why the NV cannot live on it. The NV therefore persists across a reboot.
@@ -150,7 +150,7 @@ The file states the build selection, nothing more. It observes nothing at run ti
 
 1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
    tpm2-tools, creates the endorsement key from the endorsement primary seed with the RSA 2048 default template of the
-   TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle tests
+   TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle pages
    use. Endorsement authorisation is empty at creation; the hierarchy authorisations are set by go-xkms provisioning.
    A key already at the handle is kept; the unit never clears or replaces one. `TRUSTED_IMX95_FTPM_EK_ALG` and
    `TRUSTED_IMX95_FTPM_EK_HANDLE` hold the two values; the production image and `make platform-image-parse` accept
@@ -236,7 +236,7 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`. It 
   of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
 - `pcr-measured`, in place of `pcr-unextended` with `FTPM_MEASURED_BOOT=on` (the checker's `--measured-boot on`), for
   an image that measures its boot: at least one of SHA-256 PCRs 0 to 16 is extended. It does not judge the values;
-  that is for `make measured-boot-check` of [issue #761's plan](../plans/761.md);
+  that is for `make measured-boot-check` ([measured-boot-chain](../measured-boot-chain/README.md));
 - `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
   Both reads must be `word <n>: 0x<8 hex digits>` lines, `<n>` counting up from 0, with `#` comment lines first; a
   read that does not parse makes the check `UNKNOWN` naming the file, a `FAIL` names the first differing line, and no
@@ -252,7 +252,8 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`. It 
   `UNKNOWN`. A missing file is `UNKNOWN` with `on`; with `off` the check then prints no line. Like `nv-protection`,
   it shows the image's statement, not an appraised result.
 
-A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
+A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`; the one
+exception is a missing `measured-boot-level.txt` with `off`, above. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
 `reference/include/VendorString.h` (its `sub.mk`), which sets the manufacturer, the vendor strings and the
 firmware version; that firmware version is a date constant of the header, not the release number. A recipe that
@@ -264,8 +265,9 @@ checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
 The procedure for the board steps 1 to 4 of [issue #378's plan](../plans/378.md#steps-that-need-the-board). No run
 has taken place; the board result is recorded in [build.md](build.md) after the run.
 
-- **Boot media.** The `reefs` debug image boots from a microSD card, or by serial download to RAM
-  ([board-boot.md](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The
+- **Boot media.** The `reefs` debug image boots from a microSD card
+  ([step B3](../platform-image/board-boot.md#the-microsd-card-and-board-step-b3)), or by serial download to RAM
+  ([steps B1 and B2](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The
   boot-switch position is in UM12527 Rev. 1.0 §2.3. The eMMC, its boot partitions and its RPMB are never written;
   no step writes a fuse, changes the life cycle or programs the RPMB key, and the `rpmb` build is never booted on
   the board. With the card, `tee-data-mount` takes the card's `tee-data` partition, so the fTPM NV is created on the
@@ -289,7 +291,7 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
 
 ## Later steps, not this design
 
-On main: the image configuration ([build.md](build.md), provisional) with the first-boot EK in the production image,
+On main: the image configuration ([build.md](build.md)) with the first-boot EK in the production image,
 its parse under both NV selections ([rpmb-parse.md](rpmb-parse.md)), the capture checker
 ([Checking a capture](#checking-a-capture)), and `make integration-test-ftpm`, which drives the EK creation and the
 evidence collector on a TPM double. Left to issue #378: the board test

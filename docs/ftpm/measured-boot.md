@@ -1,10 +1,9 @@
 # ftpm — measured boot at the pinned sources
 
-> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-12-23
+> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
 
-This page answers the "unconfirmed" cells of the [README's measured-boot table](README.md#measured-boot)
-from source. It reads code only: nothing here was run on the board, no flag
-was changed and no gap is closed. A finding that only the board can settle is
+This page gives the source findings behind the [README's measured-boot table](README.md#measured-boot).
+It reads code only: nothing here is a board result, and it changes no flag and closes no gap. A finding that only the board can settle is
 marked **unconfirmed (board)**. On development boards every gap before Linux
 user space is accepted as listed ([README](README.md#measured-boot)); each
 "closing it" below is an option, not planned work. `CFG_CORE_TPM_EVENT_LOG` and
@@ -13,19 +12,18 @@ user space is accepted as listed ([README](README.md#measured-boot)); each
 
 ## Sources
 
-Read from shallow fetches of the pinned commits (not copied; cited only as
-repository, commit and file:line).
+Each finding cites the pinned commit as file and line. The upstream files are not in this repository.
 
 | Component | Repository | Commit | Pinned by |
 |-----------|------------|--------|-----------|
 | Machine and recipes | nxp-imx/meta-imx | `2eb758f` | `secure-world/bsp.lock` `META_IMX_COMMIT` |
-| Machine include | Freescale/meta-freescale | `ca31f33` | `platform-image/manifest.lock` |
-| U-Boot (SPL and proper) | nxp-imx/uboot-imx | `bb41975` | meta-imx `meta-imx-bsp/recipes-bsp/u-boot/u-boot-imx-common_2026.04.inc:8-11` |
-| Boot container | nxp-imx/imx-mkimage | `b1f801d` | meta-imx `meta-imx-bsp/recipes-bsp/imx-mkimage/imx-mkimage_git.inc:8-10` |
+| Machine include | Freescale/meta-freescale | `ca31f33` | `platform-image/manifest.lock` `layer_meta_freescale_commit` |
+| U-Boot (SPL and proper) | nxp-imx/uboot-imx | `bb41975` | `boot-container/inputs.lock` `uboot_commit` |
+| Boot container | nxp-imx/imx-mkimage | `b1f801d` | meta-imx `meta-imx-bsp/recipes-bsp/imx-mkimage/imx-mkimage_git.inc:8-10`; no lock in this repository names it |
 | TF-A BL31 | nxp-imx/imx-atf | `af9eb2c` | `secure-world/bsp.lock` `TFA_COMMIT` |
 | OP-TEE OS | nxp-imx/imx-optee-os | `99f4089` | `secure-world/bsp.lock` `OPTEE_COMMIT` |
 | fTPM TA | OP-TEE/optee_ftpm | `a09269b` | `secure-world/bsp.lock` `FTPM_COMMIT` |
-| Linux | nxp-imx/linux-imx | `6e694ed` | meta-imx `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` |
+| Linux | nxp-imx/linux-imx | `6e694ed` | `platform-image/manifest.lock` `kernel_commit` |
 | System Manager | nxp-imx/imx-sm | `eec2328` | `system-manager/sm.lock` |
 
 ## Boot flow
@@ -46,9 +44,8 @@ Cortex-M7 image (`-m7`) and U-Boot SPL on the A55 (`-ap`, `:50`). The second
 and `:50` `CONFIG_SPL_LOAD_IMX_CONTAINER=y`.
 
 **Answer:** U-Boot SPL runs before BL31 and loads BL31, OP-TEE and U-Boot
-from the second container. There is no TF-A BL2 on this board. The README's
-stage 3 is confirmed from source; that the deployed binary is this build is
-**unconfirmed (board)** (the boot banner shows it).
+from the second container. There is no TF-A BL2 on this board. That the
+deployed binary is this build is **unconfirmed (board)** (the boot banner shows it).
 
 ## Boot ROM and enclave
 
@@ -154,8 +151,8 @@ one. U-Boot's OP-TEE supplicant serves no REE FS
 (`drivers/tee/optee/supplicant.c:85-86`), only RPMB (`:89`, built with
 `SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the
 TA's NV setup fails and the TA panics at creation (optee_ftpm
-`fTPM.c:167-168`), so U-Boot cannot open the fTPM. This answers the README's
-stage 6: the BSP does not build the driver.
+`fTPM.c:167-168`), so U-Boot cannot open the fTPM. The BSP does not
+build the driver either.
 
 **Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
 `TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
