@@ -143,9 +143,10 @@ report "case 4: header comment: opt-in, CORE_IMAGE_EXTRA_INSTALL line, MISSING" 
 expect "the link line has four or more sources" test "$(link_srcs "$BUILD" | wc -l)" -ge 4
 # shellcheck disable=SC2016  # literal $ text, matched not expanded
 expect "every SRC_URI file exists in secure-key-handling/client" sh -c '
-	for f in $(grep -oE "file://[^ \"\\\\]+" "$1"); do
+	for f in $(grep -vxF "$3" "$1" | grep -oE "file://[^ \"\\\\]+"); do
 		[ -f "$2/${f#file://}" ] || exit 1
-	done' sh "$PI/$REL" "$ROOT/secure-key-handling/client"
+	done' sh "$PI/$REL" "$ROOT/secure-key-handling/client" \
+	'LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"'
 
 # case 5: negatives in scratch copies; each must be reported
 neg() { # name problems

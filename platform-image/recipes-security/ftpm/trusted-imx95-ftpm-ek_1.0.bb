@@ -17,8 +17,8 @@ TRUSTED_IMX95_FTPM_EK_ALG ??= "rsa2048"
 #
 # trusted-imx95-image installs it (owner decision 1873, queue item 463: tpm2-tools in
 # the production image), and the debug image with it.
-LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://ftpm-ek-create \
            file://trusted-imx95-ftpm-ek.service \

@@ -1,29 +1,33 @@
 # OP-TEE flags the firmware TPM needs, shared by the optee-os and
 # optee-os-tadevkit bbappends so the TA dev kit and tee.bin are built with the
 # same flags (docs/secure-world/build.md, "The flags"; docs/ftpm/build.md).
-# SPEC row ftpm, issue #378. Provisional, pending the owner's answers in
-# docs/ftpm/README.md. Parsed by bitbake (docs/ftpm/build.md).
+# SPEC row ftpm, issue #378; the design is docs/ftpm/README.md. Parsed
+# by bitbake (docs/ftpm/build.md).
 #
 # NV storage is chosen by one selector, by the owner's decision (docs/ftpm/README.md):
-#   reefs  development boards (default): the NV is in the REE file system. No
-#          rollback protection, and the NV is lost on a rootfs reflash.
+#   reefs  development boards (default): the NV is in the REE file system, on
+#          the tee-data partition. No rollback protection. The NV is kept when
+#          the root file system is rewritten; a full-image flash erases it.
 #   rpmb   production: the NV is in the eMMC RPMB, written only after OEM close.
 # Neither set lets OP-TEE program the RPMB key: the key options are off, so RPMB
 # writes fail until the provisioning station has programmed the key after OEM
 # close (docs/ftpm/README.md). The
 # debug image refuses rpmb. The TA recipe takes its storage ID from the same
-# selector. Nothing was parsed or built with rpmb.
+# selector. With rpmb the secure world (bl31.bin, tee.bin) was built and the
+# image parse passed, but no image was built and no board has run it
+# (docs/ftpm/build.md, docs/ftpm/rpmb-parse.md).
 TRUSTED_IMX95_FTPM_NV ?= "reefs"
 #
 # CFG_INSECURE follows the selection, not the hardening set below. Without RPMB
 # the REE FS has no rollback counter: at OPTEE_COMMIT the i.MX tree has only
 # the weak nv_counter_get_ree_fs/nv_counter_incr_ree_fs_to, which return
-# TEE_ERROR_NOT_IMPLEMENTED (core/kernel/nv_counter.c:8-16), and open_dirh and
+# TEE_ERROR_NOT_IMPLEMENTED (core/kernel/nv_counter.c:9-17), and open_dirh and
 # commit_dirh_writes go on past that only with CFG_INSECURE=y
-# (core/tee/tee_ree_fs.c:626-632, :665-675). With n every REE FS object open
+# (core/tee/tee_ree_fs.c:627-633, :666-675). With n every REE FS object open
 # and commit fails, so reefs is a development configuration: CFG_INSECURE=y.
-# rpmb keeps the REE FS counter in the RPMB (CFG_REE_FS_INTEGRITY_RPMB, the
-# default when the RPMB FS is on, mk/config.mk:173) and is built CFG_INSECURE=n.
+# rpmb keeps the hash of dirf.db in the RPMB instead (CFG_REE_FS_INTEGRITY_RPMB,
+# the default when the RPMB FS is on, mk/config.mk:174;
+# core/tee/tee_ree_fs.c:548-619) and is built CFG_INSECURE=n.
 # TRUSTED_IMX95_FTPM_NV_CONF is what the generated conf.mk must show for each.
 TRUSTED_IMX95_FTPM_NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y"
 TRUSTED_IMX95_FTPM_NV_FLAGS[rpmb] = "CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_INSECURE=n"
@@ -40,16 +44,19 @@ EXTRA_OEMAKE += "CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n"
 # for the core, CFG_TA_MBEDTLS_SELF_TEST for the mbedTLS self-test functions
 # in the TA library, default y in mk/config.mk and tied to no other flag), no
 # core debug, ASLR and stack protection on, the ELE-seeded software PRNG
-# stated. CFG_INSECURE is not in it: the NV selection above sets it, and
+# stated. The enclave ECC and RSA drivers, CFG_IMX_ELE_ECC_DRV and
+# CFG_IMX_ELE_RSA_DRV, are off in both NV selections: OP-TEE's own ECC and RSA
+# code is used.
+# CFG_INSECURE is not in it: the NV selection above sets it, and
 # nothing here may. scripts/secure-world-build.sh reads both lines below from
 # here, so the boot container's tee.bin and the image's OP-TEE take one set.
-TRUSTED_IMX95_OPTEE_HARDENING = "CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
+TRUSTED_IMX95_OPTEE_HARDENING = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
 EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_HARDENING}"
 # The production gate: the conf.mk OP-TEE generated in ${B}, after its platform
 # and upstream defaults, must show each of these and each word of the NV
 # selection's TRUSTED_IMX95_OPTEE_NV_CONF, or the build stops. A pin or
 # platform default that turns one back on cannot reach the image.
-TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
+TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 trusted_imx95_optee_conf_check() {
 	conf="${B}/conf.mk"
 	[ -f "$conf" ] || bbfatal "$conf: OP-TEE wrote no conf.mk"

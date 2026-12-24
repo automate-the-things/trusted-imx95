@@ -548,7 +548,12 @@ ok "the initramfs ships bin/rescue-handle" has "$(<"$root/scripts/board-rescue/b
 # --- restore.sh -------------------------------------------------------------
 # A zstd that only copies: the fake dumps are plain bytes.
 # shellcheck disable=SC2016 # the fake's own variables
-printf '#!/bin/sh\nfor a; do f=$a; done\nexec cat "$f"\n' >"$tmp/fakebin/zstd"
+# With FAKE_ZSTD_LATER set, mmcblk0's dump reads well once (restore.sh's dump
+# check) and as that file from then on: a dump damaged after the check.
+printf '%s\n' '#!/bin/sh' 'for a; do f=$a; done' \
+	'case ${FAKE_ZSTD_LATER:+$f} in' \
+	'*/mmcblk0.img.zst) if [ -e "$FAKE_TMP/zstd.read" ]; then f=$FAKE_ZSTD_LATER; else : >"$FAKE_TMP/zstd.read"; fi ;;' \
+	'esac' 'exec cat "$f"' >"$tmp/fakebin/zstd"
 # A stub ssh: records the remote command and answers like a board. The
 # session-key script runs for real, with the board's /tmp mapped to
 # FAKE_TMP; the key it appends to the initramfs is then read back out of the
@@ -803,7 +808,7 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.life=21600 rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
@@ -1157,14 +1162,13 @@ ok "each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$
 ok "boot partitions are read-only again" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
 ok "the output carries no key material" lacks "$OUT" "BEGIN"
 
-# a corrupted dump is caught
+# a dump corrupted after restore.sh's own check is caught by the read-back
+# (board_rescue_limits_test.sh has the check itself)
 reset_devs
-cp "$tmp/bk/mmcblk0.img.zst" "$tmp/good0"
-cp "$bad" "$tmp/bk/mmcblk0.img.zst"
-run_restore board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
+rm -f "$FAKE_TMP/zstd.read"
+FAKE_ZSTD_LATER=$bad run_restore board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
 ok "a corrupted dump fails the restore" test "$RC" -ne 0
 ok "the failure says MISMATCH" has "$OUT" "MISMATCH"
-cp "$tmp/good0" "$tmp/bk/mmcblk0.img.zst"
 ok "the failure keeps the session key for a retry" test "$(<"$skey")" = "$(<"$bkey")"
 ok "the session key file is mode 0600" test "$(stat -c %a "$skey")" = 600
 k=$(<"$bkey")

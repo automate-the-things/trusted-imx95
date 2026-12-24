@@ -1,6 +1,9 @@
 # Key chain from key exchange to import, against an enclave double
 
-> **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #381
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This page belongs to the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). [cli.md](cli.md) lists the commands.
 
 A host-side exercise of the whole chain: `make okp-chain-test` builds a `key_exchange_req` signed message and a
 `key_import` blob for `mimx9596` (revision `b0`) with the pinned SPSDK 3.15.0 on throwaway keys, and a host-only enclave
@@ -32,7 +35,8 @@ the output and that the clone is unchanged), in a `mktemp -d` directory outside 
    algorithm, salt flags and user fixed info digest, checks the peer public key digest against the OEM public key before any derivation,
    checks that the blob's last two items carry the wrapped-key and signature tags, derives the master key (P-256 ECDH,
    then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
-   the key (RFC 3394) and compares its SHA-256. It prints no key.
+   the key (RFC 3394) and compares its SHA-256. It prints no key: only that it accepted the blob, or
+   the step that refused it, with the reason.
 
 Six wrong inputs must each be refused:
 
@@ -59,17 +63,17 @@ plans is described in AN14861 Rev. 1.0 §2, §5.2 and §5.3 (written for the RT1
 
 Each is the owner's to change.
 
-- Salt flag bit 0 only. The double refuses bit 1 (the SRK hash as salt): it holds no SRK hash.
+- Salt flag bit 0 only. The double refuses a message with any other salt flag set, such as bit 1 (the SRK hash as
+  salt): it holds no SRK hash.
 - No user fixed info (a zero digest in the message; the derivation then uses empty info). The double refuses a
   non-zero digest: SPSDK 3.15.0 derives with the plaintext fixed info, which the message does not carry.
 - Master key type `OEM_IMPORT_MK_SK`, volatile; the imported key as in [key-import-tlv.md](key-import-tlv.md).
 - The imported key's lifetime in this exercise is `ELE_KEY_IMPORT_PERSISTENT`. On a device, a persistent import
   updates the enclave's key store, which is tied to the monotonic counter fuses (RM00284 Rev. 4.5 §2.4, §2.4.2). No
-  device run is made with this template: a device run would use a volatile import. On whether a development board may
-  run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item
-  456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after
-  a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key
-  store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused.
+  device run is made with this template. No key exchange or import runs on a development board, not even a volatile one
+  on throwaway keys, until a reader who holds RM00284 Rev. 4.5 confirms that such a run writes neither the key store's
+  non-volatile storage nor a counter bit, and that it does not need the SRK hash fused
+  ([architecture.md](architecture.md#order-of-the-steps)).
 
 ## Open
 

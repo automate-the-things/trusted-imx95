@@ -20,12 +20,14 @@ default as xkmsd-build.sh) to one commit, read the board's running version
   unknown: <reason>                    no go-xkms commit in the answer, or no answer
 
 Exit codes: 0 current, 10 behind (no --apply), 1 any error or an unknown
-version, 2 usage; with --apply and behind, the exit status of the deploy.
+version, 2 usage; with --apply and behind, the exit status of the build or
+the deploy that failed, 0 when both worked.
 
   --apply     when behind: xkmsd-build.sh <commit>, then xkmsd-deploy.sh
               <ssh target> <that build dir>. The deploy backs up the board
-              first and restores it on any failure, so every upgrade is
-              covered. Never run when the build failed; refused when the
+              first; a failure or an interruption from the install on
+              restores the backup, and an earlier one installs nothing and
+              starts xkmsd again if it was stopped. Never run when the build failed; refused when the
               version is unknown (install by hand with xkmsd-deploy.sh).
   --ref <r>   the go-xkms branch or tag to follow (an annotated tag is
               peeled to its commit)

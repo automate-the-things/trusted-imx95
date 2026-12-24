@@ -59,6 +59,8 @@ ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
 TREE_FILES = [
     "a55/detector.c",
     "a55/detector.h",
+    "a55/detector-collect.sh",
+    "a55/detector_main.c",
     "a55/detector_test.c",
     "a55/quarantine.c",
     "a55/quarantine.h",

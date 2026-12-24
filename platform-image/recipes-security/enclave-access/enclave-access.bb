@@ -1,16 +1,16 @@
 # Access rule for the secure-enclave device node: one udev rule, one system
 # group and one drop-in for xkmsd.service. Requirement R6
-# (docs/hsm-device-protocol/xkmsd-node.md section 3) is
-# proposed, pending owner approval; this recipe is its proposed default and changes if the owner decides otherwise. The driver sets no mode on the
+# (docs/hsm-device-protocol/xkmsd-node.md section 3) is an owner decision, and
+# the production image installs this recipe. The driver sets no mode on the
 # node, so the image decides it here.
 #
 # It creates the group only: no user, no login, no home and no service unit.
 # xkmsd and its unit are platform-image/recipes-security/xkmsd/xkmsd_git.bb;
 # the drop-in 10-enclave.conf binds that unit to the node's device unit and
 # closes its device policy to the node alone.
-SUMMARY = "udev rule and xkmsd.service drop-in reserving the enclave node for xkmsd (proposed, pending owner approval)"
-# MISSING: no license is chosen for image configuration; documentation only.
-LICENSE = "CLOSED"
+SUMMARY = "udev rule and xkmsd.service drop-in reserving the enclave node for xkmsd (R6, owner decision)"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://90-enclave-access.rules file://10-enclave.conf"
 S = "${UNPACKDIR}"

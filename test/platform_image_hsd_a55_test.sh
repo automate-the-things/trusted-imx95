@@ -123,7 +123,9 @@ check_recipe() {
 	if grep -vqx 'file://' < <(grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://'); then
 		echo "SRC_URI has a scheme other than file"
 	fi
-	grep -qx 'LICENSE = "CLOSED"' "$rec" || echo "LICENSE is not CLOSED"
+	grep -qxF 'LICENSE = "AGPL-3.0-only"' "$rec" || echo "LICENSE is not AGPL-3.0-only"
+	# shellcheck disable=SC2016  # literal $ text, matched not expanded
+	grep -qxF 'LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"' "$rec" || echo "LIC_FILES_CHKSUM is not that of AGPL-3.0-only"
 	# shellcheck disable=SC2016  # literal $ text, matched not expanded
 	grep -qxF 'S = "${UNPACKDIR}"' "$rec" || echo "S is not UNPACKDIR"
 	# shellcheck disable=SC2016  # literal $ text, matched not expanded
