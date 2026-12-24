@@ -157,9 +157,9 @@ reservation over the secure window, and the CMA pool's `alloc-ranges` above it
 ([linux-reservations.md](../secure-world/linux-reservations.md)). The overlay changes
 neither.
 
-Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged:
-nothing from the overlay is compiled, installed or deployed, and the copy in the
-work directory is read by nothing.
+Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged. In a
+build directory that was never built with the switch on, nothing from the overlay is
+compiled, installed or deployed, and the copy in the work directory is read by nothing.
 
 Nothing selects the second file at boot: the board keeps booting its own device tree.
 Booting the second one is a manual, reversible choice of device tree at the boot
@@ -167,15 +167,20 @@ loader, made for the board check below.
 
 On a build host (the build is not run in CI):
 
-1. Put `TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` of the build directory
-   (`build/conf/` under `PLATFORM_IMAGE_DIR`). `scripts/platform-image-build.sh` does
-   not pass the variable through the environment and refuses configuration it did not
-   write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
+1. Set `PLATFORM_IMAGE_DIR` to a fresh directory of its own, used only for builds with the
+   switch on. The task does not replace an overlay rule that is already in a directory's kernel
+   source, so do not reuse one that was built with the switch on from another revision of the
+   append. Put `TRUSTED_IMX95_CASE_SWITCH = "1"` in `build/conf/auto.conf` under it.
+   `scripts/platform-image-build.sh` does not pass the variable through the environment and
+   refuses configuration it did not write unless `ALLOW_DIRTY=1`, which records the build as
+   `platform_image_dirty=yes`.
 2. `ALLOW_DIRTY=1 make platform-image`.
 3. The build runs the device-tree gate before it publishes (see [Build check](#build-check)).
    `make platform-image-dt-check DEPLOY=<deploy directory>` runs the gate again on its own. Give it
    BitBake's deploy directory: the published output does not hold the second device tree.
-4. Remove `conf/auto.conf` before the next release build.
+4. Never build a release in that directory, not even with `conf/auto.conf` removed. With the
+   switch on, `imx95-19x19-frdm-pro-trusted.dtb` also carries the symbols node (`__symbols__`),
+   and the overlay rule stays in that directory's kernel source.
 
 ### Build check
 
@@ -209,8 +214,8 @@ The build is recorded as `platform_image_dirty=yes`, because the switch is set i
 case-switch device tree is built or deployed.
 
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
-`SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
-other file in the layer naming the overlay or the variable),
+`SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, exactly one overlay rule
+and its `dtb-` line in the task, no other file in the layer naming the overlay or the variable),
 and compiles the overlay alone with `dtc`. The toolchain image installs `dtc` and sets
 `REQUIRE_DTC=1`, so there the compile is required: a missing `dtc` fails the test, and
 so does an overlay `dtc` cannot compile (the test also shows `dtc` refusing a copy

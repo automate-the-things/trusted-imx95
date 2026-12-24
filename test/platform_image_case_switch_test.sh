@@ -62,6 +62,10 @@ TASK_GUARD="if d.getVar('$SWITCH_VAR') == '1':"
 # secure-window reservation and the CMA change), with the overlay applied.
 BASE_DTB=imx95-19x19-frdm-pro-trusted.dtb
 COMPOSITE="${DTB_NAME%.dtb}-dtbs := $BASE_DTB ${DTSO_NAME%.dtso}.dtbo"
+# The Makefile line that builds the case-switch dtb, and the task's guard line,
+# which names the rule but is not one.
+DTB_LINE="dtb-\$(CONFIG_ARCH_MXC) += $DTB_NAME"
+RULE_GUARD="if ! grep -q '^${DTB_NAME%.dtb}-dtbs :=' \$dts/Makefile; then"
 
 # in_list WORD LIST...: WORD is one of LIST.
 in_list() {
@@ -137,9 +141,9 @@ structure() {
 # inside the task body, and no other file names the overlay; (c) the
 # case-switch dtb is named, outside the task, only by the one guarded
 # KDT_LINE; (d) the task is added only under the SWITCH_VAR guard, and adds
-# the kernel's overlay rule.
+# exactly one overlay rule, COMPOSITE, and the DTB_LINE.
 build_check() {
-	local piroot=$1 f rel txt line t prev="" n=0 intask=0 src=0 kdt=0 comp=0 added=0 def=0
+	local piroot=$1 f rel txt line t prev="" n=0 intask=0 src=0 kdt=0 comp=0 rules=0 dtbl=0 added=0 def=0
 	local stem=${DTSO_NAME%.dtso} dstem=${DTB_NAME%.dtb} tname=${TASK#do_}
 	while IFS= read -r -d '' f; do
 		rel=${f#"$piroot"/}
@@ -165,8 +169,11 @@ build_check() {
 		if [ "$intask" -eq 1 ]; then
 			if [ "$t" = "}" ]; then
 				intask=0
-			elif [[ $t == *"$COMPOSITE"* ]]; then
-				comp=1
+			elif [[ $t == *"$dstem-dtbs"* && $t != "$RULE_GUARD" ]]; then
+				rules=$((rules + 1))
+				[ "$t" = "'$COMPOSITE' \\" ] && comp=1
+			elif [ "$t" = "'$DTB_LINE' >>\$dts/Makefile" ]; then
+				dtbl=$((dtbl + 1))
 			fi
 			continue
 		fi
@@ -209,6 +216,8 @@ build_check() {
 	[ "$src" -eq 1 ] || echo "the kernel append does not put $DTSO_NAME in SRC_URI with one plain line: $SRC_LINE"
 	[ "$kdt" -eq 1 ] || echo "the kernel append does not add freescale/$DTB_NAME to KERNEL_DEVICETREE, once and only when $SWITCH_VAR is 1"
 	[ "$comp" -eq 1 ] || echo "$TASK does not add the kernel's overlay rule: $COMPOSITE"
+	[ "$rules" -eq 1 ] || echo "$TASK holds $rules overlay rules for $DTB_NAME, want exactly 1"
+	[ "$dtbl" -eq 1 ] || echo "$TASK does not add the line that builds the dtb, once: $DTB_LINE"
 	[ "$added" -eq 1 ] || echo "the kernel append does not add $TASK once, when $SWITCH_VAR is 1"
 }
 
@@ -392,12 +401,12 @@ mut hog '"case-open", "", "", "", "", "", "", "";' \
 	'"case-open", "", "", "", "", "", "", "";
 	case-hog { gpio-hog; gpios = <24 0>; input; };'
 negative hog "forbidden word: gpio-hog"
-mut tamper-word "Source only" "TAMPER0 note. Source only"
+mut tamper-word "Built only" "TAMPER0 note. Built only"
 negative tamper-word "forbidden word: tamper"
 mut ocotp-node "&gpio2 {" "&ocotp { };
 &gpio2 {"
 negative ocotp-node "forbidden word: ocotp"
-mut fuse-word "Source only" "Fuse note. Source only"
+mut fuse-word "Built only" "Fuse note. Built only"
 negative fuse-word "forbidden word: fuse"
 mut doc-pin "| J15 pin | 18 |" "| J15 pin | 16 |" doc
 negative doc-pin "the note's J15 pin '16' is not the overlay pad's '18'"
@@ -489,5 +498,10 @@ pimut no-rule "$KAPPEND_REL" "$COMPOSITE" "${COMPOSITE% *}"
 pinegative no-rule "$TASK does not add the kernel's overlay rule"
 pimut bsp-base "$KAPPEND_REL" "$COMPOSITE" "${COMPOSITE/"$BASE_DTB"/imx95-19x19-frdm-pro.dtb}"
 pinegative bsp-base "$TASK does not add the kernel's overlay rule: $COMPOSITE"
+pimut second-rule "$KAPPEND_REL" "'$COMPOSITE' \\" "'$COMPOSITE' \\
+			'${COMPOSITE/"$BASE_DTB"/imx95-19x19-frdm-pro.dtb}' \\"
+pinegative second-rule "$TASK holds 2 overlay rules for $DTB_NAME, want exactly 1"
+pimut no-dtb-line "$KAPPEND_REL" "$DTB_LINE" ""
+pinegative no-dtb-line "$TASK does not add the line that builds the dtb, once: $DTB_LINE"
 
 finish

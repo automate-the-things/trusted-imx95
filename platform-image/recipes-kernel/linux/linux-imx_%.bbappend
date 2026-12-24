@@ -56,8 +56,9 @@ addtask trusted_dts after do_patch before do_configure
 # rule's base is this image's own board tree, imx95-19x19-frdm-pro-trusted.dtb
 # of do_trusted_dts above, so the result keeps the secure-window reservation
 # and the CMA change; imx95-19x19-frdm-pro-case-switch.dtb is built and
-# deployed as a second device tree. Unset, the default, the task is not added and KERNEL_DEVICETREE
-# is unchanged: nothing from the overlay is compiled, installed or deployed.
+# deployed as a second device tree. Unset, the default, the task is not added
+# and KERNEL_DEVICETREE is unchanged: nothing from the overlay is compiled,
+# installed or deployed.
 # Nothing selects the new file at boot: the board boots its own device tree
 # either way.
 TRUSTED_IMX95_CASE_SWITCH ??= ""
