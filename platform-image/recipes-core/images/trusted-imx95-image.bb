@@ -47,8 +47,8 @@ WKS_FILE = "trusted-imx95.wks.in"
 # through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
 # `platform-image`: xkmsd runs on the Linux side.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
-# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7, owner decision
-# (ruling 1873, queue item 479): the enclave node only for the xkmsd unit,
+# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7, both
+# required: the enclave node only for the xkmsd unit,
 # and the two 1 GbE ports on DHCP for IPv4, IPv6 off, no forwarding, no
 # discovery responder.
 IMAGE_INSTALL:append = " enclave-access gbe-network"
@@ -68,10 +68,10 @@ IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
 # SPEC row ftpm, issue #378, plan slice 6: the first-boot fTPM endorsement key
 # (RSA 2048 at 0x81010001: the answer plan 378 recommends to owner question 3,
-# unless go-xkms endorse-01 requires the ECC P-256 template; accepted (owner
-# decision 1873, queue item 456: every recommendation of the board-row plans
-# accepted as written)). The package RDEPENDS on tpm2-tools, which owner
-# decision 1873, queue item 463, allows on this image.
+# unless go-xkms endorse-01 requires the ECC P-256 template; accepted as the
+# plan writes it). The package RDEPENDS on tpm2-tools, which this image may
+# carry: ftpm-ek-create, the package's first-boot script, runs tpm2_createek
+# and tpm2_readpublic.
 # MISSING: not in build.md; docs/ftpm/README.md, "EK lifecycle", records it.
 IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"
 # The production image installs the decided EK only: a handle or algorithm set in a
@@ -89,7 +89,7 @@ python () {
         for name in (v, v + ':pn-trusted-imx95-ftpm-ek'):
             got = d.getVar(name)
             if got is not None and got != value:
-                raise bb.parse.SkipRecipe("%s is '%s'; the production image needs '%s' (owner decision 1873, queue item 456, docs/ftpm/README.md)" % (name, got, value))
+                raise bb.parse.SkipRecipe("%s is '%s'; the production image needs '%s' (docs/ftpm/README.md)" % (name, got, value))
 }
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
 # its fixed identifiers keep the wic image reproducible (#160), and its
@@ -113,7 +113,7 @@ do_image_complete[depends] += "optee-os:do_deploy"
 # (EULA again); the M7 image comes from the boot-container flow. MISSING: not in build.md.
 IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin mcore-demos/imx95-19x19-frdm_m7_TCM_power_mode_switch.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_pingpong_rtos_linux_remote.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_str_echo_rtos.bin"
 
-# Finding 1 of docs/platform-image/real-build-checks.md, owner decision 1873, queue item 463:
+# Finding 1 of docs/platform-image/real-build-checks.md:
 # every setuid or setgid file the boot does not need leaves the image. Booting
 # this image (systemd from packagegroup-core-boot, tee-supplicant, xkmsd) runs
 # no setuid or setgid program, and it has no interactive non-root login, so none

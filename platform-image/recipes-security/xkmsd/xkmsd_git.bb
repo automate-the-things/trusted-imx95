@@ -10,7 +10,7 @@
 # (sandboxed; files/xkmsd.service; disabled until the image-build row's enclave
 # backend exists) and its default configuration
 # (files/xkmsd.yaml, /etc/xkms/xkmsd.yaml, the path go-xkms's own unit reads).
-# The xkmsd group is the one the enclave-access recipe (R6, owner decision) names;
+# The xkmsd group is the one the enclave-access recipe (R6) names;
 # useradd skips a group or user that already exists.
 SUMMARY = "xkmsd from go-xkms ${XKMS_TAG}, built with the Go toolchain its go.mod asks for"
 HOMEPAGE = "https://github.com/jeremyhahn/go-xkms"

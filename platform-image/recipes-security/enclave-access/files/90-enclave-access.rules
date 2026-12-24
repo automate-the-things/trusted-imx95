@@ -1,6 +1,6 @@
 # Reserve the secure-enclave device node for the xkmsd service account.
 #
-# Requirement R6 (docs/hsm-device-protocol/xkmsd-node.md section 3): owner decision.
+# Requirement R6 (docs/hsm-device-protocol/xkmsd-node.md section 3), decided.
 # The driver sets no mode on the node, so the device manager decides; this rule
 # is the image's decision. The kernel name is the one NXP's driver registers.
 # The systemd tag gives the node a device unit (dev-hsm0_ch0.device), which

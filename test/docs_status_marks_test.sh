@@ -78,8 +78,8 @@ mark "question 6 stays open" "$note" '\bopen\b' answered '[Qq]uestion 6'
 # Requirement R6 is decided, and the production image installs its recipe
 # (platform-image/recipes-core/images/trusted-imx95-image.bb).
 recipe=platform-image/recipes-security/enclave-access/enclave-access.bb
-mark "the enclave-access recipe summary says that R6 is decided" \
-	"$recipe" '\bowner decision\b' proposed '^SUMMARY = ' '\bR6\b'
+mark "the enclave-access recipe summary says that R6 is required" \
+	"$recipe" '\brequired\b' proposed '^SUMMARY = ' '\bR6\b'
 run says "$ROOT/$recipe" "$PROPOSED" '^SUMMARY = '
 check "the enclave-access recipe summary does not say proposed" 1
 
