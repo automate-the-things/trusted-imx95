@@ -167,7 +167,7 @@ Run both with the `python` of the SPSDK environment.
 
 ```text
 "$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/srk-hash.py [--srk-set oem|nxp] <config.yaml>
-"$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/key-set.py <public key>...
+"$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/key-set.py <public key>... [--pqc <public key>...]
 ```
 
 - `srk-hash.py` prints the SRK table hash of an AHAB configuration in upper-case hex. `--srk-set` selects the OEM
@@ -175,7 +175,9 @@ Run both with the `python` of the SPSDK environment.
   the current directory. Exit codes: 0 printed; 1 no container of that set, containers with different tables, or a
   configuration SPSDK cannot load; 2 usage error.
 - `key-set.py` prints `srk_type`, `curve`, `hash_type` and `prehash` for a set of ECDSA public keys on P-256, P-384 or
-  P-521. Exit codes: 0 printed; 1 a key it refuses or a set of mixed curves; 2 no argument, or an option.
+  P-521. With `--pqc` the set is hybrid: P-384 keys before the flag, ML-DSA-65 or ML-DSA-87 keys after it, and two more
+  lines, `pqc_srk_type` and `pqc_param`. Exit codes: 0 printed; 1 a key or set it refuses; 2 no key, `--pqc` twice or
+  without a key on each side, or another option.
 
 Examples, with `PY` and `KEYS` from [Helpers of the exercises](#helpers-of-the-exercises):
 

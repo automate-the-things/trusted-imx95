@@ -22,12 +22,14 @@ make srk-hash-check SRK_EXPECTED=<expected-hash-file> SRK_FILES="<srk0> <srk1> <
 ```
 
 - `<expected-hash-file>` holds the expected hash as one hex string of 128 digits, any case. Whitespace is ignored.
+  The check computes the B0 hash only; it cannot check the 64-digit hash of an A0 or A1 device.
 - The four SRK files are PEM certificates (`BEGIN CERTIFICATE`) or PEM public keys in SubjectPublicKeyInfo form
   (`BEGIN PUBLIC KEY`), in SRK index order. Other labels are refused, including the PKCS#1 `BEGIN RSA PUBLIC KEY`.
   Convert such a key first, for example `openssl rsa -RSAPublicKey_in -pubin -in old.pem -pubout -out spki.pem`
   (the form `nxpcrypto key generate` writes as `.pub` is already SubjectPublicKeyInfo).
 - Output: `SRK table hash: <hex>`, then `srk-hash-check: match` or `srk-hash-check: mismatch (expected <hex>)`,
-  all on standard output. A refusal is one line on standard error.
+  all on standard output. A refusal is one line on standard error; when an SPSDK step fails, the last lines of its log
+  come before it.
 - `AHAB_TEST_CURVE` is the curve of the throwaway signer: `secp384r1` (the default) or `secp256r1`. Any other value is
   refused. It does not change the hash.
 - `SPSDK_VENV` and `TMPDIR` choose where the SPSDK environment and the work directory go; both must be outside the clone
@@ -45,9 +47,12 @@ scripts/ahab/srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>
 
 - Any file whose PEM text holds a private key of any kind, encrypted or not.
 - Any file that is not a PEM public key or PEM certificate (DER, empty, anything else).
-- Any count of files other than four.
+- A key or certificate SPSDK cannot load, such as a truncated one.
+- A file that does not exist.
+- Any count of SRK files other than four.
 - An expected-hash file that is not 128 hex digits.
 - A work directory inside the clone.
+- A value of `AHAB_TEST_CURVE` other than the two above.
 
 It does not consult the list of public test SRKs. `scripts/ahab/srk-denylist.py` does
 ([cli.md](cli.md#public-test-srk-list)).
@@ -64,8 +69,10 @@ Nothing is signed or exported. SPSDK needs a signer to load a configuration; the
 its own work directory (outside the clone, deleted on exit) and never uses it to sign. The check of the signing
 side is in [boot-container/signing-pipeline.md](../boot-container/signing-pipeline.md).
 
-`test/srk_hash_check_test.sh` covers match, mismatch, wrong SRK count and a refused private key, on a test PKI
-generated per run. Its expected value is the SRK hash that `nxpimage ahab verify` reports for a container exported
+`test/srk_hash_check_test.sh` covers match and mismatch with keys and with certificates, both signer curves, the refused
+inputs (a wrong SRK count, a private key, a file that is not PEM, a truncated certificate, a bad expected-hash file and
+another curve) and the container choice of `scripts/ahab/srk-hash.py`, on a test PKI generated per
+run. Its expected value is the SRK hash that `nxpimage ahab verify` reports for a container exported
 and signed with that PKI, not a value from the script under test.
 
 ## Provisional defaults
