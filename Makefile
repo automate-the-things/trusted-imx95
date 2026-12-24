@@ -96,6 +96,28 @@ help: ## List the targets
 		fi; \
 	done < $(firstword $(MAKEFILE_LIST))
 
+## --- Developer targets ---
+
+.PHONY: clean
+clean: ## Remove the build output a target can make again, in its default place (scripts/make-clean.sh prints each path removed or kept)
+	@scripts/make-clean.sh
+
+# Each stage is its own recipe line, so make -j keeps the order.
+.PHONY: ci
+ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in its order; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
+	@python3 -I scripts/spec-roadmap-check.py
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory security
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory coverage
+	@$(MAKE) --no-print-directory integration-test-local
+
+.PHONY: all
+all: ## Build, lint and test, in this order
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
+
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
@@ -130,6 +152,10 @@ test: check-tracked-cst ## Unit tests: the CST guard first, then every test/*_te
 # prerequisite would run the suite a second time.
 coverage: check-tracked-cst ## Unit tests, once, and the share of project scripts a test runs (COVERAGE_THRESHOLD)
 	@scripts/check-script-tests.sh $(COVERAGE_THRESHOLD)
+
+.PHONY: coverage-report
+coverage-report: check-tracked-cst ## Unit tests, once, then each project script as tested or untested; no threshold
+	@scripts/check-script-tests.sh --report
 
 # CI runs make coverage as shards (ci.yml's Unit tests matrix): each shard runs
 # its share of the suite, planned longest first over test/shard-weights.txt,
