@@ -1,7 +1,7 @@
 # systemd-networkd configuration for the two 1 GbE ports: DHCP on IPv4 only,
 # no link-local, no router advertisements, no LLMNR, mDNS or LLDP, no
 # forwarding, and no host name sent or taken. Requirement R7
-# (docs/hsm-device-protocol/xkmsd-node.md) is an owner decision, and
+# (docs/hsm-device-protocol/xkmsd-node.md) is decided, and
 # platform-image/recipes-core/images/trusted-imx95-image.bb installs this
 # recipe (docs/plans/24.md, slice S3).
 #
@@ -10,7 +10,7 @@
 #
 # The name carries no "xkmsd": scripts/hdp-boundary-check.py check B5 takes
 # every xkmsd* or go-xkms* recipe for one that fetches go-xkms.
-SUMMARY = "systemd-networkd configuration for the two 1 GbE ports (R7, owner decision)"
+SUMMARY = "systemd-networkd configuration for the two 1 GbE ports (required by R7)"
 LICENSE = "AGPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
