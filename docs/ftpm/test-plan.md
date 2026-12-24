@@ -30,7 +30,7 @@ changes the life cycle or writes the board's eMMC.
 | Each storage selection parses | on a build host, `make platform-image-parse` for `reefs` and `TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse` for `rpmb`; one run parses one selection. Each ends `platform-image-parse: OK` and prints its NV level | no |
 | OP-TEE and the trusted application use the same storage | `trusted_imx95_ftpm_nv_match` in `optee-os_%.bbappend` stops the build before the compile | the function only; the real build is not in CI |
 | The generated `conf.mk` has the listed options | `trusted_imx95_optee_conf_check` in `optee-ftpm-flags.inc` stops the build after the compile | the function only; the real build is not in CI |
-| BL31 and OP-TEE build twice to the same bytes | `make secure-world` | the secure-world job: on each push to `main`, on a schedule, and on a pull request that changes a listed input or asks for the full run |
+| BL31 and OP-TEE build twice to the same bytes | `make secure-world` | the secure-world job: on each push to `main`, in the merge queue, on a schedule, by hand, and on a pull request that changes a listed input. While the merge queue is off, the `ci:full` label also selects it |
 
 ## On the board
 
