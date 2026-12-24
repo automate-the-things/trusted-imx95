@@ -169,7 +169,7 @@ pins-check: ## Offline: scripts/tool-pins.sh and scripts/ahab/requirements.txt a
 	@scripts/pins-check.sh scripts/tool-pins.sh scripts/ahab/requirements.txt
 	@scripts/pins-drift-check.sh scripts/tool-pins.sh .
 
-pins-report: ## Offline: print every pin (tools, images, requirements, workflow actions) from the files in the tree
+pins-report: ## Offline: print the pins of the tools, the Alpine and Python images, uv, the Debian snapshot and the workflow actions, and the number of requirements in each requirements file, from the files in the tree (not the Go and gosec pins, nor the dependency pins of a source tool)
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows
 
 deps-check: ## Latest-version check: scripts/tool-pins.sh, Alpine, scripts/ahab/requirements.txt (PyPI) and the workflow action pins (needs the network)
@@ -663,7 +663,7 @@ endif
 endif
 export MB_CAPTURE MB_STAGES
 
-measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list and no other; UNKNOWN while a stage is unset); host-side, no TPM
+measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header, and a PCR of 0 to 16 it does not name, except 10, is at its reset value), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends, in at least one bank of the header), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list, and no other event that extends a PCR; UNKNOWN while an event stage is unset); host-side, no TPM
 	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/measured-boot-check.py --stages "$${MB_STAGES:-measured-boot/stages.txt}" "$$MB_CAPTURE"
 
@@ -716,7 +716,7 @@ endif
 endif
 export MBL_CAPTURE
 
-manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log and ima-list (each parses to its end), ek-certificate (its key is the EK of bundle.json), fuses-unchanged; host-side, no board, verifies no signature
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, its files listed in scripts/manifest-evidence-capture-check.py; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture, each regular, not empty and under its size cap), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log (a crypto-agile header, then at least one event) and ima-list (at least one entry, each for register 10), each parsed to its end, ek-certificate (its key is the EK of bundle.json), fuses-unchanged (the two fuse readings are byte-equal); host-side, no board, verifies no signature
 	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
