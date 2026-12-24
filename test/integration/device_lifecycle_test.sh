@@ -86,7 +86,7 @@ check "control plane: device-attest-01 before enroll-01 is still refused" nonzer
 run cp_ enroll
 check "enroll-01 follows endorse-01" 0 "enroll-01: enrolled"
 run cp_ device-attest packed
-check "device-attest-01 in a format other than tpm is refused (ruling 927)" nonzero "only tpm"
+check "device-attest-01 in a format other than tpm is refused (the device attests through its firmware TPM)" nonzero "only tpm"
 run cp_ device-attest tpm
 check "device-attest-01 in the tpm format completes the lifecycle" 0 "device-attest-01: tpm attested"
 run python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["steps"])' "$W/cp.json"
