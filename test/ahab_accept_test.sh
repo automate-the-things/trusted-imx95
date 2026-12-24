@@ -225,6 +225,9 @@ mkpol "$pki/p2-nokey.policy" 1 0x0 0 0
 for p in p2-nokey:p2 p1:p1-key; do
 	{ cat "$pki/${p%:*}.policy"; echo "PQC_SRK_TABLE_HASH=$PQC_HASH"; } >"$pki/${p#*:}.policy"
 done
+# The P1 policy with an anchor for a second SRK table, and with a NUL byte.
+{ cat "$pki/p1.policy"; printf 'PQC_SRK_TABLE_HASH='; printf 'A%.0s' {1..128}; echo; } >"$pki/p1-pqc.policy"
+{ cat "$pki/p1.policy"; printf '# \0\n'; } >"$pki/p1-nul.policy"
 # Zero-padded numbers, as policy-check.sh reads them: revoking index 1, and not.
 mkpol "$pki/revoked-hexpad.policy" 0x00001 0x00002 1 1
 mkpol "$pki/revoked-decpad.policy" 00001 00002 1 1
@@ -404,6 +407,8 @@ acc "N17: another ML-DSA table, correctly signed, is rejected at 2.2" 1 n17 p2 p
 ACCEPT="$own/scripts/ahab/accept.sh" acc "N14 is rejected by the check of msg-sig-check.py too" 1 n14 p2 p1 "stage 2.1: REJECT signature: msg-sig-check.py: a signature of container 1" "invalid signature (ML-DSA)"
 ACCEPT="$own/scripts/ahab/accept.sh" acc "so is the same change in O2" 1 n14-o2 p2 p1 "stage 2.1: REJECT signature: msg-sig-check.py: a signature of container 2" "invalid signature (ML-DSA)"
 acc "two SRK tables without a second signature are rejected at 2.1 as unsigned" 1 onesig p2 p1 "stage 2.1: REJECT signature: container 1 is unsigned"
+acc "a classical image under a policy with PQC_SRK_TABLE_HASH is rejected at 2.2" 1 p1 p1-pqc p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash"
+acc "a policy file with a NUL byte is rejected at 2.2 as policy" 1 p1 p1-nul p1 "$P21" "stage 2.2: REJECT policy: the policy file holds a NUL byte"
 accs
 
 # One stage alone: each later-stage fixture passes the stages before its own.
@@ -412,6 +417,10 @@ check "--stage 2.3 alone passes N2 (its anchor is 2.2's)" 0 "$P23"
 case "$OUT" in *"accept: OK"*) fail "--stage prints no accept verdict" ;; *) pass "--stage prints no accept verdict" ;; esac
 run "$ACCEPT" --stage 2.3 "$pki/n15.bin" "$pki/p2-nokey.policy" "$pki/p1.yaml"
 check "--stage 2.3 alone passes N15 (its anchor is 2.2's)" 0 "$P23"
+run "$ACCEPT" --stage 2.2 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
+check "--stage 2.2 alone rejects a missing second SRK table as anchor" 1 "stage 2.2: REJECT anchor: pqc_srk_table_hash"
+run "$ACCEPT" --stage 2.3 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
+check "--stage 2.3 alone passes a missing second SRK table (its anchor is 2.2's)" 0 "$P23"
 run "$ACCEPT" --stage 2.2 "$pki/n8.bin" "$pki/sgl.policy" "$pki/sgl.yaml"
 check "--stage 2.2 alone passes N8 (its floor is 2.3's)" 0 "$P22"
 run "$ACCEPT" --stage 2.2 "$pki/n1.bin" "$pki/sgl.policy" "$pki/sgl.yaml"

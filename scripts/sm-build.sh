@@ -15,8 +15,8 @@
 # SHA256SUMS and sm-manifest.txt (the pins and both builds' digests), with
 # the downloads cached under cache/ for the next run. Run it in the
 # devcontainer image with `make docker-run CMD='make system-manager'`, or in
-# any Linux x86_64 environment with git, curl, tar, xz, make and perl
-# (docs/system-manager-config/build.md).
+# any Linux x86_64 environment with git, curl, tar, xz, make, perl, python3
+# and sha256sum (docs/system-manager-config/build.md).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

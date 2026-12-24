@@ -32,12 +32,12 @@
 # curve; anything else is refused before a key is made. key-set.py checks the
 # hybrid set, and each table must hold four keys. The second signer's provider
 # string has no prehash: that HSM is sent the signed bytes of the container and
-# hashes them itself (test-hsm.py says why, and with which hash). The run then also requires that the second HSM logged
-# a sign request and that msg-sig-check.py accepts both signatures against the
-# two SRK 0 public keys, which AHAB_OUT_DIR receives as well (srk0.pub,
-# pqc-srk0.pub). --pqc-hsm-key and --no-pqc-hsm are --hsm-key and --no-hsm for
-# the second HSM. The deny-list holds ECDSA keys only, so the ML-DSA SRKs are not
-# checked against it. Unset, the run is the classical one above.
+# hashes them itself (test-hsm.py says why, and with which hash). The run then
+# also requires that the second HSM logged a sign request and that
+# msg-sig-check.py accepts both signatures against the two SRK 0 public keys,
+# which AHAB_OUT_DIR receives as well (srk0.pub, pqc-srk0.pub). --pqc-hsm-key
+# and --no-pqc-hsm are --hsm-key and --no-hsm for the second HSM. Unset, the run
+# is the classical one above.
 #
 # The SPSDK venv comes from spsdk-venv.sh (pinned 3.15.0). No real key, no real
 # HSM, no fuse: the export writes no .bcf fuse script (--no-fuse-scripts), and

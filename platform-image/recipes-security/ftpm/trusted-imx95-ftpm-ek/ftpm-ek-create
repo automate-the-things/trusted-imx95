@@ -1,7 +1,8 @@
 #!/bin/sh
 # ftpm-ek-create HANDLE ALG: create the fTPM endorsement key at the persistent HANDLE on
 # first boot, once (docs/plans/378.md, slice 2). Run by trusted-imx95-ftpm-ek.service
-# after trusted-imx95-tpm.target; the recipe substitutes both values and has no default.
+# after trusted-imx95-tpm.target; the recipe substitutes both values, by default
+# 0x81010001 and rsa2048.
 #
 # HANDLE is an owner persistent handle, 0x81000000 to 0x817FFFFF (TPM 2.0 Library
 # Part 2, persistent handle ranges): tpm2_createek persists with owner authorization,

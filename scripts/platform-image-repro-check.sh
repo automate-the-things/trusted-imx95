@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Reproducible-build check of the image (ROADMAP ftpm (b), docs/ftpm/build.md "Reproducible build").
+# Reproducible-build check of the image (docs/ftpm/build.md "Reproducible build").
 #
 # usage: platform-image-repro-check.sh DEPLOY_A DEPLOY_B
 #
 # DEPLOY_A and DEPLOY_B are the deploy directories of two clean builds of the same inputs.
-# The root partition and the .wic digest are not compared byte for byte: that wic's ext4 image
-# (UUID, hash seed, timestamps) is reproducible is unconfirmed; the root file system is compared
-# file by file from the rootfs archive instead (docs/platform-image/build.md, "The
-# image recipes"). Compared:
+# This script does not compare the root partition or the .wic digest byte for byte: it compares the
+# root file system file by file from the rootfs archive (docs/platform-image/build.md, "The image
+# recipes"). scripts/platform-image-repro-compare.sh, which a --repro build runs, compares the
+# whole image. Compared here:
 #   - the fTPM TA's stripped ELF, tee.bin, Image and the board's .dtb files, byte for byte;
 #   - the .wic's boot and tee-data partitions, byte for byte (found by GPT name), and the GPT
-#     entries' names, starts and sizes (not the GUIDs: unconfirmed whether wic draws them per build);
+#     entries' names, starts and sizes (not the GUIDs: trusted-imx95.wks.in fixes them);
 #   - the root file system from the rootfs archive: member names, types, modes, owners, link
 #     targets and content hashes; the first differing member is named.
 # Each image is compared by name: the .wic and the rootfs archive are grouped by image recipe name

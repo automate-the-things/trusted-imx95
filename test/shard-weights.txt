@@ -38,6 +38,8 @@
 31 test/xkms_board_tools_unseal_test.sh
 25 test/boot_container_fixtures_test.sh
 41 test/xkms_board_tools_deploy_probe_test.sh
+57 test/xkms_board_tools_deploy_interrupt_test.sh
+38 test/xkms_board_tools_burnin_keys_test.sh
 12 test/platform_image_audit_test.sh
 16 test/platform_image_rootfs_audit_test.sh
 17 test/tfa_posture_check_test.sh
@@ -54,6 +56,7 @@
 20 test/ahab_key_set_test.sh spsdk
 4 test/ahab_rm_layout_test.sh
 22 test/board_rescue_test.sh
+4 test/board_rescue_limits_test.sh
 5 test/check_script_tests_test.sh
 1 test/ci_gate_cancel_test.sh
 3 test/ci_helpers_test.sh
@@ -68,6 +71,8 @@
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
+17 test/manifest_evidence_capture_check_test.sh
+3 test/manifest_layer_collector_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
 3 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
@@ -104,6 +109,7 @@
 1 test/lint_list_paths_test.sh
 2 test/okp_import_kat_test.sh spsdk
 2 test/okp_fixed_vectors_test.sh spsdk
+27 test/measured_boot_check_test.sh
 1 test/merge_queue_test.sh
 1 test/oem_key_provisioning_docs_test.sh
 1 test/okp_docs_test.sh

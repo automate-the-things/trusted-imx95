@@ -56,7 +56,7 @@ IMAGE_INSTALL:append = " enclave-access gbe-network"
 # resets itself (docs/platform-image/build.md, "Hardware watchdog").
 IMAGE_INSTALL:append = " systemd-watchdog"
 
-# SPEC row ftpm, issue #378 (provisional): the BSP's OP-TEE client with
+# SPEC row ftpm, issue #378: the BSP's OP-TEE client with
 # tee-supplicant, started at boot, and the persistent /data partition its
 # REE-FS storage (the fTPM NV) lives on, mounted before it starts. The root file
 # system stays read-only.

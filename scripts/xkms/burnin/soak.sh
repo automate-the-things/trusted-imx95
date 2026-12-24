@@ -22,6 +22,10 @@ FAIL when: the error rate exceeds --max-error-pct, RSS grew by more than
 --max-rss-growth-pct, descriptors by more than --max-fd-growth, or xkmsd
 restarted (its PID changed) during the run.
 
+An interruption (INT, TERM or HUP) stops the clients and exits 130. A client
+that does not end within 10 seconds is killed, which can leave a throwaway key
+on the server.
+
   --hours <h>              duration in hours (default 1)
   --seconds <s>            duration in seconds, instead of --hours
   --workers <n>            parallel clients (default 4)
@@ -73,6 +77,20 @@ fi
 bi_need ctl board work
 stamp=$(date -u +%H%M%S)-$$
 bi_ready 30 || { bi_fail "xkmsd does not answer"; bi_summary soak; exit 1; }
+
+# On every way out the clients stop, and no private key stays in the work dir.
+BI_STOP_FLAG=$BI_WORK/.stop-writers.$$
+rm -f "$BI_STOP_FLAG"
+nap=""
+cleanup() {
+	trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed output does not stop it
+	[ -z "$nap" ] || kill "$nap" 2>/dev/null
+	bi_stop_writers 10
+	rm -f "$BI_WORK/pre.ca.key"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
 bi_write_set pre 10 "bi-soak-$stamp-pre"
 bi_ctl key generate "bi-soak-$stamp-sig" --key-algorithm ecdsa --curve P-256 --key-type signing >/dev/null 2>&1 || bi_fail "create soak signing key"
 bi_ctl key generate "bi-soak-$stamp-aes" --key-type symmetric --algorithm aes-256-gcm --key-size 256 >/dev/null 2>&1 || bi_fail "create soak aes key"
@@ -93,7 +111,9 @@ timed() {
 worker() {
 	local w=$1 end=$2 i=0 j sig ct n tag
 	local sk="bi-soak-$stamp-sig" ak="bi-soak-$stamp-aes"
-	while [ "$SECONDS" -lt "$end" ]; do
+	# the stop flag is looked at between two rounds, so a generate and its
+	# delete stay together
+	while [ "$SECONDS" -lt "$end" ] && [ ! -e "$BI_STOP_FLAG" ]; do
 		i=$((i + 1))
 		case $((i % 5)) in
 		0)
@@ -123,14 +143,30 @@ pid0=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
 # and record-check.sh certifies the soak length from them alone
 echo "soak-start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 end=$((SECONDS + secs))
-for ((w = 1; w <= workers; w++)); do worker "$w" "$end" & done
+# each client is its own process group, as bi_spawn_writer's writers are, so
+# bi_stop_writers can kill it with its xkmsctl
+for ((w = 1; w <= workers; w++)); do
+	set -m
+	(
+		set +m
+		worker "$w" "$end"
+	) </dev/null &
+	BI_WRITERS+=($!)
+	set +m
+done
 
 : >"$BI_WORK/samples"
 while [ "$SECONDS" -lt "$end" ]; do
 	s=$(bi_proc_sample) && echo "$(date -u +%H:%M:%S) $s" >>"$BI_WORK/samples"
-	sleep "$sample"
+	# in the background: a trap runs during a wait, but only after a foreground
+	# sleep. Its output is closed so it never holds suite.sh's pipe to tee open.
+	sleep "$sample" >/dev/null 2>&1 &
+	nap=$!
+	wait "$nap"
+	nap=""
 done
 wait
+BI_WRITERS=()
 echo "soak-end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 pid1=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
@@ -172,4 +208,5 @@ else
 fi
 
 bi_verify_set pre
+echo "work dir (ledgers, no key material): $BI_WORK"
 bi_summary soak
