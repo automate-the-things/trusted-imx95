@@ -105,7 +105,7 @@ program from a temporary directory in a tmpfs. See [ima.md](ima.md).
 
 | Exit | Meaning |
 |---|---|
-| 0 | every file was captured |
+| 0 | every file that the script reads was captured; a missing `pcr10-sha1` is only a note |
 | 1 | a file was left out, or the measurement count kept moving |
 | 2 | usage error |
 
@@ -151,7 +151,7 @@ python3 scripts/ima-log-check.py check --log <file> --manifest manifest.txt --re
 | `--format ascii\|binary` | detected | the format of the list |
 | `--bank sha1\|sha256\|sha384\|sha512` | `sha1` for a binary list; the hash length shows it in an ASCII list | the PCR bank of the list |
 | `--manifest FILE` | none | the known file hashes |
-| `--require PATH` | none | a path that the list has to hold; repeatable |
+| `--require PATH` | none | a path that the list has to hold with the manifest's hash; repeatable; needs `--manifest`, else exit 2 |
 | `--expect-bypass` | off | the list comes from a boot without a TPM |
 | `--pcr10 HEX` | none | the PCR 10 value to compare with |
 | `--strict` | off | the strict mode of [ima.md](ima.md) |
