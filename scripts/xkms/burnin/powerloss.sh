@@ -80,5 +80,5 @@ for ((c = 1; c <= cycles; c++)); do
 	bi_verify_set "w$c"
 done
 
-echo "work dir (ledgers and private test CA keys; keep it private, delete it after the run): $BI_WORK"
+echo "work dir (ledgers, no key material): $BI_WORK"
 bi_summary powerloss

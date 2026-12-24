@@ -205,7 +205,7 @@ ok "hard kill: verify passes" [ "$RC" = 0 ]
 # --- diskfull.sh must see the disk full ----------------------------------------
 # The fake board's filesystem has 1000 KiB free; the filler goes in its
 # state directory, and the stub xkmsctl reports no space after N creates
-# (and has no certificates: BI_WRITE_CERT=0).
+# (BI_WRITE_CERT=0: no certificate, whose ledger entry the counts below leave out).
 DF() { # DF <log> [<VAR=value>...]: diskfull.sh on the fake board; set RC
 	rm -rf "$tmp/kms" "$tmp/bi"
 	mkdir -p "$tmp/kms" "$tmp/bi"
@@ -281,14 +281,12 @@ for s in "$here"/scripts/xkms/burnin/*.sh; do
 	ok "burn-in $n --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 done
 
-# The summary line of a script that writes a set with its certificate says the
-# work directory holds a private CA key; the writers' scripts make none.
-for n in durability powerloss diskfull; do
-	ok "burn-in $n.sh: the summary names the private CA keys" out_has "$here/scripts/xkms/burnin/$n.sh" "work dir (ledgers and private test CA keys; keep it private, delete it after the run)"
-	ok "burn-in $n.sh: the summary does not deny key material" out_lacks "$here/scripts/xkms/burnin/$n.sh" "no key material"
-done
-for n in restart-load concurrency; do
+# No script keeps a private key in the work directory, and each says so.
+for n in durability powerloss diskfull restart-load concurrency soak; do
 	ok "burn-in $n.sh: the summary says no key material" out_has "$here/scripts/xkms/burnin/$n.sh" "work dir (ledgers, no key material)"
+done
+for s in "$here"/scripts/xkms/burnin/*.sh; do
+	ok "burn-in ${s##*/}: names no private test CA keys" out_lacks "$s" "private test CA keys"
 done
 ok "concurrency: its work directory holds no CA key" out_has "$tmp/cc-ok.log" "work dir (ledgers, no key material)"
 

@@ -67,5 +67,5 @@ bi_verify_set A
 bi_verify_set B
 bi_verify_set C
 
-echo "work dir (ledgers and private test CA keys; keep it private, delete it after the run): $BI_WORK"
+echo "work dir (ledgers, no key material): $BI_WORK"
 bi_summary durability
