@@ -8,40 +8,93 @@
 measures the next or writes an event log, OP-TEE does not forward one, the firmware TPM does not replay one, and no
 capture of the board is stored as a fixture. The "Today" column below gives the state of each stage.
 
+## The host check
+
 `make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
 TPM. `<dir>` holds six files:
 
-- `eventlog.bin`: the kernel's `binary_bios_measurements`, byte for byte;
-- `pcr-values.txt`: the text `tpm2_pcrread` prints;
-- `quote.msg`: the TPM's attestation structure of the quote, byte for byte;
-- `quote.sig`: the plain signature over `quote.msg` (DER for ECDSA, the bare signature value for RSA), not the TPM's
-  signature structure;
-- `quote-key.pem`: the public part of the quote's key, as one PEM `PUBLIC KEY`;
-- `nonce.bin`: the nonce the quote was asked for, as raw bytes.
+| File | Content |
+|---|---|
+| `eventlog.bin` | the kernel's `binary_bios_measurements`, byte for byte |
+| `pcr-values.txt` | the text `tpm2_pcrread` prints, one heading for each bank |
+| `quote.msg` | the TPM's attestation structure of the quote, byte for byte |
+| `quote.sig` | the plain signature over `quote.msg` (DER for ECDSA, the bare signature value for RSA), not the TPM's signature structure |
+| `quote-key.pem` | the public part of the quote's key, as one PEM `PUBLIC KEY` |
+| `nonce.bin` | the nonce the quote was asked for, as raw bytes |
 
-The check prints one line for each of seven checks, starting `PASS`, `FAIL` or `UNKNOWN`:
+The check prints one line for each of seven checks, in this order. A line is `PASS`, `FAIL` or `UNKNOWN`, the name of
+the check, a colon and the detail.
 
-- `log-format`: the log is a crypto-agile log, and every event carries one digest for each algorithm its header lists;
-- `log-replay`: the log replays to the captured value of every register it names, in every bank of its header, and a
-  register of 0 to 16 that no event names holds its reset value. Register 10, which the kernel's IMA may extend outside
-  this log, is reported and not judged;
-- `quote-registers`: the register digest in the quote is the digest of the captured values the quote selects;
-- `quote-selection`: the quote selects every register the log extends, in at least one bank of the log's header;
-- `quote-nonce`: the quote carries the nonce of `nonce.bin`;
-- `quote-signature`: `openssl` accepts `quote.sig` over `quote.msg` under `quote-key.pem`: ECDSA or RSASSA-PKCS1-v1_5,
-  not RSA-PSS. Whose key it is, and whether a TPM holds it, is not judged;
-- `stage-events`: the log holds exactly one event for each event stage of the list of stages, and no other event that
-  extends a register. Where the event's type defines the digest as the hash of the event data, the two are compared; for
-  another type the `PASS` line names the stage as not compared.
+| Check | Passes when |
+|---|---|
+| `log-format` | the log is a crypto-agile log, and every event carries exactly one digest for each algorithm its header lists |
+| `log-replay` | in every bank of the header, the log replays to the captured value of every register it names, and a register of 0 to 16 that no event names holds its reset value |
+| `quote-registers` | the register digest in the quote is the digest of the captured values the quote selects |
+| `quote-selection` | the quote selects every register the log extends, in at least one bank of the log's header; the line names what a bank leaves out |
+| `quote-nonce` | the quote carries exactly the bytes of `nonce.bin` |
+| `quote-signature` | `openssl` accepts `quote.sig` over `quote.msg` under `quote-key.pem` |
+| `stage-events` | the log holds exactly one event for each event stage of the list of stages, and no other event that extends a register |
 
-The list of stages is [stages.txt](../../measured-boot/stages.txt), the stage table below as a file; `MB_STAGES=<file>`
-names another. Its measured stages have no register, event type or event data yet, so with this list `stage-events` is
-`UNKNOWN` and the check fails on every capture. `python3 -I scripts/measured-boot-check.py gaps` reads no capture: it
-passes when the list has the stages of the stage table and names every stage section of
-[measured-boot.md](../ftpm/measured-boot.md).
+- **Register 10.** The kernel's IMA may extend it outside this log. When no event names it and it is not at reset, the
+  `PASS` line says so and does not judge it. When an event names it, it is replayed like any other.
+- **Events that extend nothing.** `EV_NO_ACTION` events are parsed; they are not replayed and match no stage. A
+  startup-locality event makes `log-replay` `UNKNOWN`, because it changes the start value of register 0.
+- **The quote's hash** is taken from the length of its register digest: SHA-256, SHA-384 or SHA-512. Any other length
+  makes `quote-registers` and `quote-signature` `UNKNOWN`.
+- **The quote's key.** An EC key is checked as ECDSA and an RSA key as RSASSA-PKCS1-v1_5. RSA-PSS is not supported. A
+  file that holds a private key is a `FAIL`. Without `openssl` on `PATH` the check is `UNKNOWN`. Whose key it is, and
+  whether a TPM holds it, is not judged.
+- **Event data.** Where the event's type defines the digest as the hash of the event data, `stage-events` compares the
+  two, and a difference is a `FAIL`. For another type the `PASS` line names the stage as not compared.
 
-A missing, empty or truncated file makes a check that reads it `UNKNOWN`, never `PASS`. The script exits 0 when every
-line is `PASS`, 1 when one is not, and 2 on a usage error; `make` turns either failure into its own exit status 2.
+A missing or empty file, or one that does not parse, makes each check that reads it `UNKNOWN`, never `PASS`. An event
+whose digests do not match the header's algorithm list is a `FAIL` of `log-format`. The script cannot always tell that
+a file was cut: a short `nonce.bin` is a `FAIL`, and a log cut between two events still passes `log-format`; the other
+checks then judge what is left.
+
+### The list of stages
+
+[stages.txt](../../measured-boot/stages.txt) is the stage table below as a file, with twelve stages:
+
+- four `named` stages, for which no event is expected: the enclave firmware, the System Manager, the Cortex-M7 image and
+  U-Boot SPL;
+- seven `event` stages: BL31, OP-TEE, the firmware TPM's trusted application, U-Boot proper, the kernel, its command
+  line and the initrd;
+- one `ima-list` stage, IMA, which is recorded in the kernel's IMA list and not in this log.
+
+The seven event stages have no register, event type or event data yet. So with this list `stage-events` is `UNKNOWN`,
+and the check fails on every capture. The comments of the file give its format.
+
+`python3 -I scripts/measured-boot-check.py gaps` reads no capture. It prints one line, which is `PASS` when the list has
+the stages of the stage table, and when the list and the stage sections of [measured-boot.md](../ftpm/measured-boot.md)
+name each other with none left out.
+
+### Variables and exit status
+
+| Variable of `make` | Default | Meaning |
+|---|---|---|
+| `MB_CAPTURE` | none, required | the capture directory |
+| `MB_STAGES` | `measured-boot/stages.txt` | the list of stages |
+
+A path that holds a dollar sign is refused on the command line of `make`. Set it in the environment:
+`MB_CAPTURE='<dir>' make measured-boot-check`.
+
+The script itself is called as `python3 -I scripts/measured-boot-check.py [--stages FILE] CAPTURE_DIR`. It exits 0 when
+every line is `PASS`, 1 when one is not, and 2 on a usage error or when `CAPTURE_DIR` is not a directory. `make` turns
+either failure into its own exit status 2, and also ends with 2 when `MB_CAPTURE` is not set.
+
+### What is tested
+
+Both tests write their captures at run time and need no board and no TPM. None of these captures comes from the board.
+
+- `test/measured_boot_check_test.sh`, part of `make test`: each check with captures that pass, fail and cannot be
+  judged; the format of the list of stages; `gaps` on the repository's list and pages and on altered copies; cut and
+  altered files; usage errors. It needs `openssl`.
+- `test/integration/measured_boot_test.sh` (`make integration-test-measured-boot`): the `make` target from end to end. A
+  capture passes, a copy with one event altered fails, the repository's list stays `UNKNOWN`, and a path is never run
+  as a command. Without `openssl` it uses unsigned captures and expects `quote-signature` to be `UNKNOWN`.
+
+## The target
 
 When built, the row makes the board's boot measured end to end: each stage after the boot
 ROM measures the next before running it, records a TCG event, and the events
@@ -53,7 +106,8 @@ is the row's target and its acceptance.
 
 ## Stage table
 
-The acceptance capture carries one event for each row below that is measured.
+The acceptance capture carries one event for each stage below that is measured. The row of the kernel, command line and
+initrd is three stages, with one event each. IMA records in its own list, not in this event log.
 
 | Stage | Measured by | What is recorded | Today (pinned sources) |
 |---|---|---|---|
