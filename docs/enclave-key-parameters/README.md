@@ -9,7 +9,7 @@ This page says where a curve, a key size or an algorithm is chosen in the code t
 
 ### Enclave device keys
 
-The caller names the key type on the `ele_client` command line, in `gen <key-params>` and `sign <key-params> <key-id> <msg-fd>` ([client.md](../secure-key-handling/client.md)).
+The caller names the key type on the `ele_client` command line, in `gen <key-params>`, `sign <key-params> <key-id> <msg-fd>` and `pub <key-params> <key-id>` ([client.md](../secure-key-handling/client.md)).
 
 | Name | Key size | Signature | Result |
 |---|---|---|---|
@@ -33,7 +33,7 @@ The caller names the key type on the `ele_client` command line, in `gen <key-par
 
 ### AHAB signing keys
 
-`scripts/ahab/key-set.py` reads the four SRK public keys and derives the SRK type, the curve and the hash from them (`scripts/ahab/key-set.py:45-48`):
+`scripts/ahab/key-set.py` reads the four SRK public keys and derives the SRK type, the curve and the hash from them (`scripts/ahab/key-set.py:58-62`):
 
 | Curve of the key set | Hash |
 |---|---|
@@ -52,4 +52,4 @@ The test key sets take their curve from `AHAB_TEST_CURVE`, `secp256r1` or `secp3
 | An `ecc256` EK in the production image | A decision by the owner: the image is fixed to `rsa2048` |
 | ML-DSA where the enclave firmware offers it. No code reads the firmware's version or its algorithm list, so ML-DSA is refused on every firmware | A confirmed list of the firmware versions that offer it |
 | Key generation and signing through xkmsd, on any curve | go-xkms at the pinned tag has no enclave key-custody backend (`platform-image/recipes-security/xkmsd/files/xkmsd.yaml:10-12`), so xkmsd's key operations are unavailable. The shipped client also reports every persistent generate as failed until the counter split is shown on the board |
-| Board evidence: steps K1, K2 and K3 of [plan 764](../plans/764.md) | No run is recorded. K3 also needs a fuse write, which is irreversible, needs the owner's approval and is not scripted |
+| Board evidence: steps K1, K2 and K3 of [plan 764](../plans/764.md) | No run is recorded. K3 generates a persistent key, so it needs the owner's explicit approval and is not scripted. It runs only on a board the owner assigns whose counter split is already configured. Configuring the split is a fuse write, which is irreversible and is not a step of the plan |
