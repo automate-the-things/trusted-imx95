@@ -39,7 +39,7 @@
 25 test/boot_container_fixtures_test.sh
 41 test/xkms_board_tools_deploy_probe_test.sh
 57 test/xkms_board_tools_deploy_interrupt_test.sh
-98 test/xkms_board_tools_burnin_keys_test.sh
+140 test/xkms_board_tools_burnin_keys_test.sh
 12 test/platform_image_audit_test.sh
 16 test/platform_image_rootfs_audit_test.sh
 17 test/tfa_posture_check_test.sh

@@ -16,10 +16,12 @@ list and delete for certificates, plus the read-only status calls. Wrong
 signatures and tampered ciphertext must be refused. Every key and certificate
 it makes on the server is deleted at the end, and the private keys in the work
 directory too. A last line names what could not be deleted on the server. The
-clean-up ends within a minute, also when the server is dead. The board target is not needed. It does not start when the work
-directory already holds ca.key, s.key, c.key, exported.bin or refused.bin.
+clean-up ends within a minute, also when the server is dead. The board target
+is not needed. It does not start when the work directory already holds ca.key,
+s.key, c.key, exported.bin or refused.bin, or when the prefix is in use on the
+server.
 
-  --prefix <id>   key id prefix (default bi-func-<pid>)
+  --prefix <id>   key id prefix (default bi-func-<pid>), not in use on the server
 EOF
 	bi_common_usage
 }
@@ -65,22 +67,27 @@ for k in "${keys[@]}"; do
 		bi_die "$k already exists, and this script would delete it: use another work directory or delete the file"
 	fi
 done
-# absent <kind> <id>: 0 the server says it does not exist, 2 no answer in time,
-# 1 anything else. A file takes the answer: a pipe could stay open after a KILL.
+contains() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
+# absent <kind> <id>: 0 the server says it does not exist, 3 it says it exists,
+# 2 no answer in time, 1 anything else; the answer is in said. A file takes it:
+# a pipe could stay open after a KILL.
 absent() {
 	local f=$BI_WORK/.cleanup.out verb=get rc out
 	[ "$1" = key ] || verb=exists
 	rm -f "$f"
 	C "$1" "$verb" "$2" >"$f" 2>&1
 	rc=$?
-	out=$(cat "$f" 2>/dev/null)
+	said=$(cat "$f" 2>/dev/null)
 	rm -f "$f"
 	case $rc in 124 | 137) return 2 ;; esac
+	out=${said//"$2"/} # the name can hold any of the words below
 	if [ "$1" = cert ]; then
-		[ "$rc" = 0 ] && contains "$out" "does not exist"
-		return
+		[ "$rc" = 0 ] || return 1
+		! contains "$out" "does not exist" || return 0
+		! contains "$out" "exists" || return 3
+		return 1
 	fi
-	[ "$rc" != 0 ] || return 1
+	[ "$rc" != 0 ] || return 3
 	# the same answers as in bi_key_absent
 	case $out in
 	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate*) return 1 ;;
@@ -89,7 +96,7 @@ absent() {
 	return 1
 }
 cleanup() {
-	local e kind id name rc t0=$SECONDS late="" left="" untried="" line
+	local e kind id name rc t0=$SECONDS late="" left="" unsure="" untried="" line
 	trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed output does not stop it
 	BI_CTL_KILL=5             # the clients ignore TERM too, so a timeout must KILL
 	rm_keys                   # first: each call below can take BI_CTL_TIMEOUT seconds
@@ -113,24 +120,37 @@ cleanup() {
 		124 | 137) late=1 ;;
 		*)
 			absent "$kind" "$id"
-			rc=$?
-			[ "$rc" != 0 ] || continue
-			[ "$rc" != 2 ] || late=1
+			case $? in
+			0) continue ;;
+			2) late=1 ;;
+			3) left="$left, $name"; continue ;;
+			esac
 			;;
 		esac
-		left="$left, $name"
+		unsure="$unsure, $name"
 	done
-	[ -n "$left$untried" ] || return 0
-	line="clean-up:${left:+ not deleted on the server: ${left#, }}${left:+${untried:+;}}${untried:+ not tried: ${untried#, }}"
+	[ -n "$left$unsure$untried" ] || return 0
+	line="${left:+; not deleted on the server: ${left#, }}${unsure:+; delete not confirmed: ${unsure#, }}${untried:+; not tried: ${untried#, }}"
+	line="clean-up:${line#;}"
 	# stderr when the output is closed
 	{ echo "$line" >&3 || echo "$line" >&4; } 2>/dev/null
 }
-trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
+# every name this script makes on the server: one that is there is not its own
+for e in "key p256" "key p384" "key ed" "key rsa" "key aes" "key rsae" "key rot" \
+	"key src" "key copy" "key exp" "cert cert" "cert cert2"; do
+	id=$pfx-${e#* }
+	absent "${e%% *}" "$id"
+	case $? in
+	0) ;;
+	3) bi_die "${e%% *} $id already exists on the server: the prefix $pfx is in use, give another --prefix" ;;
+	*) bi_die "cannot tell if ${e%% *} $id is on the server, so nothing is made: ${said:-no answer}" ;;
+	esac
+done
+trap cleanup EXIT
 
 gen() { made+=("key $1"); C key generate "$@" >/dev/null && acked["key $1"]=1; }
 save() { made+=("cert $1"); C cert save "$@" && acked["cert $1"]=1; }
-contains() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 
 t_generate() {
 	gen "$pfx-p256" --key-algorithm ecdsa --curve P-256 --key-type signing &&
