@@ -7,7 +7,7 @@ How a captured boot of the board is checked against [bsp.lock](../../secure-worl
 [build.md](build.md), the design [architecture.md](architecture.md), and every flag is in [cli.md](cli.md).
 
 **Only the vendor's stock image has been captured on the board.** Its verdicts are in
-[Observed on the stock image](#observed-on-the-stock-image-2026-12-09); they show the stock firmware's state, not this
+[Observed on the stock image](#observed-on-the-stock-image); they show the stock firmware's state, not this
 repository's build. Two board steps are open:
 
 - booting this build in RAM over serial download. It waits for a document stating that starting the unsigned
@@ -143,7 +143,7 @@ on a scratch `--root` with stub commands.
   an image that ships `libckteec` and `pkcs11-tool`, and `ftpm-device` on one whose kernel has the fTPM driver; `xtest`
   is SKIP.
 
-### Observed on the stock image, 2026-12-09
+### Observed on the stock image
 
 The board booted NXP's stock image, not this repository's build: U-Boot `2026.04-lf_v2026.04` (the live tree's
 `/chosen/u-boot,version`), Linux `6.18.20-2.0.0`, a release older than the lock's `lf-6.18.37-2.1.0`. The booted blob

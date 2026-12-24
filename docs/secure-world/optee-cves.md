@@ -81,11 +81,12 @@ python3 scripts/optee-cve-check.py --tree <imx-optee-os tree> [--table FILE] [--
 ```
 
 - `PASS fixed: <CVE> <file> contains the fix pattern (fix <commit>)`: the file is in the tree and holds the pattern.
-- `FAIL open: <CVE> <file> lacks the fix pattern` or `... is absent from the tree`.
+- `FAIL open: <CVE> <file> lacks the fix pattern (fix <commit>)` or `... is absent from the tree (fix <commit>)`.
 - A CVE with several components is fixed only when every component is present: `PASS fixed: <CVE> all <n> fix
   components present: ...`, else `FAIL open: <CVE> <k> of <n> fix components missing: <file> lacks the fix pattern
   (fix <commit>); ...`, naming each missing component (any `UNREAD` component makes the CVE unread instead).
-- `FAIL unread: <CVE> <file>: <fields> not read from the advisory`: a table field is the word `UNREAD`.
+- `FAIL unread: <CVE> <file>: <fields> not read from the advisory`: a table field is the word `UNREAD`. With
+  several components: `FAIL unread: <CVE> <k> of <n> fix components unread: ...`.
 - Last line `SUMMARY optee-cves: fixed=<n> open=<n> unread=<n>`.
 
 The pattern is a fixed string without whitespace, matched against the file's text with every whitespace character
@@ -94,8 +95,8 @@ proof the tree is not vulnerable: a fix rewritten in another form reads as open,
 pattern for that form.
 
 Exit 0, or with `--strict` exit 1 when any CVE is open or unread. A table line without exactly four fields, an
-identifier that is not `CVE-<yyyy>-<n>`, a duplicate component (same CVE, file and pattern), a commit that is neither 40 hex digits nor
-`UNREAD`, a path that leaves the tree, a table without a CVE line or a missing table, a `--tree` that is not a
+identifier that is not `CVE-<yyyy>-<n>` (`<n>` has four digits or more), a duplicate component (same CVE, file and pattern), a commit that is neither 40 lower-case hex digits nor
+`UNREAD`, a path that leaves the tree, a table without a CVE line, a table that is not UTF-8 or a missing table, a `--tree` that is not a
 directory, a component path that cannot be examined or is not a regular file, and a component file in the tree that cannot be read exit 2, with no verdict printed. [test/optee_cve_check_test.sh](../../test/optee_cve_check_test.sh) covers each case on fixture
 trees written at run time, and checks that the table lists exactly the CVEs `architecture.md` names.
 
