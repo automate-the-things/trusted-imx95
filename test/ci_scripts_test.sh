@@ -527,6 +527,26 @@ if [[ "$OUT" == *admin@* || "$OUT" == *"10.20."* || "$OUT" == *gitbox* || "$OUT"
 else
 	pass "docs-check: a finding prints the rule, not the matched text"
 fi
+# --files: the host, IP and path rules on the files named, and no link rule.
+b="$mk2/docs/sub/b.md"
+clean="$mk2/clean.txt"
+printf 'A [broken link](none.md) and 192.0.2.10.\n' >"$clean"
+run python3 "$ROOT/scripts/docs-check.py" --files "$clean"
+check "docs-check --files: a file that breaks no host, IP or path rule passes" 0
+expect "docs-check --files: a pass prints nothing" test -z "$OUT"
+run python3 "$ROOT/scripts/docs-check.py" --files "$clean" "$b"
+check "docs-check --files: each finding has its file, line and rule" 1 \
+	"$b:1: a URL names an internal (single-label) host" "$b:1: an internal host name" \
+	"$b:3: an IP address" "$b:4: a /home path"
+expect "docs-check --files: the four findings and no other" test "$(grep -c '' <<<"$OUT")" = 4
+run python3 "$ROOT/scripts/docs-check.py" --files
+check "docs-check --files: no file is a usage error" 2 "usage:"
+run python3 "$ROOT/scripts/docs-check.py" --files "$mk2/none.md" "$b"
+check "docs-check --files: a missing file exits 2, and the next file is still read" 2 "$mk2/none.md: cannot read" "$b:4: a /home path"
+printf '\377\n' >"$clean"
+run python3 "$ROOT/scripts/docs-check.py" --files "$b" "$clean"
+check "docs-check --files: a file that is not UTF-8 exits 2" 2 "$clean: cannot read: not UTF-8"
+rm "$clean"
 rm -rf "$mk2/docs/sub"
 rm "$mk2/ROADMAP.md"
 run python3 "$ROOT/scripts/docs-check.py" "$mk2"

@@ -22,8 +22,11 @@ c_status() {
 	grep -qE 'go-xkms ?#(1521|1573)([^0-9]|$)' "$1" || echo "does not name go-xkms #1521 or go-xkms#1573"
 }
 
+# docs-check.py holds the shared host, IP and path rules. The local pattern refuses what they
+# accept: a 10. number of three parts, any 192.168. dotted quad, and /home/ inside a longer path.
 c_words() {
-	grep -nE '/home/|(^|[^0-9])(10|192\.168)\.[0-9]+\.[0-9]+' "$1" | sed 's/^/private path or address: /'
+	python3 "$ROOT/scripts/docs-check.py" --files "$1" 2>&1 || echo "refused by docs-check.py --files"
+	grep -nE '[^[:space:]]/home/|(^|[^0-9])(10|192\.168)\.[0-9]+\.[0-9]+' "$1" | sed 's/^/private path or address: /'
 	return 0
 }
 
@@ -98,6 +101,10 @@ negative "the go-xkms issue dropped" c_status 's/go-xkms ?#(1521|1573)/go-xkms/g
 negative "home path" c_words '$a see /home/someone/notes'
 # shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "private address" c_words '$a host 192.168.1.20'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
+negative "home path inside a longer path" c_words '$a see src/home/notes'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
+negative "three-part number that starts with 10." c_words '$a net 10.20.30'
 negative "dead link" c_links 's|\(\.\./SPEC\.md\)|(no-such-file.md)|'
 negative "row out of order" c_reqs '/^\| R3 \|/d'
 negative "unknown status" c_reqs '/^\| R4 \|/s/\| (decided|proposed)[^|]* \|/| maybe |/'
