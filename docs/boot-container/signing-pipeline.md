@@ -112,8 +112,8 @@ production signer.
 ### Hybrid container
 
 `AHAB_TEST_PQC=mldsa65 make ahab-hsm-test` signs a container with two SRK tables, ECDSA P-384 and
-ML-DSA-65, through two test HSMs. Unset, the run is the one above. It is a host test: no release image is
-signed this way.
+ML-DSA-65, through two test HSMs; `mldsa87` does the same with ML-DSA-87. Unset, the run is the one above.
+It is a host test: no release image is signed this way.
 
 - Four ML-DSA test SRKs join the four P-384 ones, and `key-set.py ... --pqc ...` checks the set. A curve
   other than `secp384r1`, or another ML-DSA key type, is refused before a key is made. Each table must hold
@@ -129,11 +129,11 @@ signed this way.
 
 In the exported container the second signature starts where the first one ends, both cover the same bytes,
 and the ML-DSA message is the digest of those bytes with the hash that the SRK record names: SHA-384 for
-ML-DSA-65, SHA-512 for ML-DSA-87. The test HSM signs the SHA-384 digest only, so `mldsa87` is refused.
+ML-DSA-65, SHA-512 for ML-DSA-87. The test HSM picks the hash by its key's parameter set.
 
 With one byte of either signature flipped, `nxpimage ahab verify` of SPSDK 3.15.0 rejects the container,
 and `msg-sig-check.py` exits 1 and names the signature, ECDSA or ML-DSA. `test/ahab_hsm_test.sh` checks
-both.
+this for ML-DSA-65, and the ML-DSA signature for ML-DSA-87.
 
 ## External signer
 
