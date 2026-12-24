@@ -1,7 +1,6 @@
 # ftpm — measured boot at the pinned sources
 
-> **Status: REFERENCE** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
-> Conflicts with this document are defects. Fix them here first.
+> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
 
 This page gives the source findings behind the [README's measured-boot table](README.md#measured-boot).
 It reads code only: nothing here is a board result, and it changes no flag and closes no gap. A finding that only the board can settle is

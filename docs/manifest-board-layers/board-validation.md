@@ -1,12 +1,10 @@
 # manifest-board-layers: board validation
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762); no step has been run on the board · Last verified: 2026-12-24
-> Conflicts with this document are defects. Fix them here first.
+> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762) · Last verified: 2026-12-24
 
 **Not run, and not ready to run.** No step has been run on the board, and the steps are pending owner approval.
-Three questions of the
-[plan](../plans/762.md) are open and hold the run back: where the capture that the row's acceptance needs is stored (Q1),
-which key signs the quote (Q2) and where the board holds the EK certificate (Q3).
+Three questions of the [plan](../plans/762.md) are open and hold the run back: where the capture that the row's
+acceptance needs is stored (Q1), which key signs the quote (Q2) and where the board holds the EK certificate (Q3).
 
 The steps that take one capture of the evidence of every attestation-manifest layer on the reference board, and a
 second capture under another nonce ([plan](../plans/762.md), "Board steps"). An operator runs them by hand; CI runs
@@ -21,7 +19,7 @@ identifiers and the fuse words.
 
 - The conditions of [device-lifecycle board validation](../device-lifecycle/board-validation.md#before-the-steps)
   hold here too, with two exceptions: this capture holds the twelve files that [cli.md](cli.md) lists, and a TPM
-  command can make the firmware TPM save its own state, as said above.
+  command can make the firmware TPM save its own state ([plan](../plans/762.md), under its risks).
 - No image recipe installs the layer collector. Copy `scripts/manifest-board-layers/collect-layers.sh`,
   `scripts/device-lifecycle/collect-evidence.sh` and the enclave client to a tmpfs on the board and run them from
   there. The collector needs `bash`, `coreutils` and `tpm2-tools`.

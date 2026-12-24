@@ -473,7 +473,7 @@ expect "docs/ftpm/build.md says the Yocto parse took rpmb and no Yocto build use
 pdoc=$ROOT/docs/ftpm/rpmb-parse.md
 pscript=$ROOT/scripts/platform-image-parse.sh
 expect "docs/ftpm/rpmb-parse.md exists" test -s "$pdoc"
-expect "docs/ftpm/rpmb-parse.md says NORMATIVE" has "$pdoc" '> **Status: NORMATIVE**'
+expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '> **Status: PROPOSED**'
 expect "docs/ftpm/rpmb-parse.md names the NV selector" has "$pdoc" "$sel"
 expect "docs/ftpm/rpmb-parse.md links build.md" has "$pdoc" '(build.md)'
 expect "docs/ftpm/rpmb-parse.md names no /home path" no_private "$pdoc"
@@ -496,11 +496,11 @@ expect "the parse script resolves the selection with the shared helper" ncstr "$
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
 
-# The measured-boot gaps read at the pinned sources (issue #298): a reference
-# page, linked from the README and build.md, with no local path in it.
+# The measured-boot gaps read at the pinned sources (issue #298): a proposal,
+# linked from the README and build.md, with no local path in it.
 mbdoc=$ROOT/docs/ftpm/measured-boot.md
 expect "docs/ftpm/measured-boot.md exists" test -s "$mbdoc"
-expect "docs/ftpm/measured-boot.md says REFERENCE" has "$mbdoc" '> **Status: REFERENCE**'
+expect "docs/ftpm/measured-boot.md says PROPOSED" has "$mbdoc" '> **Status: PROPOSED**'
 expect "docs/ftpm/measured-boot.md marks board-only items" has "$mbdoc" '**unconfirmed (board)**'
 expect "docs/ftpm/README.md links measured-boot.md" has "$ROOT/docs/ftpm/README.md" '(measured-boot.md#'
 expect "docs/ftpm/build.md links measured-boot.md" has "$doc" '(measured-boot.md)'

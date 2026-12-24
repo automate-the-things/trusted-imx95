@@ -1,6 +1,6 @@
 # ftpm — image configuration
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
 > are defects in this file. Issue #378. The NV selector, the EK template and tpm2-tools in
 > the production image are decided. No board has run this configuration, the defaults marked provisional below can
