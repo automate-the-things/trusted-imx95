@@ -24,7 +24,7 @@ This page states facts only. What the Cortex-M7 does to the network on tamper is
 
 - The slice names are checked against IMX95RM §19.3.1, the indices and boot states against IMX95RM §19.3.10, and the
   resets and isolation against IMX95RM §19.1.1. This page does not restate the manual. The map's own `cite` column
-  names only §19.3.1.
+  names these three sections in every row.
 - The System Manager names come from imx-sm at the commit `system-manager/sm.lock` pins. `DEV_SM_PD_<x>` in
   `devices/MIMX95/sm/dev_sm_power.h` equals `PWR_MIX_SLICE_IDX_<x>` in `devices/MIMX95/drivers/fsl_power.h`, and
   those indices run in the order of the map. The slice the map names
@@ -47,10 +47,10 @@ the entries the design uses.
 The System Manager (LM0) holds these, or no agent holds them at all:
 
 - **0 ANA**, `PD_ANA`, on. It powers the analog top (ANATOP) and the ADC. It has one function reset region
-  (IMX95RM §19.1.1), which the map does not record yet.
+  (IMX95RM §19.1.1).
 - **1 AON**, `PD_AON`, on. It powers, among others, the Cortex-M33 itself, the EdgeLock enclave and its six messaging
   units, the fuse block, GPIO1, eDMA1, CAN FD 1 and LPIT1. It also powers LPTMR1, LPTPM1, MSGINTR1 and MSGINTR2, which
-  the pinned configuration grants to the Cortex-M7 and the map does not list.
+  the pinned configuration grants to the Cortex-M7.
 - **2 BBSM**, `PD_BBSM`, on. It powers the battery-backed non-secure module (BBNSM).
 - **4 CCMSRCGPC**, `PD_CCMSRCGPC`, on. It powers the clock controller, the system reset controller and the general
   power controller.
@@ -61,7 +61,7 @@ The System Manager (LM0) holds these, or no agent holds them at all:
 - **19 NOC**, `PD_NOC`, on. It powers the interrupt controller (GIC), the SMMU and the on-chip RAM.
 - **22 WAKEUP**, `PD_WAKEUP`, on. It powers, among others, eDMA2, CAN FD 2 to 5, LPUART3 and LPUART7, watchdogs 3
   to 5, the debug access port, eARC, and the Cortex-M7's tightly coupled memories (the M7MIX memory entry). It also
-  powers LPTMR2 and TSTMR2, which the pinned configuration grants to the Cortex-M7 and the map does not list. The
+  powers LPTMR2 and TSTMR2, which the pinned configuration grants to the Cortex-M7. The
   Cortex-M7 owns LPUART3
   ([m7-grants.txt](../../system-manager/m7-grants.txt)), but it does not hold the slice itself: the device
   configuration defines the always-on slices' names (ANA, AON, BBSM, CCMSRCGPC, HSIO_WAON, NOC and WAKEUP) as
@@ -88,10 +88,11 @@ The non-secure agent of the Cortex-A55 LM ("AP-NS", Linux) holds the media, I/O 
 - **13 DISPLAY**, `PD_DISPLAY`, off. It powers the display controller and LVDS.
 - **14 GPU**, `PD_GPU`, off. It powers the GPU.
 - **15 HSIO_TOP**, `PD_HSIO_TOP`, on. It powers both USB controllers and both PCIe controllers. It also
-  carries the individual resets of the four PHYs (USB1, USB2, PCIe1 and PCIe2) and the PHY isolation controls
-  (IMX95RM §19.1.1). For the resets, imx-sm agrees: `devices/MIMX95/drivers/fsl_reset.c` lines 298-335 drive all four
-  through the HSIO_TOP slice. For the isolation, the manual names the slice HSIO, beside a separate HSIO WAON, and no
-  imx-sm code was found that confirms it. The map still records both as `unknown` on HSIO_TOP and HSIO_WAON.
+  carries the individual resets of the four PHYs (USB1, USB2, PCIe1 and PCIe2), IR0 to IR3 in the map
+  (IMX95RM §19.1.1). imx-sm agrees: `devices/MIMX95/drivers/fsl_reset.c` lines 298-335 drive all four
+  through the HSIO_TOP slice. Which HSIO slice carries the USB, PLL and PCIe isolation is not settled: the manual names
+  the slice HSIO, beside a separate HSIO WAON (IMX95RM §19.1.1), and no imx-sm code confirms which one is meant. The
+  map records the isolation as `unknown` on both HSIO_TOP and HSIO_WAON.
 - **18 NETC**, `PD_NETC`, off. It powers the Ethernet controller (NETC): its three ports `NETC0` to `NETC2`, the MDIO
   master `NETC_EMDIO0`, the timer `NETC_TIMER0` and the integrated endpoint block `NETC_IERB`. It also powers SAI2.
   See the next section.
@@ -151,8 +152,8 @@ change a slice is set by the domain access control (IMX95RM §19.5).
 - A grants file that names a slice makes its agent the owner. A slice owned by M7 or AP-S has to be named in that
   agent's list, and an M7 slice needs a `start=1, stop=2` line there.
 - Every row carries a bare section cite, `IMX95RM§<section>[,§<section>...]`, with no revision and no page. The
-  resets and isolation columns are free text that the check does not parse; `unknown` there marks a control the
-  map does not assign to one of the two HSIO slices.
+  resets and isolation columns are free text that the check does not parse; `unknown` in the isolation column
+  marks a control the map does not assign to one of the two HSIO slices.
 
 The fixed list and the default states match IMX95RM §19.3.10. The owners come from the patched
 configuration, checked in every build, so if a patch moves a slice to another agent, the map has to change in the
@@ -171,5 +172,4 @@ grant,
 ## Not recorded
 
 - The memory slices.
-- In the map only: the reset region of ANA, the slice that carries the HSIO PHY resets and isolation, and the six
-  blocks of AON and WAKEUP named above that the Cortex-M7 holds. This page gives them.
+- Which of the two HSIO slices carries the USB, PLL and PCIe isolation.

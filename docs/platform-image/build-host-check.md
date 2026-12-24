@@ -85,8 +85,9 @@ What the run showed the configuration and the scripts must do:
 - NXP's `fsl-imx-fb-minimal.conf` at the lock's meta-imx commit sets the
   obsolete `DISTRO_FEATURES_DEFAULT`. So the distro requires `poky.conf` and
   carries over the settings it needs from `fsl-imx-base.inc`.
-- The layer set includes meta-perl and meta-multimedia, for the `wireplumber`
-  and `dvb-apps` bbappends of meta-imx.
+- The layer set includes meta-perl, which the layer configuration of meta-imx-sdk
+  depends on, and meta-multimedia, for the `wireplumber` and `dvb-apps` bbappends
+  of meta-imx.
 - The parse script checks the fetch directory first. Then it removes BitBake's
   generated `lib/bb/pysh/pyshtables.py` and the files under `__pycache__`
   directories, only when git reports them ignored and untracked (else it fails
@@ -143,5 +144,6 @@ make platform-image-kernel-config    # bitbake linux-imx -c configure, then the 
 
 The first run downloads the sources and builds the native tools (630 tasks for
 the kernel configure) and takes a long time. If the host tools change, delete
-`build/tmp/hosttools` in the platform-image cache directory, because BitBake
+`build/tmp/hosttools` in `$PLATFORM_IMAGE_DIR` (`env.sh` sets it to
+`platform-image` in the host-tools directory), because BitBake
 keeps symlinks there to the old ones.

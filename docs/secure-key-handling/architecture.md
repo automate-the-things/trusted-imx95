@@ -257,18 +257,22 @@ recorded run of the caller kept the row. A record fails when:
   `rollback-protected`, and does not show both flags sent and acknowledged, no warning and the counter split configured
   (RM00284 Rev. 4.5 §2.4.2);
 - its `claimed` member, the commit state its caller reported, is not `rollback-protected`,
-  `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`, or stands on an operation that commits
-  nothing;
+  `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`, or stands on `sign`, `attest` or
+  `pub_key_recovery`, which commit nothing;
 - it is a `data_storage` record whose direction is neither `store` nor `retrieve`, a store with no claim, or a record
   that claims `rollback-protected`;
 - it names key parameters (`key_params`) on an operation other than `key_generate`;
 - it reports exit status 4, unsupported key parameters, and also flags sent to the enclave.
 
-The three lesser claims on a key operation pass, and are reported as `not rollback-protected (reported)`.
+The three lesser claims are accepted on a key generation, update or deletion and on a `data_storage` record. When no
+other rule fails, the record passes and is reported as `not rollback-protected (reported)`.
 
 `ele_client --trace-fd <fd>`, the caller on the Cortex-A55, records the trace ([client.md](client.md), "The trace"): one line per
-run with the flags sent and acknowledged, the counter warning and split, the key identifier, `claimed` and the exit
-status, and never the nonce, a message, a signature or an attestation challenge. `ele_client put` and `get` record
+run with the operation and the exit status. A command line that does not parse, or a trace descriptor that is not open
+for writing, ends the run without a line. A generation or deletion line also carries the flags sent and acknowledged,
+the counter warning and split, and `claimed`; a generation line names its key parameters. The key identifier is on every
+key operation that has one: an attestation has none, and neither has a generation that returned no key. No line carries
+the nonce, a message, a signature or an attestation challenge. `ele_client put` and `get` record
 `data_storage` lines, with the direction (`store` or `retrieve`) and the data identifier, and a `put` carries its claim.
 Stored data is never rollback-protected (RM00284 Rev. 4.5 §3.8), so the check fails a `data_storage` record that claims
 `rollback-protected`, and a `put` reports the object as stored and not rollback-protected, and succeeds.

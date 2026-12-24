@@ -61,7 +61,11 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
   every run.
 - **Notes.** A run of more than 8 words gets a `NOTE` line, because U-Boot
   prints at most 8 and the capture may mix output. A run with no events
-  section is printed as `INCOMPLETE run N`.
+  section is printed as `INCOMPLETE run N`; when it is the last run, the summary says `INCOMPLETE`
+  and the exit code is `2`.
+- **Get-events error.** U-Boot's `Get ELE EVENTS error` line is printed as `ERROR run N`. In the
+  last run it fails the decoder (exit code `1`, `events=error` in the summary), with or without
+  `--strict`.
 
 ## Life cycle
 
@@ -107,7 +111,7 @@ life cycle or words are given with it.
 
 `make ele-event-codes-check` downloads the archive the lock pins
 (`uboot_archive_url`) once, outside the checkout (`ELE_UBOOT_ARCHIVE`,
-default under `~/.cache/trusted-imx95`; a path inside the checkout is
+default under `$XDG_CACHE_HOME/trusted-imx95`, or `~/.cache/trusted-imx95` when that is unset; a path inside the checkout is
 refused), then runs `--check-source` on it against `scripts/ele-event-codes.txt`.
 A cached archive whose SHA-256 is not the pinned one (a broken download, an
 old pin) is not used: the target exits `2` and prints the `rm -f` command

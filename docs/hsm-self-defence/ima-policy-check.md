@@ -13,7 +13,7 @@ loads nothing into a kernel and needs no board.
 
 It proves:
 
-- Every rule starts with an action the kernel knows.
+- Every rule has exactly one action, and the kernel knows it.
 - Every keyword, `func=` and `mask=` value, and every value form it checks, is
   one the kernel's parser takes.
 - No option is given twice where the parser refuses that.
@@ -106,16 +106,17 @@ does not make. This is stricter than the kernel. On an `appraise` rule,
 
 ## Checks
 
-Each output line is `PASS|FAIL|INFO <check> <line>: <detail>`. The last line is
-`SUMMARY ima-policy-check: PASS|FAIL`. Exit 0 on pass, 1 on any FAIL, and 2 on
+Each output line is `FAIL|INFO <check> <line>: <detail>`; a check that holds
+prints no line of its own. The line number is 0 for a finding about the whole
+file. The last line is `SUMMARY ima-policy-check: PASS|FAIL`. Exit 0 on pass, 1 on any FAIL, and 2 on
 a usage error or a file it cannot read.
 
 | Check | Rule |
 |---|---|
-| `action` | Each rule has exactly one action from `measure`, `dont_measure`, `appraise`, `dont_appraise`, `audit`, `hash` or `dont_hash`. An unknown first word, a second action and a rule with no action each FAIL. |
-| `option` | The keyword is one the parser knows. The value is checked by kind: `func=` and `mask=` come from the parser's lists, and `mask=` may carry `^`. `fsuuid=` is 8-4-4-4-12 hex digits. `uid`/`euid`/`gid`/`egid`/`fowner`/`fgroup` with `=`, `<` or `>` take decimal 0 to 4294967294. `fsmagic=` is hex as `kstrtoul` reads it. `pcr=` is a decimal PCR index from 0 to 63: `kstrtoint` base 10 (one leading `+` or `-`), then `INVALID_PCR` in `ima_policy.c` refuses a negative index and one not below the bit width of `measured_pcrs`, an `unsigned long` (64 bits on arm64). `digest_type=` is `verity`, and `appraise_type=` is `imasig`, `sigv3` or `imasig\|modsig`, in the order the parser needs. `keyrings=` and `label=` are `\|` lists with no empty item (`ima_alloc_rule_opt_list`). `appraise_algos=` is a `,` list of names from `hash_algo_name`, exact and case-sensitive, with no empty item (`ima_parse_appraise_algos`). `template=` is a built-in template name or format (`lookup_template_desc`), the legacy `ima` and `d\|n` included: `Opt_template` refuses only a missing template, a second `template=` and a non-`measure` action, and only the `ima_template=` boot parameter refuses `ima` (`ima_template_setup`). `appraise_flag=` always FAILs (see above). An unknown keyword or value FAILs, naming it. |
-| `duplicate` | An option given twice FAILs where the parser refuses that. `uid` and `euid` share one slot, and `gid` and `egid` another. `keyrings=`, `label=`, `appraise_algos=` and `template=` may not repeat. `fsname=`, `pcr=`, `digest_type=` and `appraise_type=` may repeat. |
-| `action-option` | The rule's options against its action and `func=`, as `ima_validate_rule` checks them. `pcr=` goes with `measure` only. `appraise_type=` and `appraise_algos=` go with `appraise` only. Each `func=` group has its own allowed set. `KEXEC_CMDLINE`, `KEY_CHECK` and `CRITICAL_DATA` go with `measure`/`dont_measure` only. `SETXATTR_CHECK` goes with `appraise` and needs `appraise_algos=`. `template=` goes after `measure` only (`Opt_template`). |
+| `action` | Each rule has exactly one action from `measure`, `dont_measure`, `appraise`, `dont_appraise`, `audit`, `hash` or `dont_hash`. An unknown first word, a second action and a rule with no action each FAIL. An action that is not the first word gives INFO: the kernel takes it. |
+| `option` | The keyword is one the parser knows. The value is checked by kind: `func=` and `mask=` come from the parser's lists, and `mask=` may carry `^`. `fsuuid=` is 8-4-4-4-12 hex digits; the kernel ignores anything after the first 36 characters, and the check gives INFO for it. `uid`/`euid`/`gid`/`egid`/`fowner`/`fgroup` with `=`, `<` or `>` take decimal 0 to 4294967294. `fsmagic=` is hex as `kstrtoul` reads it. `pcr=` is a decimal PCR index from 0 to 63: `kstrtoint` base 10 (one leading `+` or `-`), then `INVALID_PCR` in `ima_policy.c` refuses a negative index and one not below the bit width of `measured_pcrs`, an `unsigned long` (64 bits on arm64). `digest_type=` is `verity`, and `appraise_type=` is `imasig`, `sigv3` or `imasig\|modsig`, in the order the parser needs. `keyrings=` and `label=` are `\|` lists with no empty item (`ima_alloc_rule_opt_list`). `appraise_algos=` is a `,` list of names from `hash_algo_name`, exact and case-sensitive, with no empty item (`ima_parse_appraise_algos`). `template=` is a built-in template name or format (`lookup_template_desc`), the legacy `ima` and `d\|n` included: `Opt_template` refuses only a missing template, a second `template=` and a non-`measure` action, and only the `ima_template=` boot parameter refuses `ima` (`ima_template_setup`). `appraise_flag=` always FAILs (see above). An unknown keyword or value FAILs, naming it. |
+| `duplicate` | An option given twice FAILs where the parser refuses that. `uid` and `euid` share one slot, and `gid` and `egid` another. `keyrings=`, `label=`, `appraise_algos=` and `template=` may not repeat. `fsname=`, `pcr=`, `digest_type=` and `appraise_type=` may repeat, and so may `fsmagic=` or `fsuuid=` when the value before was zero. |
+| `action-option` | The rule's options against its action and `func=`, as `ima_validate_rule` checks them. `pcr=` goes with `measure` only. `appraise_type=` and `appraise_algos=` go with `appraise` only. Each `func=` group has its own allowed set. `KEXEC_CMDLINE`, `KEY_CHECK` and `CRITICAL_DATA` go with `measure`/`dont_measure` only. `SETXATTR_CHECK` goes with `appraise` and needs `appraise_algos=`. LSM options do not go with `KEY_CHECK` or `CRITICAL_DATA`. An `appraise` rule with `digest_type=verity` needs `appraise_type=sigv3`. `template=` goes after `measure` only (`Opt_template`). |
 | `kconfig` | `func=KEY_CHECK` and `keyrings=` need IMA_MEASURE_ASYMMETRIC_KEYS. `imasig\|modsig` needs IMA_APPRAISE_MODSIG. LSM options need IMA_LSM_RULES. The check computes each symbol as Kconfig does. Every IMA symbol depends on CONFIG_IMA, which has no default, so a fragment that turns it off or leaves it unset FAILs. IMA_APPRAISE_MODSIG has a prompt and defaults to n; it needs IMA_APPRAISE (default n) and INTEGRITY_ASYMMETRIC_KEYS, so it FAILs unless the fragment sets it. IMA_MEASURE_ASYMMETRIC_KEYS and IMA_LSM_RULES have no prompt and default to y: a fragment line for them has no effect (INFO), and they follow their dependencies. These are ASYMMETRIC_PUBLIC_KEY_SUBTYPE=y (`m` is off) for the first, and AUDIT plus one of SECURITY_SELINUX, SECURITY_SMACK and SECURITY_APPARMOR for the second. A dependency the fragment turns off FAILs; one it leaves unset gives INFO. |
 | `rules` | A policy with no rules FAILs. |
 | `summary` | INFO, one line per rule in canonical form: the action, then the options in file order, single-spaced. |
@@ -126,11 +127,13 @@ and stops at a token that starts with `#`.
 
 ## Unsettled grammar entries
 
-The check reports this as INFO, because it cannot be settled offline:
+The check reports these as INFO, because they cannot be settled offline:
 
 - **LSM labels.** Whether the running LSM knows the label is not checked
   offline. The value gives INFO. An unknown label fails the first policy
   load (`ima_lsm_rule_init`).
+- **`appraise_algos=` algorithms.** Whether the running kernel has each
+  algorithm built in is not checked offline (`crypto_has_alg`).
 
 ## A last line with no trailing newline
 

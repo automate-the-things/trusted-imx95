@@ -84,7 +84,8 @@ a09269b (`secure-world/bsp.lock`).
    returns TAs with that flag for `PTA_CMD_GET_DEVICES_SUPP` when the REE file
    system is on (`core/pta/device.c:101-106`), and answers
    `PTA_CMD_GET_DEVICES_RPMB` only when it is off (lines 107-114). Both of the
-   project's NV flag sets keep `CFG_REE_FS` on (`docs/ftpm/README.md`).
+   project's NV flag sets keep `CFG_REE_FS` on
+   (`platform-image/recipes-security/optee/optee-ftpm-flags.inc`).
 3. The kernel asks for the `_SUPP` list only when tee-supplicant opens the
    supplicant device: `optee_open` schedules `optee_bus_scan`
    (`drivers/tee/optee/core.c:99-135`), which calls
@@ -169,17 +170,19 @@ dependencies) does board validation item 4 offline. Its flags are in
 What `check` does: it accepts `ima-ng` and `ima-sig` entries on PCR 10 and
 fails on any other template, PCR, bad hex, short or overlong record, naming
 the entry. The kernel writes a space in a path as `_`, so manifest paths are
-compared in that form; two manifest paths that read alike fail. An empty list
-is an unreadable input. It
+compared in that form; a list entry that two manifest paths match in that form
+fails. An empty list is an unreadable input. A violation entry (a template
+digest of zeros) always fails. It
 recomputes every template digest from the entry's data (in bypass that is the
-only integrity the list carries), replays the list and prints the value. With
-`--expect-bypass` the first entry must be `boot_aggregate` with a zero hash,
-and a PCR 10 that is not zeros fails as "something else extended PCR 10";
-without it the replay must equal `--pcr10`. Against the manifest, a listed file
+only integrity the list carries), replays the list and prints the value. The
+first entry must be `boot_aggregate`. With `--expect-bypass` its hash must be
+zeros, and a `--pcr10` that is not zeros fails as "something else extended
+PCR 10"; without that flag the replay must equal `--pcr10`. No PCR value is
+compared when `--pcr10` is not given. Against the manifest, a listed file
 with another sha256, or a file hash that is not sha256, fails; a path not in
 the manifest (a program on `/data`, say) is a `note: ... unknown` line, a
 failure with `--strict`; each `--require` path must be in the list with the
-manifest's hash. Exit 0 is a pass, 1 a failed check, 2 a usage error or an
+manifest's hash, and `--require` without `--manifest` is a usage error. Exit 0 is a pass, 1 a failed check, 2 a usage error or an
 unreadable input.
 
 The legacy files carry SHA-1 template digests; newer kernels add per-bank
@@ -278,9 +281,8 @@ environment. The capture directory holds these files:
 | File | Content | Board validation item |
 | --- | --- | --- |
 | `config` | the running kernel's configuration, uncompressed | 1 |
-| `dmesg` | the kernel log of this boot | 2 |
+| `dmesg` | the kernel log of this boot | 2, 3 |
 | `policy` | securityfs `ima/policy` | 3 |
-| `journal` | PID 1's journal lines of this boot | 3 |
 | `ascii_runtime_measurements` | securityfs, the legacy file, as read | 4 |
 | `binary_runtime_measurements` | securityfs, the legacy file, as read | 4 |
 | `pcr10-sha1` | PCR 10 of the sha1 bank, hex; left out when the TPM has no such bank | 4 |
@@ -297,19 +299,17 @@ It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
 2. `dmesg` has the TPM-bypass line; when it does not, the check fails and
    prints the kernel's IMA and TPM lines, which name the TPM IMA found.
 3. The rules of `policy`, white space normalised, equal the rules of
-   `ima-policy` in order; `journal` has systemd's policy-load line,
+   `ima-policy` in order; `dmesg` has systemd's policy-load line,
    "Successfully loaded the IMA custom policy /etc/ima/ima-policy."
-   (systemd v259.5 `src/core/ima-setup.c:86`). When it is absent the check is
-   `UNKNOWN`, not `FAIL`. By the pinned sources (not run on a board), neither
-   half can pass on this image with the scripts as they are:
+   (systemd v259.5 `src/core/ima-setup.c:86`). A difference in the rules is
+   `FAIL`, and both sets are printed. When only the load line is absent, the
+   item is `UNKNOWN`. Two details follow from the pinned sources (not run on a
+   board):
    - The kernel stores `FILE_MMAP` and `MMAP_CHECK` as one hook and prints it
      as `func=MMAP_CHECK` (`ima_policy.c:1512-1514`, `:2039-2045`). The check
-     compares the text, so the second rule differs and the item is `FAIL` even
-     for a correctly loaded policy.
-   - systemd writes the load line to the kernel log, before journald runs.
-     journald stores such a line with `SYSLOG_PID`, not `_PID`
-     (`src/journal/journald-kmsg.c:304-313`), so `journalctl _PID=1` does not
-     select it. The line is in `dmesg`.
+     takes these two names as equal. It accepts no other alias.
+   - systemd writes the load line to the kernel log, before journald runs, so
+     the check looks for it in `dmesg`. The capture has no journal file.
 
    The load line alone does not show that the rules are active. systemd logs it
    when its write succeeds; the kernel accepts or drops the rules later, when
@@ -328,13 +328,14 @@ It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
    line is `word <n>: 0x<8 hex digits>`, lowercase hex, with `<n>` counting 0,
    1, 2, ... in order and at least one word. Any other line makes the item
    `UNKNOWN`, naming the file and line number, even when both files hold the
-   same text. A different word count, or a word that differs, is `FAIL`
-   naming the first differing word index. No message prints a fuse value or
+   same text. A word that differs is `FAIL` naming the first differing word
+   index; if only the word counts differ, it is `FAIL` naming both counts. No message prints a fuse value or
    the text of a refused line.
 
 A file that is missing, empty or does not parse makes its item `UNKNOWN`,
-never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
-and 2 on a usage error. Captures are never committed: the test
+never `PASS`; only a missing `pcr10-sha1` is allowed, and item 4 then compares
+no PCR value. The script exits 0 only when every item passes, 1 otherwise,
+and 2 on a usage error; `make` itself exits 2 for either failure. Captures are never committed: the test
 [`test/ima_capture_check_test.sh`](../../test/ima_capture_check_test.sh)
 builds synthetic ones at run time.
 
@@ -370,14 +371,16 @@ the reads taken before and after the run is how item 8 confirms it:
 This document names no fuse bank or word: the same words are read both times
 and are chosen by the operator. No step writes a fuse.
 
-Each file is one ssh call running POSIX `sh -s` fed on standard input (the
+Each read is one ssh call running POSIX `sh -s` fed on standard input (the
 image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
-`dmesg`, `journalctl -b _PID=1`, `systemd-analyze time`, the securityfs files
+`dmesg`, `systemd-analyze time`, the securityfs files
 of the table, `/proc/uptime`, and PCR 10 of both banks from the TPM's sysfs PCR
 files (`/sys/class/tpm/tpm0/pcr-<bank>/10`) where the kernel has them, else from
-`tpm2_pcrread` where the image has it (the debug image). PCR values are stored
-as one line of lowercase hex. With neither source the PCR file is left out and
-the check reports `UNKNOWN`; a missing sha1 bank leaves out `pcr10-sha1` only.
+`tpm2_pcrread` (both images carry `tpm2-tools`). PCR values are stored
+as one line of lowercase hex. With neither source for the sha256 bank,
+`pcr10-sha256` is left out and item 5 is `UNKNOWN`. With neither source for the
+sha1 bank, `pcr10-sha1` is left out with a note, which alone does not change the
+exit code.
 
 One step writes, in RAM only. It looks in `/proc/mounts` for a tmpfs that is
 neither `noexec` nor read-only, makes a fresh directory on it, copies `true`
@@ -389,10 +392,13 @@ service is restarted.
 
 The lists are read after that step, so they hold the edited run: `count`, the
 ASCII list, the binary list, then `count` again, up to five times until the two
-counts agree. The binary list is copied byte for byte.
+counts agree. If they never agree, the script keeps the last lists and count and
+exits 1: capture again. The binary list is copied byte for byte.
 
-A remote step that fails, or prints nothing, leaves its file out; the script
-names every file left out and exits 1, and exits 2 on a usage error. The test
+A remote step that fails, or prints nothing, leaves its file out; a failed read
+of either list leaves out both lists and `count`. The script
+names every file left out and exits 1 (except for `pcr10-sha1`, above), and
+exits 2 on a usage error; `make` itself exits 2 for either. The test
 [`test/ima_capture_test.sh`](../../test/ima_capture_test.sh) runs it against a
 fake ssh that answers from synthetic files and keeps every remote script, and
 checks that each is one of the allowed reads or the tmpfs step.

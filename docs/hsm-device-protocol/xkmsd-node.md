@@ -5,7 +5,7 @@
 
 The HSM is an xkmsd node, and the A55 calls the enclave key API. Each other requirement below is proposed, pending owner approval, unless its status says decided.
 
-Sources are the repository documents linked in each item and NXP's public driver and library sources. Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms #1521). The live issue for the protocol is go-xkms#1573. This document runs or scripts no fuse, life-cycle or provisioning step.
+Sources are the repository documents linked in each item and NXP's public driver and library sources. Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms#1573). This document runs or scripts no fuse, life-cycle or provisioning step.
 
 ## 1. What runs where
 
@@ -23,7 +23,7 @@ The enclave HSM API caller is the A55 Linux user space. OP-TEE and the M7 do not
 
 ## 2. The boundary
 
-**go-xkms owns:** xkmsd, the wire protocol and the network protocol surface (go-xkms #1521; SPEC row `hsm-device-protocol`; the SPEC Purpose lines that say this repository never defines the protocol and never implements xkmsd).
+**go-xkms owns:** xkmsd, the wire protocol and the network protocol surface (go-xkms#1573; SPEC row `hsm-device-protocol`; the SPEC Purpose lines that say this repository never defines the protocol and never implements xkmsd).
 
 **This repository owns:**
 
@@ -41,13 +41,13 @@ Each item is proposed, pending owner approval, unless its status says decided.
 | # | Requirement | Status | Source |
 |---|---|---|---|
 | R1 | xkmsd runs on the A55 Linux side of the platform image | decided | SPEC rows `platform-image`, `hsm-device-protocol` (#24) |
-| R2 | xkmsd performs key operations through the enclave HSM API; the A55 is the caller. The packaged configuration has no enclave backend yet (section 1) | decided | SPEC row `device-lifecycle` (#24) |
+| R2 | xkmsd performs key operations through the enclave HSM API; the A55 is the caller. The packaged configuration has no enclave backend yet (section 1) | decided | SPEC row `secure-key-handling` |
 | R3 | The image carries the enclave driver. NXP's tree has it (`CONFIG_IMX_SEC_ENCLAVE`), so the image builds on NXP's kernel tree or carries its patches. That mainline lacks it is **unconfirmed**: this repository pins no mainline kernel | proposed, pending owner approval | SPEC row `platform-image`; [xkmsd-node.cfg](../../platform-image/recipes-kernel/linux/files/xkmsd-node.cfg), [kernel-required.txt](../../platform-image/kernel-required.txt) |
-| R4 | The user-space enclave library is pinned with the kernel of the same BSP release: the layers by tag and commit, the library by branch, commit and archive digest | proposed, pending owner approval | `platform-image/manifest.lock`; `secure-key-handling/ele-lib.lock`; [ele-lib-pins.md](../secure-key-handling/ele-lib-pins.md) |
+| R4 | The user-space enclave library is pinned with the kernel of the same BSP release: the layers by commit, the library by branch, commit and archive digest | proposed, pending owner approval | `platform-image/manifest.lock`; `secure-key-handling/ele-lib.lock`; [ele-lib-pins.md](../secure-key-handling/ele-lib-pins.md) |
 | R5 | The key store blob storage has a place on the image, and a key update counts as committed only when the enclave acknowledges both the strict-operation flag and the monotonic-counter flag | proposed, pending owner approval | SPEC row `secure-key-handling`; [client.md](../secure-key-handling/client.md) |
 | R6 | The enclave device node is reachable only by the xkmsd service account. The rule sets owner root, group `xkmsd` and mode 0660, so root and every member of that group can open it | decided | threat model TH9; [trusted-imx95-image.bb](../../platform-image/recipes-core/images/trusted-imx95-image.bb); [client.md](../secure-key-handling/client.md); [enclave-access.bb](../../platform-image/recipes-security/enclave-access/enclave-access.bb), [90-enclave-access.rules](../../platform-image/recipes-security/enclave-access/files/90-enclave-access.rules), [10-enclave.conf](../../platform-image/recipes-security/enclave-access/files/10-enclave.conf) |
 | R7 | The device offers the 1 GbE ports as the network transport now; the 10 GbE card is added when it is in the kit and its documentation is in the repository. The ports use DHCP for IPv4, with IPv6 off, no forwarding between ports and no discovery responder | decided | SPEC row `hsm-device-protocol`; [trusted-imx95-image.bb](../../platform-image/recipes-core/images/trusted-imx95-image.bb), [xkmsd-node.cfg](../../platform-image/recipes-kernel/linux/files/xkmsd-node.cfg), [kernel-required.txt](../../platform-image/kernel-required.txt), [gbe-network.bb](../../platform-image/recipes-security/gbe-network/gbe-network.bb) |
-| R8 | The network-facing listener and the key-holding process are separable, with a local socket and peer credentials between them if go-xkms's design has two processes | proposed, pending owner approval | go-xkms #1521 |
+| R8 | The network-facing listener and the key-holding process are separable, with a local socket and peer credentials between them if go-xkms's design has two processes | proposed, pending owner approval | go-xkms#1573 |
 | R9 | The image runs xkmsd with runtime hardening and a defined integrity measurement; the form is chosen once the owner decides the IMA question | proposed, pending owner approval | threat model TH17; SPEC row `hsm-self-defence` |
 | R10 | The device keeps answering or fails closed under a flood on its network ports; no key operation runs unauthenticated. REST and gRPC listen on all interfaces with mutual TLS and go-xkms's default rate limits. Client certificates are verified against the board CA at `/var/lib/xkms/storage/ca-bundle.pem` (`tls.ca_file`), never the system roots | decided | threat model TH15, TH23; [xkmsd.yaml](../../platform-image/recipes-security/xkmsd/files/xkmsd.yaml), [platform-image-xkmsd-netface.sh](../../scripts/platform-image-xkmsd-netface.sh) |
 | R11 | A reset or loss of the enclave interface makes xkmsd fail closed and recover without leaving a key operation half done | proposed, pending owner approval | threat model TH9; [10-enclave.conf](../../platform-image/recipes-security/enclave-access/files/10-enclave.conf) |
@@ -58,7 +58,7 @@ R10 is measured by `scripts/xkms/burnin/netface.sh` (see [burn-in.md](../xkms-bo
 
 ## 4. Open questions
 
-For go-xkms, which has to define them first (go-xkms #1521):
+For go-xkms, which has to define them first (go-xkms#1573):
 
 1. The wire protocol and the direct-attach transport. The network transport security is settled: the existing go-xkms service API over mutual TLS, with no new protocol for this device.
 2. Whether xkmsd is one process or two (a network listener and a key holder), and so whether R8's local socket is needed.

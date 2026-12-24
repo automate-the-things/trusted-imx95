@@ -45,7 +45,9 @@ It then prints one line per check:
 Output lines are `OK|FAIL|INFO <check> (<note heading:line> or <file:line>)`, then
 `SUMMARY tamper-event-vectors: <n> ok, <f> fail, <i> info`. Exit 0 when nothing fails, 1
 on any FAIL, 2 on a usage error or an unreadable file. A missing section, a missing table
-or a row it cannot read is a FAIL naming the heading and line, never skipped. It writes
+or a row it cannot read is a FAIL naming the heading and line, never skipped. When the note's
+contract cannot be read, the vectors, the header and the source are not checked, and
+`FAIL vectors: not checked, the note's contract could not be read (note)` says so. It writes
 nothing and fetches nothing.
 
 ## What it does not check

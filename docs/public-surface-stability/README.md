@@ -41,14 +41,15 @@ Only the first two rules are built. The freeze is not declared in this tree.
 
 `make public-surface-check` (`PSS_TREE=<dir>`, default this repository; a path
 holding a dollar sign only through the environment, never on the command line)
-prints one line per check, and the faults under a check that fails. It exits 0
-only when none fails, 1 when one fails or the list is missing, and 2 on a usage
-error or when the tree or the list cannot be read.
+prints one line per check, and the faults under a check that fails. The script
+behind it, `scripts/public-surface-check.py`, exits 0 only when none fails, 1 when
+one fails or the list is missing, and 2 on a usage error or when the tree or the
+list cannot be read. `make` returns 2 for either failure.
 
 | Check | Fails when |
 |---|---|
-| L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a key is unknown or repeated; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
-| L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
+| L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a line is not `key=value`; a key is unknown or repeated; the commit is not 40 hex digits; a version is not a whole number; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
+| L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a pin names a file outside the tree; a vendor format has a version key |
 | G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/fixtures/golden/station-record/v<station_record_version>/` is missing or empty |
 
 `make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when

@@ -197,7 +197,8 @@ V1, signed by a throwaway vendor test SRK set that the OEM SRK hash never accept
 ### `--fetch`, `--check` and `--require-real`
 
 - `--fetch DIR` downloads the pinned sources and fails closed on a SHA-256 mismatch
-  (`SHA-256 mismatch for <url>`), leaving nothing behind. Without licence acceptance it fetches only
+  (`SHA-256 mismatch for <url>`), removing the file that failed; a file fetched and checked before it
+  stays in `DIR`. Without licence acceptance it fetches only
   the U-Boot source archive and prints `ELE installer not fetched: the NXP licence is not accepted ...`;
   with it, the ELE installer is fetched and checked against its pin too.
 - `--check` validates the pins offline (it is in `make test`) and, after `pins OK`, prints one line per
@@ -222,7 +223,7 @@ stand-ins until they are given with `BI_PLATFORM_IMAGE`, `BI_M7` and `BI_ELE`.
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the
 firmware-split rule). This repository does not build one. `boot-image-inputs.sh` takes the file given as
 `BI_M7=<file>` (`--m7`) when its digest is on an `m7_sha256` line, and otherwise signs the labelled
-stand-in. Nothing from an NXP-licensed repository is in this repository.
+stand-in. No M7 image or M7 source from NXP is in this repository.
 
 The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
 the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The M7's view
@@ -291,7 +292,8 @@ check on the written image against the committed profile and requires that a cop
 
 ```sh
 python3 -I scripts/ahab/rm-layout-check.py <image> --profile <file> --srk-hash <hex> \
-  [--nxp-srk-hash <hex>] [--offset <n>] [--reference <file>] [--reference-offset <n>]
+  [--nxp-srk-hash <hex>] [--pqc-srk-hash <hex>] [--offset <n>] \
+  [--reference <file>] [--reference-offset <n>]
 ```
 
 `scripts/ahab/rm-layout-check.py` is a second checker of the built image, independent of SPSDK: it reads the bytes with the Python standard library (`python3 -I`) and
@@ -319,18 +321,25 @@ bytes are never read as a header (the test image puts every header in its own 16
 - **Signature block** (IMX95RM §13.6; the signature, IMX95RM §13.7): `sigblk-tag`, `sigblk-version`, `sigblk-length` (the signature
   block's offset plus its length is the container length), `sigblk-parts`, `sigblk-order`, `sigblk-align`
   (8-byte boundaries), `sigblk-overlap` (each part starts at or after the previous part's end),
-  `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (for the selected SRK's curve).
+  `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (for the selected SRK's
+  curve; in an OEM container with two SRK tables also the second signature, for the ML-DSA parameter set).
 - **SRK** (IMX95RM §13.6.1 and its subsections; the hash, IMX95RM §13.6.1.5): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
   `srk-record-curve`, `srk-record-flags`, `srk-table-length`, `srk-data-tag`, `srk-data` (the SRK data
-  names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the SRK table alone,
-  compared with the value passed in.
+  names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the first SRK table alone,
+  compared with the value passed in. For an OEM container also `pqc-srk-hash` (the same over the second table; it
+  fails when there are two tables and no `--pqc-srk-hash`, or one table and the option), `srk-table-count` (one or two
+  tables), `srk-table-mixed` (one algorithm in a table), `srk-table-order` (an ML-DSA table is never the first, so a
+  single one fails), `srk-table-alg` (of two tables, ECDSA first and ML-DSA second), `srk-table-curve` (P-384 in every
+  record of the first of two) and `srk-table-param` (ML-DSA-65 or ML-DSA-87, the same in every record of the second).
+  With one table, the count, mixing and order rules print a line only when they fail.
 - **Profile** (the boot device, its page size, the known deviations; IMX95RM §13.5): `boot-offset`
   (including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
   (a container whose entries are all ELE firmware is the ELE container, all V2X dummy the V2X container,
   any other the OEM container); `header-size` and `oem-align` (on every container; `loader-set` is the one
   second OEM container, the A55 set SPL loads); `m7-tcm` (the M7 entry point in the M33-view ITCM, its
   load range in the M33-view ITCM or DTCM, as below); `profile`, `deviation` and `deviation-unused`.
-- **Arguments**: `nxp-srk-hash` (the vendor SRK hash must be a SHA-512 in hex and differ from the OEM one), `image` and
+- **Arguments**: `nxp-srk-hash` (the vendor SRK hash must be a SHA-512 in hex and differ from the OEM one), `pqc-srk-hash`
+  (the hash of the second table must be a SHA-512 in hex and differ from both others), `image` and
   `reference` (the file cannot be read as a boot image).
 
 For `m7-tcm` the checker uses two windows of 256 KB, the ITCM from `0x303C0000` and the DTCM from `0x30400000`.
@@ -348,7 +357,8 @@ compares the number of containers (`reference-count`) and, per container, the se
 `FAIL reference-entries c0/-: the image adds an entry type .. core .. load .. entry .. the reference does not hold`,
 or `the image lacks an entry ... the reference holds`, or
 `FAIL reference-count -: the image holds N containers, the reference M`. A difference passes only when
-the profile names it on a line `reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`;
+the profile names it on a line `reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`.
+Each line names one occurrence, so a difference shown twice needs two identical lines;
 a named difference the images do not show fails as `reference-unused`, and `reference_difference` lines
 without `--reference` fail with `no --reference was given`.
 

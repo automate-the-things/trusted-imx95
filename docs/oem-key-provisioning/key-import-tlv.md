@@ -39,8 +39,8 @@ acceptable only as disposable development keys, discarded after use.
    trailing 16-byte CMAC over everything before it, unwraps the wrapped key and compares it with the test key.
 6. Flips one CMAC byte, one ciphertext byte (offsets from the blob layout, counted back from its end), and checks the
    blob under a different MK_SK: each is rejected by the independent check (exit 1).
-7. Changes the tag of the signature TLV, then the tag of the wrapped-key TLV: the independent check refuses each blob
-   as unusable (exit 2).
+7. Changes the tag of the signature TLV (0x5E), then the tag of the wrapped-key TLV (0x55): the independent check
+   refuses each blob as unusable (exit 2).
 
 ## Findings with the pinned SPSDK 3.15.0
 
@@ -58,7 +58,8 @@ These hold for the version pinned in `scripts/ahab/requirements.txt` (SPSDK 3.15
 
 Each may change.
 
-- Key: AES 256, usage Cache and Sign message, persistent lifetime, life cycle CURRENT, key ID 0, MK_SK key ID 0.
+- Key: AES 256, permitted algorithm CMAC, usage Cache and Sign message, persistent lifetime, life cycle CURRENT,
+  key ID 0, MK_SK key ID 0.
 - Wrapping RFC 3394, signing CMAC, no SRK hash (zero salt).
 - The blob offsets the tamper step uses are those of this blob under SPSDK 3.15.0 (32-byte key, 40-byte wrapped value);
   a bump of the pin or another key size needs new ones.

@@ -2295,7 +2295,8 @@ rstub=$TMP_ROOT/relstub
 mkdir -p "$rstub"
 cat >"$rstub/curl" <<'EOF'
 #!/usr/bin/env bash
-# Writes $REL_JSON to -o, prints $REL_CODE for -w, logs the URL and headers.
+# Writes a line of $REL_JSON to -o, prints a word of $REL_CODE for -w, logs the
+# URL and headers. Each read takes the next line and word; the last one stays.
 out= url=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -2310,17 +2311,26 @@ done
 case $url in
 */contents/*) printf '%s' "${REL_BASE_CODE:-200}"; exit 0 ;;
 esac
-[ -z "$out" ] || printf '%s' "$REL_JSON" >"$out"
-printf '%s' "${REL_CODE:-200}"
+n=$(grep -c '^url .*/commits/' "$REL_LOG")
+mapfile -t js <<<"$REL_JSON"
+read -r -a cs <<<"${REL_CODE:-200}"
+[ "$n" -le "${#js[@]}" ] && j=${js[n - 1]} || j=${js[${#js[@]} - 1]}
+[ "$n" -le "${#cs[@]}" ] && c=${cs[n - 1]} || c=${cs[${#cs[@]} - 1]}
+[ -z "$out" ] || printf '%s' "$j" >"$out"
+printf '%s' "$c"
 EOF
-chmod +x "$rstub/curl"
+# The poll's sleep, logged and not slept.
+# shellcheck disable=SC2016 # the stub's own expansions
+printf '#!/usr/bin/env bash\nprintf "sleep %%s\\n" "$*" >>"$REL_LOG"\n' >"$rstub/sleep"
+chmod +x "$rstub/curl" "$rstub/sleep"
 H=0123456789abcdef0123456789abcdef01234567
 B=fedcba9876543210fedcba9876543210fedcba98
-relgate() { # relgate <event> <json> [code] [server]
+relgate() { # relgate <event> <json, a line per read> [code, a word per read] [server]
 	: >"$TMP_ROOT/relgate.log"
 	env PATH="$rstub:$PATH" REL_JSON="$2" REL_CODE="${3:-200}" REL_BASE_CODE="${relbase:-200}" REL_LOG="$TMP_ROOT/relgate.log" EVENT="$1" \
 		SERVER="${4:-https://forge.example}" HEAD_SHA="$H" BASE_SHA="$B" REPO_API=https://forge.example/api/v1/repos/o/r \
 		GH_API=https://api.github.example/repos/o/r JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" \
+		REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
 		bash "$TMP_ROOT/relgate.sh"
 }
 st() { printf '{"id":%s,"context":"Releasability / Releasability (%s)","status":"%s"}' "$1" "$2" "$3"; }
@@ -2334,7 +2344,7 @@ if [[ "$OUT" == *tok-not-printed* ]]; then fail "ci.yml releasability: the token
 run relgate pull_request "[$(st 5 pull_request success)]"
 check "ci.yml releasability: a status from a pull_request run does not count" 1 "(pull_request_target): 'none'"
 run relgate pull_request "[$(st 5 pull_request_target success),$(st 9 pull_request_target pending)]"
-check "ci.yml releasability: the newest status decides (a re-run in progress fails)" 1 "'pending'"
+check "ci.yml releasability: the newest status decides (a re-run still in progress at the deadline fails)" 1 "'pending' on ${H:0:12} after the 30s deadline"
 run relgate pull_request "[$(st 9 pull_request_target failure),$(st 5 pull_request_target success)]"
 check "ci.yml releasability: a failed scan fails, whatever the order" 1 "'failure'"
 run relgate push "[$(st 3 push success)]"
@@ -2345,6 +2355,53 @@ run relgate pull_request "[]" 404
 check "ci.yml releasability: an unreadable API fails closed" 1 "cannot be read"
 run relgate push '{"check_runs":[{"id":2,"name":"Releasability","status":"completed","conclusion":"success"}]}' 200 https://github.com
 check "ci.yml releasability: the github.com mirror reads the check run" 0 "OK   Releasability: success"
+# A scan that has not ended is read again up to the deadline; any other state
+# decides at once.
+relpolls() { # relpolls <reads> <sleeps>: the last relgate's, each sleep the 10s interval
+	[ "$(grep -c '^url .*/commits/' "$TMP_ROOT/relgate.log") $(grep -c '^sleep ' "$TMP_ROOT/relgate.log") $(grep -cx 'sleep 10' "$TMP_ROOT/relgate.log")" = "$1 $2 $2" ]
+}
+cr() { printf '{"check_runs":[{"id":7,"name":"Releasability","status":"%s","conclusion":%s}]}' "$1" "$2"; } # cr <status> <conclusion>
+crnone='{"check_runs":[]}'
+for ev in push pull_request; do
+	run relgate "$ev" "$(cr queued null)"$'\n'"$(cr completed '"success"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a queued scan that then succeeds passes" 0 \
+		"Releasability: 'queued' on ${H:0:12}; waiting up to 30s (every 10s)" "OK   Releasability: success on ${H:0:12}"
+	expect "ci.yml releasability: $ev: it stops polling once the scan succeeds" relpolls 2 1
+	run relgate "$ev" "$(cr queued null)"$'\n'"$(cr completed '"failure"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a queued scan that then fails fails" 1 "FAIL Releasability: 'failure' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: it stops polling once the scan fails" relpolls 2 1
+	run relgate "$ev" "$crnone"$'\n'"$(cr completed '"success"')" 200 https://github.com
+	check "ci.yml releasability: $ev: no scan yet, then a success passes" 0 "OK   Releasability: success on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a scan not yet found is waited for" relpolls 2 1
+	for state in queued in_progress waiting requested pending; do
+		run relgate "$ev" "$(cr "$state" null)" 200 https://github.com
+		check "ci.yml releasability: $ev: a scan still $state at the deadline fails and is named" 1 \
+			"FAIL Releasability: '$state' on ${H:0:12} after the 30s deadline"
+		expect "ci.yml releasability: $ev: a scan still $state is read 4 times over 30s" relpolls 4 3
+	done
+	run relgate "$ev" "$crnone"$'\n'"$(cr queued null)"$'\n'"$(cr in_progress null)" 200 https://github.com
+	check "ci.yml releasability: $ev: the deadline names the last state read" 1 "'in_progress' on ${H:0:12} after the 30s deadline"
+	run relgate "$ev" 'not json' 200 https://github.com
+	check "ci.yml releasability: $ev: a reply that does not parse fails" 1 "FAIL Releasability: 'unreadable' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a reply that does not parse is not waited for" relpolls 1 0
+	run relgate "$ev" "$crnone" 500 https://github.com
+	check "ci.yml releasability: $ev: a reply other than 200 fails" 1 "FAIL the check runs of ${H:0:12} cannot be read"
+	expect "ci.yml releasability: $ev: a reply other than 200 is not waited for" relpolls 1 0
+	run relgate "$ev" "$(cr queued null)" "200 500" https://github.com
+	check "ci.yml releasability: $ev: a reply other than 200 while waiting fails" 1 "FAIL the check runs of ${H:0:12} cannot be read"
+	expect "ci.yml releasability: $ev: a reply other than 200 ends the wait" relpolls 2 1
+	run relgate "$ev" "$(cr completed '"cancelled"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a cancelled scan fails" 1 "FAIL Releasability: 'cancelled' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a cancelled scan is not waited for" relpolls 1 0
+	relpoll=0 run relgate "$ev" "$(cr queued null)" 200 https://github.com
+	check "ci.yml releasability: $ev: a poll interval of 0 fails" 1 "FAIL REL_POLL_SECONDS must be at least 1"
+	relwait=10m run relgate "$ev" "$(cr queued null)" 200 https://github.com
+	check "ci.yml releasability: $ev: a deadline not in whole seconds fails" 1 "must be whole seconds"
+done
+run relgate pull_request "[$(st 5 pull_request_target pending)]"$'\n'"[$(st 6 pull_request_target success)]"
+check "ci.yml releasability: a pending commit status that then succeeds passes" 0 \
+	"OK   Releasability / Releasability (pull_request_target): success on ${H:0:12}"
+expect "ci.yml releasability: a pending commit status is waited for" relpolls 2 1
 # The requirement follows the base commit's releasability.yml (Codex finding
 # on #19): a base without it is the bootstrap and passes with a notice; a base
 # with it needs the status, whatever the pull request's head holds.

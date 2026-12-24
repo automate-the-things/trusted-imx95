@@ -98,7 +98,7 @@ Set them in the environment or on the `make` command line.
 |---|---|---|
 | `PI_DEBUG` | unset | `1` also builds `trusted-imx95-image-debug` |
 | `PLATFORM_IMAGE_DIR` | see `DIR` above | The build directory |
-| `PLATFORM_IMAGE_OUT` | `.platform-image/out` in the checkout | The output directory. An absolute path with no `..`, not a symlink; inside the checkout only under `.platform-image/`, and never inside the build directory. **A good build deletes and rewrites it.** A directory with files that is not a build output is refused |
+| `PLATFORM_IMAGE_OUT` | `.platform-image/out` in the checkout | The output directory. An absolute path with no `..`, not a symlink; inside the checkout only under `.platform-image/`, and never inside the build directory or a parent of it or of the checkout. **The build deletes and rewrites it when it publishes**, also when publishing then fails. A directory with files that is not a build output is refused |
 | `PLATFORM_IMAGE_BUILD_FORCE` | unset | `1` overwrites a `local.conf` or `bblayers.conf` that differs from its template. **Edits in them are lost** |
 | `PLATFORM_IMAGE_BITBAKE_ARGS` | empty | Extra `bitbake` options. Only `-k`, `--continue`, `-v`, `--verbose`, `-q`, `--quiet`, `-D`, `-DD`, `-DDD`, `--debug`, `--no-setscene` and `--skip-setscene` |
 | `PLATFORM_IMAGE_REPRO_STAMP` | the clock | A fixed build stamp, `YYYYMMDDHHMMSS`. `--repro` sets `20380119031407` for its second build |
@@ -449,7 +449,7 @@ Script: `scripts/platform-image-xkmsd-smoke.sh`, no arguments. Exit codes: 0, 1.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `XKMSD_SMOKE_CACHE` | `${TMPDIR:-/tmp}/trusted-imx95-xkmsd-smoke-<uid>` | Source and Go caches. Your user must own it |
+| `XKMSD_SMOKE_CACHE` | `${TMPDIR:-/tmp}/trusted-imx95-xkmsd-smoke-<uid>` | Source and Go caches. Your user must own it. **A directory with a mode other than 0700 is emptied** |
 | `XKMSD_SMOKE_REPO` | the recipe's | Another repository to fetch from |
 | `XKMSD_SMOKE_REST_PORT` | `18643` | REST port on the loopback address. gRPC uses the next one |
 | `XKMSD_SMOKE_UNSEAL_WAIT` | `60` | Seconds to wait until the node is ready |
@@ -482,7 +482,7 @@ make platform-image-xkmsd-netface
 ### `integration-test-platform-image`
 
 Runs every `test/platform_image*_test.sh`, then the xkmsd smoke test. Runs all of them, and fails when one fails.
-Needs what the smoke test needs. Exit codes: 0, 1. It takes the smoke test's variables.
+Needs what the smoke test needs. Exit codes: 0, or 2 from `make`. It takes the smoke test's variables.
 
 ```sh
 make integration-test-platform-image
@@ -527,7 +527,7 @@ image), `plan` (compute the layout) and `check` (compare an image with it).
 | `--wks` | `plan`, `check` | file | required | The layout description |
 | `--var` | `plan`, `check` | `NAME=VALUE`, may repeat | `IMX_BOOT_SEEK` is required | A variable of the layout, in KiB for `IMX_BOOT_SEEK` |
 | `--uboot-size` | `plan`, `check` | bytes | the largest that fits | The size of `imx-boot.tagged` |
-| `--env-offset`, `--env-size` | `plan`, `check` | bytes | none | The U-Boot environment |
+| `--env-offset`, `--env-size` | `plan`, `check` | bytes | none | The U-Boot environment. Give both or neither |
 
 Last line: `SUMMARY wic-layout: PASS|FAIL` for `plan`, `SUMMARY wic-check: PASS|FAIL` for `check`.
 
@@ -561,7 +561,8 @@ scripts/platform-image-repro-compare.sh <output A> <output B>
 The build calls these. An operator does not need them.
 
 - `bash scripts/ftpm-nv-select.sh <root> <build conf dir>` decides where the firmware TPM keeps its state. The
-  environment comes first, then the configuration files, then the recipe's default. Exit codes: 0, 1 refused, 2 usage.
+  environment comes first, then the configuration files, then the recipe's default. Values that
+  disagree are refused. Exit codes: 0, 1 refused, 2 usage.
 - `platform-image/recipes-security/xkmsd/files/xkmsd-build.sh SRCDIR OUTFILE VERSION COMMIT` builds xkmsd.
 - `scripts/platform-image-layers.sh` and `scripts/platform-image-effective.sh` are read by other scripts and are not
   commands.
@@ -573,6 +574,7 @@ Do not set these in a real run. The tests use them to replace an input.
 | Variable | Used by |
 |---|---|
 | `PLATFORM_IMAGE_FETCH` | `platform-image`, `platform-image-parse` |
+| `HOSTTOOLS_CURL`, `HOSTTOOLS_APT_GET`, `HOSTTOOLS_DPKG`, `HOSTTOOLS_BUILDTOOLS_URL`, `HOSTTOOLS_BUILDTOOLS_SHA256` | `platform-image-hosttools` |
 | `PLATFORM_IMAGE_BBLAYERS_TEMPLATE`, `PLATFORM_IMAGE_REPO_DIR` | `platform-image-layer-check` |
 | `PLATFORM_IMAGE_AUDIT_WKS` | `platform-image-audit` |
 | `PI_SD_FIXTURE_ROOT`, `PI_SD_FIXTURE_BUSY` | `platform-image-write-sd` |

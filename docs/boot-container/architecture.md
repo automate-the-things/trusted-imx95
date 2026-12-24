@@ -63,9 +63,9 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
   ([signing-pipeline.md](signing-pipeline.md)). NXP's Code Signing Tool 3.1.0 (CST_UG; its HSM back end,
   CST-HSM_UG), which the SPEC row also allows, is not the signer
   ([references/README.md](../references/README.md), "The Code Signing Tool in the build").
-- The build never reads the Code Signing Tool from this repository: it takes the tool's directory from
-  `CST_PATH`, and stops naming the variable when it is unset ([references/README.md](../references/README.md),
-  "The Code Signing Tool in the build").
+- The Code Signing Tool is never read from this repository. `make cst-check` and `make docker-run` take its
+  directory from `CST_PATH`, and `make cst-check` stops naming the variable when it is unset
+  ([references/README.md](../references/README.md), "The Code Signing Tool in the build").
 - The test-PKI boot image, its containers, inputs, pins and stand-ins are in
   [boot-image.md](boot-image.md).
 - The pinned U-Boot's closed-device posture, measured from its resolved configuration and board environment
@@ -73,7 +73,8 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 - The custody model is tested before any real HSM: `make ahab-hsm-test` signs the Cortex-M7 container
   through SPSDK's `proxy` signature provider with a test HSM that holds the private key and receives
   only a digest (SHA-384 for the default P-384 keys, SHA-256 for P-256), never the container; the build holds public keys only
-  ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
+  ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)). With `AHAB_TEST_PQC` set, a second test HSM
+  adds an ML-DSA signature; it is sent the signed bytes of the container and hashes them itself.
 - A release image is signed by `make boot-image` through an external SPSDK signature provider (`BI_SIGNER`),
   never a key file, from real, pinned inputs only, and accepted by `scripts/ahab/accept.sh` against the reviewed
   policy file in `BI_POLICY`, which has no default ([signing-pipeline.md](signing-pipeline.md#external-signer)).
@@ -84,6 +85,9 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
   ([signing-pipeline.md](signing-pipeline.md#row-end-to-end)).
 
 ### Host tests
+
+The whole test plan, with the board steps and what no test covers, is in
+[secure-boot-test-plan.md](secure-boot-test-plan.md).
 
 No host test touches a board, a fuse, the life cycle or RPMB, and none keeps a key:
 

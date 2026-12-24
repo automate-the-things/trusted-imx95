@@ -20,7 +20,8 @@ and passes it through to BitBake (`BB_ENV_PASSTHROUGH_ADDITIONS`), as `scripts/p
    `fTPM NV protection level '<line>' (optee-ftpm)`;
 5. stops unless the endorsement key's handle and algorithm are the defaults, 0x81010001 and `rsa2048`
    ([EK lifecycle](README.md#ek-lifecycle)), and prints them;
-6. runs the effective-value checks (`MACHINE`, `DISTRO`, `INIT_MANAGER`, `IMAGE_FEATURES`) for each image. Under `rpmb`
+6. runs the effective-value checks (`MACHINE`, `DISTRO`, `INIT_MANAGER`, `IMAGE_FEATURES`,
+   `EXTRA_IMAGE_FEATURES`) for each image. Under `rpmb`
    the debug image skips itself (`bb.parse.SkipRecipe`, [build.md](build.md#the-defaults-each-provisional)), so the parse
    checks the production image only. The skip is proved: `bitbake -e trusted-imx95-image-debug` must fail with the
    recipe's own reason, and any other outcome stops the parse. It then prints
@@ -33,7 +34,8 @@ and passes it through to BitBake (`BB_ENV_PASSTHROUGH_ADDITIONS`), as `scripts/p
 | any other value | none | stops, naming the value |
 | environment and BitBake differ | none | stops, naming both |
 
-The parse sets no OP-TEE option: the RPMB key options stay `n` in every set ([build.md](build.md)), and the parse does
+The parse sets no OP-TEE option: the `rpmb` set holds the RPMB key options at `n` and no set turns them on
+([build.md](build.md)), and the parse does
 not touch a board.
 
 ## What was checked

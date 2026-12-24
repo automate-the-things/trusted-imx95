@@ -177,7 +177,7 @@ production audit gives the first run's result: FAIL on the same seven setuid fil
 
 ### Checks on the debug image, first run
 
-`make platform-image-audit` exits 1 on both output directories. Its only FAIL lines are the seven setuid files of
+`make platform-image-audit` fails on both output directories (the script exits 1, `make` 2). Its only FAIL lines are the seven setuid files of
 finding 1, once per image (production profile for the production image, `--profile debug` for the debug image):
 the same seven paths, modes and owners in both. The image recipe has since cleared their bits (finding 1); the setuid
 allowlist stays empty. Every other check passes:
@@ -192,7 +192,7 @@ Unlike the production image, the debug image's root password is not locked; the 
 
 ### Reproducibility check of the first debug run
 
-`make platform-image-repro-check` on the two deploy directories exits 1: every device tree, `Image`, `tee.bin` and
+`make platform-image-repro-check` on the two deploy directories fails (the script exits 1, `make` 2): every device tree, `Image`, `tee.bin` and
 the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exactly one image` (finding 8, since
 fixed).
 

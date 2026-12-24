@@ -78,8 +78,9 @@ Files written to `SM_OUT`:
 | `tree-1/`, `tree-2/` | The two build trees |
 | `cache/`, `toolchain/`, `shim/` | Downloads, the extracted toolchain and the fixed `date` command |
 
-Exit codes: 0 when both builds pass every gate and are byte-identical; 1 when a check fails. When git, curl or tar
-fails, the script exits with that tool's code.
+Exit codes: 0 when both builds pass every gate and are byte-identical; 1 when a check fails. When the toolchain
+download, the source fetch into the cache or the extraction fails, the script exits with that tool's code. A failed
+clone, checkout or patch inside a build exits 1.
 
 ```sh
 scripts/sm-build.sh --check                       # offline: is the lock well-formed?
@@ -115,11 +116,12 @@ scripts/sm-grants-check.sh --secure-window <cfg> <base> <end>
 | none | Compare the M7's grants with the allowlist, line for line |
 | `--ap-s`, must come first | Use the secure A55 agent's section instead of the M7's |
 | `--print` | Print the grants in the form of the allowlist, and compare nothing |
-| `--secure-window` | Fail on any DDR grant, other than the `AP-S` agent's, that overlaps `<base>` to `<end>`. The end is inclusive. Each is hexadecimal with `0x`, or decimal with an optional `K`, `M` or `G` |
+| `--secure-window` | Fail on any DDR grant, other than the `AP-S` agent's, that overlaps `<base>` to `<end>`. The end is inclusive. Each is hexadecimal with `0x` or decimal, with an optional `K`, `M` or `G` |
 
 A grant the list lacks prints `UNLISTED`; a listed line the file lacks prints `STALE`.
 
-Exit codes: 0 pass; 1 for a difference, an overlap, a file with no such grants, an unreadable file or wrong usage.
+Exit codes: 0 pass; 1 for a difference, an overlap, a file with no such grants, a DDR line whose range it cannot
+read, an unreadable file or wrong usage.
 
 ```sh
 scripts/sm-grants-check.sh "$cfg" system-manager/m7-grants.txt
@@ -160,7 +162,8 @@ The output has a title line, one line for each item and a `SUMMARY` line. The it
 [fault-posture.md](fault-posture.md).
 
 Exit codes: 0 without `--strict`, whatever the items say, or with `--strict` when every item is closed; 1 with
-`--strict` when an item is OPEN or UNKNOWN; 2 for wrong usage, an unreadable file or a file with no `LM` line.
+`--strict` when an item is OPEN or UNKNOWN; 2 for wrong usage, an unreadable file, a missing include, a
+macro it cannot follow or a file with no `LM` line.
 
 ```sh
 scripts/sm-fault-posture-check.py --strict "$cfg"
@@ -237,7 +240,8 @@ scripts/sm-monitor-check.py [--tree DIR | [--map FILE] [--elf FILE] [--bin FILE]
 
 Give at least one input. What each input proves is in [monitor-check.md](monitor-check.md).
 
-An input the tree or the command line lacks is reported and its check is skipped.
+A file missing from the `--tree` build and a missing `--log` are reported, and their checks are skipped. A `--map`,
+`--elf` or `--bin` that is not given is skipped without a line.
 
 Exit codes: 0 pass; 1 when a check fails; 2 for wrong usage or an unreadable input.
 

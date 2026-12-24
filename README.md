@@ -69,15 +69,15 @@ Read the linked guide before you run a command that takes a device or an SSH des
 | `measured-boot-chain` | [overview](docs/measured-boot-chain/README.md) |
 | `secure-key-handling` | [architecture](docs/secure-key-handling/architecture.md) |
 | `oem-key-provisioning` | [architecture](docs/oem-key-provisioning/architecture.md) |
-| `hsm-device-protocol` | [xkmsd node](docs/hsm-device-protocol/xkmsd-node.md), [board validation](docs/hsm-device-protocol/board-validation.md) |
+| `hsm-device-protocol` | [xkmsd node](docs/hsm-device-protocol/xkmsd-node.md), [board validation](docs/hsm-device-protocol/board-validation.md), [commands](docs/hsm-device-protocol/cli.md) |
 | `device-lifecycle` | [overview](docs/device-lifecycle/README.md) |
-| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md) |
+| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md), [commands](docs/manifest-board-layers/cli.md) |
 | `pq-ahab` | [overview](docs/pq-ahab/README.md) |
 | `enclave-key-parameters` | [overview](docs/enclave-key-parameters/README.md) |
 | `public-surface-stability` | [overview](docs/public-surface-stability/README.md) |
 | `docs-match-main` | [SPEC](docs/SPEC.md) |
 | `sbom` | [SBOM check](docs/platform-image/sbom-check.md) |
-| `maintenance` | [dependency updates](docs/maintenance/dependency-updates.md) |
+| `maintenance` | [dependency updates](docs/maintenance/dependency-updates.md), [toolchain images](docs/maintenance/toolchain-images.md), [checks](docs/maintenance/checks.md) |
 
 ## Install
 
@@ -204,7 +204,9 @@ NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
 ## Development
 
 `make help` lists every target, the feature targets included. Run these through `make docker-run CMD='make <target>'`
-unless the table says otherwise.
+unless the table says otherwise. [Toolchain images](docs/maintenance/toolchain-images.md) explains the images, what
+`docker-run` mounts and how the integration tests run. [Repository checks](docs/maintenance/checks.md) gives the rules
+behind the lint, documentation, coverage and secret checks, and what to do when one fails.
 
 | Target | What it does |
 |---|---|
@@ -219,7 +221,7 @@ unless the table says otherwise.
 | `gosec` | The same without the history scan |
 | `lint` | Runs `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` and `docs-check` |
 | `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` | Run one part of `lint` |
-| `references-check` | Checks that every vendor document cited in `docs/` is in the references list |
+| `references-check` | Checks that every vendor document cited in `docs/` and `README.md` is in the references list |
 | `check-tracked-cst` | Checks that no Code Signing Tool file is tracked |
 | `cst-check` | Checks that `CST_PATH` names an extracted Code Signing Tool |
 | `docs-check` | Checks the documentation's links, wording and vendor references; needs only `python3` |
@@ -231,3 +233,9 @@ unless the table says otherwise.
 | `docker-build-toolchain`, `docker-build-it`, `docker-build-sw` | Build the toolchain, integration or secure-world image alone; call them on the host |
 | `toolchain-image`, `it-image`, `sw-image` | Print the name and tag of an image |
 | `docker-run` | Runs `CMD` in the toolchain image; call it on the host |
+
+## License
+
+trusted-imx95 is available under a dual-license model: the open-source [AGPL-3.0](LICENSE), or a
+[commercial license](LICENSE-COMMERCIAL.md) for use without the source disclosure requirements of the AGPL-3.0. For a
+commercial license, write to licensing@automatethethings.com. [NOTICE](NOTICE) lists the third-party components.

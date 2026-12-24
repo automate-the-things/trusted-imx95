@@ -198,8 +198,8 @@ fail it.
 
     hsd-a55-detect [--root DIR] [--set INPUT=RELPATH]... [--out PATH]
 
-- `--root DIR` (default `/`): the reader's root. `--root` and `--out` may each be given
-  once.
+- `--root DIR` (default `/`): the reader's root. An empty DIR is a usage error.
+  `--root` and `--out` may each be given once.
 - `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so the board
   configuration can point the placeholder (the ELE counters) or any other input at real files
   without a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
@@ -222,7 +222,7 @@ Exit codes:
 |------|---------|
 | 0 | record written |
 | 1 | usage error; nothing written |
-| 2 | record not written: a write step failed (if only the final directory `fsync` failed, the new record is in place but may not survive a power loss) |
+| 2 | record not written: a write step failed (if only the final directory `fsync` failed, the new record is in place but may not survive a power loss). Also given when an input was a fault as well |
 | 3 | record written, but an input was a fault (any reader status but `ok` and `missing`, the root not opened included): its fields are `unreadable` |
 
 One line on stderr (the journal's view, rung 1) gives the record format version, the
@@ -230,6 +230,8 @@ count of `present`, `absent`, `malformed` and `unreadable` fields, each input's 
 status and whether the record was written, for example:
 
     hsd-a55-detect: version=4 present=10 absent=1 malformed=0 unreadable=0 kernel-log=ok ... case-switch=ok record=written
+
+When the record was not written, the line ends with `record=not-written errno=<n>`.
 
 No input text is echoed: it can be long and attacker-shaped. A usage error prints a
 usage line instead.
@@ -254,10 +256,13 @@ GPIO line named `case-open` to `case-switch`.
   as current), prints `detector-collect: <name> not collected (<why>); old snapshot
   removed` on stderr, collects the other inputs and makes the script exit 1. The
   collector reads no sysfs file itself; the reader does. Exit 0 when no input is a fault,
-  1 when one is, 2 when OUTDIR is refused. Commands come from `PATH`.
+  1 when one is, 2 when OUTDIR is refused or the script is stopped by HUP, INT or TERM.
+  Commands come from `PATH`.
 - No `dmsetup` on `PATH` is not available, like the case switch below: no `dmsetup-status`
   file (the old one removed), one line `dmsetup-status: not available (no dmsetup)` on
-  stderr, and the exit code is not changed.
+  stderr, and the exit code is not changed. If the old file of an input that is not
+  available cannot be removed, the script also prints
+  `detector-collect: <name>: old snapshot not removed` and exits 1.
 - The case-open level is read with `gpioget --numeric --strict --by-name case-open`
   (libgpiod 2; the pinned meta-openembedded carries libgpiod 1.6.5 and 2.2.4, and BitBake
   takes the newer unless a preferred version says otherwise). The line is found by its
@@ -427,7 +432,7 @@ Two targets judge the items above on a booted image, without changing it.
 Both are tested on the host only; neither has been run against a board.
 
 **`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
-(`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
+(`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional; the destination has to log in as root) reads over `ssh`, one
 fixed read-only command per file fed to `sh -s`, and writes each answer under the reader's
 relative path in the capture directory:
 
@@ -509,7 +514,7 @@ holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL`
 | `host-read` | | the host's `hsd-a55-detect` exited 3 on the capture, or a field of its record is `unreadable` | |
 | `board-read` | | a field of the board's record is `unreadable` | |
 | `unit-result` | the unit ran and exited 0 | the unit failed, did not run to its end, or its state could not be read | |
-| `board-record` | the board's record equals the host's record of the unit's snapshots, field for field | it differs (the keys are named), a unit snapshot could not be read, or no record on the board | |
+| `board-record` | the board's record equals the host's record of the unit's snapshots, field for field | it differs (the keys are named), a unit snapshot could not be read, the host's `hsd-a55-detect` did not exit 0 on the unit's snapshots or a field of that record is `unreadable`, or no record on the board | |
 
 The check reads `capture-manifest` first. `INFO` is only for what the board said is
 absent. An item recorded as a fault, missing from the manifest (or no manifest at all),
@@ -552,6 +557,8 @@ when the record item itself could not be read, `the detector's unit did not succ
 (unit-result)` when `unit-result` is not `ok`, and `the unit succeeded but left no
 record` when it is.
 
+The last line is `hsd-a55-capture-check: no item FAIL` or
+`hsd-a55-capture-check: <n> item(s) FAIL`.
 It exits 1 when a line is `FAIL`, 2 on a usage or build error or when the detector exits with
 a code other than 0 or 3, else 0, and reaches no board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
 an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
