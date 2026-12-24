@@ -25,8 +25,8 @@ unpatched files at that commit.
 | D | `devices/MIMX95/configtool/device.cfg` |
 
 The repository's delta is [`system-manager/patches/`](../../system-manager/patches/): patch 0001 changes the M7 fault
-reactions (B lines 433-437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404, 412), patches 0003
-and 0004 do not touch the M7 block (0004 adds three fault lines to LM0's list, before it).
+reactions (B lines 433, 434, 436, 437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404,
+412), patches 0003 and 0004 do not touch the M7 block (0004 adds three fault lines to LM0's list, before it).
 [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after the four patches and is the
 file `scripts/sm-grants-check.sh` holds every build to.
 
@@ -64,7 +64,8 @@ The grant lines of the M7 block are B 379-392. After patch 0002 the M7 holds:
 | `BRD_SM_SENSOR_TEMP_PF09`, `_PF5301`, `_PF5302` | SET | 384-386 |
 
 Removed by patch 0002: `BRD_SM_CTRL_TEST` and `BRD_SM_CTRL_TEST_A` (B 381-382). The M7 block has no `PERF_*`,
-`CLOCK_*` or `PD_*` API line; those come from owning `M7P` (section 5).
+`CLOCK_*` or `PD_*` API line; `PERF_M7`, `PD_M7` and `CLK_M7SYSTICK` come from owning `M7P`, the other
+clocks from their own resources (sections 5 and 6).
 
 `SYS ALL` is held by the M7 and by the A55 secure agent (B 519), and only as `NOTIFY` by `AP-NS` (B 601). `LMM_2 ALL`
 is held by the M7 alone; `AP-NS` holds `LMM_1 NOTIFY` (B 596).
@@ -114,7 +115,8 @@ Notes on what the table shows:
 
 ## 5. Power domains
 
-The SM grants a power domain to the agent that owns a resource in it. Power-domain identifiers are the slice indices of
+The SM grants a power domain to the agent that owns a resource in it, except the always-on slices, which
+no grant carries. Power-domain identifiers are the slice indices of
 [power-domains.txt](../../system-manager/power-domains.txt) (column 1; sources in
 [power-domain-map.md](power-domain-map.md)).
 
@@ -134,8 +136,9 @@ M7 holds no power-domain, clock or reset grant on the network side, and its rout
 
 `PERF_M7` and `CLK_M7SYSTICK` are granted with `M7P` (M 39). `CLK_M7` and `CLK_BUSM7` are in the System Manager's own
 LM0 block under "Modified via PERF protocol" with `ALL` (B 161, 180); the M7 has no clock line of its own. The M7's
-UART, timer and watchdog clocks come with their resources (`CLK_LPUART3`, `CLK_LPUART7`, `CLK_LPTMR2` and
-`CLK_TSTMR2` in W 53, 61, 84, 139; `CLK_LPTMR1` in A 102).
+CAN, UART and timer clocks come with their resources (`CLK_CAN1`, listed in
+[m7-scmi.txt](../../system-manager/m7-scmi.txt); `CLK_LPUART3`, `CLK_LPUART7`, `CLK_LPTMR2` and
+`CLK_TSTMR2` in W 53, 61, 84, 139; `CLK_LPTMR1` in A 102). It holds no watchdog clock permission.
 
 ## 7. Points to note
 
