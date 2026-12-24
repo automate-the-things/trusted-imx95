@@ -63,7 +63,8 @@ The published pages are `README.md`, `ROADMAP.md` and every Markdown file under 
 - `python3 scripts/references-check.py --list .` also prints each revision that matches.
 
 `python3 scripts/spec-roadmap-check.py` has no make target. CI runs it. It fails when a feature's status in
-[docs/SPEC.md](../SPEC.md) does not fit its section in [ROADMAP.md](../../ROADMAP.md):
+[docs/SPEC.md](../SPEC.md) does not fit its section in [ROADMAP.md](../../ROADMAP.md), when a feature is in only one of
+the two files, or when a status is not in this table:
 
 | Status in SPEC | Section in ROADMAP |
 |---|---|
@@ -139,5 +140,6 @@ the secret.
 - **A test value that looks like a secret.** Make the test generate the value when it runs, and do so before you commit it.
 - **A false finding that is already in the history.** Add its exact fingerprint to
   [.gitleaksignore](../../.gitleaksignore), with a comment that says why it is not a secret. Never exclude a whole
-  file or a rule.
+  file or a rule. The fingerprint is `<commit>:<file>:<rule>:<line>` with the full 40-digit commit. The scan prints the
+  same parts in another order and only the first 12 digits of the commit; `git rev-parse <commit>` prints all of it.
 - **`... is a shallow clone`.** Run `git fetch --unshallow`.
