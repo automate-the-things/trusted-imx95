@@ -11,7 +11,8 @@ size and the named known deviations of the test image.
 An OEM container carries one SRK table, or two: a hybrid set, the ECDSA P-384
 table first and the ML-DSA table second. `--pqc-srk-hash <hex>` gives the hash of
 the second table, and an image is either all hybrid (every OEM container has two
-tables and the option is given) or all one-table (the option is not given). The
+tables and the option is given) or all one-table (the option is not given). A
+single ML-DSA table fails: the manual allows one, this project does not. The
 vendor container is held to neither shape.
 
 Every check prints `ok <rule> <where>` or `FAIL <rule> <where>: <why>`, where
@@ -259,8 +260,12 @@ def part_header(d, o, tag_first):
 
 
 def check_table_shape(c, tables, r):
-    """The algorithms an OEM container's SRK tables may hold (IMX95RM §13.5): one table of
-    one algorithm that is not ML-DSA, or an ECDSA P-384 table and then an ML-DSA table.
+    """The algorithms an OEM container's SRK tables may hold: one table of one algorithm
+    that is not ML-DSA, or an ECDSA P-384 table and then an ML-DSA table. The classic key
+    before the ML-DSA one is the manual's order (IMX95RM §13.6.1). The manual allows a
+    single ML-DSA table; refusing it is this project's rule. This project also asks for
+    one algorithm in a table and for P-384 in the first of two. The limit of two tables
+    and the ML-DSA parameter sets are those of the pinned SPSDK 3.15.0.
     `tables` holds each table's four (algorithm, curve or parameter set, flags) records."""
     where = "c%d/-" % c.k
     hybrid = len(tables) > 1
@@ -336,10 +341,10 @@ def check_srk_array(d, c, a, alen, expect_hash, expect_pqc, r):
                 r.check(got == expect_hash, "srk-hash", where,
                         "SHA-512 of the SRK table is %s, expected %s" % (got, expect_hash))
         elif t == 1 and c.oem_srk:
-            # The PQC SRK hash covers what the SRK hash covers, for the second table: its
-            # header and four records, not the SRK data after them, with SHA-512 (the SRK
-            # table array of IMX95RM §13.5; coverage and digest as the pinned SPSDK 3.15.0
-            # computes them, 512 bits like the B0 fuse field, not confirmed on a board).
+            # The PQC SRK hash is the SHA-512 of the whole second SRK table, its header and
+            # its records. The SRK data that follows is not part of the table and is not
+            # hashed (IMX95RM §13.6.1.1, §13.6.1.3; the hash fuses are in §13.6.1.5). The
+            # pinned SPSDK 3.15.0 computes the same value; not confirmed on a board.
             got = hashlib.sha512(d[p:p + tlen]).hexdigest()
             r.check(got == expect_pqc, "pqc-srk-hash", where,
                     "two SRK tables, no --pqc-srk-hash to check the second against" if expect_pqc is None
@@ -362,9 +367,11 @@ def check_srk_array(d, c, a, alen, expect_hash, expect_pqc, r):
 
 def signature_lengths(d, at, end, ntab):
     """The lengths of the signature containers at `at`: the first, and for two SRK tables
-    the second when its header is there. The signature block holds the offset of the first
-    only; the second starts where the first ends (IMX95RM §13.5; no padding between them,
-    as the pinned SPSDK 3.15.0 writes and reads them for this chip)."""
+    the second when its header is there. The signature block holds one signature offset
+    (IMX95RM §13.6), and there are as many signatures as tables, the classic key's first
+    (IMX95RM §13.6.1). The manual does not state where the second one starts: that it
+    starts where the first ends, with no padding, follows the layout the pinned SPSDK
+    3.15.0 writes and reads for this chip."""
     lens = [u16(d, at + 1)]
     second = at + lens[0]
     if ntab >= 2 and lens[0] >= SIG_HEADER and second + SIG_HEADER <= end:
