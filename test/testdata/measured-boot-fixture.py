@@ -3,9 +3,10 @@
 
 Usage: measured-boot-fixture.py [option...] DIR
 
-Writes DIR/eventlog.bin (a crypto-agile event log) and DIR/pcr-values.txt (the
-PCR values its replay gives, as tpm2_pcrread prints them). DIR is made when it
-does not exist. Options, each repeatable; events are logged in argument order:
+Writes DIR/eventlog.bin (a crypto-agile event log), DIR/pcr-values.txt (the PCR
+values its replay gives, as tpm2_pcrread prints them), and a quote over those
+values: DIR/quote.msg, DIR/quote.sig, DIR/quote-key.pem and DIR/nonce.bin. DIR is
+made when it does not exist. Options, each repeatable; events are logged in argument order:
 
   --alg NAME|ID:SIZE     an algorithm of the header: sha1, sha256, sha384 or
                          sha512, or an identifier and a digest size for one no
@@ -17,6 +18,17 @@ does not exist. Options, each repeatable; events are logged in argument order:
   --omit EVENT:NAME      leave algorithm NAME out of event EVENT (from 1); its
                          PCR is still extended in that bank
   --extend PCR:TEXT      extend a PCR after the events, with no event logged
+  --select NAME:PCR,...  a selection of the quote, in argument order; NAME: alone
+                         selects no PCR. Default: PCR 0 to 23 of every --alg bank
+                         that has a hash
+
+Options of the quote, each given once:
+
+  --quote-hash NAME      the hash of the PCR digest and the signature. Default:
+                         sha256
+  --key FILE             the private key that signs. Default: an EC P-256 key
+                         made for this capture with openssl and not kept
+  --unsigned             write no quote.sig and no quote-key.pem; needs no openssl
 
 The replay here is written apart from the one of scripts/measured-boot-check.py,
 so that the two check each other. Standard library only; run with python3 -I.
@@ -24,7 +36,9 @@ so that the two check each other. Standard library only; run with python3 -I.
 
 import hashlib
 import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 IDS = {"sha1": 0x0004, "sha256": 0x000B, "sha384": 0x000C, "sha512": 0x000D}
@@ -46,8 +60,36 @@ def header(algs):
     return struct.pack("<II20sI", 0, EV_NO_ACTION, b"", len(body)) + body
 
 
+def attestation(selections, values, name, nonce):
+    """A TPMS_ATTEST of the quote type; values is {bank name: [PCR value, ...]}."""
+    out = struct.pack(">IHH", 0xFF544347, 0x8018, 34) + b"\x00\x0b" + b"\x5a" * 32
+    out += struct.pack(">H", len(nonce)) + nonce
+    out += struct.pack(">QIIBQ", 123456, 7, 0, 1, 0x20260101)
+    out += struct.pack(">I", len(selections))
+    quoted = b""
+    for bank, pcrs in selections:
+        out += struct.pack(">HB", IDS[bank], 3) + sum(1 << p for p in pcrs).to_bytes(3, "little")
+        for pcr in sorted(pcrs):
+            quoted += values[bank][pcr]
+    digest = hashlib.new(name, quoted).digest()
+    return out + struct.pack(">H", len(digest)) + digest
+
+
+def sign(target, name, key):
+    """Signs target's quote.msg and writes the signature and the public key."""
+    with tempfile.TemporaryDirectory() as tmp:
+        if key is None:
+            key = Path(tmp) / "key.pem"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
+                            "ec_paramgen_curve:P-256", "-out", key], check=True)
+        subprocess.run(["openssl", "dgst", f"-{name}", "-sign", key, "-out", target / "quote.sig",
+                        target / "quote.msg"], check=True)
+        subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", target / "quote-key.pem"], check=True)
+
+
 def main(argv):
     algs, events, omit, extends = [], [], set(), []
+    selections, quote_hash, key, unsigned = [], "sha256", None, False
     args = iter(argv)
     target = None
     for a in args:
@@ -69,6 +111,15 @@ def main(argv):
         elif a == "--extend":
             pcr, text = next(args).split(":", 1)
             extends.append((int(pcr), text.encode()))
+        elif a == "--select":
+            name, pcrs = next(args).split(":")
+            selections.append((name, [int(p) for p in pcrs.split(",") if p]))
+        elif a == "--quote-hash":
+            quote_hash = next(args)
+        elif a == "--key":
+            key = Path(next(args))
+        elif a == "--unsigned":
+            unsigned = True
         elif a.startswith("-") or target is not None:
             sys.exit(f"measured-boot-fixture: unexpected argument {a}")
         else:
@@ -84,21 +135,30 @@ def main(argv):
         log += record(pcr, kind, digests, data)
 
     text = ""
+    values = {}
     measured = [(pcr, data) for pcr, kind, data in events if kind != EV_NO_ACTION] + extends
     for name, _, size in algs:
         if name is None:
             continue
         text += f"  {name}:\n"
+        values[name] = []
         for pcr in range(24):
             value = bytes(size) if pcr < 17 or pcr == 23 else b"\xff" * size
             for extended, data in measured:
                 if extended == pcr:
                     value = hashlib.new(name, value + hashlib.new(name, data).digest()).digest()
             text += f"    {pcr:<2}: 0x{value.hex().upper()}\n"
+            values[name].append(value)
 
     target.mkdir(parents=True, exist_ok=True)
     (target / "eventlog.bin").write_bytes(log)
     (target / "pcr-values.txt").write_text(text)
+    nonce = hashlib.sha256(b"nonce").digest()
+    (target / "nonce.bin").write_bytes(nonce)
+    selections = selections or [(name, range(24)) for name in values]
+    (target / "quote.msg").write_bytes(attestation(selections, values, quote_hash, nonce))
+    if not unsigned:
+        sign(target, quote_hash, key)
 
 
 if __name__ == "__main__":
