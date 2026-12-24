@@ -111,6 +111,7 @@ cp -R "$burnin" "$tmp/mut"
 src=$(cat "$burnin/lib.sh")
 # shellcheck disable=SC2016 # the text of lib.sh, not expanded here
 printf '%s\n' "${src//'rm -f "$BI_WORK/$name.ca.key"'/:}" >"$tmp/mut/lib.sh"
+# shellcheck disable=SC2016 # cond evaluates it
 ok "mutant: the copy differs" cond '! cmp -s "$burnin/lib.sh" "$tmp/mut/lib.sh"'
 K_DIR=$tmp/mut K "$tmp/mut.log" durability.sh --keys 2 board.invalid
 ok "mutant: the keys were made" made A.ca.key B.ca.key C.ca.key
