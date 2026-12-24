@@ -112,6 +112,12 @@ ci: ## The pull request stages of ci.yml that need no runner, registry or secret
 	@$(MAKE) --no-print-directory coverage
 	@$(MAKE) --no-print-directory integration-test-local
 
+.PHONY: all
+all: ## Build, lint and test, in this order
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
+
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
