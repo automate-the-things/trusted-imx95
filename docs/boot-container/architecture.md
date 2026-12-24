@@ -63,9 +63,9 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
   ([signing-pipeline.md](signing-pipeline.md)). NXP's Code Signing Tool 3.1.0 (CST_UG; its HSM back end,
   CST-HSM_UG), which the SPEC row also allows, is not the signer
   ([references/README.md](../references/README.md), "The Code Signing Tool in the build").
-- The build never reads the Code Signing Tool from this repository: it takes the tool's directory from
-  `CST_PATH`, and stops naming the variable when it is unset ([references/README.md](../references/README.md),
-  "The Code Signing Tool in the build").
+- The Code Signing Tool is never read from this repository. `make cst-check` and `make docker-run` take its
+  directory from `CST_PATH`, and `make cst-check` stops naming the variable when it is unset
+  ([references/README.md](../references/README.md), "The Code Signing Tool in the build").
 - The test-PKI boot image, its containers, inputs, pins and stand-ins are in
   [boot-image.md](boot-image.md).
 - The pinned U-Boot's closed-device posture, measured from its resolved configuration and board environment

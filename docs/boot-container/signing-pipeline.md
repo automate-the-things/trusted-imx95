@@ -44,7 +44,8 @@ What one run does, in a `mktemp -d` work directory outside the clone that is rem
    [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml). `nxpimage ahab export -c
    container.yaml --no-fuse-scripts` builds and signs the container from it with SRK 0.
    Before the export, [srk-denylist.py](../../scripts/ahab/srk-denylist.py) refuses a key set that holds
-   a public test SRK on the deny list, or whose SRK table hash is on it. There is no override.
+   a public test SRK on the deny list, or whose SRK table hash is on it, and a
+   table hash that is not 128 hex digits (one `0x` prefix is allowed). There is no override.
    `hsm-sign-test.sh`, `boot-image.sh` and `boot-image-sign.sh` make the same check.
 3. No `.bcf` fuse script is written, and the run fails if one is present after the export.
 4. `nxpimage ahab verify` checks the container.
@@ -105,8 +106,8 @@ AN14471's model for the custody of the signing keys (AN14471 §3.1, §3.6). `mak
    a second `mktemp -d`, where `key-set.py` reads the key set's hash from them.
 2. [scripts/ahab/test-hsm.py](../../scripts/ahab/test-hsm.py), a test stand-in for the HSM, holds
    SRK 0's private key and serves SPSDK 3.15.0's `proxy` signature provider (REST API 2.0) on
-   the loopback interface, on an ephemeral port. It signs only a pre-hashed digest of its key's curve
-   hash (SHA-256 for P-256, SHA-384 for P-384): it never sees the container.
+   the loopback interface, on an ephemeral port. With an ECDSA key, as here, it signs only a pre-hashed digest of
+   its key's curve hash (SHA-256 for P-256, SHA-384 for P-384): it never sees the container.
 3. The M7 configuration ([m7-container.yaml](../../scripts/ahab/m7-container.yaml)) has its `signer`
    set to `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=<hash>` and its `hash_type`
    to `<hash>`, the key set's hash (`prehash=sha384` for the default P-384 set).
@@ -117,8 +118,17 @@ AN14471's model for the custody of the signing keys (AN14471 §3.1, §3.6). `mak
 
 `test/ahab_hsm_test.sh` (in `make test`) also checks that a flipped payload byte is rejected, that an
 HSM holding a key other than the used SRK (`--hsm-key 1`) and no HSM at all (`--no-hsm`) both fail the
-export (there is no fallback to a key file), that the test HSM refuses raw data and a digest whose
-length is not that of its key's hash (32 bytes for P-256, 48 for P-384), and that the runs write nothing in the clone. The real custody, its PKCS#11 or KMS back
+export (there is no fallback to a key file), that the test HSM with an ECDSA key refuses raw data, the
+other curve's hash and a digest whose length is not that of its key's hash (32 bytes for P-256, 48 for
+P-384), that it does not start with a P-521 or an RSA key, that a run on each `AHAB_TEST_CURVE` curve
+signs and verifies and `secp521r1` is refused, that a fuse script left by the export fails the run, and
+that the runs write nothing in the clone.
+
+`test-hsm.py` also takes an ML-DSA key. It then signs whole data and refuses a pre-hashed digest, so its
+provider string has no `prehash`. `test/ahab_hsm_test.sh` tests this with ML-DSA-65 and ML-DSA-87 keys on
+a plain message. No script here signs a container with an ML-DSA key ([pq-ahab](../pq-ahab/README.md)).
+
+The real custody, its PKCS#11 or KMS back
 end and its access control, is go-xkms's and out of this row's scope; `test-hsm.py` is never a
 production signer.
 
@@ -148,7 +158,8 @@ not touched).
 The run refuses, before anything is signed:
 
 - an unset `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` or `BI_OUT`, and a missing or unreadable policy file;
-- a `BI_SIGNER` that names a file, a `type=file` provider, or a provider string that names a private
+- a `BI_SIGNER` that names a file, one not of the form `type=<name>;<key>=<value>...`, a `type=file`
+  provider, or a provider string that names a private
   key file or a file the check cannot read;
 - a private key among `BI_SRK_PUBKEYS`, a file there the check cannot read, or other than four public
   keys;
@@ -183,11 +194,12 @@ No key, fuse script or policy value is written into the tree.
 `make boot-image-sign-test` (`test/boot_image_sign_test.sh`) runs it with throwaway keys generated
 outside the clone: a vendor-signed test V1, fixtures that the input check takes as real, and
 `scripts/ahab/test-hsm.py` on loopback (ephemeral port) as the signer. A test-only policy comes from a
-reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that each
-refusal above and a foreign `SRK_TABLE_HASH` write nothing. A second run signs with a P-256 SRK set
+reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that the
+refusals above and a foreign `SRK_TABLE_HASH` write nothing. It has no case for a `BI_SIGNER` not of the
+form above or for a key that is not ECDSA; `test/ahab_key_set_test.sh` tests the key set's refusals. A second run signs with a P-256 SRK set
 (its own reference policy and test signer): `rm-layout-check.py` reads SHA-256 image hashes and 32-byte
-signature coordinates in O1 and O2, and `msg-sig-check.py` accepts both signatures. Private keys (a nested PEM key, an
-OpenSSH key, a DER PKCS#8 key) and an unreadable file are planted in the work directory through a
+signature coordinates in O1 and O2, and `msg-sig-check.py` accepts both signatures. Private keys (PEM, encrypted PEM,
+OpenSSH and DER, in PKCS#8 and traditional form) and an unreadable file are planted in the work directory through a
 `mktemp` shim, so the scan is tested on the real script path; the unreadable-file cases are skipped
 when the test runs as root.
 

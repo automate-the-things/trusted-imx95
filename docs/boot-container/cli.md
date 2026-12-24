@@ -139,7 +139,7 @@ make boot-image-test BI_OUT=/path/to/output
 
 ```sh
 make boot-image \
-  BI_SIGNER='type=proxy;host=hsm.example;port=8000' \
+  BI_SIGNER='type=proxy;host=hsm.example;port=8000;prehash=sha384' \
   BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' \
   BI_POLICY=/path/to/policy.txt \
   BI_PLATFORM_IMAGE=/path/to/platform-image/out \
@@ -248,7 +248,7 @@ BI_SIGNER=... BI_SRK_PUBKEYS=... BI_POLICY=... BI_OUT=... boot-image-sign.sh [in
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `BI_SIGNER` | `type=<name>;<key>=<value>...` | none, required | the SPSDK signature provider. `type=file`, a file name, and a value that names a private key file are refused. A `prehash` that differs from the key set's is refused |
+| `BI_SIGNER` | `type=<name>;<key>=<value>...` | none, required | the SPSDK signature provider. `type=file`, a file name, and a value that names a private key file are refused. A `prehash` that differs from the key set's is refused. The `proxy` provider sends the signer a digest only when `prehash` is set, and the whole signed data when it is not. The examples use `sha384`, for P-384 keys |
 | `BI_SRK_PUBKEYS` | four files, separated by spaces | none, required | the OEM SRK public keys in table order; the signer signs with SRK 0. The keys share one curve: P-256, P-384 or P-521 |
 | `BI_POLICY` | file | none, required | the reviewed policy file |
 | `BI_OUT` | directory | none, required (`make boot-image` sets it) | the set is published in `BI_OUT/current/` |
@@ -265,7 +265,7 @@ Exit codes: 0 signed, accepted and published; 1 refused or failed, nothing
 published. The last line is `boot-image-sign: OK`.
 
 ```sh
-BI_SIGNER='type=proxy;host=hsm.example;port=8000' \
+BI_SIGNER='type=proxy;host=hsm.example;port=8000;prehash=sha384' \
 BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' \
 BI_POLICY=/path/to/policy.txt BI_OUT=/path/to/output \
 BI_ELE_LICENCE=accepted \
@@ -412,6 +412,7 @@ checks them against the container layout. The rules are in
 | `--profile F` | file | required | the boot device, the page size and the known deviations |
 | `--srk-hash HEX` | 128 hex digits | required | the OEM SRK table hash |
 | `--nxp-srk-hash HEX` | 128 hex digits | none; needed when a container uses the vendor SRK set | the vendor SRK table hash; must differ from `--srk-hash` |
+| `--pqc-srk-hash HEX` | 128 hex digits | none; needed when the OEM containers carry two SRK tables, refused when they carry one | the hash of the second (ML-DSA) SRK table; must differ from `--srk-hash` and `--nxp-srk-hash` |
 | `--offset N` | integer, `0x` allowed | 0 | where the first container starts in the file |
 | `--reference F` | file | none | the unsigned container of the Yocto build; both must hold the same containers and entries |
 | `--reference-offset N` | integer, `0x` allowed | 0 | where the first container starts in the reference |
@@ -487,13 +488,20 @@ py=$(scripts/ahab/spsdk-venv.sh)/bin/python
 
 ### `key-set.py`
 
-`scripts/ahab/key-set.py <public key>...` reads the keys of one SRK set (PEM or
-DER; at least one, required) and prints `srk_type`, `curve`, `hash_type` and
-`prehash`, one `name=value` line each.
+`scripts/ahab/key-set.py <public key>... [--pqc <public key>...]` reads the keys
+of one SRK set (PEM or DER; at least one, required) and prints `srk_type`,
+`curve`, `hash_type` and `prehash`, one `name=value` line each.
 
-Exit codes: 0 done; 1 refused: a key it cannot read, a private key, a key that
-is not ECDSA on P-256, P-384 or P-521, or a set with mixed curves; 2 wrong
-usage.
+With `--pqc` the set is hybrid. The keys before the flag are the ECDSA table and
+must be on P-384; the keys after it are the ML-DSA table (ML-DSA-65 or
+ML-DSA-87, one parameter set). Two more lines follow: `pqc_srk_type` and
+`pqc_param`.
+
+Exit codes: 0 done; 1 refused: a key it cannot read, a private key, a key of
+another type or curve, a set with mixed curves, an ML-DSA key before `--pqc`, or,
+with `--pqc`, a classical set that is not P-384, a key after the flag that is not
+ML-DSA, or mixed parameter sets; 2 wrong usage: no key, `--pqc` twice or without
+a key on each side, or another option.
 
 ```sh
 "$py" -I scripts/ahab/key-set.py srk0.pub srk1.pub srk2.pub srk3.pub
@@ -699,5 +707,6 @@ python3 scripts/uboot-posture-check.py --strict /path/to/uboot-build/.config
   `enclave-double.py`, `okp-fixed-keys.py`, `okp-fixed-vectors-regen.sh`)
   belong to [OEM key provisioning](../oem-key-provisioning/architecture.md).
 - `policy-num.sh`, `okp-msg-config.sh` and `bi-out-publish.sh` are sourced by
-  other scripts, and `hsm-sign-test.sh` starts `test-hsm.py`. They are not
-  commands.
+  other scripts, and `hsm-sign-test.sh`,
+  `test/ahab_hsm_test.sh` and `test/boot_image_sign_test.sh` start `test-hsm.py`.
+  They are not commands.
