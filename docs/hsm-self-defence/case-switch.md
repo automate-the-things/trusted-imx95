@@ -173,6 +173,8 @@ On a build host (the build is not run in CI):
    write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
 2. `ALLOW_DIRTY=1 make platform-image`.
 3. The build runs the device-tree gate before it publishes (see [Build check](#build-check)).
+   `make platform-image-dt-check DEPLOY=<deploy directory>` runs the gate again on its own. Give it
+   BitBake's deploy directory: the published output does not hold the second device tree.
 4. Remove `conf/auto.conf` before the next release build.
 
 ### Build check
@@ -181,8 +183,27 @@ On a build host (the build is not run in CI):
 directory before it publishes anything. A finding ends the build with nothing published, and
 nothing skips the gate.
 
-**Switch on.** The gate checks the second device tree next to the trusted one. No build with
-the switch on has been run, so there is no gate result for the second device tree.
+**Switch on.** A build of the production image (`make platform-image`, no `PI_DEBUG`) from commit
+`41c542f0` with the switch on passed the gate and published. The build's own gate run and
+`make platform-image-dt-check` on the same deploy directory both ended
+`SUMMARY platform-image-dt: PASS (6 dtb, 12 checker runs, 0 failed, 0 unreadable)`. The six are
+the two device trees, `imx95-19x19-frdm-pro-trusted.dtb` and
+`imx95-19x19-frdm-pro-case-switch.dtb`, each under its own name and its two link names.
+
+For the second device tree:
+
+- The secure window passes: `PASS reservation` on `/reserved-memory/sm-secure@8a000000`,
+  `PASS coverage` on `0x8A000000-0x8DFFFFFF`, and `PASS pool` on `/reserved-memory/linux,cma`
+  at `0x8E000000-0xFEFFFFFF`.
+- `rcec@1,0` is reported as `INFO open`, not as a FAIL, as on the trusted device tree: it is a
+  named open finding ([dma-posture.md](../secure-world/dma-posture.md)).
+- Decompiled with `dtc`, it differs from the trusted device tree only in the overlay's pin
+  group, the GPIO2 pin control properties and the GPIO2 line names, where bit 24 is `case-open`.
+- It is in the deploy directory only. It is not in the published output and not in the image's
+  boot partition, so booting it means copying it to the boot medium by hand.
+
+The build is recorded as `platform_image_dirty=yes`, because the switch is set in
+`conf/auto.conf`. It is not a release build.
 
 **Switch off.** `KERNEL_DEVICETREE` holds `imx95-19x19-frdm-pro-trusted.dtb` only, and no
 case-switch device tree is built or deployed.
@@ -212,8 +233,8 @@ the overlay:
 
 ## What is not done
 
-- The second device tree has no image gate result ([Build check](#build-check)),
-  and no board has booted it. The default build neither builds nor selects it: the overlay
+- The second device tree passes the image gate ([Build check](#build-check)),
+  but no board has booted it. The default build neither builds nor selects it: the overlay
   source is in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. An
   overlay needs the base device tree's symbols to resolve `&scmi_iomuxc` and `&gpio2`, so it
   is applied at build time onto a base built with symbols.

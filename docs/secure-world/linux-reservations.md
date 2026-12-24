@@ -173,7 +173,7 @@ reserved-memory layout recorded above plus the two values, and requires this che
 The tree does not change `rcec@1,0` and keeps every bus and slot the BSP tree enables. The image
 builds and deploys this one blob ([build.md](../platform-image/build.md#device-tree)). The opt-in case-switch
 blob is built on this tree, so it carries both changes
-([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
+and passes the image gate ([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
 
 ## Image gate verdict on the recorded run
 
