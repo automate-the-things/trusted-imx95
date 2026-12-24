@@ -1,6 +1,12 @@
 # manifest-board-layers: board validation
 
-> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Row: manifest-board-layers · Issue: #762
+> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762); no step has been run on the board · Last verified: 2026-12-24
+> Conflicts with this document are defects. Fix them here first.
+
+**Not run, and not ready to run.** No step has been run on the board, and the steps are pending owner approval.
+Three questions of the
+[plan](../plans/762.md) are open and hold the run back: where the capture that the row's acceptance needs is stored (Q1),
+which key signs the quote (Q2) and where the board holds the EK certificate (Q3).
 
 The steps that take one capture of the evidence of every attestation-manifest layer on the reference board, and a
 second capture under another nonce ([plan](../plans/762.md), "Board steps"). An operator runs them by hand; CI runs
@@ -15,7 +21,7 @@ identifiers and the fuse words.
 
 - The conditions of [device-lifecycle board validation](../device-lifecycle/board-validation.md#before-the-steps)
   hold here too, with two exceptions: this capture holds the twelve files that [cli.md](cli.md) lists, and a TPM
-  command can make the firmware TPM save its own state, as said below.
+  command can make the firmware TPM save its own state, as said above.
 - No image recipe installs the layer collector. Copy `scripts/manifest-board-layers/collect-layers.sh`,
   `scripts/device-lifecycle/collect-evidence.sh` and the enclave client to a tmpfs on the board and run them from
   there. The collector needs `bash`, `coreutils` and `tpm2-tools`.
@@ -23,8 +29,8 @@ identifiers and the fuse words.
   log. By the pinned sources no stage does ([measured-boot.md](../ftpm/measured-boot.md)); no board run has confirmed
   that. The collector refuses a missing event log, so it writes no capture until the boot stages of the
   `measured-boot-chain` row (#761) measure.
-- The operator supplies the quoting key and the EK certificate as arguments. Two questions of the
-  [plan](../plans/762.md) are open: which key signs the quote (Q2) and where the board holds the certificate (Q3).
+- The operator supplies the quoting key and the EK certificate as arguments. Which key and which file they are waits
+  for Q2 and Q3.
 
 ## Steps
 
