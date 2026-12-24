@@ -18,8 +18,8 @@ Each record has a "step":
   It is committed only with the outcome "status": "ok" (absent, null,
   "error" or any other value is not committed), when the request sent, and
   the enclave acknowledged, both the strict-operation flag and the monotonic-counter flag, the enclave
-  returned no warning and the counter split is configured (RM00284 section
-  2.4.2). The "warnings" field must be present and a
+  returned no warning and the counter split is configured (the owner's
+  decision; RM00284 section 2.4.2 describes the flags). The "warnings" field must be present and a
   list of strings (empty means none); absent, null or any other type is not
   committed.
 - counter_fuse_config (RM00284 section 3.24): the monotonic counter fuses are
@@ -84,7 +84,7 @@ cannot be loaded, for any reason, stops the check (exit 2).
 No record carries a key in the clear ("plaintext_key"). Any other step fails:
 the check knows no other step, so it fails closed. The relative order of the
 fuse write, the import and the close is not given by the row's citations, so
-it is not checked. The life cycle closes, and
+it is not checked. By the owner's decision the life cycle closes, and
 provisioning runs, only at the provisioning station (docs/SPEC.md,
 oem-key-provisioning row); this tool only
 reads a trace and runs no step.

@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-How a pin moves. It applies to a dependabot bump, a `deps/*` branch and a manual one. The change is made on a branch of the maintenance row and lands as a pull request: see [Landing it](#landing-it). Every step is offline except where it says so.
+How a pin moves on `row/178-maintenance`, the standing maintenance branch. It applies to a dependabot bump, a `deps/*` branch and a manual one. Every step is offline except where it says so.
 
 ## Two checks, two questions
 
@@ -94,4 +94,4 @@ Every remote `uses:` in `.github/workflows/*.yml` and `*.yaml` is `owner/repo@<4
 
 ## Landing it
 
-A pin change lands as a pull request from a branch of the maintenance row, named `row/178-<what>`. No pin moves on a branch outside the row. An open `dependabot/*` or `deps/*` branch is merged into the row's branch and then deleted; it is never force-pushed, rebased away or lost. A branch whose commits `main` already carries is just deleted. The pull request carries the checks above; the commit message says `Refs #178`, never a closing keyword.
+A `dependabot/*` or `deps/*` branch is merged into `row/178-maintenance` and then deleted; it is never force-pushed, rebased away or lost. The PR from the row carries the checks above; the commit message says `Refs #178`, never a closing keyword.

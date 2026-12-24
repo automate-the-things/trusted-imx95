@@ -47,8 +47,8 @@ WKS_FILE = "trusted-imx95.wks.in"
 # through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
 # `platform-image`: xkmsd runs on the Linux side.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
-# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7, both
-# required: the enclave node only for the xkmsd unit,
+# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7, the
+# owner's decision: the enclave node only for the xkmsd unit,
 # and the two 1 GbE ports on DHCP for IPv4, IPv6 off, no forwarding, no
 # discovery responder.
 IMAGE_INSTALL:append = " enclave-access gbe-network"
@@ -68,9 +68,9 @@ IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
 # SPEC row ftpm, issue #378, plan slice 6: the first-boot fTPM endorsement key
 # (RSA 2048 at 0x81010001: the answer plan 378 recommends to owner question 3,
-# unless go-xkms endorse-01 requires the ECC P-256 template; accepted as the
-# plan writes it). The package RDEPENDS on tpm2-tools, which this image may
-# carry: ftpm-ek-create, the package's first-boot script, runs tpm2_createek
+# unless go-xkms endorse-01 requires the ECC P-256 template; accepted by the
+# owner as the plan writes it). The package RDEPENDS on tpm2-tools, which the
+# owner allowed on this image: ftpm-ek-create, the package's first-boot script, runs tpm2_createek
 # and tpm2_readpublic.
 # MISSING: not in build.md; docs/ftpm/README.md, "EK lifecycle", records it.
 IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"
@@ -113,7 +113,7 @@ do_image_complete[depends] += "optee-os:do_deploy"
 # (EULA again); the M7 image comes from the boot-container flow. MISSING: not in build.md.
 IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin mcore-demos/imx95-19x19-frdm_m7_TCM_power_mode_switch.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_pingpong_rtos_linux_remote.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_str_echo_rtos.bin"
 
-# Finding 1 of docs/platform-image/real-build-checks.md:
+# Finding 1 of docs/platform-image/real-build-checks.md, the owner's decision:
 # every setuid or setgid file the boot does not need leaves the image. Booting
 # this image (systemd from packagegroup-core-boot, tee-supplicant, xkmsd) runs
 # no setuid or setgid program, and it has no interactive non-root login, so none

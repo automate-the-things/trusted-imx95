@@ -10,5 +10,6 @@
 #
 # rcec@1,0 under netc_bus0 (pcie@4ca00000): the root complex event collector whose
 # requester ID 0x8 is in no iommu-map entry; see docs/secure-world/dma-posture.md.
-# It stays open until a B1 or B2 capture shows whether the collector is bound and issues DMA.
+# The owner accepted the entry as a named open finding: no stream ID is guessed, and it
+# stays open until a B1 or B2 capture shows whether the collector is bound and issues DMA.
 /soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 open finding: no capture yet shows whether the collector is bound and issues DMA; no stream ID is guessed

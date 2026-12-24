@@ -22,8 +22,8 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
 - key_update and key_delete are rollback-protected only when the request sent
   both the strict-operation flag ("strict") and the monotonic-counter flag
   ("monotonic"), the enclave acknowledged both for that operation, it returned
-  no warning, and the counter split is configured (RM00284 section
-  2.4.2). One flag alone is not rollback-protected.
+  no warning, and the counter split is configured (the owner's
+  decision; RM00284 section 2.4.2 describes the flags). One flag alone is not rollback-protected.
 - A record with "claimed" (written by ele_client --trace-fd) is judged on
   the commit state the caller reported: a key_generate, key_update or
   key_delete claiming "rollback-protected" must keep the rule above in full;

@@ -75,11 +75,11 @@ UNIT=paragraph mark "the message's versioned record is proposed" "$note" "$PROPO
 UNIT=paragraph mark "the A55 parser is built to a proposal" "$note" "$PROPOSED" decided 'Portable C99' 'host-tested'
 mark "question 6 stays open" "$note" '\bopen\b' answered '[Qq]uestion 6'
 
-# Requirement R6 is decided, and the production image installs its recipe
+# Requirement R6 is the owner's decision, and the production image installs its recipe
 # (platform-image/recipes-core/images/trusted-imx95-image.bb).
 recipe=platform-image/recipes-security/enclave-access/enclave-access.bb
-mark "the enclave-access recipe summary says that R6 is required" \
-	"$recipe" '\brequired\b' proposed '^SUMMARY = ' '\bR6\b'
+mark "the enclave-access recipe summary says that R6 is the owner's decision" \
+	"$recipe" "\bowner's decision\b" proposed '^SUMMARY = ' '\bR6\b'
 run says "$ROOT/$recipe" "$PROPOSED" '^SUMMARY = '
 check "the enclave-access recipe summary does not say proposed" 1
 

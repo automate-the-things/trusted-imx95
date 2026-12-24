@@ -33,7 +33,8 @@
 #include "ele_trace.h"
 
 /* The fixed reason for a refused generate or delete; how to count the
- * acknowledgement is an open question: see docs/secure-key-handling/client.md. */
+ * acknowledgement is a question open with the owner. The rule itself is in
+ * docs/secure-key-handling/client.md, "Fail-closed rule". */
 #define CTR_REASON "the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)"
 
 static int usage(void)

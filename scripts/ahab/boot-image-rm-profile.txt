@@ -1,6 +1,7 @@
 # The profile scripts/ahab/rm-layout-check.py checks the test boot image of
 # scripts/ahab/boot-image.yaml against (docs/boot-container/boot-image.md, "Layout check").
-# The values are provisional defaults until a board run or the Security Reference Manual decides them.
+# The values are provisional defaults, not approved by the owner, until a board run or the
+# Security Reference Manual decides them.
 #
 # Where the image goes: the eMMC user area at 32 KB (IMX95RM),
 # with a 512-byte page, so the OEM container is aligned to 1 KB.

@@ -1,6 +1,6 @@
 /* Minimal key-store client over the enclave HSM API: key generate, sign,
  * delete (docs/secure-key-handling/client.md). The caller is the Linux A55
- * side.
+ * side (the owner's decision).
  *
  * The client reaches the library through an ops table, so the policy below runs
  * on the host against a stub. Binding the table to the library's real calls is
@@ -14,7 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The two request flags of the rollback rule (RM00284 section 2.4.2): an update needs both. */
+/* The two request flags of the rollback rule: an update needs both (the
+ * owner's decision; RM00284 section 2.4.2 describes the flags). */
 #define ELE_REQ_STRICT_OPERATION 0x1u
 #define ELE_REQ_MONOTONIC_COUNTER 0x2u
 
@@ -113,7 +114,7 @@ void ele_client_init(struct ele_client *c, const struct ele_ops *ops, void *ctx)
 /* Generate a key in the key store. A failed call or a not-committed update
  * returns -1 and no key id counts. *state is set whenever the call reached
  * the library. No generate succeeds through the shipped backend, which cannot
- * show the counter acknowledgement (fail closed, client.md).
+ * show the counter acknowledgement (fail closed, the owner's decision, client.md).
  * kp is the key parameter (ele_key_params_find); NULL makes no call, and an
  * unlisted kp makes none either and returns ELE_OP_UNSUPPORTED. */
 int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint32_t *key_id,

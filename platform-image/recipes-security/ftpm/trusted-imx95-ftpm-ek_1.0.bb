@@ -5,7 +5,7 @@ SUMMARY = "Create the fTPM endorsement key on first boot"
 # --ek-handle and --ek-template, and they are set here only.
 #
 # The defaults are the answer plan 378 recommends to its owner question 3,
-# accepted as the plan writes it (docs/ftpm/README.md,
+# accepted by the owner as the plan writes it (docs/ftpm/README.md,
 # "EK lifecycle"): the RSA 2048 default template of the TCG EK Credential Profile,
 # persistent at 0x81010001. go-xkms endorse-01 takes an EK of either algorithm. A
 # builder may still set either value (0x81000000 to 0x817FFFFF; rsa2048 or ecc256).
@@ -16,7 +16,7 @@ TRUSTED_IMX95_FTPM_EK_ALG ??= "rsa2048"
 # another form (a platform handle, another algorithm, a ',') fails the parse.
 #
 # trusted-imx95-image installs it (with tpm2-tools, which ftpm-ek-create
-# runs, in the production image), and the debug image with it.
+# runs and the owner allowed in the production image), and the debug image with it.
 LICENSE = "AGPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
