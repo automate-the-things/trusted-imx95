@@ -4,8 +4,9 @@
 # to the PCR values passes; an altered or removed event, an altered PCR and a
 # digest missing from an event fail; a missing, cut or unparsable input is
 # UNKNOWN. The quote of a capture must be over its PCR values, select every PCR of
-# its log, carry its nonce and verify; the keys are made at run time. No TPM, no
-# board.
+# its log, carry its nonce and verify; the keys are made at run time. The log must
+# hold exactly one event for each event stage of a list of stages, and the
+# repository's list must agree with its two pages. No TPM, no board.
 set -uo pipefail
 
 # shellcheck source=test/lib.sh
@@ -41,23 +42,23 @@ good_registers() {
 	cp "$GOOD/pcr-values.txt" "$GOOD/quote.msg" "$GOOD/quote.sig" "$GOOD/quote-key.pem" "$GOOD/nonce.bin" "$D/"
 }
 
-CHECKS="log-format log-replay quote-registers quote-selection quote-nonce quote-signature "
+CHECKS="log-format log-replay quote-registers quote-selection quote-nonce quote-signature stage-events "
 # What a log that does not parse leaves without a PASS.
-BAD_LOG="FAIL log-format, UNKNOWN log-replay, UNKNOWN quote-selection"
-NO_LOG="UNKNOWN log-format, UNKNOWN log-replay, UNKNOWN quote-selection"
+BAD_LOG="FAIL log-format, UNKNOWN log-replay, UNKNOWN quote-selection, UNKNOWN stage-events"
+NO_LOG="UNKNOWN log-format, UNKNOWN log-replay, UNKNOWN quote-selection, UNKNOWN stage-events"
 # The same for PCR values, for a log that extends nothing and for a quote.
 NO_VALUES="UNKNOWN log-replay, UNKNOWN quote-registers"
-NO_EVENTS="UNKNOWN log-replay, UNKNOWN quote-selection"
+NO_EVENTS="UNKNOWN log-replay, UNKNOWN quote-selection, UNKNOWN stage-events"
 NO_QUOTE="UNKNOWN quote-registers, UNKNOWN quote-selection, UNKNOWN quote-nonce, UNKNOWN quote-signature"
 
-# verdicts <name> <lines that are not PASS> [substring...]: checks D. One line
-# comes out for each check, in order; the second argument is the exact list of
+# verdicts <name> <lines that are not PASS> [substring...]: checks D against its
+# own stages.txt. One line comes out for each check, in order; the second argument is the exact list of
 # "STATUS check" that are not PASS, separated by ", ", empty when all are PASS.
 verdicts() {
 	local name=$1 want=$2 rc=1 line s names="" got=""
 	shift 2
 	[ -n "$want" ] || rc=0
-	run "${CHECK[@]}" "$D"
+	run "${CHECK[@]}" --stages "$D/stages.txt" "$D"
 	expect_rc "$name" "$rc" || return 0
 	while IFS= read -r line; do
 		s=${line%%:*}
@@ -92,7 +93,8 @@ patch_log 79 "0000"
 verdicts "one digest altered: log-replay FAIL" "FAIL log-replay" "sha256 PCR 0: the replay does not give"
 capture type-altered "${EVENTS[@]}"
 patch_log 69 "03000000"
-verdicts "an event turned into EV_NO_ACTION: log-replay FAIL" "FAIL log-replay" "sha256 PCR 0:"
+verdicts "an event turned into EV_NO_ACTION: log-replay FAIL" "FAIL log-replay, FAIL stage-events" \
+	"sha256 PCR 0:" "stage stage-1 has no event"
 capture swapped --event 0:0x80000008:stage-b --event 0:0x80000008:stage-a --event 4:0xd:stage-c --event 7:0xd:stage-d
 good_registers
 verdicts "two events in the other order: log-replay FAIL" "FAIL log-replay" "sha256 PCR 0:"
@@ -193,7 +195,7 @@ D="$GOOD"
 verdicts "the quote's lines say what was compared" "" "sha256 digest of the captured sha256 PCR 0, 1, 2" \
 	"selects every PCR the log extends: PCR 0, 4, 7" "carries the 32 bytes of nonce.bin" \
 	"as ECDSA with sha256 under the EC key of quote-key.pem; whose key it is was not judged"
-run make -s -C "$ROOT" measured-boot-check MB_CAPTURE="$GOOD"
+run make -s -C "$ROOT" measured-boot-check MB_CAPTURE="$GOOD" MB_STAGES="$GOOD/stages.txt"
 check "make measured-boot-check passes the same capture" 0 "PASS quote-signature:"
 
 # --- Quotes that disagree with the capture.
@@ -289,6 +291,143 @@ openssl genpkey -algorithm ED25519 -out "$TMP_ROOT/ed.key" || fail "openssl genp
 openssl pkey -in "$TMP_ROOT/ed.key" -pubout -out "$D/quote-key.pem"
 verdicts "a key that is neither EC nor RSA: UNKNOWN" "UNKNOWN quote-signature" "neither EC nor RSA"
 
+# --- The events of the log and the stages of the list.
+D="$GOOD"
+verdicts "one event for each stage: PASS that names what was not compared" "" \
+	"each of the 4 event stages of stages.txt has one event, and no event is left over" \
+	"not define it as the hash of the data: stage-1, stage-2, stage-3, stage-4"
+capture stage-nul "${EVENTS[@]}" --data 1:'stage-a\0'
+verdicts "event data that one NUL byte ends: PASS" ""
+capture stage-two-nul "${EVENTS[@]}" --data 1:'stage-a\0\0'
+verdicts "event data that two NUL bytes end: FAIL" "FAIL stage-events" "stage stage-1 has no event"
+capture stage-longer "${EVENTS[@]}" --data 1:stage-ab
+cp "$GOOD/stages.txt" "$D/"
+verdicts "event data that only starts with the match text: FAIL" "FAIL stage-events" "stage stage-1 has no event"
+capture stage-twice "${EVENTS[@]}" --event 4:0xd:stage-c
+verdicts "a stage with two events: FAIL" "FAIL stage-events" "stage stage-3 has 2 events: 3, 5"
+capture stage-left-over "${EVENTS[@]}" --event 4:0xd:stage-e
+cp "$GOOD/stages.txt" "$D/"
+verdicts "an event no stage matches: FAIL" "FAIL stage-events" "event 5 (PCR 4, type 0x0000000d) belongs to no stage"
+capture stage-other-pcr "${EVENTS[@]:0:6}" --event 5:0xd:stage-d
+cp "$GOOD/stages.txt" "$D/"
+verdicts "a stage's event in another PCR: FAIL" "FAIL stage-events" \
+	"stage stage-4 has no event; event 4 (PCR 5, type 0x0000000d) belongs to no stage"
+capture stage-other-type "${EVENTS[@]:0:6}" --event 7:0xe:stage-d
+cp "$GOOD/stages.txt" "$D/"
+verdicts "a stage's event of another type: FAIL" "FAIL stage-events" \
+	"stage stage-4 has no event; event 4 (PCR 7, type 0x0000000e) belongs to no stage"
+
+# EV_EVENT_TAG defines its digest as the hash of the event data.
+capture stage-hash --alg sha256 --alg sha384 "${EVENTS[@]}" --event 8:6:stage-e
+verdicts "a digest that its type defines is compared: PASS" "" "of the data: stage-1, stage-2, stage-3, stage-4"
+expect "a stage whose data was compared is not named" test "${OUT/stage-5/}" = "$OUT"
+capture stage-hash-differs --alg sha256 --alg sha384 "${EVENTS[@]}" --event 8:6:stage-e --data 5:stage-f
+verdicts "data that is not what its digest hashes: FAIL" "FAIL stage-events" \
+	"stage stage-5: the sha256 digest of event 5 is not the hash of its data" "the sha384 digest of event 5"
+capture stage-no-hash --alg sha256 --alg 0x00ff:32 "${EVENTS[@]}" --event 8:6:stage-e
+verdicts "a bank with no hash to compare with: UNKNOWN" "UNKNOWN log-replay, UNKNOWN stage-events" \
+	"no algorithm 0x00ff hash to compare event 5's data with"
+
+# --- A list of stages that is unset or does not parse is UNKNOWN.
+# stages <name> <substring> <line...>: checks the good log with these lines.
+stages() {
+	local name=$1 want=$2
+	shift 2
+	printf '%s\n' "$@" >"$D/stages.txt"
+	verdicts "$name: UNKNOWN" "UNKNOWN stage-events" "$want"
+}
+capture stage-list "${EVENTS[@]}"
+A='a|event|0|0x80000008|stage-a|G'
+stages "an unset stage" "does not say yet which event measures: b, c" "$A" 'b|event|unset|unset|unset|G' 'c|event|unset|unset|unset|G'
+stages "a list with no event stage" "no stage of class event" 'n|named|-|-|a reason|G' 'i|ima-list|-|-|-|G'
+stages "a list of comments" "stages.txt holds no stage" '# a comment' ''
+stages "a duplicate id" "stages.txt:3: stage a is already on line 2" '# a comment' "$A" 'a|named|-|-|a reason|G'
+stages "two stages for one event" "stages.txt:2: stage b expects the same event as line 1" "$A" "b${A#a}"
+stages "an unknown class" "stages.txt:2: the class is none of named, event, ima-list" "$A" 'b|measured|-|-|-|G'
+stages "five cells" "stages.txt:1: 5 cells" 'a|event|0|0x80000008|stage-a'
+stages "seven cells" "stages.txt:1: 7 cells" "$A|x"
+stages "an empty cell" "stages.txt:1: a cell is empty" 'a|event|0|0x80000008||G'
+stages "a space around a cell" "stages.txt:1: a cell is empty or has a space" 'a |event|0|0x80000008|stage-a|G'
+stages "a carriage return" "stages.txt:1: a character that is not printable" "$A"$'\r'
+stages "an id in capitals" "stages.txt:1: the id is not" "A${A#a}"
+stages "a stage that is partly unset" "stages.txt:1: only some" 'a|event|0|0x80000008|unset|G'
+stages "PCR 24" "stages.txt:1: the PCR is not" 'a|event|24|0x80000008|stage-a|G'
+stages "a decimal event type" "stages.txt:1: the event type is not" 'a|event|0|13|stage-a|G'
+stages "an EV_NO_ACTION stage" "stages.txt:1: the event type is EV_NO_ACTION" 'a|event|0|0x00000003|stage-a|G'
+stages "a named stage with a PCR" "stages.txt:1: a stage of class named has a dash" 'a|named|0|-|a reason|G'
+stages "a named stage with no reason" "stages.txt:1: a named stage gives no reason" 'a|named|-|-|-|G'
+stages "an IMA stage with a match text" "stages.txt:1: a stage of class ima-list" 'a|ima-list|-|-|x|G'
+stages "a list that is not ASCII" "stages.txt is not ASCII text" "$A"$'\xc3\xa9'
+printf '%s' "$A" >"$D/stages.txt"
+verdicts "a list cut before its last newline: UNKNOWN" "UNKNOWN stage-events" "truncated"
+rm "$D/stages.txt"
+verdicts "a missing list: UNKNOWN" "UNKNOWN stage-events" "stages.txt is missing"
+run "${CHECK[@]}" "$GOOD"
+check "the repository's list is the default and stays UNKNOWN until the chain is built" 1 "PASS log-replay:" \
+	"UNKNOWN stage-events: stages.txt does not say yet which event measures: bl31, op-tee, ftpm-ta, u-boot, kernel, command-line, initrd"
+
+# --- gaps: the repository's list, the stage sections and the stage table.
+run "${CHECK[@]}" gaps
+check "gaps: the repository's list and its two pages agree" 0 "PASS gaps: the 12 stages of stages.txt"
+PAGE=docs/ftpm/measured-boot.md
+DESIGN=docs/measured-boot-chain/README.md
+LIST=measured-boot/stages.txt
+# tree <name>: a copy of the script and of the files gaps reads; its path is in D.
+tree() {
+	local f
+	D="$TMP_ROOT/$1"
+	for f in scripts/measured-boot-check.py "$PAGE" "$DESIGN" "$LIST"; do
+		mkdir -p "$D/$(dirname "$f")"
+		cp "$ROOT/$f" "$D/$f"
+	done
+}
+# swap <file> <old> <new>: replaces the one occurrence of a text in a file of D.
+swap() {
+	python3 -I -c 'import sys
+p, old, new = sys.argv[1:]
+t = open(p, encoding="utf-8").read()
+assert t.count(old) == 1, (t.count(old), old)
+open(p, "w", encoding="utf-8").write(t.replace(old, new))' "$D/$1" "$2" "$3" || fail "swap $1: $2"
+}
+# gaps <name> <status> <substring...>: runs gaps in D.
+gaps() {
+	local name=$1 rc=1
+	[ "$2" != PASS ] || rc=0
+	run python3 -I "$D/scripts/measured-boot-check.py" gaps
+	check "gaps: $name: $2" "$rc" "$2 gaps:" "${@:3}"
+}
+NL=$'\n'
+tree gaps-section; swap "$PAGE" "## Summary" "## U-Boot falcon mode$NL$NL## Summary"
+gaps "a section no stage names" FAIL "no stage names the section 'U-Boot falcon mode'"
+tree gaps-fence; swap "$PAGE" "## Summary" "\`\`\`text$NL## not a heading$NL\`\`\`$NL$NL## Summary"
+gaps "a heading in a code fence is not a section" PASS
+swap "$PAGE" "## not a heading$NL\`\`\`" "## not a heading"
+gaps "a code fence that does not end" UNKNOWN "a code fence that does not end"
+tree gaps-section-renamed; swap "$PAGE" "## U-Boot SPL" "## U-Boot first stage"
+gaps "a section renamed" FAIL "no stage names the section 'U-Boot first stage'" "has no stage section 'U-Boot SPL'"
+tree gaps-other-section; swap "$LIST" "|U-Boot SPL" "|Summary"
+gaps "a stage that names a section about no stage" FAIL "no stage section 'Summary'" "names the section 'U-Boot SPL'"
+tree gaps-row-added; swap "$DESIGN" "| Secure monitor (TF-A BL31) |" "| U-Boot SPL | nothing | named | - |$NL| Secure monitor (TF-A BL31) |"
+gaps "a row added to the stage table" FAIL "knows no row 'U-Boot SPL'"
+tree gaps-row-renamed; swap "$DESIGN" "| Cortex-M7 image |" "| Cortex-M7 firmware |"
+gaps "a row renamed" FAIL "knows no row 'Cortex-M7 firmware'" "has no row 'Cortex-M7 image'"
+tree gaps-row-twice; swap "$DESIGN" "| Cortex-M7 image |" "| System Manager |"
+gaps "a row given twice" FAIL "the row 'System Manager' twice"
+tree gaps-no-table; swap "$DESIGN" "## Stage table" "## Stages"
+gaps "no stage table" UNKNOWN "0 sections named Stage table"
+tree gaps-table-head; swap "$DESIGN" "| Stage | Measured by |" "| Name | Measured by |"
+gaps "a stage table with another first column" UNKNOWN "no rows under a column named Stage"
+tree gaps-id; swap "$LIST" "${NL}kernel|" "${NL}linux|"
+gaps "a stage renamed" FAIL "has a stage linux that the stage table does not have" "has no stage kernel"
+tree gaps-spl; swap "$LIST" "${NL}u-boot-spl|" "$NL#u-boot-spl|"
+gaps "no line for U-Boot SPL" FAIL "has no stage u-boot-spl"
+tree gaps-list; swap "$LIST" "bl31|event" "bl31|measured"
+gaps "a list that does not parse" UNKNOWN "the class is none of"
+rm "$D/$LIST"
+gaps "a missing list" UNKNOWN "stages.txt is missing"
+tree gaps-no-page; rm "$D/$PAGE"
+gaps "a missing page" UNKNOWN "measured-boot.md is missing"
+
 # --- Every cut of a file, and every byte of the log and of the quote altered:
 # never an exception, no cut passes, and no altered quote does.
 SWEEP=$(python3 -I - "$SCRIPT" "$GOOD" "$TMP_ROOT/sweep" <<'EOF'
@@ -304,7 +443,7 @@ log = (good / "eventlog.bin").read_bytes()
 def rc(data):
     (work / "eventlog.bin").write_bytes(data)
     with contextlib.redirect_stdout(io.StringIO()):
-        return check.main([str(work)])
+        return check.main(["--stages", str(work / "stages.txt"), str(work)])
 
 # openssl judges none of the log: a stand-in that accepts keeps this sweep short.
 openssl_verify = check.openssl_verify
@@ -315,11 +454,12 @@ for n in range(len(log)):
     if rc(log[:n] + bytes([log[n] ^ 0xFF]) + log[n + 1:]) not in (0, 1):
         bad.append(-n)
 
-# The quote's files: every cut is refused even when openssl would accept, and
+# The quote's files and the list of stages: every cut is refused even when openssl would accept, and
 # every altered byte of the message with the real openssl. The last byte of
 # quote-key.pem is a newline that no check needs.
 rc(log)
-for name, spare in (("quote.msg", 0), ("quote.sig", 0), ("quote-key.pem", 1), ("nonce.bin", 0)):
+for name, spare in (("quote.msg", 0), ("quote.sig", 0), ("quote-key.pem", 1), ("nonce.bin", 0),
+                    ("stages.txt", 0)):
     whole = (good / name).read_bytes()
     for n in range(len(whole) - spare):
         (work / name).write_bytes(whole[:n])
@@ -340,11 +480,15 @@ expect "every cut file and every altered byte of the quote is refused, and no al
 
 # --- Usage.
 run "${CHECK[@]}"
-check "no argument: a usage error" 2 "usage: measured-boot-check CAPTURE_DIR"
+check "no argument: a usage error" 2 "usage: measured-boot-check [--stages FILE] CAPTURE_DIR"
 run "${CHECK[@]}" "$GOOD" "$GOOD"
 check "two directories: a usage error" 2 "give one capture directory"
-run "${CHECK[@]}" --stages "$GOOD"
-check "an unknown option: a usage error" 2 "unknown option --stages"
+run "${CHECK[@]}" --stage "$GOOD"
+check "an unknown option: a usage error" 2 "unknown option --stage"
+run "${CHECK[@]}" "$GOOD" --stages
+check "--stages without a file: a usage error" 2 "--stages needs a file"
+run "${CHECK[@]}" gaps "$GOOD"
+check "gaps with an argument: a usage error" 2 "gaps takes no argument"
 run "${CHECK[@]}" "$TMP_ROOT/none"
 check "no such directory: a usage error" 2 "is not a directory"
 
