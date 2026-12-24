@@ -1,13 +1,14 @@
-# boot-container: the pinned U-Boot's closed-device posture (measured)
+# boot-container: the pinned U-Boot's closed-device posture
 
-Row: `boot-container` ([SPEC.md](../SPEC.md)). Issues #313 and #376.
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-03
+> Conflicts with this document are defects. Fix them here first.
 
-Status: measured, report only. Nothing here changes U-Boot's configuration, patches
-or recipe, and nothing was run on a board. The stored U-Boot environment is
-open, owner question 70, and the U-Boot prompt is open, owner question 71
-([owner-questions.md](../owner-questions.md)); this page measures where the
-pinned build stands against the closing values `scripts/uboot-posture-check.py`
-lists, and it does not choose them.
+This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). It gives where the pinned U-Boot
+build stands against the closing values that `scripts/uboot-posture-check.py` lists. The closing values are
+proposed, not decided: whether a closed device has a stored environment, a U-Boot prompt, and which boot
+paths stay needs the owner's approval (questions 69 to 72 of [owner-questions.md](../owner-questions.md)). This
+page changes no U-Boot configuration, patch or recipe. Everything here is read from source and configuration, not
+from a board.
 
 ## What was read
 
@@ -15,13 +16,13 @@ lists, and it does not choose them.
 | --- | --- |
 | U-Boot | `nxp-imx/uboot-imx` commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d` (branch `lf_v2026.04`), `boot-container/inputs.lock` `uboot_commit` |
 | U-Boot archive SHA-256 | `9d060f32c84b15c1ae2e9903c300d51b3088898b3ad80b95bca74c67ef6a4a52`, checked against `inputs.lock` `uboot_archive_sha256` before use |
-| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (tag `rel_imx_6.18.37_2.1.0`), `inputs.lock` `meta_imx_commit` |
+| meta-imx | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` (upstream tag `rel_imx_6.18.37_2.1.0_v1`; the lock's comment names `rel_imx_6.18.37_2.1.0`, which names another commit, see [build.md](../secure-world/build.md)), `inputs.lock` `meta_imx_commit` |
 | meta-freescale | `ca31f33c5b5e433939c5f8442d2de56925d638bd`, `platform-image/manifest.lock` `layer_meta_freescale_commit` |
 | Machine | `imx95-19x19-lpddr5-frdm-pro` |
 | Defconfig | `imx95_19x19_frdm_pro_defconfig` (SHA-256 `26e4a635ef379d948db827cf725be0773ad2df2cb7629ab66a66ff8d867842ab`) |
 | Board environment | `board/nxp/imx95_frdm/imx95_frdm.env` (SHA-256 `9fbbed163efcda580c491ec516007e95eb04bc6f226da124a295adf20ae19d83`), with its `#include` of `include/env/nxp/imx_env.env` |
 | Cross compiler | Arm GNU Toolchain 15.2.Rel1, `aarch64-none-linux-gnu-gcc` 15.2.1 20251203 (Build arm-15.86); archive SHA-256 `9a685b335bd709d683a8c782253c37e8c36c10e6924e59e39d4769b02132eb43` checked against `secure-world/bsp.lock` `TOOLCHAIN_SHA256` |
-| Host compiler | the host's gcc 14.2.0, as `HOSTCC` for Kconfig's own tool only; no fallback for the cross compiler was needed |
+| Host compiler | the host's gcc 14.2.0, as `HOSTCC` for Kconfig's own tool only |
 | Parser generators | bison 3.8.2, flex 2.6.4 and m4 1.4.19, built from their release archives (see [Not confirmed](#not-confirmed)) |
 | Resolved `.config` SHA-256 | `37302c949c27fb53cbdff914b4a4990f2993e2f07acfa80c130f0d6570d95190` |
 
@@ -31,14 +32,15 @@ How the defconfig was found, at the pinned commits:
   requires `conf/machine/include/imx95-evk.inc`; line 28 sets the U-Boot config
   base name to `imx95_19x19_frdm_pro`.
 - meta-freescale `conf/machine/include/imx95-evk.inc`, lines 20-21: the default
-  U-Boot config is `sd`, which maps to `<base name>_defconfig`. The `fspi` and
-  `sd-ecc` variants (lines 22-23) were not read.
+  U-Boot config is `sd`, which maps to `<base name>_defconfig`. `sd-ecc` (line 22)
+  maps to the same defconfig. `fspi` (line 23) maps to `<base name>_fspi_defconfig`,
+  which was not read.
 - meta-imx `meta-imx-bsp/recipes-bsp/u-boot/u-boot-imx_2026.04.bb` and
   `u-boot-imx-common_2026.04.inc` (line 11: the same U-Boot commit) add no
   configuration fragment; `meta-imx-sdk/recipes-bsp/u-boot/u-boot-imx_%.bbappend`
   adds a build dependency only. This repository adds no U-Boot fragment either.
 
-The run, with an out-of-tree build directory: `make O=<dir>
+To reproduce the result, use an out-of-tree build directory: `make O=<dir>
 CROSS_COMPILE=<pinned toolchain prefix> imx95_19x19_frdm_pro_defconfig`, then
 
 ```sh
@@ -46,7 +48,7 @@ scripts/uboot-posture-check.py --env board/nxp/imx95_frdm/imx95_frdm.env \
     --include-dir include <dir>/.config
 ```
 
-U-Boot itself was not built.
+This resolves the configuration only. It does not build U-Boot.
 
 ## Result
 
@@ -54,34 +56,34 @@ U-Boot itself was not built.
 1 with `--strict`). The checker printed no WARN line: every `#ifdef` in the
 environment resolved against the `.config`, and the one `#include` was read.
 
-| Item | Got | Closing value | Section | Owner question | State |
-| --- | --- | --- | --- | --- | --- |
-| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | 70 | OPEN |
-| `ENV_WRITEABLE_LIST` | n | y | §5.1 | 70 | OPEN |
-| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | 70 | OPEN |
-| `ENV_APPEND` | n | y | §5.1 | 70 | OPEN |
-| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | 70 | OPEN |
-| `ENV_OVERWRITE` | y | n | §5.1 | 70 | OPEN |
-| `APPEND_BOOTARGS` | n | n | §5.1 | 69 | CLOSED |
-| `CMDLINE` | y | n | §5.2 | 71 | OPEN |
-| `BOOTDELAY` | 2 | -2 | §5.2 | 71 | OPEN |
-| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | 71 | OPEN |
-| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | 71 | OPEN |
-| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | 72 | OPEN |
-| `BOOTMETH_EXTLINUX` | y | n | §5.3 | 72 | OPEN |
-| `BOOTMETH_EFILOADER` | y | n | §5.3 | 72 | OPEN |
-| `BOOTMETH_SCRIPT` | y | n | §5.3 | 72 | OPEN |
-| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | 72 | OPEN |
-| `CMD_FASTBOOT` | y | n | §5.3 | 72 | OPEN |
-| `CMD_USB_SDP` | y | n | §5.3 | 72 | OPEN |
-| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | 72 | OPEN |
-| `CMD_DFU` | y | n | §5.3 | 72 | OPEN |
-| `CMD_FUSE` | y | n | §5.3 | 72 | OPEN |
-| `CMD_MEMORY` | y | n | §5.3 | 72 | OPEN |
-| `CMD_GO` | y | n | §5.3 | 72 | OPEN |
-| `env:sec_boot` | no | yes | §5.1 | 70 | OPEN |
-| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | 72 | OPEN |
-| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | 72 | OPEN |
+| Item | Got | Closing value | Section | State |
+| --- | --- | --- | --- | --- |
+| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | OPEN |
+| `ENV_WRITEABLE_LIST` | n | y | §5.1 | OPEN |
+| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | OPEN |
+| `ENV_APPEND` | n | y | §5.1 | OPEN |
+| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | OPEN |
+| `ENV_OVERWRITE` | y | n | §5.1 | OPEN |
+| `APPEND_BOOTARGS` | n | n | §5.1 | CLOSED |
+| `CMDLINE` | y | n | §5.2 | OPEN |
+| `BOOTDELAY` | 2 | -2 | §5.2 | OPEN |
+| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | OPEN |
+| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | OPEN |
+| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | OPEN |
+| `BOOTMETH_EXTLINUX` | y | n | §5.3 | OPEN |
+| `BOOTMETH_EFILOADER` | y | n | §5.3 | OPEN |
+| `BOOTMETH_SCRIPT` | y | n | §5.3 | OPEN |
+| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | OPEN |
+| `CMD_FASTBOOT` | y | n | §5.3 | OPEN |
+| `CMD_USB_SDP` | y | n | §5.3 | OPEN |
+| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | OPEN |
+| `CMD_DFU` | y | n | §5.3 | OPEN |
+| `CMD_FUSE` | y | n | §5.3 | OPEN |
+| `CMD_MEMORY` | y | n | §5.3 | OPEN |
+| `CMD_GO` | y | n | §5.3 | OPEN |
+| `env:sec_boot` | no | yes | §5.1 | OPEN |
+| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | OPEN |
+| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | OPEN |
 
 What the three environment items rest on:
 
@@ -109,7 +111,7 @@ What the three environment items rest on:
 `9c7823acd4cf990fe9135afb44aef516a8be07f1f5a02bd635d9ce77862900c7`), resolved the
 same way, was read for comparison. Its resolved `.config` (SHA-256
 `6266c13a63b791f737f396e276cdb652334a22a6983e4a69715a7a334340fe16`) differs from the
-FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
+FRDM Pro one in 115 symbols; the two defconfigs differ in 46 symbols.
 
 - Posture items: the only difference is `BOOTCOMMAND`. The EVK runs
   `sr_ir_v2_cmd` first and scans with `-lb` (boot as it scans); the FRDM Pro
@@ -138,77 +140,8 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    `BOOTSTD_FULL` set (it is). The checker reports the item by its definition,
    "`bootflow scan` reached before the AHAB path"; the source-first result above
    keeps the item OPEN either way.
-3. The environment items are a text reading of the hush scripts, not an
-   execution. Commands are split on `;`, newlines, `&&` and `||`; a command
-   after `&&` or `||` may run or be skipped, so the walk takes both. A
-   backslash quotes the next character, inside double quotes too. `!`, `{ }`
-   and `( )` groups run their commands in order. `if`/`elif`/`else`,
-   `while`/`until` and `for` are parsed into a tree and every branch is walked: a path
-   ends at its first unauthenticated boot command, or at `reset` or
-   `poweroff`; an `if` without `else` also continues past its last condition,
-   and a loop continues past each test of its condition (a `for` list may be
-   empty, so a `for` body may not run at all); a loop body is walked again
-   with the values its last pass set, the `for` variable holding each word
-   of its list. An authentication (`auth_cntr`, or `booti`, `bootz` or
-   `bootm` of `${cntr_addr}`) may fail and return, so the path also goes on
-   past it: whatever its failure reaches (after `||` or `;`, an `else`, a
-   loop, the next `run` target or the command after `run`) is walked, and an
-   unauthenticated boot there makes the item OPEN; a path that ends after a
-   failed authentication boots nothing. Syntax the walk does not follow (`case`, `select`, function
-   definitions, `break`, `continue`, `[[`, a single `|` or `&`, backtick
-   substitution) leaves every later hit uncertain and every variable
-   unknown, so the item is never CLOSED. An unauthenticated boot command is
-   any hand-off to code no AHAB check covered: the commands above, a `booti`,
-   `bootz` or `bootm` not on `${cntr_addr}`, `go`, `bootelf`, `bootvx`,
-   `zboot`, `boota`, `bootaux`, `fastboot`, `sdp`, `cpu ... release`, `rproc
-   start`, and a network or disk load while `autostart` is set (when
-   `autostart` is not followed, the item is never CLOSED). A command name
-   counts up to its first dot, as U-Boot looks it up (`go.l` is `go`), and a
-   `cpu`, `rproc` or `env` subcommand also by any prefix (`cpu 1 rel`,
-   `env im`). With `CONFIG_USE_PREBOOT` on (or, with `--defconfig`, not
-   known), `preboot` (or `CONFIG_PREBOOT`) is walked first and the variables
-   it sets carry into `bootcmd`; a failed authentication in it ends only
-   `preboot`. An unauthenticated command it reaches makes `env:bootcmd-order`
-   OPEN and leaves `env:sec_boot` and `env:raw-boot` at best UNKNOWN, and so
-   does a change it makes to `sec_boot`. With `CONFIG_BOOTCOUNT_LIMIT` not
-   off, `altbootcmd` is walked as another path in place of `bootcmd`. `boot` and `bootd`
-   walk `bootcmd`; `bootmenu`, and a command name that is only an abbreviation
-   U-Boot would expand, may run anything. A `${var}` command name or a `run`
-   target is walked with every value an unresolved `#if` may give it, and
-   with the value a `setenv`, `env set`, `env delete` or hush `name=value`
-   earlier on the path gives it (an assignment that may be skipped keeps the
-   old values too). A value with a `$` expansion, or one set by `setexpr`,
-   `askenv`, `editenv`, `env ask`, `env edit` or any other command that is not
-   modelled (its literal arguments and the variables loads set are treated
-   as written), is not followed, and after `env import`, `env default`, `env
-   load`, `env select` or an unknown `env` subcommand no variable is known.
-   A command name or `run` target that is an expansion nothing resolves may
-   run anything: the walk continues past it and the item is never CLOSED.
-   `env:raw-boot` reads every value with each run-time assignment any value
-   makes applied, and is UNKNOWN when a command name in it is not followed. An
-   `#include` is read where it stands, so a `+=` in it appends to the value set
-   before it, and under an unresolved `#if` everything it sets is uncertain.
-   Only `CONFIG_` symbols are resolved: an `#ifdef` or `#ifndef` on any other
-   symbol (a header the checker does not read may define it), or a condition
-   on a symbol the environment files `#define` or `#undef`, is unresolved, so
-   both branches are read and a WARN line names it.
-   The `.env` file goes through the C preprocessor, so a name `#define`d in it
-   or a `CONFIG_` symbol is replaced wherever it stands as a word of a
-   variable name or value (`#define START source` makes `bootcmd=START
-   ${loadaddr}` source first); what it becomes is not followed, so a WARN line
-   names each such use and no env item is CLOSED. Macros from the board
-   header that `config.h` pulls in are not read.
-   `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command
-   first, including after an authentication failed, and CLOSED only when the
-   AHAB path is reached, every path ends at it, after its failure with no
-   unauthenticated boot, or at `reset` or `poweroff`, and nothing on the way
-   was uncertain.
-   `BOOTCOMMAND` read from the `.config` alone is OPEN when it names an
-   unauthenticated command or a `booti`, `bootz` or `bootm` not on
-   `${cntr_addr}`; UNKNOWN when it has a `run` target or a `${var}` command
-   (their values are in the environment) or a branch of it may skip the AHAB
-   path; and CLOSED only when the AHAB path is reached and every branch ends at
-   it or at `reset` or `poweroff`.
+3. The environment items are a text reading of the hush scripts, not an execution. The rules of that reading
+   are in [How the checker reads the environment](#how-the-checker-reads-the-environment).
 4. Kconfig was resolved with bison, flex and m4 built from their release
    archives (bison-3.8.2.tar.xz SHA-256
    `9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2`,
@@ -216,14 +149,113 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    m4-1.4.19.tar.xz `63aede5c6d33b6d9b13511cd0be2cac046f2e70fd0a07aa9573a04a82783af96`),
    not with the Yocto build's `bison-native` and `flex-native`. The `.config`
    was not compared with one from a BitBake run.
-5. Only the default `sd` U-Boot config was read; the `fspi` and `sd-ecc`
-   variants and the SPL symbols were not judged.
+5. Only the defconfig of the `sd` and `sd-ecc` U-Boot configs was read; the
+   `fspi` variant and the SPL symbols were not judged.
 
-## Using the checker
+## What the checker prints
 
-`scripts/uboot-posture-check.py --help` gives the options. It reads a resolved
-`.config`, or a defconfig with `--defconfig` (it then prints
-`WARN unresolved: Kconfig defaults not applied` and reports an absent symbol as
-UNKNOWN), and with `--env` a board `.env` file. It writes and fetches nothing.
-`--strict` exits 1 when any item is OPEN or UNKNOWN; a usage error, a missing
-file or a malformed line exits 2. `test/uboot_posture_check_test.sh` covers it.
+The arguments and exit codes are in [cli.md](cli.md#uboot-posture-checkpy). The checker prints its WARN
+lines, then one line for each item, then a summary:
+
+```
+OPEN CMD_FUSE got=y want=n (§5.3, owner Q4)
+SUMMARY uboot-posture: 1 closed, 25 open, 0 unknown
+```
+
+- `CLOSED`: the setting has the closing value. `OPEN`: it does not. `UNKNOWN`: the input does not show it.
+- `§5.1` is the stored environment, `§5.2` the prompt and autoboot, `§5.3` the boot paths.
+- `owner Q<k>` names the open choice the item belongs to: `Q1` how the kernel is authenticated, `Q2` the
+  stored environment, `Q3` the prompt, `Q4` the boot paths. They are questions 69, 70, 71 and 72 of
+  [owner-questions.md](../owner-questions.md), all open.
+
+There are 23 items from the configuration, and 26 with `--env`.
+
+Example, on the pinned U-Boot unpacked in `<uboot>`, without resolving Kconfig:
+
+```sh
+scripts/uboot-posture-check.py --defconfig \
+    --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env --include-dir <uboot>/include \
+    <uboot>/configs/imx95_19x19_frdm_pro_defconfig
+```
+
+This form reports `0 closed, 10 open, 16 unknown`, because the defaults Kconfig sets are not known.
+`test/uboot_posture_check_test.sh` covers the checker.
+
+## How the checker reads the environment
+
+The checker walks the boot commands as text. It runs nothing.
+
+**Commands and branches**
+
+- Commands are split on `;`, newlines, `&&` and `||`. A command after `&&` or `||` may run or be skipped, so
+  the walk takes both.
+- A backslash quotes the next character, inside double quotes too. `!`, `{ }` and `( )` groups run their
+  commands in order.
+- Every branch of `if`/`elif`/`else`, `while`/`until` and `for` is walked. An `if` without `else` also continues
+  past its last condition. A loop also continues past each test of its condition, and a `for` body may not run at
+  all. A loop body is walked again with the values its last pass set, the `for` variable holding each word of its
+  list.
+- A path ends at its first unauthenticated boot command, or at `reset` or `poweroff`.
+- Syntax the walk does not follow (`case`, `select`, function definitions, `break`, `continue`, `[[`, a single `|`
+  or `&`, backtick substitution) leaves every later hit uncertain and every variable unknown, so the item is
+  never CLOSED.
+
+**Authentication**
+
+- An authentication is `auth_cntr`, or `booti`, `bootz` or `bootm` of `${cntr_addr}`. It may fail and return, so
+  the path also goes on past it. An unauthenticated boot reached there makes the item OPEN. A path that ends after
+  a failed authentication boots nothing.
+- An unauthenticated boot command is any hand-off to code no AHAB check covered: `bootflow`, `source`, `sysboot`,
+  `bootefi`, `pxe`, a `booti`, `bootz` or `bootm` not on `${cntr_addr}`, `go`, `bootelf`, `bootvx`, `zboot`,
+  `boota`, `bootaux`, `fastboot`, `sdp`, `cpu ... release`, `rproc start`, and a network or disk load while
+  `autostart` is set. When `autostart` is not followed, the item is never CLOSED.
+- A command name counts up to its first dot (`go.l` is `go`). A `cpu`, `rproc` or `env` subcommand also counts by
+  any prefix (`cpu 1 rel`, `env im`).
+
+**Which variables are walked**
+
+- With `CONFIG_USE_PREBOOT` on (or, with `--defconfig`, not known), `preboot` (or `CONFIG_PREBOOT`) is walked
+  first, and the variables it sets carry into `bootcmd`. A failed authentication in it ends only `preboot`.
+- An unauthenticated command that `preboot` reaches makes `env:bootcmd-order` OPEN and leaves `env:sec_boot` and
+  `env:raw-boot` at best UNKNOWN. A change `preboot` makes to `sec_boot` leaves only `env:sec_boot` at best
+  UNKNOWN.
+- With `CONFIG_BOOTCOUNT_LIMIT` not off, `altbootcmd` is walked as another path in place of `bootcmd`.
+- `boot` and `bootd` walk `bootcmd`. `bootmenu`, and a command name that is only an abbreviation U-Boot would
+  expand, may run anything.
+
+**Variable values**
+
+- A `${var}` command name or a `run` target is walked with every value an unresolved `#if` may give it, and with
+  the value a `setenv`, `env set`, `env delete` or hush `name=value` earlier on the path gives it. An assignment
+  that may be skipped keeps the old values too.
+- A value with a `$` expansion, or one set by `setexpr`, `askenv`, `editenv`, `env ask`, `env edit` or any other
+  command that is not modelled, is not followed. The literal arguments of such a command and the variables loads
+  set are treated as written. After `env import`, `env default`, `env load`, `env select` or an unknown `env`
+  subcommand no variable is known.
+- A command name or `run` target that is an expansion nothing resolves may run anything: the walk continues past
+  it and the item is never CLOSED.
+
+**The `.env` file**
+
+- An `#include` is read where it stands, so a `+=` in it appends to the value set before it. Under an unresolved
+  `#if` everything it sets is uncertain.
+- Only `CONFIG_` symbols are resolved. An `#ifdef` or `#ifndef` on any other symbol, or a condition on a symbol the
+  environment files `#define` or `#undef`, is unresolved: both branches are read and a WARN line names it.
+- The file goes through the C preprocessor, so a name `#define`d in it or a `CONFIG_` symbol is replaced wherever
+  it stands as a word of a variable name or value (`#define START source` makes `bootcmd=START ${loadaddr}` source
+  first). What it becomes is not followed: a WARN line names each such use and no environment item is CLOSED.
+- Macros from the board header that `config.h` pulls in are not read.
+
+**The state of each item**
+
+- `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command first, including after an
+  authentication failed. It is CLOSED only when the AHAB path is reached, nothing on the way was uncertain, and
+  every path ends at the AHAB path, after its failure with no unauthenticated boot, or at `reset` or `poweroff`.
+  It is UNKNOWN (`no-boot-path-found`) when the walk finds no boot path.
+- `env:raw-boot` reads every value with each run-time assignment any value makes applied. It is UNKNOWN when a
+  command name in it is not followed.
+- `BOOTCOMMAND`, read from the `.config` alone, is OPEN when it names an unauthenticated command or a `booti`,
+  `bootz` or `bootm` not on `${cntr_addr}`. It is CLOSED only when the AHAB path is reached and every branch ends
+  at it or at `reset` or `poweroff`. Otherwise it is UNKNOWN: it is unset, has a `run` target or a `${var}`
+  command (their values are in the environment), uses syntax the walk does not follow, or has a branch that may
+  skip the AHAB path.

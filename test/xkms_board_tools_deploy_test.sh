@@ -9,6 +9,14 @@
 D "$tmp/u.log" --help
 ok "deploy --help exits 0" [ "$RC" = 0 ]
 ok "deploy --help names --rollback" out_has "$tmp/u.log" "--rollback"
+ok "deploy --help: a failure or an interruption from the install on restores" out_has "$tmp/u.log" "from the install on restores the backup and restarts xkmsd"
+ok "deploy --help: an earlier one installs nothing" out_has "$tmp/u.log" "one installs nothing, and starts xkmsd again if it was stopped"
+ok "deploy --help: not every failure restores the backup" out_lacks "$tmp/u.log" "on any failure restore the backup"
+ok "deploy --help: the exit statuses of an interruption" out_has "$tmp/u.log" "after an interruption 129 (HUP),
+130 (INT, Ctrl-C) or 143 (TERM)"
+ok "deploy --help: what cannot be caught" out_has "$tmp/u.log" "KILL, a lost network or a power cut cannot be caught"
+ok "deploy --help: XKMS_UI_HOST applies to every listener" out_has "$tmp/u.log" "XKMS_UI_HOST replaces the address the probes use, whatever address the daemon"
+ok "deploy --help: XKMS_UI_HOST is not for a wildcard listener only" out_lacks "$tmp/u.log" "a wildcard address"
 : >"$FAKE_SSH_LOG"
 XKMS_STAMP=20260101T000000Z D "$tmp/dry.log" --dry-run board.invalid "$tmp/b-new"
 ok "deploy --dry-run exits 0" [ "$RC" = 0 ]
@@ -310,6 +318,10 @@ ok "real TLS: openssl s_server listens on 127.0.0.1" [ -n "$tlsport" ]
 ok "real TLS: a --cacert probe by a name the cert does not carry fails the name check (60)" bash -c 'https_proxy=http://127.0.0.1:1 "$1/curl" --noproxy "*" -s -o /dev/null --max-time 5 --cacert "$2" --resolve "other-$4:$3:127.0.0.1" "https://other-$4:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport" "$bootname"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; curl() { printf "%s " "$@" >"$R/args"; command curl "$@"; }; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ] && [[ $(<"$R/args") == *" --resolve $5:$3:127.0.0.1 "*" https://$5:$3/ "* ]]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools" "$bootname"
+# a proxy in the environment (a closed port here) is never used; no_proxy is
+# cleared, so an exemption for 127.0.0.1 cannot pass the case by itself
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "real TLS: the deploy's probe ignores a proxy in the environment" bash -c 'eval "$1"; R=$2; PATH=$4; unset no_proxy NO_PROXY; export https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1; r_init; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "real TLS: the CA-bundle path is unchanged (no bundle, no request)" bash -c 'eval "$1"; R=$2; r_init; r_curl --max-time 5 "https://127.0.0.1:$3/"; [ $? = 77 ]' _ "$fns" "$R" "$tlsport"
 [ -z "$sp" ] || { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || :; }

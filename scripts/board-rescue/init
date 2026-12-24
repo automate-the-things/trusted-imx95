@@ -108,12 +108,16 @@ REHEARSE_HEADROOM_MIB=128
 RESCUE_CHUNK=1048576
 # There is one listener, so one client can shut every other one out: a
 # connection must send its "auth" line within RESCUE_AUTH_SECS of being
-# accepted, and an authenticated one is dropped RESCUE_LIFE_SECS later (6 h
-# covers writing a 64 GB eMMC at 3 MB/s). A connection watchdog (--watchdog,
-# not the hardware watchdog of --wdog-feed) enforces both, because the shell
-# builtin read has no deadline in every sh.
+# accepted, and an authenticated one is dropped RESCUE_LIFE_SECS later
+# (rescue.life on the command line, which restore.sh sizes to the restore;
+# LIFE_DEFAULT without it: main sets it with life_secs). A connection
+# watchdog (--watchdog, not the hardware watchdog of --wdog-feed) enforces
+# both, because the shell builtin read has no deadline in every sh.
 RESCUE_AUTH_SECS=${RESCUE_AUTH_SECS:-30}
-RESCUE_LIFE_SECS=${RESCUE_LIFE_SECS:-21600}
+LIFE_DEFAULT=21600
+LIFE_MIN=600
+LIFE_MAX=86400
+RESCUE_LIFE_SECS=${RESCUE_LIFE_SECS:-$LIFE_DEFAULT}
 PATH=${PATH:+$PATH:}/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
@@ -808,6 +812,13 @@ wdog_secs() {
 	echo "$2"
 }
 
+# life_secs: the connection lifetime, rescue.life from the command line read by
+# cmdline_read, with the rules of wdog_secs: LIFE_DEFAULT unless it is a number
+# of seconds from LIFE_MIN to LIFE_MAX. Never "no limit".
+life_secs() {
+	wdog_secs rescue.life "$LIFE_DEFAULT" "$LIFE_MIN" "$LIFE_MAX"
+}
+
 # wdog_interval: how often the feeder writes, a quarter of the watchdog's
 # timeout (RESCUE_WDOG_SYS/timeout) and at least 1 s; 1 s when the timeout
 # cannot be read.
@@ -933,7 +944,9 @@ main() {
 	# The mode and the device directories are fixed here, before the
 	# listener starts, and every handler inherits them.
 	select_mode
-	export RESCUE_MODE RESCUE_DEV_DIR RESCUE_SYS_DIR
+	# select_mode has read the command line: the connection lifetime too.
+	RESCUE_LIFE_SECS=$(life_secs)
+	export RESCUE_MODE RESCUE_DEV_DIR RESCUE_SYS_DIR RESCUE_LIFE_SECS
 	log "mode $RESCUE_MODE"
 	if [ "$RESCUE_MODE" = emmc ]; then
 		n=0
@@ -990,6 +1003,12 @@ case ${1:-} in
 --load-modules)
 	# The tests: main's module step on RESCUE_MOD_DIR, insmod on PATH.
 	load_modules
+	exit 0
+	;;
+--life-secs)
+	# The tests: main's connection lifetime from RESCUE_CMDLINE.
+	cmdline_read || log "cmdline: cannot read $RESCUE_CMDLINE"
+	life_secs
 	exit 0
 	;;
 --wdog-feed)

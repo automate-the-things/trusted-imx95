@@ -194,6 +194,8 @@ recipe_ok() {
 	esac
 	while IFS= read -r l; do
 		case $l in '#'*) continue ;; esac
+		# the licence text of OE-core, not a fetched file
+		[ "$l" != 'LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"' ] || continue
 		case $l in *file://*)
 			case $l in *file://10-xkmsd-port0.network* | *file://10-xkmsd-port1.network*) ;; *)
 				echo "fetches another file: $l"
@@ -327,6 +329,8 @@ printf '%s\n' "${t0//inherit allarch/inherit nopackages}" >"$scratch/arch.bb"
 neg "negative: recipe not allarch" recipe_ok "$scratch/arch.bb"
 printf '%s\n' "$t0" 'SRC_URI += "file://other.network"' >"$scratch/src.bb"
 neg "negative: recipe fetches a third file" recipe_ok "$scratch/src.bb"
+printf '%s\n' "${t0//73f1eb20/73f1eb21}" >"$scratch/lic.bb"
+neg "negative: recipe names another licence checksum" recipe_ok "$scratch/lic.bb"
 printf '%s\n' "$t0" '    install -m 0644 ${UNPACKDIR}/other.conf ${D}${sysconfdir}/' >"$scratch/inst.bb"
 neg "negative: recipe installs another file" recipe_ok "$scratch/inst.bb"
 printf '%s\n' "$t0" 'SYSTEMD_SERVICE:${PN} = "x.service"' >"$scratch/unit.bb"

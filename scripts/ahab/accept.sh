@@ -29,8 +29,6 @@ root=$(cd "$here/../.." && pwd -P)
 . "$here/policy-num.sh"
 FAMILY=mimx9596
 REVISION=b0
-# The policy fields that are trust anchors: stage 2.2's, never stage 2.3's.
-ANCHORS='srk_table_hash|pqc_srk_table_hash'
 
 usage() {
 	echo "accept: $*" >&2
@@ -254,6 +252,9 @@ mismatches() {
 	return 0
 }
 
+# anchor_mismatches: the MISMATCH lines of the trust anchors, stage 2.2's.
+anchor_mismatches() { mismatches 'srk_table_hash|pqc_srk_table_hash'; }
+
 compared() {
 	local l
 	while IFS= read -r l; do
@@ -266,7 +267,7 @@ stage22() {
 	local m
 	policycheck
 	compared || early 2.2
-	m=$(mismatches "$ANCHORS")
+	m=$(anchor_mismatches)
 	if [ -n "$m" ]; then
 		printf '%s\n' "$m" >"$work/policy.ev"
 		reject 2.2 anchor "${m%%$'\n'*}" "$work/policy.ev"
@@ -323,7 +324,7 @@ stage23() {
 	fi
 	# Anything else policy-check.sh refused is a rejection too: never accept
 	# on a failed check. Run alone, 2.3 leaves an anchor mismatch to 2.2.
-	[ "$pc_rc" = 0 ] || [ -n "$(mismatches "$ANCHORS")" ] || { tail -n 5 "$work/policy.log" >"$work/policy.ev"; reject 2.3 policy "policy-check.sh failed" "$work/policy.ev"; }
+	[ "$pc_rc" = 0 ] || [ -n "$(anchor_mismatches)" ] || { tail -n 5 "$work/policy.log" >"$work/policy.ev"; reject 2.3 policy "policy-check.sh failed" "$work/policy.ev"; }
 	echo "stage 2.3: PASS"
 }
 

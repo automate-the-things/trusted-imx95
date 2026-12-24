@@ -553,15 +553,23 @@ for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/dist
 done
 expect "no platform-image file overrides the epoch, the rootfs timestamp or create-spdx" test "$ovr" -eq 0
 
-# Every assignment is preceded by a comment citing docs/platform-image/build.md or another design note
-# (a path ending .md) or saying MISSING.
+# Every assignment is preceded by a comment that cites docs/platform-image/build.md or another path ending .md, a page
+# under https://docs.yoctoproject.org/ or a class of a layer manifest.lock pins (meta-x/classes/y.bbclass), or that says
+# MISSING.
+class_re='(^|[^A-Za-z0-9_/-])(meta-[a-z0-9-]+)/([a-z0-9-]+/)*classes[a-z-]*/[A-Za-z0-9_-]+\.bbclass'
+cites() { # comment line: does it name a source or say MISSING
+	case $1 in *.md* | *MISSING* | *https://docs.yoctoproject.org/[a-z0-9]*) return 0 ;; esac
+	[[ $1 =~ $class_re ]] || return 1
+	local name=${BASH_REMATCH[2]//-/_}
+	[ -n "${seen[layer_${name}_commit]:-}" ]
+}
 assign_re='^[A-Za-z_][A-Za-z0-9_.:-]*[[:space:]]*[?:+.]*='
 uncited_count() { # file: how many assignments lack a citing comment above them
 	local l cited=0 uncited=0 prev=
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		'#'*)
-			[[ $l == *.md* || $l == *MISSING* ]] && cited=1
+			if cites "$l"; then cited=1; fi
 			prev=c
 			continue
 			;;
@@ -575,13 +583,62 @@ uncited_count() { # file: how many assignments lack a citing comment above them
 	echo "$uncited"
 }
 for f in "$img" "$dbg" "$distro"; do
-	expect "every assignment in ${f##*/} cites a design note or MISSING" test "$(uncited_count "$f")" -eq 0
+	expect "every assignment in ${f##*/} cites a design note, a Yocto page, a pinned class or MISSING" test "$(uncited_count "$f")" -eq 0
 done
 uf=$(mktemp)
 printf '# a comment that cites nothing\nFOO = "bar"\n' >"$uf"
 neg "an assignment whose comment cites nothing is refused" test "$(uncited_count "$uf")" -eq 0
 printf '# docs/platform-image/build.md: the reason\nFOO = "bar"\n' >"$uf"
 expect "an assignment whose comment cites a docs/ path is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# https://docs.yoctoproject.org/6.0/ref-manual/variables.html#term-FOO\nFOO = "bar"\n' >"$uf"
+expect "an assignment whose comment cites a Yocto documentation page is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# meta-virtualization/classes/foo.bbclass at the pinned commit\nFOO = "bar"\n' >"$uf"
+expect "an assignment whose comment cites a class of a pinned layer is accepted" test "$(uncited_count "$uf")" -eq 0
+printf '# meta-nosuch/classes/foo.bbclass\nFOO = "bar"\n' >"$uf"
+neg "an assignment whose comment cites a class of a layer with no pin is refused" test "$(uncited_count "$uf")" -eq 0
+
+# The six settings the distro takes from the Yocto documentation and the layers' own files, as whole lines.
+settings=('DISTROOVERRIDES = "fsl"' 'DEFAULTTUNE:mx95-nxp-bsp ?= "armv8-2a-crypto"'
+	'DISTRO_FEATURES:append = " pam"' 'SKIP_META_SECURITY_SANITY_CHECK = "1"'
+	'SKIP_META_TPM_SANITY_CHECK = "1"' 'SKIP_META_VIRT_SANITY_CHECK = "1"')
+# check_settings FILE: each line of settings is there exactly once, and no other line starts with its name as written
+# there (override suffix included) followed by a space, a colon or an operator. Other spellings are not looked for.
+check_settings() {
+	local want l key n
+	for want in "${settings[@]}"; do
+		key=${want%% *} n=0
+		while IFS= read -r l || [ -n "$l" ]; do
+			case $l in
+			"$want") n=$((n + 1)) ;;
+			"$key"[\ :?+.=]*) return 1 ;;
+			esac
+		done <"$1"
+		[ "$n" -eq 1 ] || return 1
+	done
+}
+expect "the distro sets the six documented settings to their values" check_settings "$distro"
+for want in "${settings[@]}"; do
+	key=${want%% *} other="${want%%\"*}\"other\"" was=0 now=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [ "$l" = "$want" ]; then l=$other; fi
+		printf '%s\n' "$l"
+	done <"$distro" >"$uf"
+	while IFS= read -r l; do
+		case $l in "$want") was=$((was + 1)) ;; "$other") now=$((now + 1)) ;; esac
+	done <"$uf"
+	expect "the copy has another value of $key" test "$was" -eq 0 -a "$now" -eq 1
+	neg "a changed $key is caught" check_settings "$uf"
+done
+
+no_vendor_base() { # file: no comment names the vendor's base distro file
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*fsl-imx-base.inc*) return 1 ;; esac
+	done <"$1"
+}
+expect "no comment of the distro names fsl-imx-base.inc" no_vendor_base "$distro"
+{ cat "$distro"; printf '# from fsl-imx-base.inc\n'; } >"$uf"
+neg "a comment that names fsl-imx-base.inc is caught" no_vendor_base "$uf"
 rm -f "$uf"
 
 # scripts/platform-image-fetch.sh against a local file:// stub, no network.
@@ -816,5 +873,54 @@ cp "$bsp"/imx-system-manager/files/*.patch "$nt/layer/files/"
 printf '%s\n' '--- a/x' '+++ b/x' '@@ -1 +1 @@' '-a' '+b' >"$nt/layer/files/0100-no-status.patch"
 neg "a layer patch without an Upstream-Status line is caught" patches_have_status "$nt/layer"
 rm -rf "$nt/layer"
+
+# The layer's own recipes are AGPL-3.0-only, with the checksum of that licence
+# text in OE-core at layer_openembedded_core_commit of manifest.lock.
+own_recipes='recipes-core/debug-ssh/trusted-imx95-debug-ssh-key_1.0.bb
+recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb
+recipes-core/systemd-watchdog/systemd-watchdog.bb
+recipes-security/enclave-access/enclave-access.bb
+recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb
+recipes-security/gbe-network/gbe-network.bb
+recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb
+recipes-security/ima/trusted-imx95-ima-policy_1.0.bb
+recipes-security/optee/trusted-imx95-tee-nv_1.0.bb
+recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb
+recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb'
+# shellcheck disable=SC2016 # a bitbake variable, literal
+own_chksum='LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"'
+# own_licence LAYER: true when no recipe says CLOSED or MIT, every AGPL-3.0-only
+# recipe that names COMMON_LICENSE_DIR has the checksum line, and each of
+# own_recipes is such a recipe.
+own_licence() {
+	local r l agpl common sum found=$'\n'
+	while IFS= read -r r; do
+		agpl=0 common=0 sum=0
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ ! $l =~ ^LICENSE[^=]*=.*(CLOSED|MIT) ]] || { echo "$r: $l"; return 1; }
+			case $l in
+			'#'*) ;;
+			'LICENSE = "AGPL-3.0-only"') agpl=1 ;;
+			"$own_chksum") common=1 sum=1 ;;
+			*COMMON_LICENSE_DIR*) common=1 ;;
+			esac
+		done <"$r"
+		[ "$agpl$common" = 11 ] || continue
+		[ "$sum" -eq 1 ] || { echo "$r: another licence checksum"; return 1; }
+		found+=${r#"$1"/}$'\n'
+	done < <(find "$1" -name '*.bb' -type f)
+	while IFS= read -r r; do
+		case $found in *$'\n'"$r"$'\n'*) ;; *) echo "$r: not an AGPL-3.0-only recipe"; return 1 ;; esac
+	done <<<"$own_recipes"
+}
+expect "the layer's own recipes are AGPL-3.0-only with the checksum of the licence text" own_licence "$ROOT/platform-image"
+cp -R "$ROOT/platform-image" "$nt/pi"
+sed -i 's/md5=73f1eb20/md5=73f1eb21/' "$nt/pi/recipes-security/gbe-network/gbe-network.bb"
+neg "a licence checksum with one digit changed is caught" own_licence "$nt/pi"
+rm -rf "$nt/pi"
+cp -R "$ROOT/platform-image" "$nt/pi"
+sed -i 's/^LICENSE = .*/LICENSE = "CLOSED"/' "$nt/pi/recipes-security/gbe-network/gbe-network.bb"
+neg "a recipe that says CLOSED is caught" own_licence "$nt/pi"
+rm -rf "$nt/pi"
 
 finish

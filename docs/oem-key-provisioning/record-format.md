@@ -1,10 +1,12 @@
 # Station record format
 
-> **Status: proposed, pending owner approval** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-01
-> A station-side proposal. The record schema and the registry belong to go-trusted-platform
-> ([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
+> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-The provisioning station (the owner's decision) leaves one record per device. This page proposes the fields of that record
+This page is a station-side proposal. The record schema and the registry belong to go-trusted-platform
+([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
+
+The provisioning station leaves one record per device. This page proposes the fields of that record
 and what it must never hold. Until the owner answers, the checker uses these defaults for the record's open choices: the
 enclave UID is the key, with the board serial alongside; only a hash of each wrapped blob is kept,
 never the blob; the SRK lock state and the life-cycle state before and after are mandatory. They sit
@@ -60,8 +62,9 @@ Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-
 
 - **Per device, in this record:** `boot_image_digest` holds the digest of the signed boot image this device
   loaded at the pre-close gate, read back from that boot. It is SHA-256 (64 characters) or SHA-512 (128
-  characters) of the image as shipped, lowercase hex, like the other hash fields; the checker refuses any
-  other width. A record without it is refused, in pre-close mode too.
+  characters) of the image as shipped, in lowercase hex. The checker refuses any other width and
+  any upper-case digit. It accepts upper-case hex in the SRK hashes and the public key hashes only. A record
+  without this field is refused. All of this holds in pre-close mode too.
 - **Per release, outside the record:** the expected digest is one value per release, computed with the same
   algorithm over the signed image to be shipped. It is a station input that comes with the release image,
   not a per-device fact, so no record field holds it.
@@ -72,23 +75,34 @@ Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-
 
 ## What the checker refuses
 
-> **Internal and test-only (owner default).** The checker is a test helper under `test/okp/`: nothing installs it,
+> **Internal and test-only.** The checker is a test helper under `test/okp/`: nothing installs it,
 > no Makefile target runs it, no SPEC row names it, and it is not a command of this repository.
 > `make test` runs it on the fixtures (test/okp_record_check_test.sh).
 
-The checker reads one record and touches no device. Valid, or each problem named by file and JSON
-path (never the value), or not JSON. It refuses:
+The checker reads one record and touches no device. It prints one line: `ok` for a valid record, or that the file is
+not readable JSON. For a refused record it prints one line per problem, with the file and the JSON path and never the
+value. The exit codes are 0 for a valid record, 1 for a refused one and 2 for a file that
+is not readable JSON or a usage error. It refuses:
 
+- a missing required field, or a value of the wrong type (a field the table does not name is accepted, and the secret
+  checks below still read it);
+- a silicon revision other than those in the table (case and surrounding whitespace are ignored);
 - a PEM or OpenSSH private-key header in any string or key name;
+- a key name that is itself plain hex or base64 of 32 bytes or more;
 - a key name on the deny list: private key, secret, session key, wrapped key, blob, token, password,
   API key, secure-object contents, names for a station credential, and names for an operator's
-  personal data (operator name, full name, email, phone; a value is never judged, so use a role);
+  personal data (operator name, full name, email, phone; a value is never judged, so use a role). A term matches
+  anywhere in the name; case and punctuation are ignored;
 - a string of plain hex or base64 of 32 bytes or more outside the declared hash fields;
-- a hash field whose width is wrong (256-bit on A0/A1, 512-bit on B0);
+- an SRK hash whose width does not match the silicon revision (256-bit on A0/A1, 512-bit on B0), and a public key
+  hash that is not hex of 64 or 128 characters. Upper case is accepted in these fields;
+- a boot image digest that is not lowercase hex of 64 or 128 characters;
 - malformed nested evidence: a lock state that is not true or false (or an empty lock object), a step
   time that is not an RFC 3339 timestamp with a zone, and a payload hash that is null, not a string, or
   not lowercase hex of 64 or 128 characters. Each is named by its path; the member's name and value are
   not printed.
+
+It does not refuse a non-empty `ahab_events` list outside pre-close mode, or a `pqc_srk_hash` on A0 or A1.
 
 ## Device evidence in a record
 
@@ -104,12 +118,16 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 
 ## Pre-close mode
 
-> **Internal and test-only; no public surface.** A second mode of the same test helper, used only by
-> `test/okp_pre_close_test.sh`, reads one JSON file and runs nothing against a device. It checks a
+> **Internal and test-only; no public surface.** A second mode of the same test helper, used only by tests
+> (`test/okp_pre_close_test.sh`, `test/okp_record_check_test.sh` and `test/public_surface_golden_test.sh`), reads
+> one JSON file and runs nothing against a device. It checks a
 > record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
 > ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
 > `spsdk_version`, `public_keys`, `soc_revision` and `boot_image_digest` are present. `life_cycle_after`, `outcome` and
-> `step_times` are not required, since such a record cannot hold them. The ordinary field, hash-width and
-> secret checks still run.
+> `step_times` are not required, since such a record cannot hold them. Every other required field of the table is
+> still required, and the ordinary field, hash-width and secret checks still run.
+
+A third mode, `--fields`, prints the field names of the table, one per line, for the public-surface list and reads no
+record; `test/public_surface_golden_test.sh` uses it.
 
 There is no public target and no public invocation. Owner question (proposed, pending owner approval): whether the SPEC row should name this record.
