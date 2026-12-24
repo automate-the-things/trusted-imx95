@@ -421,6 +421,9 @@ def main(argv):
     except OSError as err:
         print(f"okp-policy-check: {err}", file=sys.stderr)
         return 2
+    except UnicodeDecodeError as err:  # its text does not name the file
+        print(f"okp-policy-check: {argv[1]}: {err}", file=sys.stderr)
+        return 2
     for fault in step_table_faults():
         print(f"okp-policy-check: {fault}", file=sys.stderr)
         return 2
