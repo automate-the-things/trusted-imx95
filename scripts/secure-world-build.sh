@@ -255,15 +255,15 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 case "${pin[TFA_REPO]}" in
 https://github.com/nxp-imx/imx-atf.git)
 	[[ "${pin[TFA_TAG]}" =~ ^lf-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C (owner ruling 1234)"
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C"
 	# The imx-atf tag of the BSP release: the BL31 is the release's own.
 	[ "${pin[TFA_TAG]}" = "${pin[LF_RELEASE]}" ] ||
-		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]} (owner ruling 1234)"
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]}"
 	;;
-*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source (owner ruling 1234)" ;;
+*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source" ;;
 esac
 [ "${pin[OPTEE_REPO]}" = https://github.com/nxp-imx/imx-optee-os.git ] ||
-	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
+	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git"
 
 # --- The fTPM NV storage -------------------------------------------------------
 # One selector for the platform image and this build (the owner's decision):

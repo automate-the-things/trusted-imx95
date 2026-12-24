@@ -91,7 +91,7 @@ def main(argv):
         return 0
     print(f"spec-roadmap-check: FAIL, {len(errs)} mismatch(es)")
     for e in errs:
-        print(f"::error::SPEC/ROADMAP agreement (handbook roadmap.md §2a): {e}")
+        print(f"::error::SPEC/ROADMAP agreement: {e}")
     return 1
 
 
