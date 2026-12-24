@@ -73,7 +73,8 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 - The custody model is tested before any real HSM: `make ahab-hsm-test` signs the Cortex-M7 container
   through SPSDK's `proxy` signature provider with a test HSM that holds the private key and receives
   only a digest (SHA-384 for the default P-384 keys, SHA-256 for P-256), never the container; the build holds public keys only
-  ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
+  ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)). With `AHAB_TEST_PQC` set, a second test HSM
+  adds an ML-DSA signature; it is sent the signed bytes of the container and hashes them itself.
 - A release image is signed by `make boot-image` through an external SPSDK signature provider (`BI_SIGNER`),
   never a key file, from real, pinned inputs only, and accepted by `scripts/ahab/accept.sh` against the reviewed
   policy file in `BI_POLICY`, which has no default ([signing-pipeline.md](signing-pipeline.md#external-signer)).

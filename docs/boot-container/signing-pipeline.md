@@ -6,7 +6,8 @@
 This page describes how the host builds, signs and checks AHAB containers for the `boot-container` row
 of [docs/SPEC.md](../SPEC.md). The signing tool is SPSDK 3.15.0 and the chip is the i.MX 95 B0 (SPSDK
 family `mimx9596`, revision `b0`). Signatures are ECDSA: P-384 by default, P-256 on request in the test
-targets, and P-256, P-384 or P-521 through the [external signer](#external-signer). Every command,
+targets, and P-256, P-384 or P-521 through the [external signer](#external-signer). One test run adds an
+ML-DSA signature, the [hybrid container](#hybrid-container). Every command,
 option, default and exit code is in [cli.md](cli.md).
 
 `make ahab-sign-test` builds one AHAB OEM container around a random test payload, signs it with a

@@ -56,7 +56,7 @@ All of these run in the coverage job.
 | Policy and manifest: keys, contents, the floors for `fuse_version` and `sw_version` | `test/ahab_policy_test.sh` |
 | Changed containers and key tables | `test/ahab_tamper_test.sh` |
 | Signing with test keys, the Cortex-M7 container included; the option table of the read-only `nxpele` wrapper | `test/ahab_sign_test.sh` |
-| Signing through a test HSM; no fallback to a key file; the test HSM's own refusals, and its ML-DSA signatures on a plain message (no container) | `test/ahab_hsm_test.sh` |
+| Signing through a test HSM; no fallback to a key file; the test HSM's own refusals; its ML-DSA signatures on a plain message; a hybrid container, ECDSA P-384 and ML-DSA, signed through two test HSMs, with a changed byte in either signature refused | `test/ahab_hsm_test.sh` |
 | The layout, by a checker that does not use SPSDK | `test/ahab_rm_layout_test.sh` |
 | The key set, the key-table hash and the deny list of test keys | `test/ahab_key_set_test.sh`, `test/srk_hash_check_test.sh`, `test/srk_denylist_test.sh` |
 | The whole boot image, and the external signer | `test/boot_image_test.sh`, `test/boot_image_sign_test.sh` |

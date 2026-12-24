@@ -35,6 +35,7 @@ These environment variables apply to several commands:
 | Variable | Type | Default | Read by |
 |---|---|---|---|
 | `AHAB_TEST_CURVE` | `secp256r1` or `secp384r1` | `secp384r1` | `sign-test.sh`, `hsm-sign-test.sh`, `boot-image.sh`, `srk-hash-check.sh`; any other value is refused before a key is made |
+| `AHAB_TEST_PQC` | `mldsa65` or `mldsa87` | unset: ECDSA only | `hsm-sign-test.sh`; it needs the `secp384r1` curve, and any other value is refused before a key is made |
 | `AHAB_OUT_DIR` | directory | unset: the container is not kept | `sign-test.sh`, `hsm-sign-test.sh` |
 | `SPSDK_VENV` | directory outside the clone | see [`spsdk-venv.sh`](#spsdk-venvsh) | every command that uses SPSDK |
 | `TMPDIR` | directory outside the clone | the system default | every command that makes a work directory |
@@ -50,7 +51,7 @@ exit code 0 and fails with 2.
 |---|---|---|
 | `ahab-sign-test` | [`sign-test.sh`](#sign-testsh): build, sign and verify one container | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
 | `ahab-m7-test` | `sign-test.sh m7`: the same with one Cortex-M7 image entry | `M7_PAYLOAD` (file, optional), `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
-| `ahab-hsm-test` | [`hsm-sign-test.sh`](#hsm-sign-testsh): the key stays in a test HSM | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
+| `ahab-hsm-test` | [`hsm-sign-test.sh`](#hsm-sign-testsh): the key stays in a test HSM | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE`, `AHAB_TEST_PQC` |
 | `ahab-policy-test` | `test/ahab_policy_test.sh`: [`policy-check.sh`](#policy-checksh) on a test container | |
 | `ahab-tamper-test` | `test/ahab_tamper_test.sh`: altered containers must fail `nxpimage ahab verify` | |
 | `ahab-accept-test` | `test/ahab_accept_test.sh`: [`accept.sh`](#acceptsh) on the [negative fixtures](architecture.md#negative-fixtures) N1 to N13 and P1 | |
@@ -301,14 +302,21 @@ scripts/ahab/sign-test.sh verify /path/to/output/m7-container.bin
 
 `scripts/ahab/hsm-sign-test.sh` signs the Cortex-M7 container through SPSDK's
 `proxy` provider. A test HSM on the loopback address holds the key; the build
-directory holds public keys only.
+directory holds public keys only. With `AHAB_TEST_PQC` the container is
+[hybrid](signing-pipeline.md#hybrid-container): a second test HSM holds an ML-DSA
+key and makes a second signature.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `--hsm-key N` | 0 to 3 | 0 | the SRK the HSM holds. The container is signed with SRK 0, so any other value must fail |
 | `--no-hsm` | flag | off | starts no HSM; the run must fail, because there is no fallback to a key file |
+| `--pqc-hsm-key N` | 0 to 3 | 0 | the ML-DSA SRK the second HSM holds. The container is signed with SRK 0, so any other value must fail. Needs `AHAB_TEST_PQC` |
+| `--no-pqc-hsm` | flag | off | starts no second HSM; the run must fail. Needs `AHAB_TEST_PQC` |
 
-`AHAB_OUT_DIR` receives `m7-container.bin`.
+`AHAB_OUT_DIR` receives `m7-container.bin`; a hybrid run adds `srk0.pub` and
+`pqc-srk0.pub`, the public keys that verify its two signatures.
+
+Example: `AHAB_TEST_PQC=mldsa65 scripts/ahab/hsm-sign-test.sh`
 
 Exit codes: 0 signed and verified; 1 failed, refused or wrong usage.
 
@@ -706,6 +714,7 @@ python3 scripts/uboot-posture-check.py --strict /path/to/uboot-build/.config
   `key-import-test.sh`, `msg-sig-check.py`, `key-import-check.py`,
   `enclave-double.py`, `okp-fixed-keys.py`, `okp-fixed-vectors-regen.sh`)
   belong to [OEM key provisioning](../oem-key-provisioning/architecture.md).
+  `hsm-sign-test.sh` also uses `msg-sig-check.py` to check a hybrid container.
 - `policy-num.sh`, `okp-msg-config.sh` and `bi-out-publish.sh` are sourced by
   other scripts, and `hsm-sign-test.sh`,
   `test/ahab_hsm_test.sh` and `test/boot_image_sign_test.sh` start `test-hsm.py`.
