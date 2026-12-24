@@ -57,9 +57,9 @@ click-option-group==0.5.10 \
     --hash=sha256:667f9dafdbe15f69c7e877e14c94175ab2e16b6a1ab4b7ffac51513ed624a8dc
 colorama==0.4.6 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
-crcmod-plus==2.3.6 \
-    --hash=sha256:0fa63621363bd0b9ea8434b87afd285f8699243df7f39cfde23bcd884285aab6 \
-    --hash=sha256:2f06347c9b1eeb7ed40262cec5c658fcaf189b5f213a446aacf1d3da545522da
+crcmod-plus==2.3.7 \
+    --hash=sha256:6c4cd50c3903d7adb8d857ad954e4a2f20d992b10c3d52aab8f8efe83db05193 \
+    --hash=sha256:e538d0e6707628880b058644fe8f33395f9647adc4be0a222586c3aef1ab13b7
 cryptography==51.0.1 \
     --hash=sha256:0555f595f0c11827b2560d7f426cb8e7f149647fea4c51c459145864aca46d4c \
     --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54 \
