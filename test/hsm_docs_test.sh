@@ -18,9 +18,29 @@ d_headings() {
 	done
 }
 
+# Prints the page with the quote marks of its standard banner removed, so a check for
+# "^>" finds every other quote. The banner is lines 3 and 4, after the title and a blank line.
+unquote_banner() {
+	awk '
+		NR == 1 { title = /^# / }
+		NR == 2 { title = title && $0 == "" }
+		NR == 3 && title && /^> \*\*Status: / { first = $0; held = 1; next }
+		held {
+			if ($0 == "> Conflicts with this document are defects. Fix them here first.") {
+				sub(/^> /, "", first)
+				sub(/^> /, "")
+			}
+			print first
+			held = 0
+		}
+		{ print }
+		END { if (held) print first }
+	' "$1"
+}
+
 d_words() {
 	grep -qi 'provisional' "$1" || echo "no provisional"
-	grep -q '^>' "$1" && echo "quoted block"
+	grep -q '^>' <(unquote_banner "$1") && echo "quoted block"
 	grep -qi 'closes' "$1" && echo "claims Closes"
 	local q r
 	q=$(grep -cE '^[0-9]+\. \*\*' "$1")
@@ -145,7 +165,7 @@ ip_sections() {
 }
 # The tag is cited once in the preamble and applies to every section.
 ip_tag() { grep -q 'lf-6.18.37-2.1.0' "$1" || echo "tag not cited"; }
-ip_words() { grep -inE '\b(shall|must|closes|fixes|resolves)\b|^>' "$1" || true; }
+ip_words() { grep -inE '\b(shall|must|closes|fixes|resolves)\b|^>' <(unquote_banner "$1") || true; }
 ip_private() { grep -nE '/home/|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$1" || true; }
 
 if [ -f "$IP" ]; then pass "input-paths note exists"; else fail "input-paths note exists"; fi
@@ -188,6 +208,29 @@ for s in "Slice 12 adds the reader." "This is plan 26 work." "Checked at step B4
 	"$TMPD/a55-neg.md:$n:"*) pass "negative: history wording detected: $s" ;;
 	*) fail "negative: history wording detected: $s: got '$NEG'" ;;
 	esac
+done
+rm -rf "$TMPD"
+
+# Block 6: the standard banner is the only quote a note may carry.
+# Negative: each other quote on a temp copy of a note is found by that note's word check.
+quote_neg() { # check page case awk-program
+	local out
+	awk "$4" "$2" >"$TMPD/quote.md"
+	out=$("$1" "$TMPD/quote.md")
+	case "$out" in
+	*"quoted block"* | *":>"*) pass "negative: $3 detected: ${2##*/}" ;;
+	*) fail "negative: $3 detected: ${2##*/}: got '$out'" ;;
+	esac
+}
+TMPD=$(mktemp -d)
+# shellcheck disable=SC2016 # awk programs
+for p in "d_words $DESIGN" "d_words $TR" "ip_words $IP"; do
+	c=${p%% *}
+	p=${p#* }
+	quote_neg "$c" "$p" "quote in the body" '{ print } END { print ""; print "> A quote." }'
+	quote_neg "$c" "$p" "quote right after the banner" '{ print } NR == 4 { print "> A quote." }'
+	quote_neg "$c" "$p" "banner with a wrong first line" 'NR == 3 { $0 = "> **State: NORMATIVE**" } { print }'
+	quote_neg "$c" "$p" "banner with a wrong second line" 'NR == 4 { $0 = $0 " More." } { print }'
 done
 rm -rf "$TMPD"
 

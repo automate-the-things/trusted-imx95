@@ -15,7 +15,10 @@
 #       it fails the run;
 #   (h) AHAB_TEST_CURVE secp256r1 and secp384r1: the run signs through the HSM
 #       with the key set's hash (SHA-256, SHA-384) and the container verifies;
-#       any other curve is refused by name before a key is made.
+#       any other curve is refused by name before a key is made;
+#   (i) the test HSM on an ML-DSA key signs the whole data the pinned SPSDK's
+#       own proxy client sends, refuses a pre-hashed digest and logs why, and
+#       refuses an RSA key at start.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -144,6 +147,80 @@ run timeout 10 "$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" \
 check "(e) the test HSM refuses a P-521 key at start" nonzero \
 	"the key must be an ECDSA P-256 or P-384 private key"
 expect "(e) the test HSM on a P-521 key never listens" [ ! -e "$hsm/secp521r1/port" ]
+
+# (i) The test HSM on an ML-DSA key, reached through the pinned SPSDK's own
+# proxy client, built from the provider string as nxpimage builds it.
+# mldsa_client <key type> <signature bytes>: one signature of a message, checked
+# with SPSDK's key class and, without it, as ML-DSA over the SHA-384 digest.
+mldsa_client() {
+	"$venv/bin/python" -I - "$port" "$hsm/$1/k.pub" "$hsm/other.pub" "$2" <<'EOF'
+import hashlib, sys
+from cryptography.exceptions import InvalidSignature
+from requests import HTTPError
+from spsdk.crypto.keys import PublicKey
+from spsdk.crypto.signature_provider import SignatureProvider
+
+port, pub, other, size = sys.argv[1:]
+pub, other = PublicKey.load(pub), PublicKey.load(other)
+url = "type=proxy;host=127.0.0.1;port=%s;url_prefix=api" % port
+sp = SignatureProvider.create(url)
+msg = bytes(range(256)) * 5
+print("signature_length", "ok" if sp.signature_length == int(size) else sp.signature_length)
+print("own public key", sp.verify_public_key(pub), "other", sp.verify_public_key(other))
+sig = sp.get_signature(msg)
+print("signature size", "ok" if len(sig) == int(size) else len(sig))
+print("message verifies", pub.verify_signature(sig, msg))
+print("changed message verifies", pub.verify_signature(sig, b"\xff" + msg[1:]))
+print("other key verifies", other.verify_signature(sig, msg))
+pub.key.verify(sig, hashlib.sha384(msg).digest())
+print("ML-DSA message is the SHA-384 digest")
+try:
+    pub.key.verify(sig, msg)
+    print("ML-DSA message is the data")
+except InvalidSignature:
+    pass
+print("request sha256", hashlib.sha256(msg).hexdigest())
+try:
+    SignatureProvider.create(url + ";prehash=sha384").get_signature(msg)
+    print("prehash=sha384 signed")
+except HTTPError as e:
+    print("prehash=sha384 refused with", e.response.status_code)
+EOF
+}
+"$venv/bin/nxpcrypto" key generate -k mldsa65 -o "$hsm/other.pem" >/dev/null 2>&1
+for t in mldsa65:3309 mldsa87:4627; do
+	param=${t%:*}
+	hsm_start "$param"
+	if [ -n "$port" ]; then
+		run mldsa_client "$param" "${t#*:}"
+		check "(i) $param: SPSDK's proxy client gets a signature that verifies, and fails on a changed message" 0 \
+			"signature_length ok" "own public key True other False" "signature size ok" \
+			"message verifies True" "changed message verifies False" "other key verifies False" \
+			"ML-DSA message is the SHA-384 digest"
+		check "(i) $param: a client with prehash=sha384 gets no signature" 0 "prehash=sha384 refused with 400"
+		expect "(i) $param: the signature is not over the data itself" [ "${OUT#*ML-DSA message is the data}" = "$OUT" ]
+		sha=${OUT#*request sha256 }
+		sha=${sha%%$'\n'*}
+		# Every sign request so far: one signature, then the refused digest.
+		expect "(i) $param: the log holds the one signature and the refusal with its reason" \
+			[ "$(grep -E '^(sign|refused) ' "$hsm/$param/log")" = "sign ml-dsa $param $sha
+refused sign: a pre-hashed digest for an ML-DSA key" ]
+		run req "{\"data\": \"$d48\", \"prehashed\": \"sha384\"}"
+		check "(i) $param: a pre-hashed sha384 digest is refused" 0 "400" "signs the whole data, not a pre-hashed digest"
+		run req '{"data": "not hex", "prehashed": null}'
+		check "(i) $param: data that is not hex is refused" 0 "400" "the data must be non-empty hex"
+		expect "(i) $param: no refused request was signed" [ "$(grep -c '^sign ' "$hsm/$param/log")" = 1 ]
+	else
+		fail "(i) the test HSM on an $param key did not listen within 10 s"
+	fi
+	hsm_stop
+done
+mkdir -p "$hsm/rsa3072"
+"$venv/bin/nxpcrypto" key generate -k rsa3072 -o "$hsm/rsa3072/k.pem" >/dev/null 2>&1
+run timeout 30 "$venv/bin/python" -I "$ROOT/scripts/ahab/test-hsm.py" \
+	"$hsm/rsa3072/k.pem" "$hsm/rsa3072/port" "$hsm/rsa3072/log"
+check "(i) the test HSM refuses an RSA key at start" nonzero "or an ML-DSA private key"
+expect "(i) the test HSM on an RSA key never listens" [ ! -e "$hsm/rsa3072/port" ]
 
 # (g) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
 # records the arguments of each "ahab export", and after a real export puts a
