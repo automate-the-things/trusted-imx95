@@ -758,8 +758,8 @@ it-image: ## Print the integration image tag (by content)
 # job's RUNNER_TEMP. `make -s toolchain-ref` (`it-ref`) prints that ID on a
 # trusted run and the tag otherwise; ci.yml exports it as TOOLCHAIN_IMAGE, so
 # every container a trusted job starts names an image ID, never a tag. The
-# integration image is built once per run (ci.yml's integration-image job,
-# ci-template v1.85.0): a job that takes it, from the run's artifact under the
+# integration image is built once per run (ci.yml's integration-image job):
+# a job that takes it, from the run's artifact under the
 # builder's ID or from the registry by digest, gets IT_VERIFIED_ID from
 # scripts/ci-image-cache.sh, and `it-ref` prints that ID while the daemon
 # holds it.
@@ -770,16 +770,16 @@ IT_IMAGE_ID       ?=
 # Each trusted rebuild moves the integration image's content tag to a new ID
 # and leaves the old one dangling. Every integration build carries this
 # label, the image's repository (<CI_STACK_PREFIX>it), so
-# scripts/reap-stale-ci-stacks.sh (v6) finds those IDs and removes the ones
+# scripts/reap-stale-ci-stacks.sh finds those IDs and removes the ones
 # no lease or stack uses.
 IT_REAP_LABEL      = ci.reap.repository=$(firstword $(subst :, ,$(IT_IMAGE)))
-# The same for the toolchain image (reaper v7): a trusted run without a
+# The same for the toolchain image: a trusted run without a
 # verified pull rebuilds it with --no-cache under its content tag, and each
 # rebuild leaves the previous ID dangling.
 TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IMAGE)))
 # Each image this Makefile builds is checked before anything can push it: no
 # proxy address (APT_PROXY, DEVCACHE_*, GO_BUILD_PROXY), RFC 1918 address or
-# .internal/.lan host in its history or config (issue #580). A proxy reaches a
+# .internal/.lan host in its history or config. A proxy reaches a
 # build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
 # every --build-arg and Dockerfile ARG/ENV free of one.
 LEAK_CHECK = scripts/image-proxy-leak-check.sh
@@ -878,7 +878,7 @@ sw-image: ## Print the secure-world image tag (by content)
 
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
-# The apt cache the secure-world stage's apt-get goes through (issue #580); CI
+# The apt cache the secure-world stage's apt-get goes through; CI
 # sets it in the environment from DEVCACHE_APT_PROXY when the cache answers.
 # Empty: no proxy. It reaches the build only as the BuildKit secret apt_proxy,
 # read from the environment (env=APT_PROXY, never the value on a command
