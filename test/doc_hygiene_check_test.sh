@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests scripts/doc-hygiene-check.py: for each rule a fixture tree that passes
-# and one that fails, then the repository's own docs/. The fixtures are built
+# and one that fails, then the repository's own pages. The fixtures are built
 # at run time in a temporary directory; the words, hosts, addresses and paths
 # they hold are assembled from parts, so this file names none of them whole.
 set -euo pipefail
@@ -40,6 +40,8 @@ ruling="rul""ing"
 tenant="Ten""ant"
 lane="la""ne"
 owner_item="owner ""item"
+owner_decision="owner ""decision"
+queue_item="queue ""item"
 survey="-sur""vey.md"
 home="/ho""me/"
 net_ip=$(printf '%d.%d.%d.%d' 10 1 2 3)
@@ -64,6 +66,12 @@ expect "a capitalised Ruling fails" 1 "process wording: ruling" "$(fixture w-rul
 expect "the word Tenant fails" 1 "process wording: Tenant" "$(fixture w-tenant docs/b.md "The $tenant asked.")"
 expect "the word lane fails" 1 "process wording: lane" "$(fixture w-lane docs/sub/c.md "This $lane wrote it.")"
 expect "owner item fails" 1 "process wording: owner item" "$(fixture w-item docs/b.md "See $owner_item 3.")"
+expect "owner decision with a number fails" 1 "process wording: owner decision number" "$(fixture w-decision docs/b.md "Accepted, $owner_decision 12.")"
+expect "queue item with a number fails" 1 "process wording: queue item number" "$(fixture w-queue docs/b.md "Accepted, $queue_item 12.")"
+expect "queue items with numbers fails" 1 "process wording: queue item number" "$(fixture w-queues docs/b.md "Accepted, ${queue_item}s 12 and 13.")"
+expect "an owner who decides passes" 0 "OK" "$(fixture w-decides docs/b.md "The owner decides this; it is an $owner_decision.")"
+expect "README.md at the root is read" 1 "README.md:1: process wording: owner decision number" "$(fixture w-readme README.md "Accepted, $owner_decision 12.")"
+expect "ROADMAP.md at the root is read" 1 "ROADMAP.md:1: process wording: queue item number" "$(fixture w-roadmap ROADMAP.md "Accepted, $queue_item 12.")"
 expect "a finding names file and line" 1 "docs/b.md:1:" "$(fixture w-line docs/b.md "The $tenant asked.")"
 
 # Rule 3: internal hosts and IP literals.
@@ -83,7 +91,7 @@ mkdir -p "$TMP/nodocs"
 expect "a tree without docs/ is refused" 2 "no docs/ directory" "$TMP/nodocs"
 
 # The repository itself.
-expect "the repository's docs/ pass" 0 "doc-hygiene-check: OK" "$ROOT"
+expect "the repository's pages pass" 0 "doc-hygiene-check: OK" "$ROOT"
 
 if [[ $fail -ne 0 ]]; then
 	echo "doc_hygiene_check_test: FAIL"

@@ -51,7 +51,7 @@ Each part can run alone.
 | No IPv4 address, except the documentation ranges of RFC 5737 | the published pages | `docs-check` |
 | No path into a user's home directory; write `~` or `$HOME` | the published pages | `docs-check` |
 | No file name that ends in `-survey.md` | `docs/` | `docs-check` |
-| None of the process words in `PROCESS_WORDS` of [doc-hygiene-check.py](../../scripts/doc-hygiene-check.py) | `docs/`, except `docs/SPEC.md` and `docs/plans/` | `docs-check` |
+| None of the process words in `PROCESS_WORDS` of [doc-hygiene-check.py](../../scripts/doc-hygiene-check.py), and no "owner decision" or "queue item" followed by its number: state the rule itself. Each line is read alone | `README.md`, `ROADMAP.md` and `docs/`, except `docs/SPEC.md` and `docs/plans/` | `docs-check` |
 | An NXP document that a page cites is in the [references list](../references/README.md), and a cited revision equals the one there | `README.md` and `docs/` | `references-check`, part of `docs-check` |
 
 The published pages are `README.md`, `ROADMAP.md` and every Markdown file under `docs/`, tracked or not.

@@ -118,8 +118,7 @@ step that breaks one stops; none of them is waived for a test.
 - Every DMA master behind the SMMU has an `iommu-map` entry, which `scripts/dma-posture-check.py` checks
   (`dt-master`). Requester ID `0x8` of `rcec@1,0` on the NETC bus is in no entry. This is an open finding, named in
   `platform-image/dt-open-findings.txt`, which `scripts/platform-image-dt-check.sh` reads and reports as open in place
-  of a failure until a capture shows whether the collector issues DMA; no stream ID is guessed
-  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
+  of a failure until a capture shows whether the collector issues DMA; no stream ID is guessed.
 - Unused PCIe and M.2 slots are disabled in the device tree. This is an open finding: which slots the product uses
   is not decided, and the device tree keeps the BSP's enablement.
 
@@ -142,8 +141,7 @@ step that breaks one stops; none of them is waived for a test.
   `imx-atf` compiles those calls in with no make switch, and no board test has shown them refused. The pinned source
   stays as it is, and the control is the System Manager's grants: the `AP-S` agent, through which BL31 makes those
   calls, holds no Cortex-M7 control, which `scripts/sm-grants-check.sh --ap-s`, run by `scripts/sm-build.sh` on every
-  System Manager build, checks. A negative test on the board runs only when losing the running M7 is acceptable
-  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
+  System Manager build, checks. A negative test on the board runs only when losing the running M7 is acceptable.
 - Messages between the A55 and the M7 over shared memory: every descriptor lies inside the shared pool with a fixed
   size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
   counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
@@ -184,7 +182,7 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
   until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes with
   `scripts/optee-cve-check.py` and records the result in `build-info.txt`. On the pinned commit all four are an open
   finding ([optee-cves.md](optee-cves.md)); it closes with the NXP release carrying OP-TEE 4.11.0, taken with the
-  baseline choice, with no private backport patches (accepted, owner decision 1873, queue items 456 and 471).
+  baseline choice, with no private backport patches.
 - The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
   the enclave in the clear.
 
