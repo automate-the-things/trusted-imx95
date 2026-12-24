@@ -90,6 +90,15 @@ expect "no argument is a usage error" 2 "usage:" ""
 mkdir -p "$TMP/nodocs"
 expect "a tree without docs/ is refused" 2 "no docs/ directory" "$TMP/nodocs"
 
+# The two agent files hold the same text. cmp also fails when one is missing.
+agent_files_same() { cmp -- "$1/CLAUDE.md" "$1/AGENTS.md" >/dev/null 2>&1; }
+if agent_files_same "$ROOT"; then ok "CLAUDE.md and AGENTS.md are the same"; else bad "CLAUDE.md and AGENTS.md differ, or one is missing"; fi
+mkdir -p "$TMP/agents"
+printf 'one\n' >"$TMP/agents/CLAUDE.md"
+if agent_files_same "$TMP/agents"; then bad "a missing agent file is not seen"; else ok "a missing agent file is seen"; fi
+printf 'two\n' >"$TMP/agents/AGENTS.md"
+if agent_files_same "$TMP/agents"; then bad "agent files that differ are not seen"; else ok "agent files that differ are seen"; fi
+
 # The repository itself.
 expect "the repository's pages pass" 0 "doc-hygiene-check: OK" "$ROOT"
 
