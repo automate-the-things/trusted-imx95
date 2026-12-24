@@ -241,7 +241,7 @@ image.
 
 ## Firmware TPM
 
-The image carries a firmware TPM (SPEC row `ftpm`, provisional): the kernel driver fragment `ftpm.cfg`, OP-TEE
+The image carries a firmware TPM (SPEC row `ftpm`): the kernel driver fragment `ftpm.cfg`, OP-TEE
 with the fTPM as an early TA, and tpm2-tools. The production image carries tpm2-tools too, because
 `trusted-imx95-ftpm-ek`, which creates the EK, needs it. What is built, each default and what is left
 for the build host: [ftpm/build.md](../ftpm/build.md).
