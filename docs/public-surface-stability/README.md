@@ -31,7 +31,7 @@ once. It is parsed and never sourced.
 | Each surface listed with its version | Binds | Binds |
 | Vendor formats pinned, not versioned | Binds | Binds |
 | A surface may change with no compatibility or migration code | Yes: a change replaces the version in the list in one commit | No |
-| No removal or incompatible change within a major version | Not yet | Built for the list, the goldens' digests and the golden test; binds from the commit that adds the freeze record |
+| No removal or incompatible change within a major version | Not yet | Built for the list, for the goldens' digests and for the tools that read and write the goldens; binds from the commit that adds the freeze record |
 | A deprecation period stated in the release notes | Not yet | Binds |
 | An upgrade from the previous release tested in CI | Not yet | Binds |
 
@@ -135,7 +135,9 @@ with a record:
   with `--pre-close` when the case's name starts with `before-`, and its `--fields`
   output holds each top-level key of the case.
 - The collector's bundle holds every key and value of the golden, with the same
-  types. It may hold more keys, at any level.
+  types. It may hold more keys, at any level. The test does not run the bundle
+  reader on the new bundle. The reader accepts only the keys it knows, at each
+  level, so an added key needs a change of the reader too.
 
 The test runs these rules on scratch copies of the tree that hold a record.
 

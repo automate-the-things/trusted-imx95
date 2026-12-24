@@ -7,8 +7,9 @@
 # and the record part runs the record checker on every record case.
 # On a tree without public-surface/freeze.lock the cases are those named below
 # and the writer comparison is byte for byte. On a tree with one the cases are
-# the record's golden lines, and the collector may add keys. This repository
-# holds no record; the trees that do are scratch copies. No key, no board.
+# the record's golden lines, and the collector may add keys. The repository is
+# judged as the tree it is, and scratch copies with and without a record are
+# judged too. No key, no board.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -85,8 +86,9 @@ fault() {
 frozen() { [ -e "$1/$FREEZE" ] || [ -L "$1/$FREEZE" ]; }
 
 # load_cases <tree> bundle|record: sets CASES. With a freeze record they are the
-# cases its golden lines name, each once; a line that is not understood, a path
-# that is gone and a record without a case of the kind are faults.
+# cases its golden lines name, each once; a record that is not a regular file of
+# the tree, a line that is not understood, a path that is gone and a record
+# without a case of the kind are faults.
 load_cases() {
 	local tree=$1 kind=$2 line rel found c
 	local name='([A-Za-z0-9][A-Za-z0-9._-]*)'
@@ -98,6 +100,10 @@ load_cases() {
 		bundle) CASES=(v1/rsa-ek-v2 v1/ecc-ek-v3) ;;
 		record) CASES=(v1/after-a1 v1/after-b0 v1/before-a1) ;;
 		esac
+		return
+	fi
+	if [ ! -f "$tree/$FREEZE" ] || [ -L "$tree/$FREEZE" ] || [ -L "$tree/${FREEZE%/*}" ]; then
+		fault "$FREEZE: not a regular file of the tree"
 		return
 	fi
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -325,18 +331,27 @@ with open(path, "w") as fh:
 EOF
 }
 
-# --- the repository: no freeze record, the cases named above, byte for byte
+# --- the repository: without a freeze record byte for byte, with one by its rules
 
-expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+if frozen "$ROOT"; then
+	WRITES="holds every key and value"
+	WRITER_RULE="the collector's bundle holds every key and value of the golden"
+else
+	WRITES="equal byte for byte"
+	WRITER_RULE="the collector writes the golden bundle byte for byte"
+	expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+fi
 run reader_part "$ROOT"
 for c in rsa-ek-v2 ecc-ek-v3; do
-	check "$c: the case directory holds exactly the six files" 0 "reader v1/$c: exactly the six files"
+	if ! frozen "$ROOT"; then
+		check "$c: the case directory holds exactly the six files" 0 "reader v1/$c: exactly the six files"
+	fi
 	check "$c: the reader passes the golden" 0 "reader v1/$c: passes"
 done
 run writer_part "$ROOT"
 for c in rsa-ek-v2 ecc-ek-v3; do
 	check "$c: the collector runs on the case's inputs" 0 "writer v1/$c: the collector wrote"
-	check "$c: the collector writes the golden bundle byte for byte" 0 "writer v1/$c: equal byte for byte"
+	check "$c: $WRITER_RULE" 0 "writer v1/$c: $WRITES"
 done
 run record_part "$ROOT"
 for c in after-a1 after-b0 before-a1; do
@@ -469,6 +484,59 @@ swap "$BUNDLE_DIR/v1/later-case/d3-bundle.json" '"binding":"session"' '"binding"
 run reader_part "$TREE"
 check "a change to the case of the second section alone fails the reader part" 1 \
 	"fault reader v1/later-case: the reader refuses the golden" "reader v1/rsa-ek-v2: passes" "reader v1/ecc-ek-v3: passes"
+
+# lacks <name> <substring>: the last run's output does not hold <substring>.
+lacks() {
+	if [[ "$OUT" == *"$2"* ]]; then fail "$1" "output holds '$2'"; else pass "$1"; fi
+}
+
+# a bundle case and a record the freeze record does not name are not run: both
+# are broken, and fail once a section names them
+frozen_tree unnamed
+cp -R "$TREE/$BUNDLE_DIR/v1/rsa-ek-v2" "$TREE/$BUNDLE_DIR/v1/unnamed-case"
+swap "$BUNDLE_DIR/v1/unnamed-case/d3-bundle.json" '"binding":"session"' '"binding":"other"'
+printf '{}\n' >"$TREE/$RECORD_DIR/v1/unnamed-record.json"
+run all_parts "$TREE"
+check "a tree with broken goldens the record does not name passes the three parts" 0 \
+	"reader v1/rsa-ek-v2: passes" "writer v1/rsa-ek-v2: holds every key and value" "record v1/after-a1: accepted"
+lacks "goldens the record does not name are not run" "unnamed"
+record_section "$TREE" example-release-2 || fail "the broken goldens are recorded"
+run all_parts "$TREE"
+check "the same goldens fail the three parts once the record names them" 1 \
+	"fault reader v1/unnamed-case: " "fault writer v1/unnamed-case: " "fault record v1/unnamed-record: "
+
+# a record that is a link to another tree's valid record is a fault of every part
+frozen_tree linked-from
+other=$TREE
+frozen_tree linked
+rm "$TREE/$FREEZE"
+ln -s "$other/$FREEZE" "$TREE/$FREEZE"
+for part in reader_part writer_part record_part; do
+	run "$part" "$TREE"
+	check "a record that is a link fails the $part" 1 "fault $FREEZE: not a regular file of the tree"
+done
+
+# a line of no known kind is a fault of every part
+frozen_tree unknown-line
+printf 'image x\n' >>"$TREE/$FREEZE"
+for part in reader_part writer_part record_part; do
+	run "$part" "$TREE"
+	check "a line of no known kind fails the $part" 1 \
+		"fault $FREEZE: not a release, surface or golden line: image x"
+done
+
+# blank lines and # lines are skipped, a # line that holds a golden line included
+frozen_tree comments
+{
+	printf '# a comment\n\n'
+	cat "$TREE/$FREEZE"
+	printf ' \t\n#golden %064d %s\n\n' 0 "$RECORD_DIR/v1/commented-out.json"
+} >"$W/commented"
+cp "$W/commented" "$TREE/$FREEZE"
+run all_parts "$TREE"
+check "blank lines and # lines in a record are skipped" 0 \
+	"reader v1/ecc-ek-v3: passes" "writer v1/ecc-ek-v3: holds every key and value" "record v1/before-a1: accepted"
+lacks "a golden line behind a # is not run" "commented-out"
 
 # a golden line of no known form is a fault of every part, never skipped
 frozen_tree unknown-golden

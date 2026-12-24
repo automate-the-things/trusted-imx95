@@ -7,9 +7,14 @@ set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
+# Three checks without a freeze record, six with one.
+checks=("public-surface-check: OK (3 checks")
+if [ -e "$ROOT/public-surface/freeze.lock" ] || [ -L "$ROOT/public-surface/freeze.lock" ]; then
+	checks=("ok F1 no removal" "ok F2 majors" "ok F3 golden digests" "public-surface-check: OK (6 checks")
+fi
 run make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: the repository keeps its surface list" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (3 checks"
+	"ok L1 surfaces" "ok L2 vendor pins" "${checks[@]}"
 
 t="$TMP_ROOT/tree"
 mkdir -p "$t/public-surface" "$t/scripts/ahab" "$t/boot-container" "$t/secure-key-handling"

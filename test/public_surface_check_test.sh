@@ -8,7 +8,7 @@
 # bad release name and a tree it cannot record. A scratch tree that holds its
 # own record passes; one that then drops a surface, changes a major, or edits or
 # removes a recorded golden fails, as does a malformed record. The repository
-# holds no record.
+# is held to the checks of the tree it is, with a record or without one.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -102,10 +102,17 @@ refused() {
 }
 
 run python3 -I "$CHK" "$ROOT"
-check "the repository keeps its public surface list" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks"
-expect "the repository prints pre-freeze on each check line" marked
-expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+if [ -e "$ROOT/$FREEZE" ] || [ -L "$ROOT/$FREEZE" ]; then
+	check "the repository keeps its public surface list and its freeze record" 0 \
+		"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" \
+		"ok F1 no removal" "ok F2 majors" "ok F3 golden digests" "public-surface-check: OK (6 checks"
+	lacks "the repository prints no pre-freeze" "pre-freeze"
+else
+	check "the repository keeps its public surface list" 0 \
+		"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks"
+	expect "the repository prints pre-freeze on each check line" marked
+	expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+fi
 
 t="$TMP_ROOT/ok"
 tree "$t"
