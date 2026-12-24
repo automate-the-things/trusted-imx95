@@ -102,6 +102,16 @@ help: ## List the targets
 clean: ## Remove the build output a target can make again, in its default place (scripts/make-clean.sh prints each path removed or kept)
 	@scripts/make-clean.sh
 
+# Each stage is its own recipe line, so make -j keeps the order.
+.PHONY: ci
+ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in its order; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
+	@python3 -I scripts/spec-roadmap-check.py
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory security
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory coverage
+	@$(MAKE) --no-print-directory integration-test-local
+
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
