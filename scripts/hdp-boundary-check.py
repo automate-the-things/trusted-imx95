@@ -4,7 +4,7 @@
 The hsm-device-protocol row of docs/SPEC.md as a fail-closed check of a
 repository tree. The row is the device side of go-xkms's hsm-device-protocol:
 go-xkms defines the wire protocol and implements xkmsd, and this repository
-never does (SPEC Boundaries; owner rulings 1243 and 1244, #24). The check
+never does (SPEC Boundaries; #24). The check
 decides whether a tree keeps that boundary and states the row's facts; it
 talks to no board and to no xkmsd.
 
@@ -14,7 +14,7 @@ Checks, each one line of output:
   defines the protocol, the two 1 GbE ports and the 10 GbE card on the
   Slim-SAS connector (UM12527 section 1.2 Table 1, section 2.18), the card is
   not in the kit and its documentation is missing, go-xkms #1521 owns the open
-  questions, and the HSM is an xkmsd node (rulings 1243 and 1244).
+  questions, and the HSM is an xkmsd node.
 - B2 missing: docs/references/README.md lists UM12527 and lists the 10 GbE
   expansion card documentation as missing, for the hsm-device-protocol row.
 - B3 no-protocol: no file in the tree defines a wire protocol (protocol schema
