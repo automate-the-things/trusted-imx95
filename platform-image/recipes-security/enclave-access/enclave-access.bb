@@ -9,8 +9,8 @@
 # the drop-in 10-enclave.conf binds that unit to the node's device unit and
 # closes its device policy to the node alone.
 SUMMARY = "udev rule and xkmsd.service drop-in reserving the enclave node for xkmsd (R6, owner decision)"
-# MISSING: no license is chosen for image configuration; documentation only.
-LICENSE = "CLOSED"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://90-enclave-access.rules file://10-enclave.conf"
 S = "${UNPACKDIR}"

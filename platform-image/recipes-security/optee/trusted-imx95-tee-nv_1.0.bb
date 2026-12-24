@@ -6,8 +6,8 @@ SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV"
 # tee-data), mounted before tee-supplicant starts. No key is stored here.
 # The NV is kept on tee-data when the root partition is rewritten; a full-image
 # flash recreates tee-data empty and so erases it (owner, 2026-11-25; docs/ftpm/README.md).
-LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://tee-data-mount \
            file://tee-data-mount.service \

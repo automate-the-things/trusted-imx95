@@ -817,4 +817,53 @@ printf '%s\n' '--- a/x' '+++ b/x' '@@ -1 +1 @@' '-a' '+b' >"$nt/layer/files/0100
 neg "a layer patch without an Upstream-Status line is caught" patches_have_status "$nt/layer"
 rm -rf "$nt/layer"
 
+# The layer's own recipes are AGPL-3.0-only, with the checksum of that licence
+# text in OE-core at layer_openembedded_core_commit of manifest.lock.
+own_recipes='recipes-core/debug-ssh/trusted-imx95-debug-ssh-key_1.0.bb
+recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb
+recipes-core/systemd-watchdog/systemd-watchdog.bb
+recipes-security/enclave-access/enclave-access.bb
+recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb
+recipes-security/gbe-network/gbe-network.bb
+recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb
+recipes-security/ima/trusted-imx95-ima-policy_1.0.bb
+recipes-security/optee/trusted-imx95-tee-nv_1.0.bb
+recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb
+recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb'
+# shellcheck disable=SC2016 # a bitbake variable, literal
+own_chksum='LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"'
+# own_licence LAYER: true when no recipe says CLOSED or MIT, every AGPL-3.0-only
+# recipe that names COMMON_LICENSE_DIR has the checksum line, and each of
+# own_recipes is such a recipe.
+own_licence() {
+	local r l agpl common sum found=$'\n'
+	while IFS= read -r r; do
+		agpl=0 common=0 sum=0
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ ! $l =~ ^LICENSE[^=]*=.*(CLOSED|MIT) ]] || { echo "$r: $l"; return 1; }
+			case $l in
+			'#'*) ;;
+			'LICENSE = "AGPL-3.0-only"') agpl=1 ;;
+			"$own_chksum") common=1 sum=1 ;;
+			*COMMON_LICENSE_DIR*) common=1 ;;
+			esac
+		done <"$r"
+		[ "$agpl$common" = 11 ] || continue
+		[ "$sum" -eq 1 ] || { echo "$r: another licence checksum"; return 1; }
+		found+=${r#"$1"/}$'\n'
+	done < <(find "$1" -name '*.bb' -type f)
+	while IFS= read -r r; do
+		case $found in *$'\n'"$r"$'\n'*) ;; *) echo "$r: not an AGPL-3.0-only recipe"; return 1 ;; esac
+	done <<<"$own_recipes"
+}
+expect "the layer's own recipes are AGPL-3.0-only with the checksum of the licence text" own_licence "$ROOT/platform-image"
+cp -R "$ROOT/platform-image" "$nt/pi"
+sed -i 's/md5=73f1eb20/md5=73f1eb21/' "$nt/pi/recipes-security/gbe-network/gbe-network.bb"
+neg "a licence checksum with one digit changed is caught" own_licence "$nt/pi"
+rm -rf "$nt/pi"
+cp -R "$ROOT/platform-image" "$nt/pi"
+sed -i 's/^LICENSE = .*/LICENSE = "CLOSED"/' "$nt/pi/recipes-security/gbe-network/gbe-network.bb"
+neg "a recipe that says CLOSED is caught" own_licence "$nt/pi"
+rm -rf "$nt/pi"
+
 finish
