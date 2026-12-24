@@ -240,7 +240,9 @@ touches no board, fuse or key, and deletes the `.bcf` files the parse writes unr
 
 For each container it prints one line per field: `policy: <field> OK`, or
 `policy: <field> MISMATCH (container X, policy Y)`. Only a mismatch prints the values. The fields are the
-SRK table hash, `used_srk_id`, `srk_revoke_mask`, `fuse_version` and `sw_version`. The last line is
+SRK table hash, `used_srk_id`, `srk_revoke_mask`, `fuse_version` and `sw_version`. An OEM container also
+gets a `pqc_srk_table_hash` line when the container or the policy has a second table hash, with `none` for
+the side that lacks it. The last line is
 `policy: OK` (exit 0) or `policy: FAILED` (exit 1). A missing, empty or unreadable policy file, a missing
 field, or an image that does not parse fails; nothing is skipped.
 
@@ -251,6 +253,7 @@ error.
 | Key | Value | Check |
 |---|---|---|
 | `SRK_TABLE_HASH` | hex | equal to every OEM container's SRK table hash (case-insensitive, full length) |
+| `PQC_SRK_TABLE_HASH` | optional; 128 hex digits (SHA-512) | the device's PQC SRK hash fuse: every OEM container must carry a second (ML-DSA) SRK table of this hash (case-insensitive). Without the key, the fuse is taken as not programmed, and an OEM container with a second table fails |
 | `USED_SRK_ID` | integer | equal to every OEM container's `used_srk_id` |
 | `SRK_REVOKE_MASK` | hex or integer | equal to every OEM container's `srk_revoke_mask`, compared numerically |
 | `FUSE_VERSION_MIN` | integer | every OEM container's `fuse_version` is at or above it |
@@ -296,7 +299,8 @@ Every container the image holds is accounted for, and the check fails closed:
 - Each OEM container is checked against the OEM keys of the policy. Its SRK table hash is computed from
   its own SRK table.
 - Each SRK table hash file the parse writes must equal the computed hash of an OEM container. There must
-  be one file per OEM container, or one in all.
+  be one file per OEM container, or one in all. The files of the second table are held in the same way to
+  the OEM containers that have a second table.
 - The merged binary of an nxp position must have its pinned SHA-256, and each nxp container must match the
   vendor record. The OEM values are not applied to it.
 - Each OEM container must carry exactly the image entries of its position. A substituted payload, a
