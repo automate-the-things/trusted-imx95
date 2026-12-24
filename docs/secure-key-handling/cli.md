@@ -14,7 +14,7 @@ recipe fails, whatever the exit code of the script; run the script directly to r
 
 | Target | What it does | Network | In CI |
 |---|---|---|---|
-| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock`, then compares it with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | yes |
+| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock` and the toolchain pin it names, then compares the lock with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | yes |
 | `make ele-lib` | Fetches the pinned library source, builds the library and `ele_client` for arm64, and writes them to `ELE_OUT` | yes | no |
 | `make ele-client-test` | Fetches the pinned library source, then runs `test/ele_client_test.sh` with the backend tests required | yes | no |
 | `make skh-policy-check SKH_TRACE=<file>` | Checks a trace of enclave operations against the row's rules | no | through the integration test |
@@ -54,7 +54,7 @@ scripts/ele-lib-build.sh --work DIR --src-only [--lock FILE]
 | `--src-only` | | Fetch and check the source into `<work>/src`, and build nothing |
 
 The build writes the shared libraries (`*.so.*`), `ele_client` and `SHA256SUMS` to the output directory. The build log is
-`<work>/build.log`. The script needs git, curl, sha256sum, tar, make and a host C compiler. The cross toolchain is the one
+`<work>/build.log`. The script needs git, curl, sha256sum, tar with xz, make and a host C compiler. The cross toolchain is the one
 `secure-world/bsp.lock` pins, named by `TOOLCHAIN_LOCK` in the lock file.
 
 | Exit code | Meaning |
@@ -114,7 +114,7 @@ are in [architecture.md](architecture.md#the-policy-check).
 |---|---|
 | 0 | Every record keeps the rules |
 | 1 | At least one record breaks a rule |
-| 2 | Usage error, unreadable file, invalid JSON, a member given twice, a line that is not an object, or no record. A file that is not UTF-8 ends with exit 1 and a Python traceback |
+| 2 | Usage error, unreadable file, invalid JSON, a member given twice, a line that is not an object, a flag list that is not a list of strings, or no record. A file that is not UTF-8 ends with exit 1 and a Python traceback |
 
 Check the trace that the client examples below write:
 
@@ -196,8 +196,9 @@ ele_client [options] attest <challenge-hex> <info-out> <sig-out>
 `<state>` is the commit state the client can claim; see [client.md](client.md).
 
 **With the library that ships, `gen` and `del` never exit 0.** The library exposes no acknowledgement of the
-rollback-protection flags, and the client does not claim one. They exit 1, or 3 when the outcome is unknown. Read the
-printed key identifier and state, not only the exit code.
+rollback-protection flags, and the client does not claim one. They exit 1, or 3 when the outcome is unknown, and
+write nothing to standard output. Read standard error: once the update may have run, it gives the commit state. After a
+`gen` the key store may hold a key whose identifier is not printed; after a `del` that ran, the message names the key.
 
 ### Options
 
@@ -207,7 +208,7 @@ Options come before the command's first argument, in any order.
 |---|---|---|
 | `--split-confirmed` | `gen`, `sign`, `del` | The operator states that the enclave's counter split is configured. `gen` is refused without it, with exit 1, before the nonce is read. On `sign` and `del` it has no effect. The other commands refuse it with exit 2 |
 | `--trace-fd N` | every command, once | Append one JSON record of the operation to descriptor N, which must be open for writing. `N` is a separate argument, at most 1023, and is not the nonce, message or data descriptor |
-| `--raw` | `sign`, `get`, `pub`, `attest` with one argument | Write the result as bytes instead of hex |
+| `--raw` | `sign`, `get`, `pub`, `attest` with one argument | Write the result as bytes instead of hex. For `attest`, the signed information comes first, then the 96 signature bytes |
 
 ### Arguments
 
@@ -215,10 +216,10 @@ Options come before the command's first argument, in any order.
 |---|---|
 | `<store-id>` | The key store identifier. Every number here is decimal, or hex after `0x`, and fits in 32 bits |
 | `<nonce-fd>` | An open descriptor, at most 1023, that is not a terminal. It holds one line of 1 to 16 characters, ended by a newline or the end of the file: the key store nonce in decimal, or in hex after `0x`, at most 32 bits. The nonce is never taken from the command line |
-| `<key-params>` | `ecdsa-p256` or `ecdsa-p384`. `ml-dsa-44`, `ml-dsa-65` and `ml-dsa-87` are known names the library cannot serve; they exit 4 |
+| `<key-params>` | `ecdsa-p256` or `ecdsa-p384`. `ml-dsa-44`, `ml-dsa-65` and `ml-dsa-87` are known names that no firmware the client supports lists; they exit 4 |
 | `<key-id>`, `<data-id>` | The identifier of the key or of the data object |
-| `<msg-fd>` | An open descriptor, not the nonce's and not a terminal, holding 0 to 65536 bytes |
-| `<data-fd>` | An open descriptor, not the nonce's and not a terminal, holding 1 to 2048 bytes |
+| `<msg-fd>` | An open descriptor, at most 1023, not the nonce's and not a terminal, holding 0 to 65536 bytes |
+| `<data-fd>` | An open descriptor, at most 1023, not the nonce's and not a terminal, holding 1 to 2048 bytes |
 | `<challenge-hex>` | 8 or 32 hex digits in either case, with no `0x`: a challenge of 4 or 16 bytes |
 | `<info-out>`, `<sig-out>` | Two different paths for the signed region and the signature. The files are written whole or not at all |
 
