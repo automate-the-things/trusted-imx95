@@ -13,10 +13,13 @@ Python standard library, and it changes nothing. Every flag is in [cli.md](cli.m
 
 Three places describe the same window:
 
-- `bsp.lock` pins it, together with the BL31 and BL32 ranges inside it. The build script refuses a lock whose BL32
-  window falls outside it.
+- `bsp.lock` pins it, together with the BL31 and BL32 ranges inside it. The build script refuses a lock whose BL31 or
+  BL32 range falls outside it, whose two ranges overlap, or whose window differs from the `DDR EXEC` grant in
+  [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt).
 - [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch)
-  keeps the System Manager from granting that DDR range to the non-secure A55.
+  splits the DDR grants of the `ELE` and `V2X` domains around that range. Every System Manager build then checks that
+  no DDR grant other than the secure A55 agent's overlaps it, the non-secure A55's included
+  ([build.md](build.md#the-pins)).
 - The Linux device tree decides which memory Linux maps and hands out.
 
 If the device tree leaves the window mapped, or puts a pool or a device buffer there, Linux will sooner or later
@@ -39,12 +42,12 @@ malformed input: Linux and the devicetree specification default them differently
 | `reserved-memory` | FAIL: Linux rejects the `/reserved-memory` node (the first root child named `reserved-memory` or `reserved-memory@<unit>`) because it lacks `ranges`, lacks `#address-cells` or `#size-cells`, or has cells unlike the root's. Every child is then listed as INFO `ignored` and covers nothing. |
 | `disabled` | INFO: a reservation whose `status` is not `okay` or `ok` (an empty status included); Linux ignores it. |
 | `memreserve` | INFO: every `/memreserve/` entry. |
-| `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when any `/memory` range overlaps the window. PASS otherwise. |
+| `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when memory Linux maps overlaps the window, or when the tree has no `/memory` range. PASS otherwise. |
 | `reservation` | FAIL: a reservation without `no-map` that lies in the window, or a dynamic one that may be placed there. WARN: a dynamic `no-map` reservation that may be placed there; it covers nothing. PASS: a static `no-map` reservation in the window. |
 | `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. WARN: the target has no `reg`, or lies under a `/reserved-memory` node Linux rejects. PASS: the target is outside the window. |
 | `allocation` | INFO: the part of the window a `/memreserve/` entry holds. Linux keeps it from its allocator but still maps it, so it covers nothing. |
 | `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot; with `--require-coverage` it is a FAIL. With `--stage live`, a gap is a FAIL. A tree with no `/memory` range is a WARN, or a FAIL in the built stage with `--require-coverage`. |
-| `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the V2X range asked about in the bring-up checklist. |
+| `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the part of the window the `V2X` domain could write before System Manager patch 0003. |
 | `bl31`, `bl32` | INFO: whether the lock's BL31 and BL32 ranges are covered. |
 | `optee` | INFO: whether `/firmware/optee` is present. |
 | `outside` | INFO: every reservation outside the window. |
@@ -88,13 +91,14 @@ read only, and `scripts/secure-world-board-check.sh` runs this check with `--sta
 scripts/dtb-secure-window-check.py --dt-dir <capture>/devicetree --lock secure-world/bsp.lock --stage live
 ```
 
-The directory form has no `/memreserve/` block. To include it, check `/sys/firmware/fdt` (the blob the kernel
+The directory form refuses a symlink, as the directory itself or inside it, with exit 2: give it the capture, not a
+path such as `/proc/device-tree`. It has no `/memreserve/` block. To include it, check `/sys/firmware/fdt` (the blob the kernel
 booted with) with `--dtb` as well.
 
 `--window BASE-END` replaces the lock's window (the lock is still read for BL31 and BL32), for example `--window 0x8A000000-0x8DFFFFFF`.
 
 `--board-fit BUILD_INFO` replaces the window check. It compares the tree's `/memory` size and console with the
-`optee-board:` line of a `build-info.txt` and exits 0 on a match, 1 on a difference, 2 on input it cannot read
+`optee-board:` line of a `build-info.txt`, prints no `SUMMARY` line, and exits 0 on a match, 1 on a difference, 2 on input it cannot read
 ([board-check.md](board-check.md#the-host-script)).
 
 ## Real read of linux-imx `6e694eda`

@@ -58,7 +58,9 @@ In those same files, this check fails closed on what it does not read:
 - a `${@...}` expression that calls anything but datastore reads, messages, the `bb.utils`/`oe.utils` selectors and
   string methods, reads a private attribute, does not parse, or does not close;
 - `unset` of one of the variables above;
-- a variable name, class name or `require` path built from `${...}`.
+- a variable name, class name or `require` path built from `${...}`;
+- in a family recipe's bbappend, or a file it requires, a `require` or `include` of a file that is not in
+  `platform-image/`.
 
 It also fails on another recipe put in a family recipe's place: a `PREFERRED_PROVIDER_<recipe>` or
 `PREFERRED_PROVIDER_virtual/*` line whose value is not one of those recipes, a `PROVIDES` or `RPROVIDES` naming one, or a
@@ -101,6 +103,9 @@ here.
   `?=` that follows a `require` of a file outside the tree. Python code or a `${@...}` expression anywhere in the files
   read stops the script the same way when it names the variable, or when it writes a variable whose name is not a
   string literal, calls `exec`, `eval`, `getattr` or the like, or does not parse. It never guesses.
+- It also exits 2 on an unquoted value or a line it does not recognise in a recipe, a `require` cycle or nesting deeper
+  than 20, a lock key that is missing or set twice, lock comments that do not name exactly one path for a recipe, and a
+  recipe path found in several layers. A recipe path found in no layer is a `recipe-path` FAIL, exit 1.
 - It assumes no class (`inherit`) sets the pinned variables, and it does not read meta-imx's own bbappends of these
   recipes in other meta-imx layers. At `2eb758f` none of those bbappends sets `SRCREV`,
   `SRCBRANCH`, `PV`, `SRC_URI` or a preferred version.

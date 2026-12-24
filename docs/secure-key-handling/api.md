@@ -57,7 +57,7 @@ The interface keeps no lock of its own. Use one context from one thread.
 
 | Value | `ele_commit_name` | Meaning |
 |---|---|---|
-| `ELE_NOT_COMMITTED` (0) | `not-committed` | The strict-operation flag was not sent or not acknowledged |
+| `ELE_NOT_COMMITTED` (0) | `not-committed` | The strict-operation flag was not sent or not acknowledged, or the call was refused or failed with a known result |
 | `ELE_COMMITTED_UNPROTECTED` | `committed-not-rollback-protected` | Committed, but an old key-store state may be replayable |
 | `ELE_ROLLBACK_PROTECTED` | `rollback-protected` | Both flags were sent and acknowledged, there was no counter warning, and the split is configured |
 | `ELE_OUTCOME_UNKNOWN` | `outcome-unknown` | The update may have run and its result is lost. Check the key store before any retry |
@@ -227,7 +227,7 @@ int ele_trace_write(int fd, const struct ele_trace_line *l);
 | `info_out`, `sig_out` | `const char *` | `attest` with two output paths; otherwise null |
 | `trace_fd` | `int` | Every command; -1 without `--trace-fd` |
 
-`struct ele_nonce_slot`: the text of the nonce and its value, in locked memory of its own.
+`struct ele_nonce_slot`: the text of the nonce (`text`, `char[18]`) and its value (`value`, `uint32_t`), in locked memory of its own. Pass `&slot->value` to `ele_hsm_open`.
 
 ```c
 int ele_parse_u32(const char *s, uint32_t *out);

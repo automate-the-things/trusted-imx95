@@ -223,7 +223,7 @@ patched file in every build, after the `test` key check, so an imx-sm bump or a 
 stops the build.
 
 The list is [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) (61 lines), the M7 block after all
-patches; 0003 and 0004 do not change that block. On the pinned file the check prints `grants: OK (61 lines)`.
+patches; 0003 and 0004 do not change that block. On the patched file the check prints `grants: OK (61 lines)`.
 Regenerate the list with `scripts/sm-grants-check.sh --print <patched cfg>`
 (`out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg` after `make system-manager`). A change to it is a reviewed
 diff that needs the owner's approval; it is not digest-pinned in `sm.lock`. `test/sm_build_test.sh` covers the check
@@ -270,7 +270,7 @@ The file keeps its line count after line 109, so no later line moves. With 0003 
 `secure-window: OK ... 0x8A000000..0x8DFFFFFF (7 non-AP-S DDR grants checked)` on the pinned file. Without 0003 it
 prints the four `OVERLAP` lines above. `test/sm_build_test.sh` keeps those four lines, under their domain headers,
 as a fixture that must fail. It also checks that 0003 turns them into a passing file, and that 0003 changes only
-`DDR` lines of `DOM0` and `DOM12`.
+`DDR` lines; it does not check which domain they belong to.
 
 **Risk, unconfirmed on a board.** ELE (EdgeLock Enclave) authenticates boot images, and V2X is a crypto accelerator.
 If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their hashes, the boot fails with 0003.

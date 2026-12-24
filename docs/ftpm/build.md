@@ -2,8 +2,8 @@
 
 > **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
-> are defects in this file. Issue #378. Everything below is a **provisional default** unless it says otherwise. What is
-> still open is in [README.md](README.md#open-questions-for-the-owner).
+> are defects in this file. Issue #378. The NV selector, the EK template and tpm2-tools in
+> the production image are decided. What is still open is in [README.md](README.md#open-questions-for-the-owner).
 
 The recipes parse, the TA and OP-TEE with the early TA compile, the kernel `.config` is checked under bitbake and the
 image builds ([What the build host showed](#what-the-build-host-showed)). Nothing here programs a key, a fuse, a
@@ -12,7 +12,7 @@ variables are in [cli.md](cli.md).
 
 ## What is built
 
-| Part | Where | Provisional default |
+| Part | Where | What it sets |
 |---|---|---|
 | Kernel driver | `platform-image/recipes-kernel/linux/files/ftpm.cfg`, listed in the `linux-imx` bbappend | `CONFIG_TCG_TPM=y` and `CONFIG_TCG_FTPM_TEE=y`, built in, so `/dev/tpmrm0` exists once `tee-supplicant` has started. Both symbols are in `platform-image/kernel-required.txt` |
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
@@ -38,7 +38,7 @@ variables are in [cli.md](cli.md).
    recreates `tee-data` empty and so erases the fTPM NV and all OP-TEE REE-FS storage, which destroys the TPM's seeds
    and with them the EK.
 2. **The TA is `optee_ftpm` 4.10.0** on the `ms-tpm-20-ref` commit in `secure-world/bsp.lock`, as an early TA linked
-   into `tee.bin`. This one is settled, not provisional ([README.md](README.md#components-and-boot-order)).
+   into `tee.bin`. This one is settled ([README.md](README.md#components-and-boot-order)).
 3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
 4. **The EK is RSA 2048 at 0x81010001** ([EK lifecycle](README.md#ek-lifecycle)). `trusted-imx95-ftpm-ek_1.0.bb` defaults `TRUSTED_IMX95_FTPM_EK_ALG` to `rsa2048` and
@@ -111,6 +111,9 @@ Freescale EULA accepted: `local.conf.template` sets `ACCEPT_FSL_EULA`.
 |---|---|
 | `bitbake optee-os` (fTPM and PKCS#11 early TAs) | 0: `early_ta_` objects for `bc50d971-…` and `fd02c9da-…` are in the build |
 | `bitbake trusted-imx95-image-debug` | 0, with `optee-client`, `trusted-imx95-tee-nv` and the wic image |
+
+The debug image was built with an earlier wks than the one on this page. A debug build needs
+`TRUSTED_IMX95_DEBUG_SSH_PUBKEY` set.
 
 `tee-supplicant` is enabled at boot by `trusted-imx95-tee-nv`, which also mounts the `tee-data` partition on `/data`
 (its REE-FS storage is `/data/tee`) before the supplicant starts; the NV therefore persists across a reboot and a rewrite of the root partition, and a full-image flash erases it
@@ -207,8 +210,6 @@ selection; it is bound to no evidence and given to no appraiser ([README.md](REA
 questions 8 and 9).
 
 ### Reproducible build
-
-ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check.
 
 **The image with the fTPM was built twice and is identical.** `make platform-image ARGS=--repro` builds
 `trusted-imx95-image` twice from clean, on two build stamps and separate sstate caches, and compares the outputs

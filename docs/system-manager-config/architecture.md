@@ -173,8 +173,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
   `nodbg` (*proposed*).
 - No `test` keys or test-only APIs for any agent in a production configuration. The build checks the M7 block
-  ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2); no check refuses a `test` key on the A55 agents, and
-  that gap is open.
+  ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
+  [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the build as an unlisted line; the
+  list holds one, `test=0` on its mailbox line. No check refuses a `test` key on `AP-NS`, and that gap is open.
 - The System Manager's debug UART reveals M33 program counters and enclave reset causes; the product carrier does not
   expose it, and System Manager logs go over SCMI only to the agents that need them (*proposed*).
 - The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is
@@ -207,8 +208,9 @@ file and monitor mode, so the firmware in the image is the configuration reviewe
   tree, from the pins of [`system-manager/sm.lock`](../../system-manager/sm.lock), and fails unless the two images are
   byte-identical.
 - The platform image builds meta-imx's `imx-system-manager` recipe. This repository's bbappend adds byte-identical
-  copies of patches 0001 to 0004 after its build-date patch and sets no recipe variable; the image's distro conf sets
-  `SYSTEM_MANAGER_MONITOR_MODE` to the lock's `sm_monitor_mode` ([recipe-pins.md](recipe-pins.md), "Image delta").
+  copies of patches 0001 to 0004 after its build-date patch. It changes only `FILESEXTRAPATHS` and `SRC_URI`, and no
+  pin. The image's distro conf sets `SYSTEM_MANAGER_MONITOR_MODE` to the lock's `sm_monitor_mode`
+  ([recipe-pins.md](recipe-pins.md), "Image delta").
 
 Every `make system-manager` build stops on a failed gate:
 
@@ -223,7 +225,8 @@ Every `make system-manager` build stops on a failed gate:
   unless they carry the lock's `sm_monitor_mode`, 0 for the product image ([monitor-check.md](monitor-check.md)).
 
 The recipe pins: `scripts/sm-recipe-pins-check.py` checks the image route against the lock. Its in-tree run with
-`--strict-delta` (`test/sm_recipe_pins_check_test.sh`, on every CI run) fails when a patch copy differs from its
+`--strict-delta` (`test/sm_recipe_pins_check_test.sh`, one of the unit tests, which CI skips on a documentation-only
+pull request) fails when a patch copy differs from its
 source by a byte or when the distro conf's monitor mode differs from the lock; with meta-imx and meta-freescale
 checked out it also checks the recipe BitBake selects ([recipe-pins.md](recipe-pins.md)).
 
@@ -322,7 +325,8 @@ keeps `DDR READONLY` over `0x080000000` to `0x089FFFFFF` and `0x08E000000` to `0
 1. `scripts/sm-grants-check.sh --secure-window` passes on the patched file in every build, and fails on any non-`AP-S`
    DDR grant that overlaps the window.
 2. `test/sm_build_test.sh` keeps the four unpatched lines, under their domain headers, as a fixture that must fail,
-   checks that 0003 turns them into a passing file, and that 0003 changes only `DDR` lines of `DOM0` and `DOM12`.
+   and checks that 0003 turns them into a passing file and changes only `DDR` lines. It does not check which domain
+   the lines belong to.
 3. The patch is pinned by the two `sm.lock` digests, as for 0001.
 4. On the board (step B1 of [docs/plans/379.md](../plans/379.md), not done): a container with this configuration
    boots from RAM with no ELE or V2X error, the console watched from the first byte.

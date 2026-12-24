@@ -14,15 +14,18 @@ Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps
 
 `make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.25` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name.
 
-A bump is done when `make pins-check` passes and `make deps-check` no longer lists the pin (or the pin carries a `_HOLD` reason).
+A bump is done when `make pins-check` passes and `make deps-check` prints `OK` for the pin (or `HELD`, when the pin carries a `_HOLD` reason).
 
 ### What `make deps-check` reports
 
-- It compares the tools of `PINNED_TOOLS` and `SOURCE_TOOLS`, the Alpine base, the packages of `scripts/ahab/requirements.txt` and the workflow actions. It does not compare the Go, gosec, Python, uv or Debian snapshot pins; look those up by hand.
+- It compares the tools of `PINNED_TOOLS` and `SOURCE_TOOLS`, the Alpine base, the packages of `scripts/ahab/requirements.txt` and the workflow actions. It does not compare the Go, gosec, Python, uv or Debian snapshot pins, the dependency pins of a source tool (such as `TRIVY_XNET`), or `scripts/ahab/build-requirements.txt`; look those up by hand.
 - A newer release fails the check once it is 7 days old. A younger one prints `REPORT`.
+- A hold works for a tool (`<TOOL>_HOLD`) and for Alpine (`ALPINE_HOLD`, which you add to the pin file when you need it). A Python package or a workflow action cannot be held.
 - A Python pin whose newer release another package of the closure excludes prints `CAPPED` and does not fail.
 - A GitHub release lookup that gets HTTP 403, 429, 5xx or no reply is tried 3 times, with less than a minute of waiting in all. If it still cannot be read, the pin "could not be checked": a warning on a `pull_request`, `pull_request_target` or `merge_group` run, a failure on every other run.
 - `scripts/deps-check.sh --fetch <dir>` writes the latest release of each tool and action to files. A run with `DEPS_RELEASES_DIR=<dir>` reads them instead of GitHub and fails when one is missing. The Alpine and Python lookups stay live.
+- `GITHUB_TOKEN`, or `GH_TOKEN` when the first is empty, is optional. The GitHub lookups use it for a higher rate limit. When GitHub refuses the token, the lookup is tried again without it.
+- `DEPS_REQUIREMENTS` names the requirements file and `DEPS_WORKFLOWS` the workflow directory. `make deps-check` sets both. When you run `scripts/deps-check.sh` yourself without them, the Python packages and the workflow actions are not compared. `--fetch` reads `.github/workflows` when `DEPS_WORKFLOWS` is unset.
 
 ## A tool in `scripts/tool-pins.sh`
 
@@ -38,7 +41,7 @@ The pin file names two kinds of tool, and gosec, which has [its own steps](#go-a
 5. For the Alpine, Python and uv pins (`ALPINE_VERSION`, `ALPINE_DIGEST`, `SW_PYTHON_VERSION`, `SW_PYTHON_DIGEST`, `SW_UV_VERSION`, `SW_UV_SHA256`) and for `SW_DEBIAN_SNAPSHOT`, change the matching `ARG` lines of the Dockerfile in the same commit: `make build` fails when the Dockerfile lacks the `ARG ALPINE_IMAGE=`, `ARG SW_IMAGE=`, `ARG SW_DEBIAN_SNAPSHOT=`, `ARG SW_UV_VERSION=` or `ARG SW_UV_SHA256=` line the pin file implies. The same holds for the Go and gosec lines, [below](#go-and-gosec). A base image digest is `sha256:` plus 64 hex; the snapshot is `YYYYMMDDTHHMMSSZ`.
 6. Run, in order: `make pins-check`, `make build`, `make lint`, `make test`.
 
-A new tool also needs its name in `PINNED_TOOLS`, or in `SOURCE_TOOLS` when it is built from source. `make pins-check` fails (rule f) on a `_URL` whose tool is not in `PINNED_TOOLS`, because `make deps-check` would never compare it.
+A new tool also needs its name in `PINNED_TOOLS`, or in `SOURCE_TOOLS` when it is built from source. Add its `fetch` line to `scripts/fetch-tools.sh`, or its `build` line to `scripts/go-tools-build.sh`; without that line the tool is pinned but not installed. `make pins-check` fails (rule f) on a `_URL` whose tool is not in `PINNED_TOOLS`, because `make deps-check` would never compare it.
 
 ## A tool built from source
 
@@ -81,7 +84,7 @@ To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPT
 
 ## A workflow action
 
-Every remote `uses:` in `.github/workflows/*.yml` and `*.yaml` is `owner/repo@<40 lowercase hex> # <tag>`: the commit, never the tag, and the tag it came from as a comment.
+Every remote `uses:` in `.github/workflows/*.yml` and `*.yaml` is `owner/repo@<40 lowercase hex> # <tag>`: the commit, never the tag, and the tag it came from as a comment. Write the exact release, such as `# v6.1.0`: `make deps-check` fails on a shorter tag such as `# v6`.
 
 1. Take the commit the new tag points to, from the action's own repository.
 2. Move **every** workflow to it in one commit: one action repository (for example `actions/checkout`) names one commit across the directory, or `make pins-check` fails (rule i) naming both places.

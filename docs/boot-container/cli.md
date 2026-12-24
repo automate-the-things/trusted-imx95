@@ -35,6 +35,7 @@ These environment variables apply to several commands:
 | Variable | Type | Default | Read by |
 |---|---|---|---|
 | `AHAB_TEST_CURVE` | `secp256r1` or `secp384r1` | `secp384r1` | `sign-test.sh`, `hsm-sign-test.sh`, `boot-image.sh`, `srk-hash-check.sh`; any other value is refused before a key is made |
+| `AHAB_TEST_PQC` | `mldsa65` or `mldsa87` | unset: ECDSA only | `hsm-sign-test.sh`; it needs the `secp384r1` curve, and any other value is refused before a key is made |
 | `AHAB_OUT_DIR` | directory | unset: the container is not kept | `sign-test.sh`, `hsm-sign-test.sh` |
 | `SPSDK_VENV` | directory outside the clone | see [`spsdk-venv.sh`](#spsdk-venvsh) | every command that uses SPSDK |
 | `TMPDIR` | directory outside the clone | the system default | every command that makes a work directory |
@@ -50,7 +51,7 @@ exit code 0 and fails with 2.
 |---|---|---|
 | `ahab-sign-test` | [`sign-test.sh`](#sign-testsh): build, sign and verify one container | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
 | `ahab-m7-test` | `sign-test.sh m7`: the same with one Cortex-M7 image entry | `M7_PAYLOAD` (file, optional), `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
-| `ahab-hsm-test` | [`hsm-sign-test.sh`](#hsm-sign-testsh): the key stays in a test HSM | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE` |
+| `ahab-hsm-test` | [`hsm-sign-test.sh`](#hsm-sign-testsh): the key stays in a test HSM | `AHAB_OUT_DIR`, `AHAB_TEST_CURVE`, `AHAB_TEST_PQC` |
 | `ahab-policy-test` | `test/ahab_policy_test.sh`: [`policy-check.sh`](#policy-checksh) on a test container | |
 | `ahab-tamper-test` | `test/ahab_tamper_test.sh`: altered containers must fail `nxpimage ahab verify` | |
 | `ahab-accept-test` | `test/ahab_accept_test.sh`: [`accept.sh`](#acceptsh) on the [negative fixtures](architecture.md#negative-fixtures) N1 to N13 and P1 | |
@@ -139,7 +140,7 @@ make boot-image-test BI_OUT=/path/to/output
 
 ```sh
 make boot-image \
-  BI_SIGNER='type=proxy;host=hsm.example;port=8000' \
+  BI_SIGNER='type=proxy;host=hsm.example;port=8000;prehash=sha384' \
   BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' \
   BI_POLICY=/path/to/policy.txt \
   BI_PLATFORM_IMAGE=/path/to/platform-image/out \
@@ -248,7 +249,7 @@ BI_SIGNER=... BI_SRK_PUBKEYS=... BI_POLICY=... BI_OUT=... boot-image-sign.sh [in
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `BI_SIGNER` | `type=<name>;<key>=<value>...` | none, required | the SPSDK signature provider. `type=file`, a file name, and a value that names a private key file are refused. A `prehash` that differs from the key set's is refused |
+| `BI_SIGNER` | `type=<name>;<key>=<value>...` | none, required | the SPSDK signature provider. `type=file`, a file name, and a value that names a private key file are refused. A `prehash` that differs from the key set's is refused. The `proxy` provider sends the signer a digest only when `prehash` is set, and the whole signed data when it is not. The examples use `sha384`, for P-384 keys |
 | `BI_SRK_PUBKEYS` | four files, separated by spaces | none, required | the OEM SRK public keys in table order; the signer signs with SRK 0. The keys share one curve: P-256, P-384 or P-521 |
 | `BI_POLICY` | file | none, required | the reviewed policy file |
 | `BI_OUT` | directory | none, required (`make boot-image` sets it) | the set is published in `BI_OUT/current/` |
@@ -265,7 +266,7 @@ Exit codes: 0 signed, accepted and published; 1 refused or failed, nothing
 published. The last line is `boot-image-sign: OK`.
 
 ```sh
-BI_SIGNER='type=proxy;host=hsm.example;port=8000' \
+BI_SIGNER='type=proxy;host=hsm.example;port=8000;prehash=sha384' \
 BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' \
 BI_POLICY=/path/to/policy.txt BI_OUT=/path/to/output \
 BI_ELE_LICENCE=accepted \
@@ -301,14 +302,21 @@ scripts/ahab/sign-test.sh verify /path/to/output/m7-container.bin
 
 `scripts/ahab/hsm-sign-test.sh` signs the Cortex-M7 container through SPSDK's
 `proxy` provider. A test HSM on the loopback address holds the key; the build
-directory holds public keys only.
+directory holds public keys only. With `AHAB_TEST_PQC` the container is
+[hybrid](signing-pipeline.md#hybrid-container): a second test HSM holds an ML-DSA
+key and makes a second signature.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `--hsm-key N` | 0 to 3 | 0 | the SRK the HSM holds. The container is signed with SRK 0, so any other value must fail |
 | `--no-hsm` | flag | off | starts no HSM; the run must fail, because there is no fallback to a key file |
+| `--pqc-hsm-key N` | 0 to 3 | 0 | the ML-DSA SRK the second HSM holds. The container is signed with SRK 0, so any other value must fail. Needs `AHAB_TEST_PQC` |
+| `--no-pqc-hsm` | flag | off | starts no second HSM; the run must fail. Needs `AHAB_TEST_PQC` |
 
-`AHAB_OUT_DIR` receives `m7-container.bin`.
+`AHAB_OUT_DIR` receives `m7-container.bin`; a hybrid run adds `srk0.pub` and
+`pqc-srk0.pub`, the public keys that verify its two signatures.
+
+Example: `AHAB_TEST_PQC=mldsa65 scripts/ahab/hsm-sign-test.sh`
 
 Exit codes: 0 signed and verified; 1 failed, refused or wrong usage.
 
@@ -417,6 +425,7 @@ checks them against the container layout. The rules are in
 | `--profile F` | file | required | the boot device, the page size and the known deviations |
 | `--srk-hash HEX` | 128 hex digits | required | the OEM SRK table hash |
 | `--nxp-srk-hash HEX` | 128 hex digits | none; needed when a container uses the vendor SRK set | the vendor SRK table hash; must differ from `--srk-hash` |
+| `--pqc-srk-hash HEX` | 128 hex digits | none; needed when the OEM containers carry two SRK tables, refused when they carry one | the hash of the second (ML-DSA) SRK table; must differ from `--srk-hash` and `--nxp-srk-hash` |
 | `--offset N` | integer, `0x` allowed | 0 | where the first container starts in the file |
 | `--reference F` | file | none | the unsigned container of the Yocto build; both must hold the same containers and entries |
 | `--reference-offset N` | integer, `0x` allowed | 0 | where the first container starts in the reference |
@@ -492,13 +501,20 @@ py=$(scripts/ahab/spsdk-venv.sh)/bin/python
 
 ### `key-set.py`
 
-`scripts/ahab/key-set.py <public key>...` reads the keys of one SRK set (PEM or
-DER; at least one, required) and prints `srk_type`, `curve`, `hash_type` and
-`prehash`, one `name=value` line each.
+`scripts/ahab/key-set.py <public key>... [--pqc <public key>...]` reads the keys
+of one SRK set (PEM or DER; at least one, required) and prints `srk_type`,
+`curve`, `hash_type` and `prehash`, one `name=value` line each.
 
-Exit codes: 0 done; 1 refused: a key it cannot read, a private key, a key that
-is not ECDSA on P-256, P-384 or P-521, or a set with mixed curves; 2 wrong
-usage.
+With `--pqc` the set is hybrid. The keys before the flag are the ECDSA table and
+must be on P-384; the keys after it are the ML-DSA table (ML-DSA-65 or
+ML-DSA-87, one parameter set). Two more lines follow: `pqc_srk_type` and
+`pqc_param`.
+
+Exit codes: 0 done; 1 refused: a key it cannot read, a private key, a key of
+another type or curve, a set with mixed curves, an ML-DSA key before `--pqc`, or,
+with `--pqc`, a classical set that is not P-384, a key after the flag that is not
+ML-DSA, or mixed parameter sets; 2 wrong usage: no key, `--pqc` twice or without
+a key on each side, or another option.
 
 ```sh
 "$py" -I scripts/ahab/key-set.py srk0.pub srk1.pub srk2.pub srk3.pub
@@ -703,6 +719,8 @@ python3 scripts/uboot-posture-check.py --strict /path/to/uboot-build/.config
   `key-import-test.sh`, `msg-sig-check.py`, `key-import-check.py`,
   `enclave-double.py`, `okp-fixed-keys.py`, `okp-fixed-vectors-regen.sh`)
   belong to [OEM key provisioning](../oem-key-provisioning/architecture.md).
+  `hsm-sign-test.sh` also uses `msg-sig-check.py` to check a hybrid container.
 - `policy-num.sh`, `okp-msg-config.sh` and `bi-out-publish.sh` are sourced by
-  other scripts, and `hsm-sign-test.sh` starts `test-hsm.py`. They are not
-  commands.
+  other scripts, and `hsm-sign-test.sh`,
+  `test/ahab_hsm_test.sh` and `test/boot_image_sign_test.sh` start `test-hsm.py`.
+  They are not commands.

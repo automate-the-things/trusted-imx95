@@ -309,6 +309,7 @@ In this repository:
 - `platform-image/recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend`
   - line 7: `FILESEXTRAPATHS`
   - line 8: the build-date patch added to `SRC_URI`
+  - lines 9-12: patches 0001 to 0004 added to `SRC_URI`
 - [build.md](build.md)
   - section 1: the pins
   - section 4: how this repository carries its own changes
@@ -350,7 +351,7 @@ carried.
 0004). The bbappend adds byte-identical copies from its `files/` directory, one `SRC_URI` line
 each, after the build-date patch, so `make system-manager` and the platform image apply the same
 patches to the same commit. `--strict-delta` fails when a copy drifts from its source by a single
-byte. The bbappend sets no other variable: the configuration name stays the recipe's, and the
+byte. The bbappend changes only `FILESEXTRAPATHS` and `SRC_URI`: the configuration name stays the recipe's, and the
 layer-override check still reports any `SYSTEM_MANAGER_CONFIG` line in the layer as a FAIL.
 
 The one image-only patch, the build-date patch in the bbappend, fixes the firmware's build date

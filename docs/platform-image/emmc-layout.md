@@ -72,7 +72,7 @@ included and end excluded, as P computes them from the wks with `IMX_BOOT_SEEK=3
 
 Overlap result (P): no region overlaps another. `flash.bin` starts at 32 KiB, after the primary GPT, and has 7307264
 bytes before the environment; `/boot` starts at 8 MiB, after the environment. A larger `imx-boot.tagged` runs into the
-environment first, and wic then also moves `/boot` past it. The `imx-boot.tagged` of a real build is 3197992 bytes, in
+environment first; one that ends past 8 MiB also moves `/boot`. The `imx-boot.tagged` of a real build is 3197992 bytes, in
 both builds of [real-build-checks.md](real-build-checks.md#checks-on-each-build) (`plan --uboot-size` takes it), under
 the 7307264 bytes before the environment. One input stays **unconfirmed**: the environment's device, since the ROM instance
 to MMC index mapping is not sourced and only the U-Boot `-u-boot.dtsi` of the board was checked for an offset

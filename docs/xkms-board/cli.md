@@ -45,8 +45,11 @@ the pinned Go release and the network.
 | `XKMS_REPRO_RUN` | none | internal; do not set it |
 
 Output: `<output root>/<commit>/` with `xkmsd`, `xkmsctl` and `manifest.txt`. The
-last line is `xkmsd-build: output <dir>`. With `--repro` the directories are
-`<output root>/repro-1/<commit>/` and `<output root>/repro-2/<commit>/`.
+last two lines are `xkmsd-build: output <dir>` and
+`xkmsd-build: sha256: <hash>  xkmsd`. With `--repro` the directories are
+`<output root>/repro-1/<commit>/` and `<output root>/repro-2/<commit>/`, and the
+last line is
+`xkmsd-build: repro: OK: the two builds of <commit> are byte-identical`.
 
 | Exit | Meaning |
 | --- | --- |
@@ -124,8 +127,10 @@ Output on success: `xkmsd-deploy: deployed go-xkms <commit>; backup <stamp>`.
 **Erases every change to the program, `/etc/xkms` and `/var/lib/xkms` made since
 that backup, keys included, and takes no backup first.** It checks the backup's
 hashes, puts all three back, starts xkmsd and checks its health. xkmsd is left
-sealed. `<stamp>` is required and is the name of a directory in
-`/var/backups/xkms`.
+sealed. If xkmsd was not running when the backup was taken, it is left stopped,
+and the command exits 1 at the health check. `<stamp>` is required and is the name of a directory in
+`/var/backups/xkms`. Once begun, a rollback is finished: Ctrl-C, a lost
+terminal or a TERM signal does not stop it.
 
     scripts/xkms/xkmsd-deploy.sh --rollback <stamp> --dry-run <board>
 
@@ -175,7 +180,7 @@ you. Its first line is the barrier passphrase and must not be empty.
 | Exit | Meaning |
 | --- | --- |
 | 0 | done; for `--barrier-status`, xkmsd answered, sealed or not |
-| 1 | any refusal or failure, a deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
+| 1 | any refusal or failure, a failed deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
 | 2 | the wrong number of arguments for a deploy or a rollback |
 | 129, 130, 143 | a deploy interrupted by HUP, INT (Ctrl-C) or TERM, whether or not the restore worked: read the last lines |
 
@@ -245,9 +250,11 @@ each one proves. `<board>` is the one positional argument.
 | `XKMS_READY_WAIT` | `120` | seconds a restarted xkmsd has to answer |
 | `XKMS_KILL_WAIT` | `3` | seconds after a `kill -9` before a start |
 | `XKMS_REBOOT_WAIT` | `15` | seconds after a hard reboot before the first poll |
-| `BI_CTL_TIMEOUT` | `60` | seconds for one client call |
+| `BI_CTL_TIMEOUT` | `60` | seconds for one client call; the clean-up of `functional.sh` allows at most 10 for each |
 | `BI_DRAIN_SECS` | 3 × `BI_CTL_TIMEOUT` + 10 | seconds to let the background writers finish; an interrupted `soak.sh` always gives its clients 10 |
 | `XKMS_DEPLOY` | `scripts/xkms/xkmsd-deploy.sh` | the script that unseals |
+| `XKMS_HEALTH_WAIT` | `30` | most seconds one unseal attempt after a restart waits for health |
+| `TMPDIR` | `/tmp` | where the work directory is made when none is given |
 | `XKMS_FAKE_ROOT` | none | tests only |
 
 Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
@@ -257,12 +264,17 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 | --- | --- |
 | 0 | PASS, or `powerloss.sh` skipped |
 | 1 | FAIL or CRITICAL; also, in most scripts, one of the script's own options given without its value |
-| 2 | usage error |
+| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys already in the work directory |
 | 130 | interrupted: `functional.sh`, `soak.sh`, `netface.sh` (INT and TERM only), `suite.sh` (INT only), or a script while its background writers ran |
 
 ### suite.sh
 
-Runs the tests in order and writes `<work>/suite-record.txt`.
+Runs `functional.sh`, `concurrency.sh`, `durability.sh`, `restart-load.sh` and
+`soak.sh` in that order, then with `--destructive` `diskfull.sh` and
+`powerloss.sh`. It stops after the first CRITICAL. It does not run `netface.sh`
+or `tlsposture.sh`. It writes `<work>/suite-record.txt`. Ctrl-C ends it once the
+running script has ended, and no further script starts. The record then has no
+`end:` and no `verdict:` line, so `record-check.sh` refuses it.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -322,7 +334,9 @@ fills the disk.** It removes its filler file when it ends.
 
 Checks what xkmsd exposes to the network. It writes nothing on the board, but its
 flood phase loads xkmsd. The `rest`, `grpc` and `flood` phases need curl and
-openssl on this host, and `flood` needs python3. With `board-ctl.sh` as the
+openssl on this host, and `flood` needs python3. So does `grpc` when
+`--addr` is not the host of `--server`: its calls then go through a local relay.
+Proxy variables in the environment are ignored. With `board-ctl.sh` as the
 `--ctl` client, the gRPC checks that need a client on this host are SKIP.
 
 | Option | Default | Range or meaning |
@@ -337,6 +351,9 @@ openssl on this host, and `flood` needs python3. With `board-ctl.sh` as the
 | `--flood-secs <n>` | `30` | 1 to 3600 |
 | `--settle-secs <n>` | `30` | 0 to 3600 |
 | `--max-fd-growth <n>` | `16` | 0 to 100000 |
+
+The variable `NF_CURL_TIMEOUT` sets how many seconds one REST request may take.
+The default is `10`.
 
     scripts/xkms/burnin/netface.sh --phases inventory,rest --tls-ca <ca.pem> \
         --ctl-args "<transport and TLS>" <board>
@@ -356,15 +373,22 @@ and openssl.
 | `--tls-cert <file>`, `--tls-key <file>` | those in `--ctl-args` | client certificate and key; give both or neither |
 | `--openssl <path>` | `XKMS_TLS_OPENSSL`, else `openssl` | the openssl program |
 
-`XKMS_TLS_TIMEOUT` (default `15`) is the limit for one handshake, in seconds.
+`XKMS_TLS_TIMEOUT` (default `15`) is the limit in seconds for one handshake, and for
+the `GET /ui/` request.
 
     scripts/xkms/burnin/tlsposture.sh --addr <board address> --tls-ca <ca.pem>
 
 ### board-ctl.sh
 
 A client to give to `--ctl`. It runs the board's own `xkmsctl` over ssh, as the
-board's `xkms` user, so the client key stays on the board. Its arguments go to
-`xkmsctl` unchanged. It has no `--help` of its own.
+board's `xkms` user, so the client key stays on the board. It puts the board's TLS flags first, then
+passes its arguments on. It has no `--help` of its own.
+
+File arguments name files on this host. The script copies them to or from a
+temporary directory on the board and passes the board's paths instead. This
+applies to `--ca-cert`, `--ca-key`, `--csr`, `--output`, `--key-output`, and the
+file of `cert save <id> <file>` and `key export <id> <file>`. `-o` and its value
+are passed on as they are.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -375,8 +399,10 @@ board's `xkms` user, so the client key stays on the board. Its arguments go to
 | `XKMS_BOARD_TLS_KEY` | `/var/lib/xkms/storage/admin-key.pem` | path of the client key on the board |
 | `XKMS_BOARD_CLEANUP_TIMEOUT` | `10` | seconds to remove its temporary directory |
 
-Exit: `xkmsctl`'s own status; 1 when a file transfer fails; 2 when `XKMS_BOARD`
-is not set; 129, 130 or 143 after a signal; 255 when ssh fails.
+Exit: `xkmsctl`'s own status; 1 when a file transfer fails or the board's
+temporary directory cannot be made; 2 when `XKMS_BOARD` is not set, this host
+cannot make a temporary file, or the board returns an unexpected directory name;
+129, 130 or 143 after a signal; 255 when ssh fails.
 
     XKMS_BOARD=<board> scripts/xkms/burnin/board-ctl.sh \
         --server /run/xkms/xkms.sock key list
@@ -422,28 +448,32 @@ eMMC from a backup.
 | `--rehearse` | off | test the write path on a disk in the board's memory; takes only a directory made by `mk-rehearsal-backup.sh`; not with `--no-kexec` |
 | `--no-kexec` | off | the rescue system already runs; connect to it; needs `--ip` |
 | `--ip <address>/<prefix>` | the board's current | address of the rescue system |
-| `--gw <address>` | the board's current | gateway; needs `--ip` |
-| `--if <name>` | the board's current | network interface |
+| `--gw <address>` | the board's current; none with `--ip` | gateway; needs `--ip` |
+| `--if <name>` | the interface of the board's default route, else `eth0` | network interface |
 | `--manifest <file>` | `<backup dir>/manifest.txt` | the backup's file list |
 | `--cpio <file>` | `build/board-rescue/rescue.cpio.gz` | the rescue system |
-| `--key-file <file>` | `<backup dir>/rescue-session.key` | this session's key; the script deletes it at the end |
+| `--key-file <file>` | `<backup dir>/rescue-session.key` | this session's key; deleted once the board answers from its own system again, kept after a failure for `--no-kexec` |
 | `--net-wait <s>` | `600` | wait for the network, 30 to 3600 |
 | `--deadline <s>` | the estimate, at least `28800` | the watchdog resets the board after this time; 600 to 86400; a value below the estimate is refused |
-| `--idle <s>` | `1800` | the watchdog resets the board after this long with no connection, until the first write; 300 to 21600 |
+| `--idle <s>` | `1800` | the watchdog resets the board after this long with no authenticated command and no chunk, until the first write to the eMMC; 300 to 21600 |
 | `-h`, `--help` | | print the usage |
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `RESTORE_SSH_OPTS` | `-o BatchMode=yes -o ConnectTimeout=10` | ssh options |
 | `RESCUE_PORT` | `7777` | TCP port of the rescue system |
-| `RESTORE_WAIT` | `240` | seconds to wait for the rescue system |
-| `RESTORE_IO_TIMEOUT` | `7200` | seconds for one transfer |
-| `RESTORE_SETTLE` | `0` | seconds to wait after the reboot command |
+| `RESTORE_WAIT` | `240` | seconds to wait for the rescue system, and again for ssh after the reboot |
+| `RESTORE_IO_TIMEOUT` | the estimate, at least `7200` | seconds to wait for the reply to one command, such as a hash or a write; 1 to 86400; a value below the estimate is refused |
+| `RESTORE_SETTLE` | `0` | seconds to wait after ssh answers again, before the root device is read |
 | `TMPDIR` | the system's | temporary files on this host |
 
 Each manifest line is `<device> <file> <raw bytes> <sha256>`. The devices are
 `mmcblk0`, `mmcblk0boot0` and `mmcblk0boot1`. Each file is a zstd file inside
 the backup directory. This host needs bash, ssh, sha256sum and zstd.
+
+Before it contacts the board, the script checks the size and SHA-256 of every dump
+against the manifest. A damaged dump ends the run with exit 1. `--verify-only`
+skips this check.
 
 Every mode, `--verify-only` included, stops xkmsd and reboots the board. Unseal
 xkmsd afterwards.

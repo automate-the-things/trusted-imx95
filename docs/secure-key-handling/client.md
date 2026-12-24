@@ -262,7 +262,7 @@ not parse writes no line. A refused generate and a setup failure write a line wi
 | `key_params` | `key_generate` | the name the command asked for |
 | `request_flags`, `ack_flags` | `key_generate`, `key_delete` | the flags sent, and those the enclave acknowledged: `strict`, `monotonic` |
 | `warnings` | `key_generate`, `key_delete` | `counter` for the counter warning |
-| `counter_split` | `key_generate`, `key_delete` | what the device read gave, never the operator's assertion |
+| `counter_split` | `key_generate`, `key_delete` | what the device read gave, never the operator's assertion; `false` when the library call failed or its outcome is unknown, whatever the device holds |
 | `claimed` | `key_generate`, `key_delete`, a store | `rollback-protected`, `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`; never `rollback-protected` on a store |
 | `key_id` | where there is one | a number; a generate that released no key has none |
 | `direction`, `data_id` | `data_storage` | `store` or `retrieve`, and a number |

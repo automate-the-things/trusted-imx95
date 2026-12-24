@@ -11,8 +11,9 @@ The station rules and the host-side checks are this project's own. A fact the do
 [Missing](#missing); a choice that is not made is under [Open questions](#open-questions). No key, fuse address or
 fuse value appears here.
 
-This row is blocked on the owner's approval of its irreversible steps; until then it is planned work
-([SPEC.md](../SPEC.md), `oem-key-provisioning` row). This file describes the flow and runs nothing against a device.
+The row is in progress ([SPEC.md](../SPEC.md), `oem-key-provisioning` row): its host-side checks exist and its device
+steps do not. Each irreversible step of the row waits for the owner's explicit approval. This file describes the flow
+and runs nothing against a device.
 The commands that exist today are host-side; [cli.md](cli.md) lists them.
 
 ## Problem
@@ -131,7 +132,7 @@ an incomplete run, then a summary. The rules:
   only with `"status": "ok"`, a non-empty `boot` naming the boot it ran on, a non-empty `device_uid` naming the
   device, `boot_image_digest` holding the digest value of the loaded boot image (lowercase hex, 64 or 128
   characters, as in [record-format.md](record-format.md#boot-image-digest)), and `items` holding exactly the seven
-  items of that list, in its order, each `"pass"`: `lifecycle_oem_open` (1), `srk_hash_range` (2),
+  items of that list, in any order, each `"pass"`: `lifecycle_oem_open` (1), `srk_hash_range` (2),
   `zero_enclave_events` (3), `keys_persist` (4), `counter_agrees` (5), `fuse_decisions` (6) and
   `boot_image_digest` (7); a missing, extra or other item fails and is named. The `lifecycle_close` must carry
   its `boot`, `device_uid` and `boot_image_digest`, and the record right before it must be a passing gate with the
@@ -149,8 +150,8 @@ keep and break the row.
 
 ## Order of the steps
 
-The steps that cannot be undone are marked; each needs the owner's explicit approval. The row is blocked on that
-approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3.24).
+The steps that cannot be undone are marked; each needs the owner's explicit approval
+([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3.24).
 
 | Step | Source | Reversible | Where it runs |
 |---|---|---|---|
@@ -169,8 +170,9 @@ station order:
 - The close runs in the same session as the import, as the last step, after a read-only pre-close gate on the same
   boot ([Pre-close gate and the close](#pre-close-gate-and-the-close)).
 
-The order is to be revisited when the i.MX 95 Security Reference Manual is held. Until then `okp-policy-check` does
-not check it.
+The order is to be revisited when the i.MX 95 Security Reference Manual is held. `okp-policy-check`
+requires a successful key exchange before the import, and a passing pre-close gate as the record right before the
+close. It does not check the order of the fuse write, the import and the close relative to each other.
 
 No key exchange or import runs on a development board, not even a volatile one on throwaway keys. That changes only
 after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the
@@ -307,8 +309,9 @@ Read-only readings of the development board.
 
 The station uses NXP's SPSDK, pinned at 3.15.0 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
 from the same hashed lock file. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in agreement.
-The tools are installed with hash checking required. A hash mismatch stops the step, and so does a step that needs
-a tool whose location variable is unset.
+The tools are installed with hash checking required, and a hash mismatch stops the step. At the station, a step that
+needs a tool whose location variable is unset stops too. The host-side scripts do not apply that rule: with
+`SPSDK_VENV` unset, `scripts/ahab/spsdk-venv.sh` uses a default directory in the user's cache ([cli.md](cli.md)).
 
 ## Boundaries
 

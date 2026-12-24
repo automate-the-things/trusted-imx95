@@ -35,7 +35,8 @@ the output and that the clone is unchanged), in a `mktemp -d` directory outside 
    algorithm, salt flags and user fixed info digest, checks the peer public key digest against the OEM public key before any derivation,
    checks that the blob's last two items carry the wrapped-key and signature tags, derives the master key (P-256 ECDH,
    then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
-   the key (RFC 3394) and compares its SHA-256. It prints no key.
+   the key (RFC 3394) and compares its SHA-256. It prints no key: only that it accepted the blob, or
+   the step that refused it, with the reason.
 
 Six wrong inputs must each be refused:
 
@@ -62,7 +63,8 @@ plans is described in AN14861 Rev. 1.0 §2, §5.2 and §5.3 (written for the RT1
 
 Each is the owner's to change.
 
-- Salt flag bit 0 only. The double refuses bit 1 (the SRK hash as salt): it holds no SRK hash.
+- Salt flag bit 0 only. The double refuses a message with any other salt flag set, such as bit 1 (the SRK hash as
+  salt): it holds no SRK hash.
 - No user fixed info (a zero digest in the message; the derivation then uses empty info). The double refuses a
   non-zero digest: SPSDK 3.15.0 derives with the plaintext fixed info, which the message does not carry.
 - Master key type `OEM_IMPORT_MK_SK`, volatile; the imported key as in [key-import-tlv.md](key-import-tlv.md).

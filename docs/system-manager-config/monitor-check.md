@@ -16,10 +16,10 @@ Every build runs it. `scripts/sm-build.sh` builds each of its two trees with `ma
 `scripts/sm-monitor-check.py --lock <lock> --tree <tree> --log <build-n.log>` and stops on any exit but 0, so a build
 whose map, ELF, image or compiler command lines disagree with the lock's `sm_monitor_mode` fails. A passing build's
 `sm-manifest.txt` carries `monitor_mode=<n>` and `monitor_check=PASS`.
-[`test/sm_build_test.sh`](../../test/sm_build_test.sh) and
-[`test/integration/system_manager_config_test.sh`](../../test/integration/system_manager_config_test.sh) prove it on
-a fake build: a lock at mode 0 over a build that links the monitor fails, a lock at mode 2 over a build without it
-fails, a build log without compiler command lines fails, and a lock at mode 2 over a build compiled at mode 1 fails.
+[`test/sm_build_test.sh`](../../test/sm_build_test.sh) proves it on a fake build: a lock at mode 0 over a build
+that links the monitor fails, a lock at mode 2 over a build without it fails, a build log without compiler command lines fails, and a lock at mode 2 over a build compiled at mode 1 fails.
+[`test/integration/system_manager_config_test.sh`](../../test/integration/system_manager_config_test.sh) proves the
+first of these cases and a passing build.
 
 ## 1. The checks
 
@@ -116,8 +116,8 @@ python3 scripts/sm-monitor-check.py --tree <dir>/tree-1 --mode 2   # ask whether
 ```
 
 `--tree DIR` reads `DIR/build/<config>/m33_image.{map,elf,bin}`, with `<config>` from the lock's `sm_config` or
-`--config`; a missing file gives an `INFO` line, none of the three gives exit 2. `--map`, `--elf` and `--bin` name
-the files one by one instead (any subset, not with `--tree`). `--log FILE` names the `make V=1` build log, with
+`--config`; a missing file gives an `INFO` line, none of the three and no `--log` gives exit 2.
+`--map`, `--elf` and `--bin` name the files one by one instead (any subset, not with `--tree`). `--log FILE` names the `make V=1` build log, with
 `--tree` or with the others; without it the compile-line checks are skipped and an `INFO` line says so. `--lock` names
 another lock; `--mode {0,1,2}`
 overrides its `sm_monitor_mode`. `--help` lists the options.
@@ -131,7 +131,7 @@ a file that is not a map, a map cut off after its memory-map header (which at mo
 zero-byte image given with `--bin` or found under `--tree`, an empty tree, `--tree` with `--elf`, no input, an unknown
 option and mode 3.
 For `--log` it covers: a clean mode 0 log; mode 0 with a `-DMONITOR` define and with the monitor object compiled;
-compile lines at mixed modes; a mode 1 lock over mode 2 lines; `--tree` with `--log`; the `INFO` line without
+compile lines at mixed modes; `--mode 1` over mode 2 lines; `--tree` with `--log`; the `INFO` line without
 `--log`; the separate-word defines `-D MONITOR`, `-D MONITOR_MODE=2` and `-D MONITOR_MODE=0` read as the joined ones;
 and exit 2 for a log with no compiler command line, a compile line with an unbalanced quote and a missing log.
 
@@ -147,5 +147,5 @@ and exit 2 for a log with no compiler command line, a compile line with an unbal
 | compile-lines | 114 compiler command lines |
 | mode-agreement, compile-mode | agree with mode 0 |
 
-`--mode 2` on the same tree exits 1, with `FAIL mode-agreement: mode 2 but no input shows the monitor` and a
-`FAIL compile-mode`. This is build output only; it was not run on a board.
+`--mode 2` on the same tree and build log exits 1, with `FAIL mode-agreement: mode 2 but no input shows the monitor`
+and a `FAIL compile-mode`. This is build output only; it was not run on a board.

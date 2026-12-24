@@ -41,8 +41,16 @@ The script refuses a busybox that is not a static aarch64 ELF.
 the raw bytes>`, for `mmcblk0`, `mmcblk0boot0` and `mmcblk0boot1`; `<file>` is
 the zstd dump, relative to the directory. `--manifest` names another file.
 The size of `mmcblk0` in the manifest must equal the board's (not checked in a
-rehearsal). A line `rehearsal-only` marks a rehearsal's manifest (see
-Rehearsal).
+rehearsal or with `--no-kexec`). A line `rehearsal-only` marks a rehearsal's
+manifest (see Rehearsal).
+
+Before it contacts the board, `restore.sh` decompresses the three dumps and
+compares the size and SHA-256 of each with the manifest. It prints `restore:
+dump <dev> matches the manifest` for each good one. If any dump does not match
+or cannot be decompressed, it names the file and exits 1, and nothing is
+written by that run. The check also runs with `--rehearse` and `--no-kexec`.
+`--verify-only` skips it, because it reads only the manifest's digests; the
+dump files must still exist.
 
 ## Rescue protocol
 
@@ -98,7 +106,10 @@ did not send, or make `restore.sh` report a write or a digest the board did
 not.
 
 A connection must send its `auth` line within 30 s, and an authenticated one is
-dropped after 21600 s (6 h), so one client cannot hold the only listener.
+dropped after `rescue.life` seconds (600 to 86400, default 21600), so one client
+cannot hold the only listener. `restore.sh` puts its estimate of the restore (at
+least 21600; see Hardware watchdog) in `rescue.life` and prints the value. A
+`--no-kexec` retry keeps the value set at the kexec.
 
 The device is one of `mmcblk0`, `mmcblk0boot0`, `mmcblk0boot1`;
 anything else is refused.
@@ -125,8 +136,10 @@ authenticated reply is the mode it expects.
 
 The boot partitions are unlocked (`force_ro` 0) for the write and locked again
 after. The kernel command line carries `rescue.ip=<addr/prefix>`,
-`rescue.gw=`, `rescue.if=` (default eth0) and `rescue.port=`; without
-`rescue.ip` the init runs `udhcpc`. When the init cannot read its command line
+`rescue.gw=`, `rescue.if=`, `rescue.port=` and `rescue.life=`; without
+`rescue.ip` the init runs `udhcpc`, and without `rescue.if` it uses `eth0`.
+`restore.sh` always sends `rescue.if`: the `--if` value, else the interface of
+the board's default route, else `eth0`. When the init cannot read its command line
 (see Rehearsal) it still brings the network up with these defaults (`eth0`,
 `udhcpc`, port 7777), so a client gets a reply: every command on that
 connection is refused (`ERR auth refused` without a valid MAC, `ERR refused:
@@ -147,8 +160,8 @@ watchdog).
 Between the upload and the session key, `restore.sh` runs a `modules` step
 over the same ssh session. The kexec boots the board's own kernel, so the
 modules of the running system are the ones that match it. The board walks
-the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
-`eth0`) up to `/sys/devices`, and the same for every supplier of each device
+the interface's `device` and `phydev` links in sysfs (the one it sends as
+`rescue.if`) up to `/sys/devices`, and the same for every supplier of each device
 on the way (the supplier end of its `supplier:*` device links: clock, reset,
 PHY and power-domain providers such as the NETC block control), and takes
 each driver that is a loaded module. An interface without a `phydev` link
@@ -221,12 +234,19 @@ only what is left of the deadline set at the kexec, and says so. The init reads 
 value as it does `rescue.netwait` (a malformed, out-of-range or missing value
 means the default, logged); `restore.sh` refuses any other value before any
 ssh and puts both on the kexec's command line.
+
+`restore.sh` also limits its own wait for the reply to one command, such as a
+write or a hash. The limit is the same estimate, at least 7200 s, and it is
+printed. `RESTORE_IO_TIMEOUT` (1 to 86400) sets another limit; a value below the
+estimate is refused before any ssh.
+
 A watchdog driver name with anything but letters, digits and `_.,:+-` is
 refused, so it is never matched as a pattern. Time is read from
 `/proc/uptime`.
 
-When `/dev/watchdog` cannot be opened, the init logs `NOT ARMED` on the
-console and the rescue system still runs, bounded only by the network wait
+When `/dev/watchdog` cannot be opened, or the clock cannot be read, the init
+logs `NOT ARMED` on the console and the rescue system still runs, bounded only by
+the network wait
 and the connection deadlines: the check never strands the board itself. To
 keep that from happening unseen, `restore.sh` runs a `watchdog` step after
 the preflight and refuses the kexec unless the running system has

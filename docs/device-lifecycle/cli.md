@@ -49,11 +49,13 @@ When the attestation fails, or its output has the wrong shape, the TPM is not re
 
 **Needs.** `bash`, coreutils and `tpm2_readpublic` (tpm2-tools). No image installs the collector by default; [evidence-bundle.md](evidence-bundle.md#packaging) gives the opt-in recipe.
 
-**Example.** `<tmpfs>` is the directory on the board that holds the collector and the client:
+**Example.** `/run/d3` stands for a directory on a tmpfs of the board that already holds the collector and the client:
 
 ```bash
-ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --nonce 00112233445566778899aabbccddeeff \
-    --response-version 2 --ek-handle 0x81010001 --ek-template rsa2048 -o <tmpfs>/d3-bundle.json
+ELE_ATTEST_CMD="/run/d3/ele_client attest"
+export ELE_ATTEST_CMD
+/run/d3/collect-evidence.sh --nonce 00112233445566778899aabbccddeeff \
+    --response-version 2 --ek-handle 0x81010001 --ek-template rsa2048 -o /run/d3/d3-bundle.json
 ```
 
 In use, the nonce is a fresh one the verifier chose, never a fixed value.

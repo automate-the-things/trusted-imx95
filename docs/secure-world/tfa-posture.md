@@ -36,6 +36,9 @@ The checker is [scripts/tfa-posture-check.py](../../scripts/tfa-posture-check.py
 python3 scripts/tfa-posture-check.py --tree <imx-atf tree> [--lock FILE] [--set VAR=VALUE]... [--strict] [--list-files]
 ```
 
+From the lock it takes `TFA_PLAT`, `BL32_BASE` and `BL32_SIZE`, and it adds `SPD=opteed`. It does not read
+`imx-atf-flags.inc`: give each setting of the release set with `--set`, or the report shows the tree's defaults.
+
 It applies `:=`, `::=`, `:::=`, `=`, `?=`, `+=` and `!=` (UNKNOWN: a shell runs it), with the `override`, `export`
 and `private` modifiers in any order, by GNU make's precedence (command-line variables win over every assignment that
 is not `override`). A `define` is an assignment of its body under its header's operator (none is `=`), so `ifdef`
@@ -134,14 +137,14 @@ python3 scripts/tfa-posture-check.py --make-db <database> [--open NAME]...
 `--make-db` reads the `# Variables` section of the database (a simple variable's printed value; a recursive one's
 `$(VAR)` and `${VAR}` expanded from the same section, any other expansion not met) and judges every item of the table
 with the same closing values. An item that meets its value prints `OK`, one that does not prints `FAIL`, and one named
-by `--open` prints `INFO open` in place of `FAIL`. `--open` takes only an item with a closing value; any other name
+by `--open` prints `INFO open` in place of `FAIL`. An item without a closing value prints `INFO`. `--open` takes only an item with a closing value; any other name
 exits 2. An item the database lacks does not meet. The global section is
 not the whole story when a makefile scopes a value to a target or a pattern (`bl31: NAME := value`,
 `%.o: NAME := value`), which make prints in the later sections of the database; the checker does not judge such a
-value, so an item with one prints `FAIL ... target-specific value not judged`, `--open` or not. The checker exits 0 when
-every item is met or open, 1 when an item is not met (the `FAIL` line names it) and 2 when the file is not a make
-database. Its last two lines are `SUMMARY tfa-posture make-db: <n> met, <n> open, <n> not met, <n> info` and the posture
-line: `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, lists the
+value, so an item with a closing value and one of these prints `FAIL ... target-specific value not judged`, `--open` or not. The checker exits 0 when
+every item is met or open, 1 when an item is not met (the `FAIL` line names it) and 2 on a usage error or when the file
+is not a make database. Its last two lines are `SUMMARY tfa-posture make-db: <n> met, <n> open, <n> not met, <n> info` and the posture
+line: `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, which lists the
 judged values.
 
 The build passes `--open ENABLE_STACK_PROTECTOR`, the one open setting above, and no other. Any other setting not met

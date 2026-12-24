@@ -31,9 +31,9 @@ measurement-only IMA log be built. It fails on:
   Makefile and its includes, every file under `scripts/` but the check itself, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` and
   `.sh` files under `platform-image/`;
 - a Makefile include that it cannot resolve;
-- a missing `.c` or `.h` file of the parser, the state machine, the detector or the reader, or a new file under
-  `hsm-self-defence/` other than `a55/detector*` and `a55/reader*`. A missing `detector_main.c` or
-  `detector-collect.sh` is not noticed;
+- a missing `.c` or `.h` file of the parser, the state machine, the detector (`detector_main.c` included) or the
+  reader, a missing `detector-collect.sh`, or a new file under `hsm-self-defence/` other than `a55/detector*` and
+  `a55/reader*`;
 - another make target whose name contains the feature's name, or another file in `scripts/` whose name starts with it;
 - an IMA appraisal, IMA architecture-policy or EVM option set in `ima.cfg`, or a rule in `ima-policy` other than
   `measure` and `dont_measure`;

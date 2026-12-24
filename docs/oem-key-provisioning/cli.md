@@ -69,12 +69,13 @@ argument and exit 0 when every check holds, or 1 on a failed check or a setup fa
 
 ### Helpers of the exercises
 
-The exercises call these Python helpers. They use the `cryptography` package and not SPSDK, so run them with the
+The exercises call these Python helpers. They use the `cryptography` package and not SPSDK, except that
+`msg-sig-check.py` with a third argument reads the ML-DSA key with SPSDK's key class. Run them with the
 `python` of the SPSDK environment. All are for test keys only.
 
 | Command | Purpose | Exit codes |
 |---|---|---|
-| `msg-sig-check.py <message.bin> <signer public key PEM>` | Check the signature of a signed message | 0 valid; 1 invalid; 2 message or key unusable, or usage error |
+| `msg-sig-check.py <message.bin> <signer public key PEM> [<ML-DSA signer public key>]` | Check the signature of a signed message, or with the third argument both signatures of a container with two SRK tables | 0 every signature valid; 1 a signature invalid, each one named; 2 message or key unusable, two SRK tables without the third argument, the third argument with one SRK table, or usage error |
 | `key-import-check.py derive <own private key PEM> <peer public key PEM>` | Print the test master key as 64 hex digits | 0 printed; 2 input unusable or usage error |
 | `key-import-check.py check <blob> <MK_SK hex file> <raw key file>` | Check a wrapped-key blob | 0 valid; 1 CMAC or key mismatch; 2 input unusable or usage error |
 | `key-import-check.py kat <vectors JSON>` | Check the primitives against published vectors | 0 all match; 1 one differs; 2 file unusable or usage error |
@@ -167,7 +168,7 @@ Run both with the `python` of the SPSDK environment.
 
 ```text
 "$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/srk-hash.py [--srk-set oem|nxp] <config.yaml>
-"$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/key-set.py <public key>...
+"$(scripts/ahab/spsdk-venv.sh)/bin/python" -I scripts/ahab/key-set.py <public key>... [--pqc <public key>...]
 ```
 
 - `srk-hash.py` prints the SRK table hash of an AHAB configuration in upper-case hex. `--srk-set` selects the OEM
@@ -175,7 +176,9 @@ Run both with the `python` of the SPSDK environment.
   the current directory. Exit codes: 0 printed; 1 no container of that set, containers with different tables, or a
   configuration SPSDK cannot load; 2 usage error.
 - `key-set.py` prints `srk_type`, `curve`, `hash_type` and `prehash` for a set of ECDSA public keys on P-256, P-384 or
-  P-521. Exit codes: 0 printed; 1 a key it refuses or a set of mixed curves; 2 no argument, or an option.
+  P-521. With `--pqc` the set is hybrid: P-384 keys before the flag, ML-DSA-65 or ML-DSA-87 keys after it, and two more
+  lines, `pqc_srk_type` and `pqc_param`. Exit codes: 0 printed; 1 a key or set it refuses; 2 no key, `--pqc` twice or
+  without a key on each side, or another option.
 
 Examples, with `PY` and `KEYS` from [Helpers of the exercises](#helpers-of-the-exercises):
 

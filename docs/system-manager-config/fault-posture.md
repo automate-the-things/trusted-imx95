@@ -127,8 +127,9 @@ twice, no `FAULT_` or `WDOG` line was unreadable, and no fault line uses
   0002 removes three inside LM1's section (its hunks at upstream lines 378
   and 409), so patched lines from 335 up to LM1's grants are up to three
   higher than upstream, and from the WDOG5 owner line onward they have
-  upstream's numbers; LM0 and every line before 335 keep their numbers
-  (patch 0003 adds one line and removes one before LM0).
+  upstream's numbers; LM0's lines before 335 keep their numbers.
+  Patch 0003 adds one line and removes one before LM0, so upstream lines
+  83 to 106, between its two hunks, are one higher in the patched file.
 - **15x15 reference against the PRO.** The 15x15 file has the three NoC
   faults on `sys_reset` (`configs/mx95frdm.cfg` 335-337, CLOSED) and the
   four M7 faults on `lm_reset` (432, 433, 435, 436, OPEN). Its LMs, safety

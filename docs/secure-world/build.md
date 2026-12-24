@@ -170,29 +170,29 @@ The platform and upstream defaults are `CFG_INSECURE=y`, `CFG_ENABLE_EMBEDDED_TE
 `nxp-imx/imx-optee-os` at `OPTEE_COMMIT` (`99f40897`). Where a C file is named, what it does was checked on the built
 objects of a `CFG_INSECURE=n` build (their symbol tables, and the disassembly of `plat_rng_init`), not by quoting it.
 
-**`CFG_INSECURE`, `n` only with RPMB.** In this tree, for the `imx-mx95evk` flavour, `n`:
+**`CFG_INSECURE`, `n` only with RPMB.** In this tree, for the `imx-mx95evk` flavour:
 
-- marks the boot as a developer configuration (`core/arch/arm/kernel/boot.c:1047`);
-- provides weak fallbacks that only an insecure build may link: an RNG seed without a hardware source
+- `y` marks the boot as a developer configuration (`core/arch/arm/kernel/boot.c:1047`);
+- `y` provides weak fallbacks that only an insecure build may link: an RNG seed without a hardware source
   (`core/tee/tee_cryp_utl.c:208`) and a fixed hardware unique key (`core/kernel/otp_stubs.c:21`). With `n` the
   i.MX 95 links the ELE driver's own instead (`core/drivers/crypto/ele/ele.c`: `plat_rng_init`,
   `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id`, `plat_get_aslr_seed`), and a platform without them would fail to
   link rather than fall back;
-- stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:170`,
+- `n` stops the REE FS without RPMB. With `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB` is `n` too (`mk/config.mk:170`,
   `:174`), and the REE FS then reads and raises a rollback counter (`nv_counter_get_ree_fs`,
   `nv_counter_incr_ree_fs_to`) when it opens its directory file and commits a write. This tree defines both only as
   weak stubs returning `TEE_ERROR_NOT_IMPLEMENTED` (`core/kernel/nv_counter.c:8-16`); `core/tee/tee_ree_fs.c:626-632`
   and `:665-675` carry on past that error only with `CFG_INSECURE=y`. With `n` every REE FS object open and commit
   fails, the fTPM NV and the PKCS#11 tokens included. What `n` does on the board for the `rpmb` build, before its
   RPMB key is programmed, is checked in step (c);
-- refuses a fixed ASLR seed, `CFG_CORE_ASLR_SEED` (`mk/config.mk:1028-1032`); this build sets none;
-- changes nothing else for this flavour: the `plat-imx/conf.mk:686-699` uses are for i.MX 6 and i.MX 8M only.
+- `n` refuses a fixed ASLR seed, `CFG_CORE_ASLR_SEED` (`mk/config.mk:1028-1032`); this build sets none;
+- it changes nothing else for this flavour: the `plat-imx/conf.mk:686-699` uses are for i.MX 6 and i.MX 8M only.
 
 So `CFG_INSECURE` is not in the shared hardening set: each NV selection of `optee-ftpm-flags.inc` sets it
 (`TRUSTED_IMX95_FTPM_NV_FLAGS`). `rpmb`, the production selection, has `n`. `reefs`, the default, has `y`: a
 development configuration, which the boot marks as such, whose REE FS objects are encrypted and integrity-checked
-but have no rollback protection. The ELE driver's own definitions still win the link: in the `reefs` `tee.elf` of
-a 2026-12-03 run, `plat_rng_init`, `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id` and `plat_get_aslr_seed` are strong
+but have no rollback protection. The ELE driver's own definitions still win the link: in the `tee.elf` of
+a `reefs` build, `plat_rng_init`, `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id` and `plat_get_aslr_seed` are strong
 symbols, and the two rollback-counter functions are the weak stubs.
 `scripts/secure-world-build.sh` refuses a flag set with `CFG_RPMB_FS=y` and not `CFG_INSECURE=n`, or one without
 it and not `CFG_INSECURE=y`.
@@ -307,8 +307,8 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, and the `TRUSTED_IMX95_TFA_RELEASE` line of
 `platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries.
-[ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built) describes an earlier `rpmb` build of another
-configuration: its hashes are not those of the table above, and the storage flags it lists lack `CFG_INSECURE`.
+[ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built) lists the effective OP-TEE flags of the `rpmb`
+build; the hashes are only in the table above.
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.

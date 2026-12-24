@@ -101,7 +101,7 @@ Runs on the board, reads only, and writes one tar stream to standard output. It 
 | `--work DIR` | `/run` | Working directory; must be on tmpfs |
 | `--ta` | off | Also query the PKCS#11 and fTPM trusted applications. Refused unless the storage directory is on tmpfs and the build record says `ftpm-nv: reefs` |
 | `--tee-storage DIR` | `/data/tee` | tee-supplicant's storage directory |
-| `--build-info FILE` | none | The booted build's `build-info.txt`; required with `--ta` |
+| `--build-info FILE` | none | The booted build's `build-info.txt`, read under `--root`; required with `--ta` |
 
 Exit 0 on a capture; 1 when the final `tar` fails; 2 on a usage error or a refusal.
 

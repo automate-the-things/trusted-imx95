@@ -170,7 +170,8 @@ the tag; the two files have the same blob IDs as the installed `go1.27.4`):
   (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the architecture
   variable), 2626 (`vcs.revision`).
 
-When an ELF file has no section headers, the checker searches the first
+When an ELF file has no `.go.buildinfo` section (one without section
+headers, for example), the checker searches the first
 writable `PT_LOAD` segment for the aligned magic, as Go's reader did before
 it looked only at the section. `go1.27.4`'s own reader
 (`elfExe.DataStart`) would report such a file as having no build
@@ -182,7 +183,8 @@ information; the checker says where it found the blob in
 It proves, for one build directory, that the files hash as the manifest
 says; that both binaries are 64-bit little-endian AArch64 executables with no
 interpreter and no dynamic section (static); and that the Go build
-information inside each was written by the pinned Go with the manifest's
+information inside each was written by the Go the manifest's `go-pinned` line
+names, with the manifest's
 tags and the manifest's `CGO_ENABLED`, `GOOS`, `GOARCH`, `GOARM64` and
 `-trimpath`, which are the board's (`CGO_ENABLED=0`, `GOOS=linux`,
 `GOARCH=arm64`, the build script's `GOARM64`, `-trimpath`), with no VCS stamp, and, when the binary keeps its symbol table,
@@ -285,9 +287,10 @@ difference FAILs, naming the keys, `env` for another `env:` word). The two
 `GOCACHE` values must be present and distinct (`repro-gocache`), and so must
 the two `GOPATH` values (`repro-gopath`). `xkmsd`, `xkmsctl` and any
 `host/xkmsctl` in either build must have the same SHA-256 in both
-(`repro-sha256`; a file missing from one build FAILs). Exit 0 only when every
+(`repro-sha256`; a `host/xkmsctl` missing from one build FAILs). Exit 0 only when every
 line is OK, 1 when one FAILs; there is no UNBOUND here. A manifest it cannot
-parse, or an output root that is not a directory, is exit 2. The
+parse, a build without `manifest.txt`, `xkmsd` or `xkmsctl`, or an output root
+that is not a directory, is exit 2. The
 binaries themselves are judged by the plain check of one build directory.
 
 Run with `go version` exactly `go1.27.4` on a linux/amd64
