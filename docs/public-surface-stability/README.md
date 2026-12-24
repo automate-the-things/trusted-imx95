@@ -44,7 +44,8 @@ upgrade rules are not built. The freeze is not declared in this tree.
 ## The freeze record
 
 The freeze record is one file, `public-surface/freeze.lock`. This tree has none, so
-its rules bind nothing yet. The file is UTF-8 text, parsed and never sourced; blank
+its rules bind nothing yet. The record has to be a regular file of the tree, not a
+link. The file is UTF-8 text, parsed and never sourced; blank
 lines and `#` lines are ignored. The fields of a line are separated by one space:
 
 | Line | Holds |
@@ -61,8 +62,8 @@ python3 -I scripts/public-surface-check.py --freeze-record <release> <tree>
 
 It refuses an empty name and a name that holds whitespace or a control character.
 It prints no section when L1 or G1 fails, or when an entry under
-`test/fixtures/golden/` is a symbolic link, is not a regular file or directory, or
-has a control character in its name.
+`test/fixtures/golden/` is a symbolic link, is not a regular file or directory, is
+an empty directory, or has a control character in its name.
 
 The list is compared with the first section. A later release appends a section,
 whose goldens are held too. A commit for the next major version replaces the
