@@ -70,6 +70,7 @@
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
 17 test/manifest_evidence_capture_check_test.sh
+3 test/manifest_layer_collector_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
 3 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk

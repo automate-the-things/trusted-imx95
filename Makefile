@@ -716,7 +716,7 @@ endif
 endif
 export MBL_CAPTURE
 
-manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), fuses-unchanged; host-side, no board, verifies no signature
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log and ima-list (each parses to its end), ek-certificate (its key is the EK of bundle.json), fuses-unchanged; host-side, no board, verifies no signature
 	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
