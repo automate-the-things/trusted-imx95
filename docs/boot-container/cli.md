@@ -387,6 +387,7 @@ skipped. An unknown, repeated or empty key fails. There is no default policy.
 | Key | Value | Compared |
 |---|---|---|
 | `SRK_TABLE_HASH` | hex | equals the OEM containers' SRK table hash |
+| `PQC_SRK_TABLE_HASH` | 128 hex digits | equals the hash of the OEM containers' second (ML-DSA) SRK table |
 | `USED_SRK_ID` | 0 to 3 | equal |
 | `SRK_REVOKE_MASK` | 0 to 0xF | equal |
 | `FUSE_VERSION_MIN` | 0 to 255 | floor for the OEM containers |
@@ -396,9 +397,13 @@ skipped. An unknown, repeated or empty key fails. There is no default policy.
 | `NXP_CONTAINER_SHA256` | 64 hex digits | equals the SHA-256 of the vendor container |
 | `<NAME>_IMAGE_SHA256`, `<NAME>_LOAD_ADDRESS`, `<NAME>_ENTRY_POINT` | 64 hex digits; addresses | the image entry the manifest calls `<NAME>` |
 
-The first five keys, `NXP_SRK_TABLE_HASH` and the four keys in the row after it
-are always required. The manifest decides whether the others are; each of them
-can also come from an environment variable of the same name.
+`PQC_SRK_TABLE_HASH` is optional, whatever the manifest says, and is read only
+from this file. Without it, an OEM container with a second SRK table fails.
+
+`SRK_TABLE_HASH`, `USED_SRK_ID`, `SRK_REVOKE_MASK`, `FUSE_VERSION_MIN`,
+`SW_VERSION_MIN`, `NXP_SRK_TABLE_HASH` and the four keys in the row after it are
+always required. The manifest decides whether the keys in the last two rows are;
+each of those can also come from an environment variable of the same name.
 
 ### `rm-layout-check.py`
 
