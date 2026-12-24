@@ -526,7 +526,7 @@ else
 	fail "the make deps-check step passes GITHUB_EVENT_NAME into the toolchain image, and no token" "${step:-no such step}"
 fi
 
-# #460 (ruling 742 (1)): deps-check reads upstream releases and the GitHub API, so it never runs in ci.yml (a PR or
+# #460, docs/maintenance/dependency-updates.md: deps-check reads upstream releases and the GitHub API, so it never runs in ci.yml (a PR or
 # merge-queue gate); scans.yml's deps-check job runs it, on main and on a schedule or dispatch event only.
 # wf_steps <file>: print the file's step names and run lines that fetch releases or run make deps-check.
 wf_steps() {

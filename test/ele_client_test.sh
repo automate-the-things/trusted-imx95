@@ -625,7 +625,7 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	cli 0 --split-confirmed 5 3 del 7
 	check "delete with HSM_NO_ERROR (a hidden counter warning looks the same) fails closed" 1 "delete failed (committed-not-rollback-protected): key 7 deleted but NOT rollback-protected"
 	case $OUT in "deleted "* | *$'\n'"deleted "*) fail "del claimed success without a counter acknowledgement" ;; esac
-	# TENANT ASK 5, the fail-closed default: over the shipped backend plus the
+	# The fail-closed rule (docs/secure-key-handling/client.md): over the shipped backend plus the
 	# fake returning HSM_NO_ERROR, gen and del exit 1, stdout is empty, and
 	# stderr names the key, "NOT rollback-protected" and the fixed reason.
 	ctr_reason='the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)'
