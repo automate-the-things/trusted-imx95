@@ -2310,6 +2310,10 @@ done
 case $url in
 */contents/*) printf '%s' "${REL_BASE_CODE:-200}"; exit 0 ;;
 esac
+if [ -n "${REL_NEXT_JSON:-}" ] && [ -f "$REL_LOG.first" ]; then
+	REL_JSON=$REL_NEXT_JSON
+fi
+: >"$REL_LOG.first"
 [ -z "$out" ] || printf '%s' "$REL_JSON" >"$out"
 printf '%s' "${REL_CODE:-200}"
 EOF
@@ -2318,7 +2322,9 @@ H=0123456789abcdef0123456789abcdef01234567
 B=fedcba9876543210fedcba9876543210fedcba98
 relgate() { # relgate <event> <json> [code] [server]
 	: >"$TMP_ROOT/relgate.log"
-	env PATH="$rstub:$PATH" REL_JSON="$2" REL_CODE="${3:-200}" REL_BASE_CODE="${relbase:-200}" REL_LOG="$TMP_ROOT/relgate.log" EVENT="$1" \
+	rm -f "$TMP_ROOT/relgate.log.first"
+	env PATH="$rstub:$PATH" REL_JSON="$2" REL_NEXT_JSON="${relnext:-}" \
+		REL_WAIT_SECONDS="${relgate_wait:-0}" REL_POLL_SECONDS="${relgate_poll:-1}" REL_CODE="${3:-200}" REL_BASE_CODE="${relbase:-200}" REL_LOG="$TMP_ROOT/relgate.log" EVENT="$1" \
 		SERVER="${4:-https://forge.example}" HEAD_SHA="$H" BASE_SHA="$B" REPO_API=https://forge.example/api/v1/repos/o/r \
 		GH_API=https://api.github.example/repos/o/r JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" \
 		bash "$TMP_ROOT/relgate.sh"
@@ -2345,6 +2351,30 @@ run relgate pull_request "[]" 404
 check "ci.yml releasability: an unreadable API fails closed" 1 "cannot be read"
 run relgate push '{"check_runs":[{"id":2,"name":"Releasability","status":"completed","conclusion":"success"}]}' 200 https://github.com
 check "ci.yml releasability: the github.com mirror reads the check run" 0 "OK   Releasability: success"
+# Give polling cases a short deadline. The stub returns the second reply
+# on every scan request after the first.
+relgate_wait=4
+relnext='{"check_runs":[{"id":2,"name":"Releasability","status":"completed","conclusion":"success"}]}'
+run relgate push '{"check_runs":[{"id":2,"name":"Releasability","status":"queued"}]}' 200 https://github.com
+check "ci.yml releasability: a GitHub push waits for queued then success" 0 "OK   Releasability: success"
+relnext="[$(st 5 pull_request_target failure)]"
+run relgate pull_request "[$(st 5 pull_request_target queued)]"
+check "ci.yml releasability: a Gitea pull request fails on queued then failure" 1 "(pull_request_target): 'failure'"
+expect "ci.yml releasability: a terminal failure stops polling" test "$(grep -c '^url .*\/statuses?' "$TMP_ROOT/relgate.log")" -eq 2
+
+relgate_wait=2
+relnext="[$(st 5 push running)]"
+run relgate push "[]"
+check "ci.yml releasability: the deadline reports the last unfinished state" 1 "deadline" "(push): 'running'"
+
+relgate_wait=4
+relnext='broken JSON'
+run relgate push "[$(st 5 push queued)]"
+check "ci.yml releasability: an unreadable reply during polling fails" 1 "(push): 'unreadable'"
+expect "ci.yml releasability: an unreadable reply stops polling" test "$(grep -c '^url .*\/statuses?' "$TMP_ROOT/relgate.log")" -eq 2
+
+relnext=
+relgate_wait=0
 # The requirement follows the base commit's releasability.yml (Codex finding
 # on #19): a base without it is the bootstrap and passes with a notice; a base
 # with it needs the status, whatever the pull request's head holds.
