@@ -66,8 +66,8 @@ This builds nothing. It names every missing tool. Install those and run it again
 make platform-image
 ```
 
-The last line is `platform-image-build: OK, <n> artefacts in <out>`. The output is in `.platform-image/out`. Each
-good build replaces that directory, so copy an output you want to keep.
+The last line is `platform-image-build: OK, <n> artefacts in <out>`. The output is in `.platform-image/out`. A
+build deletes that directory when it publishes, so copy an output you want to keep.
 
 To build the debug image too, follow [Build the debug image](#build-the-debug-image) instead of this step.
 
@@ -80,7 +80,7 @@ make platform-image-verify OUT=.platform-image/out
 **Expect one failure on a production image:**
 
 ```text
-FAIL: <file>.manifest: debug package tpm2-tools is in the production manifest
+platform-image-verify: FAIL: <file>.manifest: debug package tpm2-tools is in the production manifest
 ```
 
 The production image uses `tpm2-tools` for the firmware TPM's endorsement key. The check still counts it as a
@@ -226,7 +226,7 @@ other checks are still valid.
 
 Run step 3 again. The build directory and its cache are reused.
 
-If a file under `platform-image/` has changes you did not commit, the output is marked as a dirty build, and verify refuses it. Accept
+If a file under `platform-image/` has changes you did not commit, or is untracked or ignored by git, the output is marked as a dirty build, and verify refuses it. Accept
 it only for your own tests:
 
 ```sh
@@ -274,7 +274,7 @@ Set these in the environment of `make platform-image`. The full list is in [cli.
 | `PI_DEBUG` | unset | `1` builds the debug image too |
 | `PLATFORM_IMAGE_DIR` | a directory in your cache | Where the build tree goes; outside the checkout |
 | `PLATFORM_IMAGE_OUT` | `.platform-image/out` | Where the output goes; an absolute path |
-| `BB_NUMBER_THREADS`, `PARALLEL_MAKE` | the CPU count, 16 at most | Lower them on a host with little memory |
+| `BB_NUMBER_THREADS`, `PARALLEL_MAKE` | the CPU count, 16 at most | Lower them on a host with little memory. `PARALLEL_MAKE` takes the form `-j 8` |
 | `TRUSTED_IMX95_FTPM_NV` | `reefs` | Where the firmware TPM keeps its state. Keep the default |
 
 Do not set `TRUSTED_IMX95_FTPM_NV=rpmb` on a development board. The firmware TPM then needs an RPMB key that is not
@@ -302,16 +302,16 @@ Starting the image from RAM is not a first-run route. The bundle and its open po
 | The host-tools step cannot find `libmagic1t64` | The apt release does not have it | Use a newer release |
 | `--check` names missing tools | `env.sh` is not sourced, or the host lacks a compiler or a base tool | Source `env.sh`, then install what is still named |
 | The build says a conf file differs | The build's `local.conf` or `bblayers.conf` was edited, or the template changed | Set `PLATFORM_IMAGE_BUILD_FORCE=1` for one build. **This overwrites your edits** |
-| The build refuses the output directory | It holds files that are not from this build | Choose an empty directory with `PLATFORM_IMAGE_OUT` |
+| The build refuses the output directory | It holds files and was not written by this build script, or its place is not allowed | Choose an empty directory with `PLATFORM_IMAGE_OUT` |
 | The debug build stops and names `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` | The variable is unset, not passed on, not an absolute path, or points into the repository | Use both variables as in [Build the debug image](#build-the-debug-image) |
 | Verify fails on `tpm2-tools` | Known, see step 4 | Continue if it is the only `FAIL` |
-| Verify fails on a dirty build | Files under `platform-image/` have uncommitted changes, or are untracked | Build from a clean checkout |
+| Verify fails on a dirty build | Files under `platform-image/` have uncommitted changes, or are untracked or ignored by git | Build from a clean checkout |
 | Verify fails on a hash or an unlisted file | The output directory was changed after the build | Build again |
 | `write-sd` says the disk is not removable | The device is an internal disk, or the reader reports itself as fixed | Check the device name first. Then try another card reader |
 | `write-sd` says the disk is mounted or in use | The desktop mounted the card | Unmount every partition of it |
 | `write-sd` finds more than one image | The output holds several production `.wic` files | Name one with `PI_SD_IMAGE` |
 | No serial output | Wrong port or speed, SW4 not on microSD, or the card did not start | Try the other ports, then check SW4, then write the card again |
-| The boot check stops at `kernel` | `OUT` is not the build on the card, or the board started another system | Check SW4, and use the matching output |
+| The boot check fails on `kernel` | `OUT` is not the build on the card, or the board started another system | Check SW4, and use the matching output |
 | The boot check fails on `root` or `cmdline` | The board did not take its root from the card | Check SW4. Keep the log |
 | The boot check fails on `units` | A service failed | Read the `UNIT failed` lines. No failed service is accepted |
 | ssh is refused | The production image is on the card, or the key is wrong | Write the debug image. Use the key named at build time |

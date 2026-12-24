@@ -43,7 +43,8 @@ default, pending the owner's answer on #14.
   the fTPM's EK has handle `0x81010001` and algorithm `rsa2048`. With `rpmb`
   it skips the debug image, after proving that the image refuses `rpmb`.
   `BB_NUMBER_THREADS` and `PARALLEL_MAKE` default to the processor count, at
-  most 16; set them in the environment to change them. It refuses to overwrite a
+  most 16; set them in the environment to change them (`PARALLEL_MAKE` takes the
+  form `-j 8`). It refuses to overwrite a
   `build/conf/local.conf` or `bblayers.conf` that differs from the templates,
   unless `PLATFORM_IMAGE_PARSE_FORCE=1`. It builds no image.
 - `scripts/platform-image-kernel-config.sh`, `make platform-image-kernel-config`:
@@ -60,8 +61,8 @@ default, pending the owner's answer on #14.
   no bitbake). It reads the BBLAYERS paths of `platform-image/conf/bblayers.conf.template`
   and fails when a listed layer has no `conf/layer.conf`, when a `LAYERDEPENDS`
   entry names a collection no listed layer provides, or when a layer's
-  `LAYERSERIES_COMPAT` lacks a series openembedded-core's `LAYERSERIES_CORENAMES`
-  gives. Version constraints (`name:N`) are reported, not enforced. It parses the
+  `LAYERSERIES_COMPAT` shares no series with openembedded-core's
+  `LAYERSERIES_CORENAMES`. Version constraints (`name:N`) are reported, not enforced. It parses the
   files as text, so it is weaker than bitbake's own parse. Its stub-tree test is
   `test/platform_image_layer_check_test.sh`.
 - `scripts/platform-image-hosttools.sh`, `make platform-image-hosttools`: sets
@@ -221,8 +222,8 @@ partition byte for byte (its content is the rootfs archive's), so not the
 It prints each difference. A file or partition difference shows both SHA-256s,
 a GPT difference shows both entry lists, and a rootfs difference names the
 first member that differs. A dated device-tree file that no undated name links
-to is a difference. Exit 1 means a difference; exit 2 means a usage error, a
-missing or unreadable directory, or no `python3`.
+to is a difference. The script exits 1 for a difference and 2 for a usage error, a
+missing or unreadable directory, or no `python3`; `make` exits 2 for all of them.
 
 With a debug build (`PI_DEBUG=1`) a deploy directory holds the production and
 the debug image: the `.wic` and the rootfs archive of each image are compared
@@ -304,7 +305,7 @@ x86_64 Linux host are not required. It fetches the pinned tag,
 refuses it unless it peels to `kernel_commit`, and reuses the secure-world
 toolchain cache. It prints one `kept` or `dropped` line per symbol, keeps
 the step logs and the resolved `.config` under
-`$XDG_CACHE_HOME/trusted-imx95/kernel-resolve/work`, and exits 1 on any drop.
+`$XDG_CACHE_HOME/trusted-imx95/kernel-resolve/work`, and exits 1 on any drop (`make` then exits 2).
 A host without root can unpack Debian's `flex`, `bison` and `m4` packages
 (`apt-get download`, then `dpkg-deb -x`) and put them on PATH through
 wrappers that set `M4` and `BISON_PKGDATADIR`, as
@@ -391,7 +392,7 @@ pool's `alloc-ranges` moved above it. What it reserves and why is in
   build's device-tree gate refuses it until it is added to the removal. A use that needs a variant's overlay gets
   no blob until the overlay is rebuilt on this tree.
 - `scripts/platform-image-build.sh` publishes `imx95-19x19-frdm-pro-trusted.dtb` with `Image` and
-  `imx-boot.tagged`, and dies before bitbake runs when the effective `KERNEL_DEVICETREE` does not list it.
+  `imx-boot.tagged`, and dies before bitbake builds anything when the effective `KERNEL_DEVICETREE` does not list it.
   After bitbake it runs the device-tree gate, `scripts/platform-image-dt-check.sh`, on the deploy directory
   (every `*.dtb` at its top, a second blob too) before it copies anything, and fails closed: a finding or no
   `*.dtb` (exit 1) or an input the gate cannot read (exit 2) ends the build with the gate's
@@ -451,8 +452,8 @@ plain-name links, `.testdata.json`, `.env` or `.qemuboot.conf`,
 to `.platform-image/out/` (git-ignored; `PLATFORM_IMAGE_OUT` overrides it),
 with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
-`platform-image/` differs from it (`platform_image_dirty=yes`, with the sha256
-of the status and diff; dirty inputs are recorded, not refused), the U-Boot
+`platform-image/` differs from it, untracked and ignored files included
+(`platform_image_dirty=yes`, with the sha256 of the status and diff; dirty inputs are recorded, not refused), the U-Boot
 revision (`uboot_commit`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
 a target without a real wic or rootfs image fails the build.
 
@@ -468,9 +469,9 @@ templates:
 - For each target, `MACHINE`, `DISTRO`, `INIT_MANAGER`, the prohibited image
   features and the published device tree are checked.
 
-The script deletes `PLATFORM_IMAGE_OUT` only
-when it carries the `.platform-image-out` marker it wrote; a directory with
-files but no marker is refused before anything is fetched. It also refuses an empty
+The script deletes and rewrites `PLATFORM_IMAGE_OUT` when it publishes, also when
+publishing then fails. A directory with files but without the
+`.platform-image-out` marker the script wrote is refused before anything is fetched. It also refuses an empty
 value, a symbolic link, a relative path, any path with a `..` component (`.`, `//` and a
 trailing slash are collapsed first, so the path checked is the one used), `/`,
 the checkout or an ancestor, a path outside `.platform-image/`
@@ -483,7 +484,8 @@ CI does not run the build.
 
 A build of `trusted-imx95-image` runs about 4900 bitbake tasks and takes about
 two hours with `BB_NUMBER_THREADS` and `make -j` at 16. Both default to the
-processor count, at most 16; a value set in the environment is used as it is. The
+processor count, at most 16; a value set in the environment is used as it is
+(`PARALLEL_MAKE` takes the form `-j 8`). The
 build tree needs about 75 GB; `rm_work` is not enabled.
 
 The host-tool list in the script (gcc, g++, make, git, python3, tar, xz,
@@ -599,7 +601,8 @@ production manifest must also name no package manager (`rpm`, `opkg`, `dnf`,
 `apt`, `dpkg`: a list in the script, because the debug recipe installs one
 through the `package-management` image feature, not a package name;
 provisional, #14), again matched by whole name. The debug
-target's manifest is not checked. Exit 0 is OK, 1 a mismatch, 2 a usage error.
+target's manifest is not checked. The script exits 0 for OK, 1 for a mismatch and
+2 for a usage error; `make` exits 2 for any failure.
 
 A consumer runs it before AHAB signing or provisioning. It has passed on real
 build outputs, the production and the debug image and both `--repro` outputs.
@@ -629,7 +632,8 @@ no `.wic`, no `imx-boot.tagged`, no `targets=`) is a `FAIL` line, never a skip.
 Each checker's output is followed by `PASS <checker>` or
 `FAIL <checker>: exit <n>`; the last line is
 `SUMMARY platform-image-audit: PASS` (exit 0) or `FAIL` (exit 1); a usage error
-exits 2. Its test is `test/platform_image_audit_test.sh`.
+exits 2. These are the script's codes; `make` exits 2 for any failure. Its test is
+`test/platform_image_audit_test.sh`.
 
 ## Operator procedure (provisional)
 
@@ -645,9 +649,10 @@ The conf template accepts the NXP EULA (`ACCEPT_FSL_EULA`); no step below sets i
    the production manifest check (see "Checking an output directory"). Add
    `ALLOW_DIRTY=1` only if `platform_image_dirty=yes` is expected, and say so.
    Then `make platform-image-audit OUT=.platform-image/out`: every checker on
-   the same directory (see "All checkers on one output directory").
+   the same directory (see "All checkers on one output directory"). The audit has no
+   `ALLOW_DIRTY`, so it fails a build with `platform_image_dirty=yes`.
 5. Keep `SHA256SUMS`, `build-info.txt` and the compare and verify output with
    the published directory, and every failure with its task and message.
 
 If a step fails, stop there and record it; do not work around the compare or the
-verify (neither has an exception option).
+verify (the compare has no exception option; the verify has only `ALLOW_DIRTY=1`).

@@ -63,7 +63,7 @@ What the production file does:
   says so and exits 1. It serves nothing, so no key operation is available.
 - `xkmsd.service` keeps `Restart=on-failure` with `RestartSec=5s`, bounded by
   `StartLimitIntervalSec=300` and `StartLimitBurst=5` in `[Unit]`: until the
-  enclave backend exists the daemon refuses to start, the unit is restarted at
+  enclave backend exists the daemon refuses to start, the unit is started at
   most five times in 300 seconds, and then it settles in the `failed` state
   instead of looping and flooding the journal. That is the fail-closed
   behaviour. `test/platform_image_xkmsd_test.sh` requires both limits, as
@@ -367,7 +367,7 @@ variable, and the repository names no host. The ssh user must be root;
 `XKMSD_TARGET_SSH_OPTS` adds ssh options. It fails closed: each of these
 that does not hold prints a `FAIL` line and the script exits 1. When all hold it
 prints `xkmsd-target-check: all passed` and exits 0. A missing or malformed
-`XKMSD_TARGET_HOST` exits 2.
+`XKMSD_TARGET_HOST` exits 2. Through `make`, every failure exits 2.
 
 1. **The unit and its sandbox.** `systemctl show xkmsd.service` reports the
    unit `active` and `running` with a main process, `User=xkmsd` and
@@ -392,8 +392,8 @@ prints `xkmsd-target-check: all passed` and exits 0. A missing or malformed
    the unit, remounts `/var/lib/xkms` read-only, starts the unit and requires
    the start to fail and the unit not to be active (the unit's
    `AssertPathIsReadWrite=`), then remounts read-write and starts the unit
-   again. Both restores must succeed, or the script fails and says to restore the
-   board by hand. A remount the kernel refused fails the check; it does not pass
+   again. Both restores must succeed, or the script fails; when the read-write
+   remount fails it says to restore it by hand. A remount the kernel refused fails the check; it does not pass
    it. This step changes the board for a moment, so it runs only when steps 1 to
    3 passed.
 

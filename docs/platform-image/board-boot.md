@@ -76,8 +76,8 @@ Carriage returns and ANSI colour codes are removed, and every match is a
 search within a line, so console noise and interleaved kernel lines are
 tolerated; noise alone never passes, since each stage needs its own line.
 The last line is `SUMMARY platform-image-bootlog-check: PASS|FAIL (route
-<route>)`. Exit 0 is a pass, 1 a fail, 2 a usage error, an empty log or an
-unreadable input.
+<route>)`. The script exits 0 for a pass, 1 for a fail and 2 for a usage error,
+an empty log or an unreadable input; `make` exits 2 for any failure.
 
 ## Boot routes
 
@@ -124,7 +124,8 @@ The run fails on a file that does not match `SHA256SUMS`, a member that newc
 cannot hold, an absolute path or one with `..`, and a name given twice. Then no
 bundle file is written. newc has no extended attributes, so the script prints a
 `NOTE` for each member that has them: file capabilities are lost in the bundle.
-Exit 0 means the bundle is written, 1 a failed check, 2 a usage error.
+The script exits 0 when the bundle is written, 1 for a failed check and 2 for a
+usage error; `make` exits 2 for any failure.
 
 The rootfs has no `/init`, so the kernel command line of both steps carries
 `rdinit=/sbin/init`. The console-log check with `ROUTE=ram` accepts only
@@ -188,8 +189,8 @@ The script refuses, and writes nothing, when:
 
 After the write it flushes the card, reads the image back with direct I/O and
 compares it with `SHA256SUMS`. The last line is
-`SUMMARY platform-image-write-sd: PASS|FAIL`. Exit 0 is a pass, 1 a refusal or a
-failed write, 2 a usage error.
+`SUMMARY platform-image-write-sd: PASS|FAIL`. The script exits 0 for a pass, 1 for a
+refusal or a failed write and 2 for a usage error; `make` exits 2 for any failure.
 
 B3 puts the card in the board's microSD slot, sets SW4 to boot from microSD
 (UM12527 Rev. 1.0, §2.3, Table 7) and powers the board on. The captured log is
@@ -206,9 +207,9 @@ and the fuse words are read before and after it in the same way.
 that already runs the image. The production image runs no ssh server, so the
 check needs the debug image. It boots, builds, flashes and reboots nothing,
 it is not in CI and it has no default host. It fails closed: a missing or
-unreadable ssh answer is a `FAIL`, never a skip. Exit 0 is a pass, 1 a fail,
-2 a usage error; the last line is `SUMMARY platform-image-target-check:
-PASS|FAIL`.
+unreadable ssh answer is a `FAIL`, never a skip. The script exits 0 for a
+pass, 1 for a fail and 2 for a usage error; `make` exits 2 for any failure. The last
+line is `SUMMARY platform-image-target-check: PASS|FAIL`.
 
 | Variable | Meaning |
 | --- | --- |
