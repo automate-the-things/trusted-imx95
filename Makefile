@@ -269,7 +269,7 @@ SW_LOCK  ?= $(CURDIR)/secure-world/bsp.lock
 secure-world: ## Build bl31.bin and tee.bin (fTPM and PKCS#11 early TAs) from secure-world/bsp.lock into SW_OUT, with SHA256SUMS
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --work "$(SW_WORK)" --out "$(SW_OUT)" --cache "$(SW_CACHE)"
 
-secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and owner ruling 1234's source (imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
+secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and the BL31 source (NXP's imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --check-lock
 
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
@@ -577,7 +577,7 @@ skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
-## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused (owner rulings 1243 and 1244, #26) ---
+## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused ---
 
 HSD_ROOT ?= $(CURDIR)
 # HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
@@ -750,9 +750,9 @@ it-image: ## Print the integration image tag (by content)
 # integration image that way. Locally, and on a pull request, a tag the
 # daemon holds is used as before.
 #
-# Checking the tag once is not enough (Codex security P1 on #19): every later
-# `docker create` or `docker run` would resolve the tag again, and a pull
-# request's job can move it in between. So a trusted build records the image
+# Checking the tag once is not enough: every later `docker create` or
+# `docker run` would resolve the tag again, and a pull request's job can move
+# it in between. So a trusted build records the image
 # ID it settles on, the verified pull's or its own `docker build --iidfile`,
 # in TOOLCHAIN_ID_FILE (IT_ID_FILE for the integration image), both in the
 # job's RUNNER_TEMP. `make -s toolchain-ref` (`it-ref`) prints that ID on a
