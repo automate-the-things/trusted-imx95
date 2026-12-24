@@ -387,7 +387,7 @@ ymlc() {
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
-	local name=$1 spec sf sb ss sk sp sl sv sq
+	local name=$1 spec sf sb ss sk sp sl sv sq bcf
 	shift
 	mkdir "$pki/$name.d"
 	cp "$pki"/*.pem "$pki"/payload.bin "$pki"/payload2.bin "$pki/$name.d/"
@@ -407,7 +407,9 @@ mkbin_export() {
 	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
 	# srkh.py reads the first OEM container's SRK table hash from the binary.
 	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
-		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log"
+		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log" || return 1
+	bcf=$(find "$pki/$name.d" -name '*.bcf' 2>&1) || { echo "cannot search $name.d for fuse scripts: ${bcf//$'\n'/ }" >>"$pki/$name.log"; return 1; }
+	[ -z "$bcf" ] || { echo "the export left a fuse script: ${bcf//$'\n'/ }" >>"$pki/$name.log"; return 1; }
 }
 # mkbin_start <name> <container spec>...: runs that export in the
 # background; mkbin with the same arguments waits for it and checks it.
@@ -427,7 +429,7 @@ mkbin() {
 		mkbin_export "$@" || rc=$?
 	fi
 	[ "$rc" -eq 0 ] ||
-		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed for $name"; return 1; }
+		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed, or the export left a fuse script, for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
 	[[ $(<"$pki/$name.hash") =~ ^[0-9A-F]{128}$ ]] || { fail "no 64-byte SRK table hash for $name"; return 1; }
 }
@@ -806,6 +808,9 @@ if mkbin hyb 0:0:oem:a55::::0 && ph=$("$venv/bin/python" -I "$pki/pqch.py" "$pki
 	{ cat "$pki/hyb.policy"; echo "PQC_SRK_TABLE_HASH=$ph"; } >"$pki/hyb-bad.policy"
 	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
 	check "a repeated PQC_SRK_TABLE_HASH fails" 1 "repeated policy key: PQC_SRK_TABLE_HASH" "policy: FAILED"
+	{ cat "$pki/hyb-none.policy"; printf 'PQC_SRK_TABLE_HASH=%s\0%s\n' "${ph:0:64}" "${ph:64}"; } >"$pki/hyb-bad.policy"
+	run "$POLICY" "$pki/hyb.bin" "$pki/hyb-bad.policy"
+	check "a PQC_SRK_TABLE_HASH with an embedded NUL byte fails" 1 "policy-check: the policy file holds a NUL byte" "policy: FAILED"
 	# The hash files of nxpimage ahab parse are a cross-check of the computed
 	# hashes: an nxpimage whose files are changed after the parse ($HASH_EDIT,
 	# run in its output directory) fails, under the policy that passes above.
@@ -839,6 +844,11 @@ EOF
 	hashedit "more second-table hash files than second tables fail" \
 		"cp ahab_oem0_srk1_hash.txt ahab_oem1_srk1_hash.txt; cp ahab_oem0_srk1_hash.txt ahab_oem2_srk1_hash.txt" "1 OEM container(s) with a second SRK table but 3 second SRK table hash file(s)"
 	hashedit "a hash file of a third table fails" "cp ahab_oem0_srk1_hash.txt ahab_oem0_srk2_hash.txt" "names neither the first nor the second SRK table"
+	for t in 0 1; do
+		hashedit "an ahab_oem0_srk${t}_hash.txt with an embedded NUL byte fails" \
+			"f=ahab_oem0_srk${t}_hash.txt; { head -c 64 \$f; printf '\\000'; tail -c +65 \$f; } >nul.tmp; mv nul.tmp \$f" \
+			"policy-check: the SRK table hash file ahab_oem0_srk${t}_hash.txt holds a NUL byte"
+	done
 fi
 # Several OEM containers: each one's second table is checked.
 if [ -n "$ph" ] && mkbin hyb-two 0:0:oem:a55::::0 0:0:oem:a55::::0; then
