@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-These checks confirm on the FRDM-IMX95-PRO what [xkmsd-node.md](xkmsd-node.md) and the image files it cites state offline. CI runs none of them. go-xkms owns xkmsd and its protocol (go-xkms #1521; the live issue is go-xkms#1573); these checks only read what the daemon and the image expose.
+These checks confirm on the FRDM-IMX95-PRO what [xkmsd-node.md](xkmsd-node.md) and the image files it cites state offline. CI runs none of them. go-xkms owns xkmsd and its protocol (go-xkms#1573); these checks only read what the daemon and the image expose.
 
 Every check is a read, or a trial that lives in RAM and is gone after a reboot. None sends a command to the enclave, none needs a reflash, and none touches a fuse, the life cycle, the RPMB key or tamper. `<ssh destination>` is the board's ssh destination and `<port address>` the address one 1 GbE port has; neither is written down here.
 
