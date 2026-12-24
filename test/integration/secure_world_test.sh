@@ -3,7 +3,7 @@
 # repository (make integration-test-secure-world): the committed
 # secure-world/bsp.lock checks, and make refuses, before anything is fetched,
 # a lock whose source host is not github.com or developer.arm.com, and a lock
-# that breaks owner rulings 771 and 1234 (docs/SPEC.md, secure-world
+# that breaks the source rules of docs/SPEC.md (secure-world
 # row): a BL31 source that is not NXP's imx-atf (upstream Arm TF-A included),
 # an imx-atf tag that is not the BSP release's, or an OP-TEE OS that is
 # not NXP's BSP OP-TEE. Offline; runs as uid 10001 on a
@@ -21,7 +21,7 @@ cp "$ROOT/system-manager/ap-s-grants.txt" "$repo/system-manager/"
 git -C "$repo" add -A secure-world system-manager
 
 run make -s -C "$repo" secure-world-check-lock
-check "make secure-world-check-lock: the committed lock holds rulings 771 and 1234" 0 \
+check "make secure-world-check-lock: the committed lock names NXP's imx-atf and BSP OP-TEE" 0 \
 	"bsp.lock OK" "lf-6.18.37-2.1.0" "TF-A lf-6.18.37-2.1.0 af9eb2c1748e"
 
 # badlock <name> <from> <to>: a copy of the lock with the one line <from>
@@ -50,7 +50,7 @@ for c in \
 	IFS='|' read -r name from to want <<<"$c"
 	lock=$(badlock "$name" "$from" "$to")
 	run make -s -C "$repo" secure-world-check-lock SW_LOCK="$lock"
-	# A ruling refusal names the ruling; a host refusal names the allow-list.
+	# A source or tag refusal names the owner's rule; a host refusal names the allow-list.
 	case "$want" in
 	*"allow-list"*) cite="(github.com, developer.arm.com)" ;;
 	*) cite="owner ruling" ;;
