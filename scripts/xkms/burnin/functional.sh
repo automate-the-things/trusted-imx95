@@ -14,7 +14,8 @@ Run once through create, list, get, sign, verify, encrypt, decrypt, rotate,
 copy, export and delete for keys, and generate-ca, issue, save, exists, get,
 list and delete for certificates, plus the read-only status calls. Wrong
 signatures and tampered ciphertext must be refused. Every key and certificate
-it makes is deleted at the end. The board target is not needed.
+it makes on the server is deleted at the end, and the private keys in the work
+directory too. The board target is not needed.
 
   --prefix <id>   key id prefix (default bi-func-<pid>)
 EOF
@@ -46,13 +47,22 @@ fi
 bi_need ctl work
 C() { bi_ctl "$@"; }
 made=()
+# the private keys this script makes in the work directory, by name
+rm_keys() {
+	rm -f "$BI_WORK/ca.key" "$BI_WORK/s.key" "$BI_WORK/c.key" \
+		"$BI_WORK/exported.bin" "$BI_WORK/refused.bin"
+}
 cleanup() {
 	local k
+	trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed output does not stop it
+	BI_CTL_KILL=5             # the clients ignore TERM too, so a timeout must KILL
+	rm_keys                   # first: each call below can take BI_CTL_TIMEOUT seconds
 	for k in "${made[@]}"; do C key delete "$k" >/dev/null 2>&1; done
 	C cert delete "$pfx-cert" >/dev/null 2>&1
 	C cert delete "$pfx-cert2" >/dev/null 2>&1
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 gen() { made+=("$1"); C key generate "$@" >/dev/null; }
 contains() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
@@ -173,4 +183,6 @@ bi_check "status" t_optional C status
 bi_check "ca bundle" t_optional C ca bundle
 bi_check "ca crl" t_optional C ca crl
 
+rm_keys
+echo "work dir (test certificates, no key material): $BI_WORK"
 bi_summary functional

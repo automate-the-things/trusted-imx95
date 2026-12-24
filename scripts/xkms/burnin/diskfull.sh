@@ -212,5 +212,5 @@ bi_verify_set base
 ! has_ack after || bi_verify_set after
 
 [ "$slow" -eq 0 ] || echo "WARNING: $slow create(s) answered after ${slow_secs}s or more (SLOW above); each is acked and verified like the rest"
-echo "work dir (ledgers and private test CA keys; keep it private, delete it after the run): $BI_WORK"
+echo "work dir (ledgers, no key material): $BI_WORK"
 bi_summary diskfull
