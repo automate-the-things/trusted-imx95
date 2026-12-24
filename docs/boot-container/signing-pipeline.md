@@ -265,7 +265,7 @@ byte anywhere in the file is an error.
 
 | Key | Value | Check |
 |---|---|---|
-| `SRK_TABLE_HASH` | hex | equal to every OEM container's SRK table hash (case-insensitive, full length) |
+| `SRK_TABLE_HASH` | hex | equal to the hash of every OEM container's first SRK table (case-insensitive, full length) |
 | `PQC_SRK_TABLE_HASH` | optional; 128 hex digits (SHA-512) | the device's PQC SRK hash fuse: every OEM container must carry a second (ML-DSA) SRK table of this hash (case-insensitive). Without the key, the fuse is taken as not programmed, and an OEM container with a second table fails |
 | `USED_SRK_ID` | integer | equal to every OEM container's `used_srk_id` |
 | `SRK_REVOKE_MASK` | hex or integer | equal to every OEM container's `srk_revoke_mask`, compared numerically |
@@ -309,8 +309,8 @@ Every container the image holds is accounted for, and the check fails closed:
   manifest in number, order or role. Adjacent nxp containers count as one position.
 - A container with no SRK set (`srk_set: none`), or one the check cannot classify, fails.
 - An image with no OEM container fails.
-- Each OEM container is checked against the OEM keys of the policy. Its SRK table hash is computed from
-  its own SRK table.
+- Each OEM container is checked against the OEM keys of the policy. The hash of each SRK table is
+  computed from the container's own table. An OEM container has one or two tables; any other number fails.
 - Each SRK table hash file the parse writes must equal the computed hash of an OEM container. There must
   be one file per OEM container, or one in all. The files of the second table are held in the same way to
   the OEM containers that have a second table. A hash file that holds a NUL byte fails.
@@ -324,7 +324,8 @@ Every container the image holds is accounted for, and the check fails closed:
 No policy values are committed. The policy covers the container's version fields (IMX95RM §13.5); the real values
 come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`make ahab-policy-test`,
 also in `make test`) writes a policy file from a test-PKI container's own parsed values in a temp
-directory, and checks the passing and each failing case.
+directory, and checks the passing and each failing case. It also checks hybrid containers, with and without
+`PQC_SRK_TABLE_HASH`.
 
 The real policy file is a reviewed file kept apart from the build that produces the image, and its absence
 fails the check. Where it is kept is proposed, not decided: that needs the owner's approval.
