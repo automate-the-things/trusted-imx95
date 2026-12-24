@@ -408,7 +408,8 @@ mkdir -p "$bin"
 # every 0.05 s, up to 400 (counted in "written"), until it is killed; hang:
 # the fetch sleeps 60 s (its pid in "hung"); race: the first fetch is as
 # ok, each after it waits up to 300 s (its pid in "racing", which the
-# timeline's clock reads).
+# timeline's clock reads). "written" and "racing" are renamed into place: a
+# kill or a reader in the middle of a plain write would meet an empty file.
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -423,13 +424,15 @@ fetch) printf '%s\n' "${!#}" > "$here/fetched"
 	store) for i in $(seq 8); do head -c 1048576 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1; done ;;
 	hang) echo "$$" > "$here/hung"; sleep 60 ;;
 	race) if [ -e "$here/raced" ]; then
-			echo "$$" > "$here/racing"; read -rt 300 <> <(:) || true
+			echo "$$" > "$here/racing.new" && mv "$here/racing.new" "$here/racing" || exit 1
+			read -rt 300 <> <(:) || true
 		else
 			: > "$here/raced"
 		fi ;;
 	slow) for i in $(seq 400); do
 			head -c 262144 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1
-			echo "$i" > "$here/written"; sleep 0.05
+			echo "$i" > "$here/written.new" && mv "$here/written.new" "$here/written" || exit 1
+			sleep 0.05
 		done ;;
 	esac ;;
 checkout) echo 'int main(void) { return 0; }' > main.c; ln -s /etc/hostname link
@@ -540,14 +543,15 @@ for mode in many store slow; do
 	start=$SECONDS
 	run_fetch "$mode"
 	written=$(cat "$bin/written" 2>/dev/null || echo 0)
+	# The slow fetch counts its packs: no count at all is a failure.
 	case "$mode" in
-	slow) why="passed the 4096 KiB limit while git ran" ;;
-	*) why="KiB limit" ;;
+	slow) why="passed the 4096 KiB limit while git ran" least=1 ;;
+	*) why="KiB limit" least=0 ;;
 	esac
 	if [ "$rc" -ne 0 ] && has "$tmp/run/out" "::error title=Vendor context::vendor tree tree:" &&
 		has "$tmp/run/out" "$why" && [ -z "$(ls -A "$tmp/run/deps/vendor")" ] &&
 		[ ! -s "$tmp/run/work/vendor.md" ] && [ ! -e "$tmp/run/work/error" ] &&
-		[ "$written" -lt 400 ] && [ $(( SECONDS - start )) -lt 15 ] &&
+		[ "$written" -ge "$least" ] && [ "$written" -lt 400 ] && [ $(( SECONDS - start )) -lt 15 ] &&
 		has "$tmp/run/prompt" "## Vendor context not available"; then
 		pass "$mode: over the total budget with .git counted, the tree is dropped ($(grep -o 'vendor tree tree: [^;]*' "$tmp/run/out"))"
 	else

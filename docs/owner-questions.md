@@ -1,14 +1,16 @@
 # Owner questions
 
-Every question on this page is open: the owner has decided none of them. A
-page that depends on one names it here by number and states it as open; no
-page treats an option below as settled. A recommendation is the advice given
-when the question was raised, not a decision.
+> **Status: REFERENCE** · Scope: questions about the trusted-imx95 device that wait for its owner · Last verified: 2026-12-23
+> The stamp covers the names, paths and question numbers on this page. It does not cover the vendor facts, which are as they stood when each question was raised.
+
+Each entry carries its own status. Where [SPEC.md](SPEC.md) states a rule on
+the same subject, SPEC.md holds. A page that depends on an open question names
+it here by number and states it as open. A recommendation is advice, not a
+decision.
 
 Each entry gives the question, its options, the recommendation if one was
-made, and its source: the note it came from, as it stood on `main` before
-the notes were removed from the public tree, with its section and item
-number. Vendor documents are cited by document, revision and section only
+made, and its source: a note, with its section and item number. The notes are
+not in the tree; `git log --all -- <path>` finds each one in the history. Vendor documents are cited by document, revision and section only
 ([references/](references/README.md)).
 
 ## boot-container
@@ -20,7 +22,7 @@ number. Vendor documents are cited by document, revision and section only
    the SW version checked by SPL against RPMB as the per-release number, with
    the enclave counter (RM00284 Rev. 4.5 §3.24) joined to it in a way not yet
    chosen. Recommendation: both together, with the fuse version left at 0
-   until the OEM floor's fuse word is confirmed (IMX95RM §13.12.2).
+   until the OEM floor's fuse word is confirmed (IMX95RM §13.5.1.1).
    Source: `docs/boot-container/anti-rollback-survey.md` §5 item 1. Status: open.
 2. **When, and by whom, is the fused floor raised (the enclave commit)?**
    Options: (a) a manual, owner-authorised step after a new image has booted
@@ -67,7 +69,7 @@ number. Vendor documents are cited by document, revision and section only
     one boot partition, recovery by serial download only; (b) a known-good
     container in the second boot partition, switched with `mmc partconf`;
     (c) (a) plus a prepared SD card per board. Recommendation: (c) until the
-    board confirms the ROM's partition behaviour (IMX95RM §13.13.10),
+    board confirms the ROM's partition behaviour (IMX95RM §13.12.2.2, §13.13.10),
     then reconsider (b). Source:
     `docs/boot-container/dev-boot-workflow-survey.md` §10 item 4. Status: open.
 11. **Is the diagnostic board run automated in the signing pipeline on a lab
@@ -361,7 +363,7 @@ number. Vendor documents are cited by document, revision and section only
     path only, with recovery, download, fuse, life-cycle, memory and `go`
     commands removed; (b) keep a USB recovery path in U-Boot; (c) the EVK's
     defaults. Recommendation: (a), recovery through the boot ROM's serial
-    download (IMX95RM §13.3, §13.16.3). Source:
+    download (IMX95RM §13.3.4, §13.16.1). Source:
     `docs/boot-container/uboot-auth-survey.md` §8 item 4. Status: open.
 73. **Which AHAB signing tool and version does the SPEC name?** Options: (a)
     CST 3.1.0, as today; (b) CST 4.0.1; (c) SPSDK. Recommendation: (c); the
@@ -403,7 +405,7 @@ number. Vendor documents are cited by document, revision and section only
     debug (AN14579 Rev. 1.0) is studied. Source:
     `docs/oem-key-provisioning/fuse-map-survey.md` §7 item 5. Status: open.
 81. **Boot from pins or from fuses?** Options: (a) keep the boot pins; (b)
-    burn the boot configuration fuses (IMX95RM §13.3, §13.16.3).
+    burn the boot configuration fuses (IMX95RM §13.3.3, §13.14).
     Recommendation: (a) on development boards; burning is a fuse write that
     needs owner approval. Source:
     `docs/oem-key-provisioning/fuse-map-survey.md` §7 item 6. Status: open.
@@ -520,7 +522,7 @@ number. Vendor documents are cited by document, revision and section only
      `docs/oem-key-provisioning/provisioning-host-survey.md` §8 item 2.
      Status: open.
 102. **Is blhost in scope?** Options: (a) drop it from the i.MX 95 flow; (b)
-     keep it listed. Recommendation: (a) (IMX95RM §13.3.2). Source:
+     keep it listed. Recommendation: (a) (IMX95RM §13.3.4, §13.16.1). Source:
      `docs/oem-key-provisioning/provisioning-host-survey.md` §8 item 3.
      Status: open.
 103. **Where is the OEM key wrapped for the enclave?** Options: (a) a new
@@ -669,7 +671,7 @@ number. Vendor documents are cited by document, revision and section only
      Status: open.
 130. **How are the board manual and reference manual made available?**
      Options: (a) the private vendor reference store; (b) a reachable copy;
-     (c) accept the gaps. UM12527 Rev. 1.0 and IMX95RM (IMX95RM §13.5) are
+     (c) accept the gaps. UM12527 Rev. 1.0 and IMX95RM are
      held. No recommendation given. Source:
      `docs/platform-image/boot-media-survey.md` §6 item 8. Status: open.
 131. **Which build system builds the platform image?** Options: (a) Yocto
@@ -944,7 +946,7 @@ number. Vendor documents are cited by document, revision and section only
      Status: open.
 189. **Which side calls the enclave HSM API?** Options: (a) A55 Linux user
      space; (b) A55 OP-TEE; (c) the M7. No recommendation given; see
-     question 198. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
+     question 197. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
      §8 item 1. Status: open.
 190. **Which kernel carries the enclave driver?** Options: (a) NXP's
      `linux-imx` at the matching BSP branch; (b) mainline with NXP's patches;

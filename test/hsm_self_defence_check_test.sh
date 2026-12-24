@@ -158,6 +158,14 @@ rm "$b/hsm-self-defence/a55/reader.c"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a missing reader.c fails" 1 "missing a55/reader.c"
 
+# The detector's program and its collector are required too.
+for f in detector_main.c detector-collect.sh; do
+	b=$(fixture "no-$f")
+	rm "$b/hsm-self-defence/a55/$f"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: a missing $f fails" 1 "missing a55/$f"
+done
+
 b=$(fixture readerq)
 printf 'build:\n\tcc -o /tmp/d hsm-self-defence/a55/reader.c hsm-self-defence/a55/quarantine.c\n' >"$b/Makefile"
 run python3 "$CHECK" "$b"

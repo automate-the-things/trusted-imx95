@@ -9,7 +9,7 @@
 #   - every line has nine columns (COLUMNS);
 #   - rm_index runs 0-22, each index once (MISSING, DUPLICATE, INDEX), and each
 #     row's rm_name, sm_pd and default match the fixed list below (NAME, PD,
-#     DEFAULT): IMX95RM §19.3.1,
+#     DEFAULT): IMX95RM §19.3.1 (names) and §19.3.10 (index, boot state),
 #     and imx-sm's DEV_SM_PD_* (devices/MIMX95/sm/dev_sm_power.h);
 #   - every PD_* the cfg or a *-grants.txt beside the map names, and every
 #     PD_* the cfg gives an agent through its includes and defines, is the
@@ -25,9 +25,9 @@
 #     own domain up and down);
 #   - each row's cite is a bare section cite, IMX95RM§<section>[,§<section>...],
 #     with no revision and no page (CITE).
-# The resets and isolation columns are free text for the reader and are not
-# parsed; `unknown` there says the manual does not place a control in one
-# slice (docs/system-manager-config/power-domain-map.md).
+# The resets and isolation columns (IMX95RM §19.1.1) are free text for the
+# reader and are not parsed; `unknown` in the isolation column says the map
+# does not place a control in one slice (docs/system-manager-config/power-domain-map.md).
 #
 # Owners from the cfg. The cfg is read the way configs/configtool.pl of the
 # pinned imx-sm reads it (load_file, do_substitutions, get_perms): `#` to the

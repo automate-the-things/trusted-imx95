@@ -12,7 +12,7 @@
 #
 # Two pins override SPSDK 3.15.0's own caps (cryptography<50, filelock<4),
 # because the capped releases have fixed HIGH vulnerabilities and no SPSDK
-# release allows the fixed ones: cryptography 51.0.1 and filelock 4.3.0.
+# release allows the fixed ones: cryptography 51.0.1 and filelock 4.7.0.
 # spsdk-venv.sh therefore installs this file with --no-deps and then runs
 # pip check, which may report only those two caps. Drop the override when an
 # SPSDK release allows the fixed versions.
@@ -57,9 +57,9 @@ click-option-group==0.5.10 \
     --hash=sha256:667f9dafdbe15f69c7e877e14c94175ab2e16b6a1ab4b7ffac51513ed624a8dc
 colorama==0.4.6 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
-crcmod-plus==2.3.6 \
-    --hash=sha256:0fa63621363bd0b9ea8434b87afd285f8699243df7f39cfde23bcd884285aab6 \
-    --hash=sha256:2f06347c9b1eeb7ed40262cec5c658fcaf189b5f213a446aacf1d3da545522da
+crcmod-plus==2.3.7 \
+    --hash=sha256:6c4cd50c3903d7adb8d857ad954e4a2f20d992b10c3d52aab8f8efe83db05193 \
+    --hash=sha256:e538d0e6707628880b058644fe8f33395f9647adc4be0a222586c3aef1ab13b7
 cryptography==51.0.1 \
     --hash=sha256:0555f595f0c11827b2560d7f426cb8e7f149647fea4c51c459145864aca46d4c \
     --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54 \
@@ -73,8 +73,8 @@ deepmerge==2.1.0 \
     --hash=sha256:8f148339a91d680a75ecb74ade235d9e759a93df373a0b04e9d31c8666cfeb75
 fastjsonschema==2.22.3 \
     --hash=sha256:f670b443830b75aca3f00b75949efa20f4b2a80302ec7a21505c28dd54cffd43
-filelock==4.3.0 \
-    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
+filelock==4.7.0 \
+    --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b
 hexdump==3.3 \
     --hash=sha256:d781a43b0c16ace3f9366aade73e8ad3a7bd5137d58f0b45ab2d3f54876f20db
 hidapi==0.15.0 \
