@@ -23,7 +23,8 @@ Output is one line per check (`PASS` or `FAIL`), `CRITICAL:` for each
 acknowledged write that is lost or changed, and a final
 `SUMMARY <name>: PASS|FAIL checks=<n> failed=<n> critical=<n>`. Exit status 0
 PASS, 1 FAIL or any CRITICAL, 2 usage, 130 when a script with background writers,
-`functional.sh` or `soak.sh` is interrupted, or when `suite.sh` gets INT.
+`functional.sh` or `soak.sh` is interrupted, when `netface.sh` gets INT or TERM,
+or when `suite.sh` gets INT.
 `powerloss.sh` without `--hard-reboot` prints `SUMMARY powerloss: SKIP (not
 armed)` and exits 0.
 Test keys have ids `bi-*` and stay on the server, except those the tests delete:
@@ -47,9 +48,11 @@ between requests. To stop them the script sets the flag and waits for each to
 finish the request it is in, so a create xkmsctl acknowledged is in the ledger
 before the verify. A writer still running after three xkmsctl timeouts plus
 10 s (`BI_DRAIN_SECS`) is killed with its whole process group, its xkmsctl
-included. An interrupted `soak.sh` stops its clients the same way, but kills
-them after 10 s. Each create is noted as tried before it is sent; one never
-acknowledged (failed, or cut off) is reported as unknown and never counted lost.
+included. Each create of a writer or of a key set is noted as tried before it is
+sent; one never acknowledged (failed, or cut off) is reported as unknown and
+never counted lost. An interrupted `soak.sh` lets each client finish its current
+round of a few requests, and kills a client still running after 10 s. The
+throwaway keys of `soak.sh` are not noted.
 
 A restart counts only when it is proven: every systemctl step must succeed, a
 graceful or `kill -9` restart must change xkmsd's MainPID, and a hard reboot
