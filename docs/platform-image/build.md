@@ -105,10 +105,12 @@ Every setting below is a provisional default, pending the owner's answer on #14.
 `platform-image/recipes-core/images/trusted-imx95-image.bb` (production) and
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
 holds production keys). `conf/layer.conf` adds the layer's recipes and its
-bbappends to `BBFILES`. Each assignment in the recipes and the distro file has
-a comment that cites a design note, a page of the Yocto documentation or a
-class or README of a pinned layer, or says MISSING;
-`test/platform_image_test.sh` checks that.
+bbappends to `BBFILES`. `test/platform_image_test.sh` checks that each
+assignment in these two recipes and the distro file has a comment directly above
+it that names a path ending in `.md`, a page under
+`https://docs.yoctoproject.org/` or a class of a layer that `manifest.lock` pins,
+or says MISSING. It does not check that the path, page or class exists, or that
+it supports the setting.
 
 | Setting | Where | Why |
 |---|---|---|

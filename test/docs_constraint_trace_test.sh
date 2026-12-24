@@ -182,6 +182,9 @@ weakened "RNG readiness assumed" secure-key-handling/architecture.md "Security c
 weakened "EK portability made unconditional" device-lifecycle/architecture.md "Security constraints" \
 	"board depends on its encryption" "board whatever its encryption" \
 	"Whether a copy of that storage carries the EK to another board depends on its encryption"
+weakened "unconfirmed uniqueness of the hardware unique key dropped" device-lifecycle/architecture.md "Security constraints" \
+	", but whether its value is unique to the device is" "" \
+	"but whether its value is unique to the device is **unconfirmed**"
 
 # Each provisioning record carries a station signature by an HSM-held key over the
 # whole record, the stated minimum; the envelope is go-trusted-platform's.
