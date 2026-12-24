@@ -598,11 +598,14 @@ printf '# meta-nosuch/classes/foo.bbclass\nFOO = "bar"\n' >"$uf"
 neg "an assignment whose comment cites a class of a layer with no pin is refused" test "$(uncited_count "$uf")" -eq 0
 
 # The six settings the distro takes from the Yocto documentation and the layers' own files, as whole lines.
-check_settings() { # file: each setting is there once and is the only assignment of its name
+settings=('DISTROOVERRIDES = "fsl"' 'DEFAULTTUNE:mx95-nxp-bsp ?= "armv8-2a-crypto"'
+	'DISTRO_FEATURES:append = " pam"' 'SKIP_META_SECURITY_SANITY_CHECK = "1"'
+	'SKIP_META_TPM_SANITY_CHECK = "1"' 'SKIP_META_VIRT_SANITY_CHECK = "1"')
+# check_settings FILE: each line of settings is there exactly once, and no other line starts with its name as written
+# there (override suffix included) followed by a space, a colon or an operator. Other spellings are not looked for.
+check_settings() {
 	local want l key n
-	for want in 'DISTROOVERRIDES = "fsl"' 'DEFAULTTUNE:mx95-nxp-bsp ?= "armv8-2a-crypto"' \
-		'DISTRO_FEATURES:append = " pam"' 'SKIP_META_SECURITY_SANITY_CHECK = "1"' \
-		'SKIP_META_TPM_SANITY_CHECK = "1"' 'SKIP_META_VIRT_SANITY_CHECK = "1"'; do
+	for want in "${settings[@]}"; do
 		key=${want%% *} n=0
 		while IFS= read -r l || [ -n "$l" ]; do
 			case $l in
@@ -614,8 +617,18 @@ check_settings() { # file: each setting is there once and is the only assignment
 	done
 }
 expect "the distro sets the six documented settings to their values" check_settings "$distro"
-sed 's/^DISTROOVERRIDES = .*/DISTROOVERRIDES = "other"/' "$distro" >"$uf"
-neg "a changed DISTROOVERRIDES is caught" check_settings "$uf"
+for want in "${settings[@]}"; do
+	key=${want%% *} other="${want%%\"*}\"other\"" was=0 now=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [ "$l" = "$want" ]; then l=$other; fi
+		printf '%s\n' "$l"
+	done <"$distro" >"$uf"
+	while IFS= read -r l; do
+		case $l in "$want") was=$((was + 1)) ;; "$other") now=$((now + 1)) ;; esac
+	done <"$uf"
+	expect "the copy has another value of $key" test "$was" -eq 0 -a "$now" -eq 1
+	neg "a changed $key is caught" check_settings "$uf"
+done
 
 no_vendor_base() { # file: no comment names the vendor's base distro file
 	local l
