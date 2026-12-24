@@ -20,7 +20,7 @@ A JSON object, UTF-8, keys sorted, compact separators, one trailing newline. Byt
 | `format` | string | | `trusted-imx95/endorse-evidence` |
 | `version` | integer | | `1` |
 | `ele_attestation.response_version` | integer | | `2` or `3`, the enclave response version |
-| `ele_attestation.signed` | bytes | 1 or more, opaque | the signed region of the response, as the library returns it |
+| `ele_attestation.signed` | bytes | 1 or more, opaque | the signed region of the response, as the library returns it. The enclave client and the capture check refuse more than 512 bytes; the collector sets no upper limit |
 | `ele_attestation.signature` | bytes | 96 | the response signature, read as ECDSA P-384 `r \|\| s` (unconfirmed) |
 | `ele_attestation.verifier_nonce` | bytes | 16 | the nonce the verifier chose |
 | `ftpm_ek.public` | bytes | 4 or more | a TPM2B_PUBLIC: 2-byte big-endian size, then the public area |
@@ -66,13 +66,13 @@ The collector never calls `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or 
 
 - `bash` and coreutils (`base64`, `tr`, `stat`, `od`, `mktemp`, `mv`, `cat`, `rm`, `dirname`, `basename`).
 - tpm2-tools, for `tpm2_readpublic`, and the TPM resource manager device `/dev/tpmrm0`.
-- The enclave client behind `ELE_ATTEST_CMD`: `ELE_ATTEST_CMD="<path>/ele_client attest"` (see [client.md, Attestation](../secure-key-handling/client.md#attestation)). No board run of it is recorded.
+- The enclave client behind `ELE_ATTEST_CMD`: `ELE_ATTEST_CMD="<path>/ele_client attest"` (see [client.md, Attestation](../secure-key-handling/client.md#attestation)). It needs the shared library `libele_hsm` and access to the enclave node, which only root and the group `xkmsd` have. No board run of it is recorded.
 
 ### Packaging
 
 No image installs the collector by default: neither image recipe names it (the production image's package list starts at `platform-image/recipes-core/images/trusted-imx95-image.bb:49`). To opt in, a builder sets `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-collect-evidence"`.
 
-The recipe `platform-image/recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb` installs the script from this repository to `${sbindir}` at mode 0755, with no network fetch and no EULA. Its `RDEPENDS` are `bash`, `coreutils` and `tpm2-tools`; the enclave client is not one. `tpm2-tools` comes from the `meta-tpm` sublayer of the `meta-security` layer that `platform-image/manifest.lock` pins (commit `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808`); the sublayer must be in `bblayers.conf`. The production image already carries `tpm2-tools` through `trusted-imx95-ftpm-ek`. The recipe is checked statically (`test/platform_image_collector_test.sh`); no bitbake run has used it.
+The recipe `platform-image/recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb` installs the script from this repository to `${sbindir}` at mode 0755, with no network fetch and no EULA. Its `RDEPENDS` are `bash`, `coreutils` and `tpm2-tools`; the enclave client is not one: it has its own opt-in recipe, `trusted-imx95-ele-client`, which brings the library ([client.md](../secure-key-handling/client.md#the-image-recipe)). `tpm2-tools` comes from the `meta-tpm` sublayer of the `meta-security` layer that `platform-image/manifest.lock` pins (commit `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808`); the sublayer must be in `bblayers.conf`. The production image already carries `tpm2-tools` through `trusted-imx95-ftpm-ek`. The recipe is checked statically (`test/platform_image_collector_test.sh`); no bitbake run has used it.
 
 ### What is tested
 
