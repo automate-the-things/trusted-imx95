@@ -165,7 +165,7 @@ weakened "N4 no longer a signature failure" boot-container/architecture.md "Secu
 	"untouched | 2.1, as a signature failure |" "untouched | 2.1 |" \
 	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |"
 weakened "N13 row dropped" boot-container/architecture.md "Security constraints" \
-	"| N13 |" "| N14 |" "| N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |"
+	"| N13 |" "| N99 |" "| N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |"
 weakened "peer-key authentication dropped" oem-key-provisioning/key-import-tlv.md "Production prerequisites" \
 	"independently of the station.**" "by the station.**" "**The peer key is authenticated independently of the station.**"
 weakened "blob custody relaxed" oem-key-provisioning/architecture.md "Station safety rules" \

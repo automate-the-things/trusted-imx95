@@ -202,8 +202,9 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 
 #### Negative fixtures
 
-Every input a row does not name is valid. P1 and N6 are controls that every stage accepts; N10 to N13 are built from
-P1. The stages are those of [Release acceptance](#release-acceptance).
+Every input a row does not name is valid. P1, P2 and N6 are controls that every stage accepts; N10 to N13 and N16 are
+built from P1, and N14, N15 and N17 from P2. A hybrid container carries two SRK tables, ECDSA then ML-DSA, and a
+signature made with a key of each. The stages are those of [Release acceptance](#release-acceptance).
 
 | Fixture | Input (everything not named is valid) | Must be rejected at |
 |---|---|---|
@@ -221,6 +222,11 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 | N11 | as P1, an OEM container added, removed or moved so the image no longer matches the manifest | 2.2 |
 | N12 | as P1, built with `flash_a55`: O1 carries OEI, SM and SPL and no Cortex-M7 image, correctly signed; container count unchanged; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |
 | N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |
+| P2 | none: as P1, O1 and O2 hybrid, the policy naming the hash of both SRK tables (control) | none, accepted by 2.1, 2.2 and 2.3 |
+| N14 | as P2, one byte of O1's ML-DSA signature changed; its ECDSA signature untouched | 2.1, as a signature failure |
+| N15 | as P2, the policy without `PQC_SRK_TABLE_HASH`; 2.1 must accept it | 2.2, as an anchor mismatch |
+| N16 | as P1, the policy with `PQC_SRK_TABLE_HASH`; 2.1 must accept it | 2.2, as an anchor mismatch |
+| N17 | as P2, the ML-DSA SRK table another one, correctly signed with its key; 2.1 must accept it | 2.2, as an anchor mismatch |
 
 ### Commits, revocation and the version floor
 
