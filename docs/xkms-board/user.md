@@ -50,7 +50,8 @@ Board:
 - bash, systemctl, curl, openssl, sha256sum and base64;
 - one of `ss`, `netstat` or `/proc/net/tcp`;
 - `/usr/local/bin/xkmsd`, `/etc/xkms` and `/var/lib/xkms` as plain files and
-  directories, not symlinks and not mount points;
+  directories, not symlinks and not mount points, with no symlink above or
+  inside them and no mount point under them;
 - free space for the backup, the new program and the copies a rollback makes,
   with 50 MiB left over. The deploy measures this and refuses if there is too
   little.
@@ -63,9 +64,9 @@ commit to build that one.
     scripts/xkms/xkmsd-build.sh
     scripts/xkms/xkmsd-build.sh <commit>
 
-The last line, `xkmsd-build: output <dir>`, names the result directory. By
-default that is `build/xkms/<commit>`. It holds `xkmsd`, `xkmsctl` and
-`manifest.txt`.
+The line `xkmsd-build: output <dir>` names the result directory; the last line
+is the hash of `xkmsd`. By default the directory is `build/xkms/<commit>`. It
+holds `xkmsd`, `xkmsctl` and `manifest.txt`.
 
 **2. Make the passphrase file.** xkmsd starts sealed: it refuses key operations
 until it gets the barrier passphrase, the PIN that was given to `xkmsd init`.
@@ -292,14 +293,14 @@ script here writes them.
 | `health: barrier sealed; unseal with --unseal-file or the UI` | the deploy worked; xkmsd starts sealed | run `--unseal-only` |
 | Key operations are refused after a reboot | every start seals the barrier | run `--unseal-only` |
 | `--unseal-file ... must be mode 600` or `must be owned by the caller` | the passphrase file is not private | fix its mode or owner |
-| `preflight failed` | something the deploy needs is missing on the board | read the line above it; xkmsd was not touched |
+| `preflight failed` | something the deploy needs is missing on the board, or there is too little free space | read the line above it; xkmsd was not touched |
 | Preflight refuses a mount point or a symlink | the deploy swaps these paths whole | use plain directories; on the platform image use a new image |
-| `staging failed; the board still runs the old binary` | the upload's hash or version is wrong | build again, then deploy again |
-| `backup failed; nothing was installed` | the backup could not be written | read the line above it; check free space |
-| `FAILED: ...; restoring backup <stamp>` | the new build did not start or did not pass its health check | the old build is back but may be sealed; unseal it, then read `journalctl -u xkmsd` on the board |
+| `staging failed; the board still runs the old binary` | the upload's hash or version is wrong, or the program does not run on the board | build again, then deploy again |
+| `backup failed; nothing was installed` | xkmsd did not stop, or the backup could not be written or does not verify | read the line above it; check free space; the script starts xkmsd again, so unseal it |
+| `FAILED: ...; restoring backup <stamp>` | the new build could not be installed, did not start, did not pass its health check, or could not be unsealed (a wrong passphrase, for example) | the old build is back but may be sealed; unseal it, then read `journalctl -u xkmsd` on the board |
 | `restored, but the old build is unhealthy too` | the check fails for both builds, for example because `XKMS_PORT` is wrong | check the port, then the unit's log |
 | `RESTORE FAILED: the backup is in ...` | the automatic restore stopped | do not delete that backup; read the lines above it |
 | `invalid REST port: 0` | the configuration names no port | see [Configuration](#the-production-file-does-not-start) |
 | `default_backend must be specified` | the configuration names no key store | see [Configuration](#the-production-file-does-not-start) |
 | The unit is `failed` after five starts | on the platform image systemd stops trying after 5 starts in 300 seconds | fix the configuration first |
-| `unknown: ...` from the upgrade | the board gave no version | check ssh and `xkmsd --version`; the upgrade will not install over an unknown version |
+| `unknown: ...` from the upgrade | the board gave no version, or one that names no go-xkms commit | check ssh and `xkmsd --version`; the upgrade will not install over an unknown version |

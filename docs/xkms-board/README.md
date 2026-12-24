@@ -39,7 +39,7 @@ go-xkms's committed `web/dist` console; without it xkmsd answers 404 on
 `/ui/`. With `ui` in the tags the script refuses a checkout that has no
 `web/dist/index.html`, and refuses the result when the built xkmsd does not
 carry that page's `<title>`. The manifest then records the embedded console.
-The version is the commit
+The version is `git describe` of the commit
 and the build date is the commit date, so a rebuild at one commit gives the
 same SHA-256 on the same toolchain.
 
@@ -109,13 +109,15 @@ client certificate from `/var/lib/xkms/storage/` and must answer 200. A
 transfer curl does not finish (its exit status is not 0) is a failed check
 for every request, the unseal included, whatever part of the answer arrived
 first. Every one of these requests checks the server (`curl --cacert`, never
-`-k`). While the barrier is sealed (every restart re-seals it) xkmsd serves
+`-k`), and none uses a proxy from the environment. While the barrier is sealed
+(every restart re-seals it) xkmsd serves
 its persisted self-signed bootstrap certificate,
 `/var/lib/xkms/storage/unified-tls/cert.pem`, which does not chain to the CA
 bundle: the sealed-window requests (the barrier status and the unseal) pin
 that certificate. It names the board (its subject CN, or a SAN DNS name), not
 an address, so those requests use that name in the URL, with
-`curl --resolve` mapping it to the listener's address; `openssl` on the board reads the
+`curl --resolve` mapping it to the listener's address (`--connect-to` when
+`XKMS_UI_HOST` is another host name); `openssl` on the board reads the
 name, and a certificate with no usable name is refused before the passphrase
 is sent. Once the status answers `"sealed":false`, every request
 (the status re-check and `/ui/`) checks the server against the CA that issues
@@ -254,7 +256,9 @@ the network: the command line, each 1 MiB chunk of a write's image (the
 board checks a chunk's MAC before it writes a byte of it, and the first bad,
 missing or short chunk aborts the write) and every reply (`restore.sh`
 takes no reply without a MAC good for that connection's nonce). The
-whole-image digest is still checked by reading the eMMC back.
+whole-image digest is still checked by reading the eMMC back. Before it contacts
+the board, `restore.sh` checks every dump against the backup's manifest and stops
+at a damaged one (`--verify-only` skips this check).
 
 The rescue system boots the board's own kernel and must reach the network
 with it. Before the kexec, `restore.sh` refuses, naming the Kconfig symbol,

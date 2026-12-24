@@ -21,6 +21,7 @@ All of these run in the coverage job. The board, ssh and the network are stand-i
 | Unsealing after each restart; the barrier status | `test/xkms_board_tools_unseal_test.sh` |
 | Upgrade: one commit, unknown version, manifest | `test/xkms_upgrade_test.sh` |
 | Rescue: the real request handler on plain files, authentication, rehearsal mode | `test/board_rescue_test.sh` |
+| Rescue: time limits, network interface, check of the dumps before any ssh | `test/board_rescue_limits_test.sh` |
 | No access to fuses, the life cycle, RPMB or enclave key import in the board scripts | `test/xkms_board_scope_test.sh` |
 | Burn-in scripts and suite order | `test/xkms_board_tools_burnin_test.sh`, `test/xkms_board_tools_suite_test.sh` |
 | The client that runs `xkmsctl` on the board | `test/xkms_burnin_ctl_test.sh` |

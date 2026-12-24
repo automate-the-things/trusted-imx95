@@ -67,7 +67,8 @@ little.
 
 - Proves: the deploy takes a backup with its `SHA256SUMS`, installs the H1
   binary and passes its health check; xkmsd is unsealed afterwards.
-- Leaves on the board: the new binary and a new backup directory `<stamp>`.
+- Leaves on the board: the new binary and a new backup directory `<stamp>`. A
+  successful deploy deletes all but the newest 5 backups (`XKMS_KEEP`).
 - Put back: `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <target>`, then
   unseal with `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file
   <passphrase file> <target>`.
@@ -75,8 +76,10 @@ little.
 ## B3: automatic rollback
 
 A deploy made to fail its health check. The candidate trigger is a port no
-listener owns, shown first on the fake board in
-`test/xkms_board_tools_deploy_rollback_test.sh`:
+listener owns. On the fake board, `test/xkms_board_tools_deploy_probe_test.sh`
+shows that such a port fails the deploy, and
+`test/xkms_board_tools_deploy_rollback_test.sh` shows the restore after a
+failed health check:
 
     XKMS_PORT=<unused port> scripts/xkms/xkmsd-deploy.sh \
         --unseal-file <passphrase file> <target> <dir>/repro-1/<commit>
@@ -139,12 +142,12 @@ contents into a log.
 
 - Proves: every acknowledged write survives a restart, `kill -9`, a sysrq
   reboot, a full disk and concurrent clients; the record is checked.
-- Leaves on the board: the `bi-*` test keys in the daemon; a temporary filler
-  file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
+- Leaves on the board: the `bi-*` test keys and certificates in the daemon; a
+  temporary filler file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
   reboot.
-- Put back: the suite unseals xkmsd after the reboot; unseal as in B2 only if
-  that failed. The `bi-*` keys stay (they are test keys and name themselves
-  so).
+- Put back: the suite unseals xkmsd after each restart and the reboot; unseal
+  as in B2 only if that failed. The `bi-*` keys and certificates stay (they are
+  test data and name themselves so).
 
 ## B6: rescue boot, verify only (board, RAM only)
 
@@ -173,9 +176,10 @@ From Linux on the board, hash `mmcblk0boot0` and `mmcblk0boot1` and read their
 
 and the same reads again.
 
-- Proves: the whole write path on the real board (authenticated chunks,
-  read-back, the `force_ro` sequence, the reboot), and the reads before and
-  after are equal.
+- Proves: the restore's steps on the real board, against stand-ins in RAM
+  (authenticated chunks, read-back, the `force_ro` sequence, the reboot), and
+  the reads before and after are equal. It proves nothing about writes to the
+  real eMMC or its `force_ro` files.
 - Leaves on the board: RAM only; one reboot.
 - Put back: unseal after the reboot as in B2; remove `<rehearsal dir>` when
   the run is recorded.
