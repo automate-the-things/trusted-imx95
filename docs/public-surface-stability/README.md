@@ -31,13 +31,14 @@ once. It is parsed and never sourced.
 | Each surface listed with its version | Binds | Binds |
 | Vendor formats pinned, not versioned | Binds | Binds |
 | A surface may change with no compatibility or migration code | Yes: a change replaces the version in the list in one commit | No |
-| No removal or incompatible change within a major version | Not yet | Built for the list and for the goldens' digests; binds from the commit that adds the freeze record |
+| No removal or incompatible change within a major version | Not yet | Built for the list, the goldens' digests and the golden test; binds from the commit that adds the freeze record |
 | A deprecation period stated in the release notes | Not yet | Binds |
 | An upgrade from the previous release tested in CI | Not yet | Binds |
 
 The first two rules are built and bind. The no-removal rule is built for the list
-and for the goldens' digests (F1 to F3 under [Guards](#guards)), and binds from the
-commit that adds the [freeze record](#the-freeze-record). The deprecation and
+and for the goldens' digests (F1 to F3 under [Guards](#guards)) and for the tools
+that read and write the goldens ([Goldens from the freeze](#goldens-from-the-freeze)).
+It binds from the commit that adds the [freeze record](#the-freeze-record). The deprecation and
 upgrade rules are not built. The freeze is not declared in this tree.
 
 ## The freeze record
@@ -122,7 +123,23 @@ for the last), and every top-level key of each is in the output of its
 From the freeze a recorded golden, bundle or record, is never edited or removed.
 New cases go beside the recorded ones.
 
+`test/public_surface_golden_test.sh` judges a tree in three parts: the bundle
+reader, the collector and the record checker. This tree holds no freeze record, so
+the test names the cases itself and compares each bundle byte for byte. On a tree
+with a record:
+
+- The cases are the `golden` lines of every section, each case once. A recorded path
+  that is gone fails, and so does a line that names no bundle or record case. A
+  golden the record does not name is not run.
+- The reader passes every bundle case. The record checker accepts every record case,
+  with `--pre-close` when the case's name starts with `before-`, and its `--fields`
+  output holds each top-level key of the case.
+- The collector's bundle holds every key and value of the golden, with the same
+  types. It may hold more keys, at any level.
+
+The test runs these rules on scratch copies of the tree that hold a record.
+
 Tests: `test/public_surface_check_test.sh`,
 `test/public_surface_golden_test.sh` (the reader passes every case; the collector
-writes each bundle byte for byte) and
+writes each bundle, byte for byte on a tree without a freeze record) and
 `test/integration/public_surface_stability_test.sh`.
