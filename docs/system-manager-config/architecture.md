@@ -25,7 +25,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
   [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
   are the accepted configuration.
-- Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
+- Both [build routes](#build-routes-and-gates) apply the same four patches, and every `make system-manager`
+  build runs the gates listed there. The image recipe only applies the patches.
 - Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
   imx-sm whose patched M7 block is the committed allowlist, the grants that allowlist gives the Cortex-M7, and the
