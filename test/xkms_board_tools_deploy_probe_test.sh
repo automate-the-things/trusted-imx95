@@ -16,7 +16,10 @@ for probe in "ss" "netstat"; do
 done
 # an ss that lists nothing: netstat is asked next, before /proc
 mkdir -p "$tmp/opt-mute/ss"
-printf '#!/bin/bash\n: >"$XKMS_FAKE_ROOT/run/ss.called"\n' >"$tmp/opt-mute/ss/ss"
+cat >"$tmp/opt-mute/ss/ss" <<'EOF'
+#!/bin/bash
+: >"$XKMS_FAKE_ROOT/run/ss.called"
+EOF
 chmod +x "$tmp/opt-mute/ss/ss"
 ln -s "$FAKE_OPT/netstat" "$tmp/opt-mute/netstat"
 R=$tmp/board-ss-mute
