@@ -3,8 +3,10 @@
 # Deploy an xkmsd build to the board with a backup, a health check and an
 # automatic rollback.
 #
-#   scripts/xkms/xkmsd-deploy.sh [--dry-run] <ssh target> <build dir>
+#   scripts/xkms/xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build dir>
 #   scripts/xkms/xkmsd-deploy.sh --rollback <stamp> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --barrier-status [--dry-run] <ssh target>
 #
 # Runs from a host that can ssh to the board as root. The board-side steps
 # are the r_* functions below: they are sent over ssh on stdin, so nothing
@@ -12,7 +14,8 @@
 # no configuration, key or unseal material is ever read out or printed.
 #
 # Environment (all optional):
-#   XKMS_SSH_OPTS     extra ssh options (default: BatchMode, ConnectTimeout=10)
+#   XKMS_SSH_OPTS     ssh options, in place of the default ones
+#                     (-o BatchMode=yes -o ConnectTimeout=10)
 #   XKMS_KEEP         backups to keep (default 5)
 #   XKMS_HEALTH_WAIT  seconds to wait for the unit and its listener (30)
 #   XKMS_SETTLE       seconds the unit must stay up after the check (3)
@@ -20,6 +23,7 @@
 #   XKMS_PORT         TCP port of the daemon's HTTPS REST listener (default
 #                     8443; never the gRPC one, 9443); the board needs one of
 #                     ss, netstat or /proc/net/tcp{,6}
+#   XKMS_UI_HOST      host the probes use instead of the listener's own address
 #   XKMS_STAMP        backup name (default: the UTC time now); tests set it
 #   XKMS_FAKE_ROOT    prefix for every board path; tests only, empty on a board
 set -uo pipefail
@@ -71,8 +75,9 @@ Exit status: 0 done, 1 a failure, 2 usage; after an interruption 129 (HUP),
 130 (INT, Ctrl-C) or 143 (TERM), whether or not the restore worked: read the
 last lines. KILL, a lost network or a power cut cannot be caught: the board
 stays as it was at that moment, and --rollback <stamp> is then the way back.
-The newest 5 backups are kept. xkmsd has no config validate mode: the config
-is checked by the start itself, and a bad one fails step 5.
+The newest XKMS_KEEP backups are kept, 5 by default. xkmsd has no config
+validate mode: the config is checked by the start itself, and a bad one fails
+step 5.
 
   --unseal-file <f>   a local file (mode 600, yours) whose first line is the
                       barrier passphrase (the SO PIN); curl on the board sends
@@ -299,7 +304,7 @@ r_install() {
 r_start() { systemctl start "$UNIT" || { echo "board: systemctl start $UNIT failed"; return 1; }; }
 
 r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
-	local p=$1 line t la st ino f hp
+	local p=$1 line t la st ino hp
 	if type ss >/dev/null 2>&1; then
 		while read -r line; do
 			[[ $line == *"pid=$p,"* ]] || continue
