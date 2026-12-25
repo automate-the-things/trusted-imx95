@@ -161,6 +161,12 @@ printf '{"asyncapi": ' >"$t/device-protocol.json"
 run python3 "$CHK" "$t"
 check "B3: an unparsable JSON file is reported, not skipped" 1 "FAIL B3 no-protocol" "device-protocol.json is not parsable JSON"
 
+t="$TMP_ROOT/b3-content-not-utf8"
+tree "$t"
+printf 'name: \377\n' >"$t/ci.yaml"
+run python3 "$CHK" "$t"
+check "B3: a YAML file that is not UTF-8 is reported, not skipped" 1 "FAIL B3 no-protocol" "ci.yaml is not UTF-8 text and cannot be inspected"
+
 t="$TMP_ROOT/b3-content-ok"
 tree "$t"
 printf 'name: ci\nsteps:\n  - openapi: nested\n' >"$t/ci.yaml"
@@ -424,6 +430,18 @@ run "${unreadable_chk[@]}" "$t"
 check "B4: an unreadable document subtree exits 2 and does not report success" 2 \
 	"hdp-boundary-check:" "Permission denied"
 chmod 755 "$t/docs/hsm-device-protocol/design"
+
+# A file the check needs as text that is not UTF-8 exits 2 with its path.
+t="$TMP_ROOT/spec-not-utf8"
+tree "$t"
+printf '\377\n' >>"$t/docs/SPEC.md"
+run python3 "$CHK" "$t"
+check "a SPEC that is not UTF-8 exits 2" 2 "hdp-boundary-check: $t/docs/SPEC.md: not UTF-8 text"
+
+b5_recipe not-utf8 "$tagged"'# \0377\n'
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "an image recipe that is not UTF-8 exits 2" 2 "hdp-boundary-check: $t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb: not UTF-8 text"
 
 run python3 "$CHK" "$TMP_ROOT/absent"
 check "an unreadable tree exits 2" 2 "hdp-boundary-check:"

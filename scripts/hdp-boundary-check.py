@@ -87,9 +87,16 @@ def owner_issue(text):
     return SUCCESSOR.sub("go-xkms #1521", text)
 
 
+class NotText(OSError):
+    """A file that is not UTF-8 text: the tree cannot be read (exit 2)."""
+
+
 def read(path):
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except UnicodeDecodeError as err:
+        raise NotText(f"{path}: not UTF-8 text") from err
 
 
 def spec_row(text, name):
@@ -187,7 +194,7 @@ def declares_protocol(path, lower):
     otherwise. An unparsable JSON file is a fault, never skipped."""
     try:
         text = read(path)
-    except UnicodeDecodeError:
+    except NotText:
         return "is not UTF-8 text and cannot be inspected"
     if lower.endswith(".json"):
         try:

@@ -813,6 +813,14 @@ fi
 python3 -I -c 'import sys; open(sys.argv[1], "w").write("# no rule\n")' "$rule_file"
 rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^UNKNOWN enclave-node: " "$work/out"; then echo "ok   a rule with no line is unknown"; else echo "FAIL rule missing: rc=$rc"; fail=1; fi
+printf '# \377\n' >"$rule_file"
+rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -qxF "UNKNOWN enclave-node: access rule $rule_file: not UTF-8 text" "$work/out" &&
+	grep -q "^PASS daemon-unit: " "$work/out" && grep -q "^SUMMARY skh-capture-check: FAIL" "$work/out"; then
+	echo "ok   a rule that is not UTF-8 is unknown and the later checks run"
+else
+	echo "FAIL a rule that is not UTF-8: rc=$rc"; cat "$work/out"; fail=1
+fi
 
 # Usage
 rc=0; python3 -I "$check" >/dev/null 2>&1 || rc=$?
