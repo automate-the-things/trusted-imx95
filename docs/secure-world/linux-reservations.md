@@ -37,7 +37,7 @@ malformed input: Linux and the devicetree specification default them differently
 | Check | Rule |
 | --- | --- |
 | `window` | INFO: the window and where it came from: the lock's `SM_SECURE_BASE`-`SM_SECURE_END`, or `--window`. |
-| `memory` | INFO: every `/memory` range, read from `linux,usable-memory` in place of `reg` when a node has it, as Linux does. WARN: no `/memory` range at all; the boot loader fills it in. |
+| `memory` | INFO: every `/memory` range, read from `linux,usable-memory` in place of `reg` when a node has it, as Linux does. No `/memory` range at all: WARN with `--stage built`, because the boot loader fills it in; FAIL with `--stage live`. |
 | `usable` | INFO: `linux,usable-memory-range` in `/chosen`, if present. As in Linux, the first range caps memory (a zero size caps nothing), the second is added to memory even outside `/memory`, and later ranges are ignored. |
 | `reserved-memory` | FAIL: Linux rejects the `/reserved-memory` node (the first root child named `reserved-memory` or `reserved-memory@<unit>`) because it lacks `ranges`, lacks `#address-cells` or `#size-cells`, or has cells unlike the root's. Every child is then listed as INFO `ignored` and covers nothing. |
 | `disabled` | INFO: a reservation whose `status` is not `okay` or `ok` (an empty status included); Linux ignores it. |
@@ -46,7 +46,7 @@ malformed input: Linux and the devicetree specification default them differently
 | `reservation` | FAIL: a reservation without `no-map` that lies in the window, or a dynamic one that may be placed there. WARN: a dynamic `no-map` reservation that may be placed there; it covers nothing. PASS: a static `no-map` reservation in the window. |
 | `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. WARN: the target has no `reg`, or lies under a `/reserved-memory` node Linux rejects. PASS: the target is outside the window. |
 | `allocation` | INFO: the part of the window a `/memreserve/` entry holds. Linux keeps it from its allocator but still maps it, so it covers nothing. |
-| `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot; with `--require-coverage` it is a FAIL. With `--stage live`, a gap is a FAIL. A tree with no `/memory` range is a WARN, or a FAIL in the built stage with `--require-coverage`. |
+| `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot; with `--require-coverage` it is a FAIL. With `--stage live`, a gap is a FAIL. A tree with no `/memory` range is a WARN with `--stage built`, or a FAIL with `--require-coverage`; with `--stage live` it is a FAIL. |
 | `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the part of the window the `V2X` domain could write before System Manager patch 0003. |
 | `bl31`, `bl32` | INFO: whether the lock's BL31 and BL32 ranges are covered. |
 | `optee` | INFO: whether `/firmware/optee` is present. |
@@ -73,7 +73,9 @@ window is only a WARN at this stage. Pools, mapped static reservations and devic
 FAIL, because firmware will not remove them.
 
 `--stage live` checks the tree the running kernel actually got. By then every fixup has happened, so an uncovered
-window is a FAIL.
+window is a FAIL. The running kernel's tree also has its memory ranges, so a capture with no `/memory` range is
+incomplete: it does not show what Linux maps, and both `memory` and `coverage` are a FAIL. An empty `--dt-dir` has no
+root `#address-cells` either, so it is malformed input (exit 2).
 
 ## Running it
 
@@ -177,7 +179,8 @@ blob is built on the BSP tree, not on this one, so it carries neither change.
 ## Image gate verdict on the recorded run
 
 `--require-coverage` makes both built-stage `coverage` WARNs a FAIL: a window that no `no-map` node covers, and a
-tree with no `/memory` range to check. It changes nothing for `--stage live`. The image gate,
+tree with no `/memory` range to check. It changes nothing for `--stage live`, where both are a
+FAIL already. The image gate,
 `scripts/platform-image-dt-check.sh` (`make platform-image-dt-check DEPLOY=<dir>`), runs the checker with it on every
 `*.dtb` of a deploy directory, beside `scripts/dma-posture-check.py`; its rules are in
 [dma-posture.md](dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs).
