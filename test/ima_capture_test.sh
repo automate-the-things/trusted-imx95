@@ -224,7 +224,7 @@ expect "the good board: the sha256 PCR is lowercase hex" grep -qx '[0-9a-f]\{64\
 expect "the good board: edited-run as answered" cmp -s "$F/edited-run" "$T/good/edited-run"
 expect "the good board: the capture step writes no fuse file" [ ! -e "$T/good/fuses-before.txt" ] && [ ! -e "$T/good/fuses-after.txt" ]
 # Test images boot from microSD or a serial download to RAM, observation
-# only, and no fuse word changes (owner decision 1873, queue item 457). Check 8
+# only, and no fuse word changes (docs/hsm-self-defence/ima.md). Check 8
 # confirms it from two read-only fuse reads of the boot loader prompt, before
 # and after the run, which the operator copies in after the capture;
 # synthetic words here.

@@ -20,6 +20,25 @@ make integration-test
 need git, and `security` refuses a shallow clone. [Toolchain images](toolchain-images.md) explains `docker-run` and
 `integration-test`. None of these checks touches a board.
 
+| Target | What it does |
+|---|---|
+| `make all` | Runs `build`, `lint` and `test`, in this order |
+| `make ci` | Runs the stages of a pull request's CI that need no runner, registry or secret: `spec-roadmap-check.py`, `lint`, `security`, `build`, `coverage` and `integration-test-local`. It leaves out the image builds, the `sm-toolchain-check` and `secure-world` builds, and the checks of the pull request itself. The integration tests run in the current environment, not in the integration image |
+| `make coverage-report` | Runs the unit tests once and prints each project script as `tested` or `untested`, without a threshold. A failing test still fails it |
+| `make clean` | Removes the build output that a make target can make again; see [below](#clean) |
+
+### clean
+
+`make clean` removes only these paths of the checkout, and prints each one it removes:
+
+- `out/system-manager`, `.secure-world/out`, `.ele-lib/out` and `.tools/bin`;
+- `.platform-image/out`, and `out.repro-a` and `out.repro-b` beside it. A new platform image takes hours to build.
+
+It keeps `out/boot-image`, which can hold an image signed by an external signer, and `build/xkms`, `build/go-xkms` and
+`build/board-rescue`, which no make target builds. An output directory that you set yourself, for example with
+`SW_OUT`, stays too. If a path to remove goes through a symbolic link, or git tracks a file under it, the command fails
+and removes nothing.
+
 ## build
 
 - Every shell and Python script that git tracks parses.

@@ -76,6 +76,22 @@ bad_wf() {
 	check "$name" 1 "$@"
 }
 
+# A missing input fails and is named; it never counts as an empty one.
+run bash "$CHECK" "$TMP_ROOT/none.pins"
+check "missing pin file" 1 "none.pins: no such file"
+run bash "$CHECK" "$PINS" "$TMP_ROOT/none.reqs"
+check "missing requirements file" 1 "pins-check: $TMP_ROOT/none.reqs: no such file"
+run bash "$CHECK" "$PINS" "$REQS" "$TMP_ROOT/none.build"
+check "missing build requirements file" 1 "pins-check: $TMP_ROOT/none.build: no such file"
+run bash "$CHECK" "$PINS" "$REQS" "$BUILD" "$TMP_ROOT/none.wf"
+check "missing workflows directory" 1 "none.wf" "rule i: no such directory" "(1 problems)"
+printf '# no requirement here\n' >"$TMP_ROOT/empty.reqs"
+run bash "$CHECK" "$PINS" "$TMP_ROOT/empty.reqs"
+check "requirements file with no requirement" 1 "empty.reqs: no requirement found (rule g)" "(1 problems)"
+run bash "$CHECK" "$PINS" "$REQS" "$TMP_ROOT/empty.reqs"
+check "build requirements file with no requirement" 1 "empty.reqs: no requirement found (rule g)" "(1 problems)"
+bad_pins "PINNED_TOOLS empty" "PINNED_TOOLS=SHELLCHECK" "PINNED_TOOLS=" "PINNED_TOOLS: must name at least one tool"
+
 bad_pins "URL on the old version" "download/v0.12.0/" "download/v0.11.0/" "SHELLCHECK_URL" "rule b"
 bad_pins "URL repo mismatch" "SHELLCHECK_REPO=koalaman/shellcheck" "SHELLCHECK_REPO=other/shellcheck" "SHELLCHECK_URL" "rule b"
 bad_pins "63-hex SHA256" "SHELLCHECK_SHA256=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e" \
@@ -171,6 +187,11 @@ bad_wf "action commit in uppercase hex" signatures.yml "$co" "actions/checkout@$
 bad_wf "action without a tag comment" signatures.yml "$co # $tag" "$co" "rule i" "no '# <tag>' comment"
 bad_wf "two workflows, two checkout commits" releasability.yml "$co" \
 	"actions/checkout@0000000000000000000000000000000000000001" "rule i" "actions/checkout" "is pinned to"
+# A workflow named *.yaml is read as a *.yml one is.
+mkdir -p "$TMP_ROOT/wf.yaml"
+printf 'steps:\n  - uses: actions/checkout@v6\n' >"$TMP_ROOT/wf.yaml/only.yaml"
+run bash "$CHECK" "$PINS" "$REQS" "$BUILD" "$TMP_ROOT/wf.yaml"
+check "action pinned to a tag in a .yaml workflow" 1 "only.yaml: line 2: rule i" "40-hex"
 
 # gosec_pins <pins> <dockerfile>: gosec is pinned at 2.30.0 and golang.org/x/net
 # at v0.64.0 or later, every gosec source pin is well formed, and the

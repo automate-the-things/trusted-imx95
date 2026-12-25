@@ -18,8 +18,8 @@ Each record has a "step":
   It is committed only with the outcome "status": "ok" (absent, null,
   "error" or any other value is not committed), when the request sent, and
   the enclave acknowledged, both the strict-operation flag and the monotonic-counter flag, the enclave
-  returned no warning and the counter split is configured (RM00284 section
-  2.4.2; owner decision 241). The "warnings" field must be present and a
+  returned no warning and the counter split is configured (the owner's
+  decision; RM00284 section 2.4.2 describes the flags). The "warnings" field must be present and a
   list of strings (empty means none); absent, null or any other type is not
   committed.
 - counter_fuse_config (RM00284 section 3.24): the monotonic counter fuses are
@@ -273,7 +273,7 @@ class Run:
         """The faults of a trace that ends here: the run must have completed."""
         faults = []
         if not self.committed:
-            faults.append("no key import committed (RM00284 §2.4.2, owner decision 241)")
+            faults.append("no key import committed (RM00284 §2.4.2)")
         if not (self.fuses_configured or self.fuses_evidenced):
             faults.append("the counter fuses are not shown configured: no counter_fuse_config, "
                           "no counter_fuse_evidence (RM00284 §3.24)")
@@ -326,7 +326,7 @@ class Run:
                 faults.append("the imported key is not wrapped (AN14861 §5.3)")
             cf = commit_faults(rec)
             if cf:
-                faults.append("not committed: " + "; ".join(cf) + " (RM00284 §2.4.2, owner decision 241)")
+                faults.append("not committed: " + "; ".join(cf) + " (RM00284 §2.4.2)")
                 verdict = "not committed"
             else:
                 verdict = "committed"

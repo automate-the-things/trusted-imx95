@@ -96,6 +96,28 @@ help: ## List the targets
 		fi; \
 	done < $(firstword $(MAKEFILE_LIST))
 
+## --- Developer targets ---
+
+.PHONY: clean
+clean: ## Remove the build output a target can make again, in its default place (scripts/make-clean.sh prints each path removed or kept)
+	@scripts/make-clean.sh
+
+# Each stage is its own recipe line, so make -j keeps the order.
+.PHONY: ci
+ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in its order; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
+	@python3 -I scripts/spec-roadmap-check.py
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory security
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory coverage
+	@$(MAKE) --no-print-directory integration-test-local
+
+.PHONY: all
+all: ## Build, lint and test, in this order
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
+
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
@@ -130,6 +152,10 @@ test: check-tracked-cst ## Unit tests: the CST guard first, then every test/*_te
 # prerequisite would run the suite a second time.
 coverage: check-tracked-cst ## Unit tests, once, and the share of project scripts a test runs (COVERAGE_THRESHOLD)
 	@scripts/check-script-tests.sh $(COVERAGE_THRESHOLD)
+
+.PHONY: coverage-report
+coverage-report: check-tracked-cst ## Unit tests, once, then each project script as tested or untested; no threshold
+	@scripts/check-script-tests.sh --report
 
 # CI runs make coverage as shards (ci.yml's Unit tests matrix): each shard runs
 # its share of the suite, planned longest first over test/shard-weights.txt,
@@ -169,7 +195,7 @@ pins-check: ## Offline: scripts/tool-pins.sh and scripts/ahab/requirements.txt a
 	@scripts/pins-check.sh scripts/tool-pins.sh scripts/ahab/requirements.txt
 	@scripts/pins-drift-check.sh scripts/tool-pins.sh .
 
-pins-report: ## Offline: print every pin (tools, images, requirements, workflow actions) from the files in the tree
+pins-report: ## Offline: print the pins of the tools, the Alpine and Python images, uv, the Debian snapshot and the workflow actions, and the number of requirements in each requirements file, from the files in the tree (not the Go and gosec pins, nor the dependency pins of a source tool)
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows
 
 deps-check: ## Latest-version check: scripts/tool-pins.sh, Alpine, scripts/ahab/requirements.txt (PyPI) and the workflow action pins (needs the network)
@@ -269,7 +295,7 @@ SW_LOCK  ?= $(CURDIR)/secure-world/bsp.lock
 secure-world: ## Build bl31.bin and tee.bin (fTPM and PKCS#11 early TAs) from secure-world/bsp.lock into SW_OUT, with SHA256SUMS
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --work "$(SW_WORK)" --out "$(SW_OUT)" --cache "$(SW_CACHE)"
 
-secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and owner ruling 1234's source (imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
+secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and the BL31 source (NXP's imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --check-lock
 
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
@@ -577,7 +603,7 @@ skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
-## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused (owner rulings 1243 and 1244, #26) ---
+## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused ---
 
 HSD_ROOT ?= $(CURDIR)
 # HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
@@ -663,7 +689,7 @@ endif
 endif
 export MB_CAPTURE MB_STAGES
 
-measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list and no other; UNKNOWN while a stage is unset); host-side, no TPM
+measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header, and a PCR of 0 to 16 it does not name, except 10, is at its reset value), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends, in at least one bank of the header), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list, and no other event that extends a PCR; UNKNOWN while an event stage is unset); host-side, no TPM
 	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/measured-boot-check.py --stages "$${MB_STAGES:-measured-boot/stages.txt}" "$$MB_CAPTURE"
 
@@ -716,7 +742,7 @@ endif
 endif
 export MBL_CAPTURE
 
-manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, docs/plans/762.md; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log and ima-list (each parses to its end), ek-certificate (its key is the EK of bundle.json), fuses-unchanged; host-side, no board, verifies no signature
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, its files listed in scripts/manifest-evidence-capture-check.py; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture, each regular, not empty and under its size cap), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log (a crypto-agile header, then at least one event) and ima-list (at least one entry, each for register 10), each parsed to its end, ek-certificate (its key is the EK of bundle.json), fuses-unchanged (the two fuse readings are byte-equal); host-side, no board, verifies no signature
 	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
@@ -750,16 +776,16 @@ it-image: ## Print the integration image tag (by content)
 # integration image that way. Locally, and on a pull request, a tag the
 # daemon holds is used as before.
 #
-# Checking the tag once is not enough (Codex security P1 on #19): every later
-# `docker create` or `docker run` would resolve the tag again, and a pull
-# request's job can move it in between. So a trusted build records the image
+# Checking the tag once is not enough: every later `docker create` or
+# `docker run` would resolve the tag again, and a pull request's job can move
+# it in between. So a trusted build records the image
 # ID it settles on, the verified pull's or its own `docker build --iidfile`,
 # in TOOLCHAIN_ID_FILE (IT_ID_FILE for the integration image), both in the
 # job's RUNNER_TEMP. `make -s toolchain-ref` (`it-ref`) prints that ID on a
 # trusted run and the tag otherwise; ci.yml exports it as TOOLCHAIN_IMAGE, so
 # every container a trusted job starts names an image ID, never a tag. The
-# integration image is built once per run (ci.yml's integration-image job,
-# ci-template v1.85.0): a job that takes it, from the run's artifact under the
+# integration image is built once per run (ci.yml's integration-image job):
+# a job that takes it, from the run's artifact under the
 # builder's ID or from the registry by digest, gets IT_VERIFIED_ID from
 # scripts/ci-image-cache.sh, and `it-ref` prints that ID while the daemon
 # holds it.
@@ -770,16 +796,16 @@ IT_IMAGE_ID       ?=
 # Each trusted rebuild moves the integration image's content tag to a new ID
 # and leaves the old one dangling. Every integration build carries this
 # label, the image's repository (<CI_STACK_PREFIX>it), so
-# scripts/reap-stale-ci-stacks.sh (v6) finds those IDs and removes the ones
+# scripts/reap-stale-ci-stacks.sh finds those IDs and removes the ones
 # no lease or stack uses.
 IT_REAP_LABEL      = ci.reap.repository=$(firstword $(subst :, ,$(IT_IMAGE)))
-# The same for the toolchain image (reaper v7): a trusted run without a
+# The same for the toolchain image: a trusted run without a
 # verified pull rebuilds it with --no-cache under its content tag, and each
 # rebuild leaves the previous ID dangling.
 TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IMAGE)))
 # Each image this Makefile builds is checked before anything can push it: no
 # proxy address (APT_PROXY, DEVCACHE_*, GO_BUILD_PROXY), RFC 1918 address or
-# .internal/.lan host in its history or config (issue #580). A proxy reaches a
+# .internal/.lan host in its history or config. A proxy reaches a
 # build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
 # every --build-arg and Dockerfile ARG/ENV free of one.
 LEAK_CHECK = scripts/image-proxy-leak-check.sh
@@ -878,7 +904,7 @@ sw-image: ## Print the secure-world image tag (by content)
 
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
-# The apt cache the secure-world stage's apt-get goes through (issue #580); CI
+# The apt cache the secure-world stage's apt-get goes through; CI
 # sets it in the environment from DEVCACHE_APT_PROXY when the cache answers.
 # Empty: no proxy. It reaches the build only as the BuildKit secret apt_proxy,
 # read from the environment (env=APT_PROXY, never the value on a command

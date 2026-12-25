@@ -190,3 +190,4 @@
 1 test/image_proxy_leak_check_test.sh
 10 test/key_chain_test.sh spsdk
 1 test/ci_v184_test.sh
+3 test/make_targets_test.sh
