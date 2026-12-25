@@ -116,6 +116,34 @@ ok "soak: throwaway keys were made" grep -q '^key generate bi-soak-.*-t[0-9]' "$
 ok "soak: no throwaway key is left on the server" no_throwaway
 ok "soak: a normal end kills no client" out_lacks "$tmp/soak.log" "killing its process group"
 
+ok "soak: the same PID before and after passes" grep -qE '^PASS xkmsd did not restart during the soak \(pid ([1-9][0-9]*) -> \1\)$' "$tmp/soak.log"
+
+# PIDK <log> <before> <after>: a soak whose board gives these MainPIDs; the
+# client writes the second one when the soak makes its signature key.
+cat >"$tmp/pidctl" <<'EOF'
+#!/bin/bash
+case " $* " in *" key generate bi-soak-"*"-sig "*) printf '%s' "$PID_AFTER" >"$XKMS_FAKE_ROOT/run/pid" ;; esac
+exec xkmsctl "$@"
+EOF
+chmod +x "$tmp/pidctl"
+PIDK() {
+	printf '%s' "$2" >"$R/run/pid"
+	K "$1" XKMS_CTL="$tmp/pidctl" PID_AFTER="$3" soak.sh --seconds 1 --sample-secs 1 board.invalid
+	echo 100 >"$R/run/pid"
+}
+for p in "" 0; do
+	PIDK "$tmp/pid.log" "$p" "$p"
+	ok "soak, PID '$p' before and after: exit 1" [ "$RC" = 1 ]
+	ok "soak, PID '$p' before and after: the reading is named" out_has "$tmp/pid.log" "FAIL cannot read xkmsd's PID before the soak (MainPID '$p')"
+	ok "soak, PID '$p' before and after: no key is made" [ ! -s "$FAKE_CTL_KEYLOG" ]
+	PIDK "$tmp/pid.log" 100 "$p"
+	ok "soak, PID '$p' after: exit 1" [ "$RC" = 1 ]
+	ok "soak, PID '$p' after: the reading is named" out_has "$tmp/pid.log" "FAIL cannot read xkmsd's PID after the soak (MainPID '$p', before it 100)"
+done
+PIDK "$tmp/pid.log" 100 101
+ok "soak, a changed PID: exit 1" [ "$RC" = 1 ]
+ok "soak, a changed PID: the check fails" out_has "$tmp/pid.log" "FAIL xkmsd did not restart during the soak (pid 100 -> 101)"
+
 K "$tmp/dur.log" durability.sh --keys 2 board.invalid
 ok "durability: exit 0" [ "$RC" = 0 ]
 ok "durability: the CA keys were made" made A.ca.key B.ca.key C.ca.key

@@ -20,7 +20,8 @@ soak is verified afterwards (a loss is CRITICAL).
 
 FAIL when: the error rate exceeds --max-error-pct, RSS grew by more than
 --max-rss-growth-pct, descriptors by more than --max-fd-growth, or xkmsd
-restarted (its PID changed) during the run.
+restarted (its PID changed) during the run, or its PID cannot be read. Without
+a PID at the start the soak does not begin.
 
 An interruption (INT, TERM or HUP) stops the clients and exits 130. A client
 that does not end within 10 seconds is killed, which can leave a throwaway key
@@ -67,7 +68,7 @@ done
 [ -n "$secs" ] || secs=$((hours * 3600))
 
 if [ "$BI_DRY" = 1 ]; then
-	bi_plan "write a 10-key set (verified at the end), create 4 soak keys"
+	bi_plan "write a 10-key set (verified at the end), create 2 soak keys (a signature key and an AES key)"
 	bi_plan "$workers workers for ${secs}s: sign+verify, encrypt+decrypt, get, list, generate+delete; latency and status per call"
 	bi_plan "every ${sample}s ssh to the board: daemon PID, RSS KiB, open descriptors"
 	bi_plan "report p50/p95/p99 and errors per operation; FAIL above ${maxerr}% errors, ${maxrss}% RSS growth, +$maxfd descriptors, or a daemon restart"
@@ -77,6 +78,11 @@ fi
 bi_need ctl board work
 stamp=$(date -u +%H%M%S)-$$
 bi_ready 30 || { bi_fail "xkmsd does not answer"; bi_summary soak; exit 1; }
+# two readings that are both empty or 0 are equal too, so each must be a real
+# process ID; without the first one no restart could be seen
+is_pid() { case $1 in '' | 0 | *[!0-9]*) return 1 ;; esac; }
+pid0=$(bi_mainpid 2>/dev/null) || pid0=""
+is_pid "$pid0" || { bi_fail "cannot read xkmsd's PID before the soak (MainPID '$pid0')"; bi_summary soak; exit 1; }
 
 # On every way out the clients stop, and no private key stays in the work dir.
 BI_STOP_FLAG=$BI_WORK/.stop-writers.$$
@@ -138,7 +144,6 @@ worker() {
 	done
 }
 
-pid0=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
 # the soak's own UTC start and end: suite.sh copies them into its run record,
 # and record-check.sh certifies the soak length from them alone
 echo "soak-start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -169,8 +174,12 @@ wait
 BI_WRITERS=()
 echo "soak-end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-pid1=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
-bi_check "xkmsd did not restart during the soak (pid $pid0 -> $pid1)" [ "$pid0" = "$pid1" ]
+pid1=$(bi_mainpid 2>/dev/null) || pid1=""
+if is_pid "$pid1"; then
+	bi_check "xkmsd did not restart during the soak (pid $pid0 -> $pid1)" [ "$pid0" = "$pid1" ]
+else
+	bi_fail "cannot read xkmsd's PID after the soak (MainPID '$pid1', before it $pid0)"
+fi
 
 # percentiles
 total=0
