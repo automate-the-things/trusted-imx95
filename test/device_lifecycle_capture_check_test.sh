@@ -104,7 +104,7 @@ run python3 -I "$CHECK" "$W/absent"
 check "a missing capture directory is a usage error" 2 "is not a directory"
 
 # Failing captures: each case copies the passing capture (version 2, RSA EK)
-# and breaks one thing; the named check fails, and only it unless marked.
+# and breaks one thing; the named checks fail, and only they.
 cat >"$W/mutate.py" <<'EOF'
 import base64, json, os, sys
 
@@ -136,10 +136,20 @@ elif case == "format":
     b["format"] = "trusted-imx95/other"
 elif case == "version-bool":
     b["version"] = True
+elif case == "version-2":
+    b["version"] = 2
 elif case == "binding":
     b["binding"] = "signed"
 elif case == "extra-key":
     ele["extra"] = ""
+elif case == "ek-extra-key":
+    ek["extra"] = ""
+elif case == "top-extra-key":
+    b["extra"] = ""
+elif case == "ele-array":
+    b["ele_attestation"] = []
+elif case == "ek-array":
+    b["ftpm_ek"] = []
 elif case == "response-version-4":
     ele["response_version"] = 4
     args = args.replace("response_version=2", "response_version=4")
@@ -151,6 +161,10 @@ elif case == "signed-513":
     ele["signed"] = enc(nonce + bytes(513 - len(nonce)))
 elif case == "padded":
     ele["signature"] += "=="
+elif case == "nonce-not-canonical":
+    # The last of 22 characters carries four unused bits, zero in the canonical form.
+    v = ele["verifier_nonce"]
+    ele["verifier_nonce"] = v[:-1] + chr(ord(v[-1]) + 1)
 elif case == "duplicate-key":
     put("d3-bundle.json", raw("d3-bundle.json").replace(b'"binding":"session"', b'"binding":"session","binding":"session"'))
 elif case == "nonce-other":
@@ -173,6 +187,9 @@ elif case == "ek-handle":
     args = args.replace("ek_handle=0x81010001", "ek_handle=0x80000001")
 elif case == "ek-template":
     args = args.replace("ek_template=test-template", "ek_template=other-template")
+elif case == "ek-template-slash":
+    ek["template"] = "test/template"
+    args = args.replace("ek_template=test-template", "ek_template=test/template")
 elif case == "truncated":
     data = raw("d3-bundle.json")
     put("d3-bundle.json", data[:len(data) // 2])
@@ -180,6 +197,16 @@ elif case == "not-utf8":
     put("d3-nonce.hex", b"\xff\xfe" + nonce.hex().encode()[2:] + b"\n")
 elif case == "args-no-equals":
     args = args.replace("ek_template=test-template", "ek_template test-template")
+elif case == "args-key-alone":
+    args = args.replace("ek_template=test-template", "ek_template")
+elif case == "args-unknown-key":
+    args += "extra=1\n"
+elif case == "args-key-twice":
+    args += "ek_template=test-template\n"
+elif case == "args-key-missing":
+    args = args.replace("ek_template=test-template\n", "")
+elif case == "nonce-two-lines":
+    put("d3-nonce.hex", raw("d3-nonce.hex") * 2)
 elif case == "nonce-not-hex":
     put("d3-nonce.hex", ("zz" * len(nonce) + "\n").encode())
 elif case == "bundle-array":
@@ -209,48 +236,71 @@ elif case == "fuses-empty":
     put("fuses-before.txt", b"")
 elif case == "fuses-no-newline":
     put("fuses-after.txt", raw("fuses-after.txt").rstrip(b"\n"))
+elif case == "fuses-not-ascii":
+    for name in ("fuses-before.txt", "fuses-after.txt"):
+        put(name, b"\xff" + raw(name))
 else:
     sys.exit(f"unknown case {case}")
-RAW = ("truncated", "not-utf8", "nonce-not-hex", "bundle-array", "ek-directory", "bundle-deep",
-       "fuses-differ", "fuses-before-missing", "fuses-after-missing", "fuses-empty", "fuses-no-newline")
+RAW = ("truncated", "not-utf8", "nonce-not-hex", "nonce-two-lines", "bundle-array", "ek-directory", "bundle-deep",
+       "fuses-differ", "fuses-before-missing", "fuses-after-missing", "fuses-empty", "fuses-no-newline",
+       "fuses-not-ascii")
 if case not in ("duplicate-key", "extra-file", "missing-file", "symlink") + RAW:
     put("d3-bundle.json", (json.dumps(b, sort_keys=True, separators=(",", ":")) + "\n").encode())
     if os.path.exists(path("d3-args.txt")):
         put("d3-args.txt", args.encode())
 EOF
 
-# broken CASE CHECK TEXT [cascade]: the case fails CHECK with TEXT; without
-# cascade, no other check fails.
+# broken CASE CHECK TEXT [CHECK TEXT]...: the case fails each CHECK with its TEXT,
+# and no other check fails. The checks are named in the order of the script.
 broken() {
-	local case=$1 name=$2 text=$3 fails=0 line
+	local case=$1 names="" failed="" line
+	local -a lines=()
+	shift
+	while [ $# -gt 0 ]; do
+		names+=" $1"
+		lines+=("FAIL $1: $2")
+		shift 2
+	done
 	rm -rf "$W/bad" "$W/nonce.hex"
 	cp -R "$GOOD" "$W/bad"
 	python3 -I "$W/mutate.py" "$W/bad" "$case"
 	run python3 -I "$CHECK" "$W/bad"
-	check "$case: fails $name" 1 "FAIL $name: $text" "SUMMARY device-lifecycle-capture-check: FAIL"
+	check "$case: fails$names" 1 "${lines[@]}" "SUMMARY device-lifecycle-capture-check: FAIL"
 	while IFS= read -r line; do
-		[[ "$line" != "FAIL "* ]] || fails=$((fails + 1))
+		[[ "$line" == "FAIL "* ]] || continue
+		line=${line#FAIL }
+		failed+=" ${line%%:*}"
 	done <<<"$OUT"
 	if [[ $OUT == *Traceback* ]]; then fail "$case: a traceback" "$OUT"; fi
-	if [ "${4:-}" = cascade ] || [ "$fails" -eq 1 ]; then
-		pass "$case: the one rule"
+	if [ "$failed" != "$names" ]; then
+		fail "$case: the checks that fail are$failed, expected$names" "$OUT"
+	elif [ "${#lines[@]}" -eq 1 ]; then
+		pass "$case: no other check fails"
 	else
-		fail "$case: $fails checks fail, one expected" "$OUT"
+		pass "$case: ${#lines[@]} checks fail, each with its own line"
 	fi
 }
 broken extra-file files "not named by the procedure: d3-extra.txt"
-broken missing-file files "missing: d3-args.txt" cascade
+broken missing-file files "missing: d3-args.txt" \
+	bundle "d3-args.txt: No such file or directory" ek "d3-args.txt: No such file or directory"
 broken symlink files "not a regular file: d3-nonce.hex"
 broken format bundle "format \"trusted-imx95/other\""
 broken version-bool bundle "version true, expected the integer 1"
+broken version-2 bundle "version 2, expected the integer 1"
 broken binding bundle "binding \"signed\""
 broken extra-key bundle "ele_attestation keys"
+broken ek-extra-key bundle "ftpm_ek keys"
+broken top-extra-key bundle "keys ['binding', 'ele_attestation', 'extra'"
+broken ele-array bundle "ele_attestation is not an object" nonce "the bundle has no ele_attestation object"
+broken ek-array bundle "ftpm_ek is not an object" ek "the bundle has no ftpm_ek object"
 broken response-version-4 bundle "response version 4, expected the integer 2 or 3"
 broken response-version-passed bundle "response version 2, d3-args.txt passed '3'"
 broken sig-95 bundle "the signature is 95 bytes, not 96"
 broken signed-513 bundle "the signed region is 513 bytes, not 1 to 512"
 broken padded bundle "ele_attestation.signature is not unpadded base64url"
-broken duplicate-key bundle "d3-bundle.json is not a JSON object: key 'binding' appears twice" cascade
+broken duplicate-key bundle "d3-bundle.json is not a JSON object: key 'binding' appears twice" \
+	nonce "d3-bundle.json is not a JSON object: key 'binding' appears twice" ek "d3-bundle.json is not a JSON object: key 'binding' appears twice"
+broken nonce-not-canonical nonce "ele_attestation.verifier_nonce is not canonical unpadded base64url"
 broken nonce-other nonce "verifier_nonce is not the nonce of d3-nonce.hex"
 broken nonce-short nonce "d3-nonce.hex: 15 bytes, not 16"
 broken nonce-twice nonce "the nonce occurs 2 times in the signed region, not once"
@@ -260,17 +310,26 @@ broken ek-type ek "ftpm_ek.public type 0x0008, not RSA (0x0001) or ECC (0x0023)"
 broken ek-size ek "ftpm_ek.public is not a TPM2B_PUBLIC: its size field is not the remaining length"
 broken ek-handle ek "d3-args.txt: ek_handle '0x80000001' is not a persistent handle"
 broken ek-template ek "ftpm_ek.template \"test-template\", d3-args.txt passed 'other-template'"
+broken ek-template-slash ek "d3-args.txt: ek_template 'test/template' is not one the collector takes"
 
 # Malformed input: each is a FAIL line and exit 1, never a traceback. An exception
 # no rule expects is the check's FAIL line naming only its type.
-broken truncated bundle "d3-bundle.json is not a JSON object" cascade
+broken truncated bundle "d3-bundle.json is not a JSON object" \
+	nonce "d3-bundle.json is not a JSON object" ek "d3-bundle.json is not a JSON object"
 broken not-utf8 nonce "d3-nonce.hex: not UTF-8 text"
-broken args-no-equals bundle "d3-args.txt: 'ek_template test-template' is not a" cascade
+broken args-no-equals bundle "d3-args.txt: 'ek_template test-template' is not a" ek "d3-args.txt: 'ek_template test-template' is not a"
+broken args-key-alone bundle "d3-args.txt: 'ek_template' is not a" ek "d3-args.txt: 'ek_template' is not a"
+broken args-unknown-key bundle "d3-args.txt: 'extra=1' is not a" ek "d3-args.txt: 'extra=1' is not a"
+broken args-key-twice bundle "d3-args.txt: ek_template appears twice" ek "d3-args.txt: ek_template appears twice"
+broken args-key-missing bundle "d3-args.txt: no ek_template" ek "d3-args.txt: no ek_template"
 broken nonce-not-hex nonce "d3-nonce.hex: not one line of hex"
-broken bundle-array bundle "d3-bundle.json is not a JSON object" cascade
+broken nonce-two-lines nonce "d3-nonce.hex: not one line of hex"
+broken bundle-array bundle "d3-bundle.json is not a JSON object" \
+	nonce "d3-bundle.json is not a JSON object" ek "d3-bundle.json is not a JSON object"
 broken ek-3-bytes ek "ftpm_ek.public is not a TPM2B_PUBLIC"
-broken ek-directory ek "d3-ek.tss: Is a directory" cascade
-broken bundle-deep bundle "unexpected RecursionError" cascade
+broken ek-directory files "not a regular file: d3-ek.tss" ek "d3-ek.tss: Is a directory"
+broken bundle-deep bundle "unexpected RecursionError" \
+	nonce "unexpected RecursionError" ek "unexpected RecursionError"
 
 # The fuse readings: byte-equal, or the line that differs is named and no value printed.
 broken fuses-differ fuses-unchanged "fuses-after.txt differs from fuses-before.txt at line 3"
@@ -280,10 +339,13 @@ while IFS= read -r v; do
 done <"$W/fuse-values"
 if [ -z "$leaked" ]; then pass "fuses-differ: the output holds no fuse value"
 else fail "fuses-differ: the output holds a fuse value" "$OUT"; fi
-broken fuses-before-missing fuses-unchanged "fuses-before.txt: missing or not a regular file" cascade
-broken fuses-after-missing fuses-unchanged "fuses-after.txt: missing or not a regular file" cascade
+broken fuses-before-missing files "missing: fuses-before.txt" \
+	fuses-unchanged "fuses-before.txt: missing or not a regular file"
+broken fuses-after-missing files "missing: fuses-after.txt" \
+	fuses-unchanged "fuses-after.txt: missing or not a regular file"
 broken fuses-empty fuses-unchanged "fuses-before.txt: empty"
 broken fuses-no-newline fuses-unchanged "fuses-after.txt: the last line has no newline"
+broken fuses-not-ascii fuses-unchanged "fuses-before.txt: not ASCII text"
 
 run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
 check "make device-lifecycle-capture-check fails a broken capture" nonzero "SUMMARY device-lifecycle-capture-check: FAIL"
