@@ -11,6 +11,16 @@ script=$ROOT/scripts/ele-lib-build.sh
 lock=$ROOT/secure-key-handling/ele-lib.lock
 tmp=$TMP_ROOT
 
+# show_skips: prints the "skip:" lines of the last run when it passed; the
+# output of a failed run is already in its FAIL line.
+show_skips() {
+	local l
+	[ "$RC" = 0 ] || return 0
+	while IFS= read -r l; do
+		case $l in skip:*) printf '%s\n' "$l" ;; esac
+	done <<<"$OUT"
+}
+
 run bash "$script" --check-lock
 check "check-lock on the shipped lock" 0 "lock OK"
 
@@ -140,11 +150,13 @@ if command -v cc >/dev/null 2>&1; then
 	check "client tests compile" 0
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
+	show_skips
 	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
 		"$d/ele_cli_args.c" "$d/ele_client.c" "$d/ele_cli_args_test.c"
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
 	check "cli args: strict numbers (4294967297, 1junk, -1, '' refused), nonce never from argv" 0 "all passed"
+	show_skips
 
 	# The trace formatter's key_params: optional, generate only. A record
 	# without it is the line it was before the field existed; a generate that
@@ -265,6 +277,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "backend test compiles against the double" 0
 	run "$tmp/ele_hsm_backend_test"
 	check "backend: flags sent (strict+counter; delete strict only; no CREATE/PLAINTEXT) and HSM_NO_ERROR/HSM_KEY_STORE_COUNTER/other" 0 "all passed"
+	show_skips
 
 	# The command line over the same double.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \

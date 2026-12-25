@@ -6,6 +6,7 @@
 #define _DEFAULT_SOURCE
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -633,7 +634,8 @@ static void lock_failures(void)
 	ele_hsm_lockall_override = lock_ok;
 	ele_hsm_close(&x);
 
-	/* The real mlockall with a zero limit, in a child so the limit stays there. */
+	/* The real mlockall with a zero limit, in a child so the limit stays
+	 * there. The child's own mlockall shows whether the limit applies. */
 	{
 		pid_t pid;
 		int status = 0;
@@ -646,15 +648,19 @@ static void lock_failures(void)
 
 			ele_hsm_lockall_override = NULL;
 			if (setrlimit(RLIMIT_MEMLOCK, &rl) != 0)
-				_exit(77);
-			reset();
-			if (ele_hsm_open(&x, 5, &nn) == 0)
+				_exit(78);
+			if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0)
 				_exit(77); /* lock is not limited here */
+			reset();
+			if (ele_hsm_open(&x, 5, &nn) != ELE_HSM_OPEN_NOLOCK)
+				_exit(1);
 			_exit(nn == 0 && ks_seen->nonce == 0 ? 0 : 1);
 		}
 		CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status), "mlock child ran");
 		if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
 			printf("skip: memory locking is not limited for this user\n");
+		else if (WIFEXITED(status) && WEXITSTATUS(status) == 78)
+			CHECK(0, "RLIMIT_MEMLOCK set to 0");
 		else
 			CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "open fails closed when the memory cannot be locked");
 	}

@@ -46,8 +46,7 @@ static void case_flags(const char *name, uint32_t sent, bool strict_ack, bool co
 	c.flags = sent;
 	rc = ele_generate_key(&c, p256(), &id, &st);
 	CHECK((rc == 0) == want_ok, name);
-	if (want_ok)
-		CHECK(st == want, name);
+	CHECK(st == want, name);
 	/* Fail closed: no key handle without the counter acknowledgement. */
 	if (!((sent & ELE_REQ_MONOTONIC_COUNTER) && counter_ack))
 		CHECK(rc != 0 && id == 0, "no counter acknowledgement: generate fails, no key handle");

@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -669,19 +670,22 @@ int main(void)
 		ele_cli_read_hook = NULL;
 	}
 	/* Fail closed: when memory cannot be locked there is no slot, so no
-	 * credential is read. Unprivileged only (root ignores the limit). */
+	 * credential is read. The test's own mlock shows whether the limit
+	 * applies to this user (a privileged one ignores it). */
 	{
 		struct rlimit rl = { 0, 0 };
-		void *probe;
+		static char page[16];
+		struct ele_nonce_slot *s;
 
-		if (setrlimit(RLIMIT_MEMLOCK, &rl) == 0) {
-			probe = ele_nonce_slot_new();
-			if (probe) {
-				printf("skip: memory locking is not limited for this user\n");
-				ele_nonce_slot_free(probe);
-			} else {
-				CHECK(1, "no slot when mlock fails");
-			}
+		if (setrlimit(RLIMIT_MEMLOCK, &rl) != 0) {
+			CHECK(0, "RLIMIT_MEMLOCK set to 0");
+		} else if (mlock(page, sizeof(page)) == 0) {
+			munlock(page, sizeof(page));
+			printf("skip: memory locking is not limited for this user\n");
+		} else {
+			s = ele_nonce_slot_new();
+			CHECK(!s, "no slot when mlock fails");
+			ele_nonce_slot_free(s);
 		}
 	}
 
