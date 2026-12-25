@@ -2078,15 +2078,15 @@ wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
 ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
 ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
-# The board runs init under busybox ash: the same failed open there, when the
-# host has busybox (the CI devcontainer does).
+# The board runs init under busybox ash: the same failed open there. A host
+# without busybox fails; the image make test runs in is Alpine, which has it.
 if command -v busybox >/dev/null 2>&1 && busybox sh -c : 2>/dev/null; then
 	wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog" WD_SH="busybox sh"
 	ok "wdog: busybox ash: a device that cannot be opened gives status 1 (got $WD_RC)" test "$WD_RC" -eq 1
 	ok "wdog: busybox ash: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 	ok "wdog: busybox ash: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
 else
-	echo "skip wdog: busybox ash: no busybox on this host"
+	fail "wdog: busybox ash" "busybox (with its sh applet) is required and is not on PATH"
 fi
 wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
 ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1
