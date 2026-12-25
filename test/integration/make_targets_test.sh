@@ -3,6 +3,7 @@
 # stage, the CST guard as a build prerequisite would meet it, and make test
 # and make gosec refusing a tracked CST tree. Runs offline, as uid 10001
 # on a read-only root in the integration image (make integration-test).
+# It also checks what make -n prints in the repository itself for integration-test-boot-container, ele-event-codes-check and ahab-hsm-test.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
