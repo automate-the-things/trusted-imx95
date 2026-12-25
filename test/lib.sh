@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # test/lib.sh: shared helpers for the test/*_test.sh suites. Source it.
-# No test skips: a tool a test needs that is missing fails the test by name.
+# A missing tool fails the test by name. Left out where they cannot run: checks that need a user other than
+# root, a writable checkout, curl, PyYAML (outside CI), the vendor client source, dtc or cpio.
+# REQUIRE_ELE_SRC=1, REQUIRE_DTC=1 and REQUIRE_CPIO=1 turn the last three into failures.
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 TMP_ROOT=$(mktemp -d)

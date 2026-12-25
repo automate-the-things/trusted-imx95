@@ -352,9 +352,20 @@ expect "fetch-tools: shellcheck installed" [ -x "$TMP_ROOT/bin/shellcheck" ]
 # trivy is built from source (go-tools-build.sh): no release archive is fetched.
 expect "fetch-tools: no trivy release binary" [ ! -e "$TMP_ROOT/bin/trivy" ]
 
+# A tool without its URL or its SHA-256 is refused before anything is installed.
+fpins_text=$(<"$fpins")
+for v in SHELLCHECK_URL SHELLCHECK_SHA256; do
+	printf '%s\n' "${fpins_text/"$v="/"X_$v="}" >"$TMP_ROOT/fetch-pins.$v"
+	run env -u "$v" PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$TMP_ROOT/fetch-pins.$v" "$TMP_ROOT/bin.$v"
+	check "fetch-tools: a pin file without $v fails naming the pin" 1 \
+		"SHELLCHECK_URL or SHELLCHECK_SHA256 missing from $TMP_ROOT/fetch-pins.$v"
+	expect "fetch-tools: a pin file without $v installs nothing" [ ! -e "$TMP_ROOT/bin.$v/shellcheck" ]
+done
+
 printf 'SHELLCHECK_SHA256=%064d\n' 0 >>"$fpins"
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin2"
 check "fetch-tools: a digest mismatch fails naming the tool" 1 "SHELLCHECK: SHA-256 mismatch"
+expect "fetch-tools: a digest mismatch installs nothing" [ ! -e "$TMP_ROOT/bin2/shellcheck" ]
 
 # --- scripts/image-tag.sh --------------------------------------------------
 

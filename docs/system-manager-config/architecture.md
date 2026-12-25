@@ -170,8 +170,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   lock and the distro conf set 0. `T` stays unset, `GCOV=0`,
   `DEBUG` unset, and TRDC programming stays on (`R=1`).
   An `M=2` build is a development image and never ships or holds production keys.
-- How a release build proves which monitor it carries is open; [monitor-check.md](monitor-check.md) is a
-  tool for it, not the answer.
+- Every `make system-manager` build fails unless the map, ELF, image and build log of each tree carry the lock's
+  `sm_monitor_mode` ([monitor-check.md](monitor-check.md)). The check does not tie these files to the signed image,
+  and the evidence that a release keeps is open.
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
   `nodbg` (*proposed*).
 - No `test` keys or test-only APIs for any agent in a production configuration. Every `make system-manager` build checks the
@@ -194,7 +195,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 - The System Manager is never replaced; only its configuration lives here ([SPEC.md](../SPEC.md), Boundaries).
 - The Cortex-M7 firmware and its `frdm-imx95-m7` board profile are trusted-firmware's `imx95` row
-  ([SPEC.md](../SPEC.md), Boundaries); the firmware split is open for the owner ([SPEC.md](../SPEC.md), Release
+  ([SPEC.md](../SPEC.md), Boundaries); the owner has settled the firmware split ([SPEC.md](../SPEC.md), Release
   criteria).
 - The `hsm-self-defence` row is blocked on go-xkms and go-quicbaas and is only named here
   ([SPEC.md](../SPEC.md), Features).

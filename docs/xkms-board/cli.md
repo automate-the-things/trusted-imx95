@@ -322,8 +322,9 @@ running script has ended, and no further script starts. The record then has no
 When `functional.sh` cannot delete a key or certificate it made on the server, its
 last line starts with `clean-up:` and names each one, also those it did not try
 because a call timed out or 30 seconds had passed. `delete not confirmed` means
-that the server gave no usable answer: the object may be gone. When both outputs
-are closed, the line is lost.
+that the server gave no usable answer: the object may be gone. An object whose
+creation the server did not confirm is left on the server and named under
+`create not confirmed, not deleted`. When both outputs are closed, the line is lost.
 
 `diskfull.sh` has no switch that arms it: **starting it without `--dry-run`
 fills the disk.** It removes its filler file when it ends.

@@ -50,15 +50,13 @@ ELE_ATTEST_CMD="<tmpfs>/ele_client attest" COLLECT_EVIDENCE_CMD="<tmpfs>/collect
   --quote-key <key> --pcrs <selection> --ek-cert <file> -o <tmpfs>/<capture>
 ```
 
-| Argument | Value |
-|---|---|
-| `<version>`, `<handle>`, `<template>` | as step D3 of [device-lifecycle board validation](../device-lifecycle/board-validation.md#steps) takes them |
-| `<key>` | the key that signs the quote: a persistent handle or a context file of a key that exists. The collector creates none. Open: Q2 |
-| `<selection>` | the registers to quote, such as `sha256:0,1,2`. The `measured-boot-chain` row allots them |
-| `<file>` | a file that holds the EK certificate in DER. Open: Q3 |
+[cli.md](cli.md#collect-layerssh) describes every argument, default and exit code. For this step:
 
-`--event-log` and `--ima-list` name the two lists when they are not at the kernel's paths,
-`/sys/kernel/security/tpm0/binary_bios_measurements` and `/sys/kernel/security/ima/binary_runtime_measurements`.
+- `<version>`, `<handle>` and `<template>` are as step D3 of
+  [device-lifecycle board validation](../device-lifecycle/board-validation.md#steps) takes them.
+- `<key>` is a key that exists; the collector creates none. Which key it is, is open: Q2.
+- `<selection>` is the registers that the `measured-boot-chain` row allots.
+- `<file>` is the EK certificate in DER. Where the board holds it, is open: Q3.
 
 The collector checks every argument before it runs a command. It then takes the enclave attestation and the EK, then
 the quote over the nonce and the public area of its key, and only then copies the event log, the IMA list and the

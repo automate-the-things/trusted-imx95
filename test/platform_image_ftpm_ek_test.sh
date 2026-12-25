@@ -134,7 +134,7 @@ only_tcti() {
 	done <"$FAKE_CALLS"
 	[ "$n" -gt 0 ]
 }
-# A caller's TCTI: the script pins the tools to the device it checked (tenant-pr510 F2).
+# A caller's TCTI: the script pins the tools to the device it checked.
 fresh
 ek TPM2TOOLS_TCTI=mssim:host=example -- "$H1" rsa2048
 check "a caller's TCTI: first boot creates the EK" 0 "created the rsa2048 endorsement key at $H1"
@@ -365,7 +365,7 @@ check "the recipe skips itself without the algorithm" 3 "skipped: TRUSTED_IMX95_
 run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE= TRUSTED_IMX95_FTPM_EK_ALG=rsa2048
 check "the recipe skips itself with an empty handle" 3 "skipped: TRUSTED_IMX95_FTPM_EK_HANDLE is not set"
 
-# A set but malformed value fails the build at parse (tenant-pr510 F3), with the
+# A set but malformed value fails the build at parse, with the
 # script's patterns: an owner persistent handle, rsa2048 or ecc256. A ',' would break
 # the unit's sed in do_install.
 run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE=0x81010001 TRUSTED_IMX95_FTPM_EK_ALG=rsa2048

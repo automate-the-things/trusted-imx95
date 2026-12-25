@@ -84,6 +84,19 @@ expect "no floating revision (no AUTOREV)" none AUTOREV "$ftpm_bb"
 expect "optee-os: early TAs on" ncstr "$os_app" 'CFG_EARLY_TA=y'
 expect "optee-os: EARLY_TA_PATHS names the fTPM TA UUID" nc "$os_app" 'EARLY_TA_PATHS=.*\$\{FTPM_TA_UUID\}'
 expect "the fTPM TA UUID is the one the secure-world doc gives" ncstr "$os_app" 'FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"'
+# ta_uuid FILE: the value of FTPM_TA_UUID in the recipe FILE; fails without one.
+ta_uuid() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in 'FTPM_TA_UUID = "'?*\") l=${l#*\"}; printf '%s\n' "${l%\"}"; return 0 ;; esac
+	done <"$1"
+	return 1
+}
+same_ta_uuid() {
+	local a b
+	a=$(ta_uuid "$ftpm_bb") && b=$(ta_uuid "$os_app") && [ "$a" = "$b" ]
+}
+expect "optee-ftpm and optee-os name the same fTPM TA UUID" same_ta_uuid
 expect "optee-os: the PKCS#11 TA is an in-tree early TA (as secure-world-build.sh)" ncstr "$os_app" 'CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee'
 
 # tee-supplicant and the persistent NV (SPEC row ftpm, #378).

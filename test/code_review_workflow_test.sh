@@ -34,8 +34,8 @@ cp "$wf" "$lay/code-review.yml"
 # beside code-review.yml, and its path fixture beside itself.
 cp "$(dirname "$wf")/code-review-claude.yml" "$(dirname "$wf")/code-review-on-ci.yml" "$lay/"
 cp "$root"/test/testdata/code-review-*-tests.py "$root/test/testdata/code-review-v5190-paths.txt" "$lay/testdata/"
-# The adopted versions' own suites must be among them (v5.14.5 to v5.14.8;
-# v5.14.8 is tested by the v5.14.6 suite, its V3).
+# The suites named here must be among them. v5.14.8 has no suite of its own:
+# the v5.14.6 suite tests it (its V3).
 for want in v5145 v5146 v5147 v5152 v5160 v5180 v5190 v5200 v5206; do
 	[ -f "$lay/testdata/code-review-$want-tests.py" ] || { echo "FAIL: code-review-$want-tests.py is missing from test/testdata"; fail=1; }
 done

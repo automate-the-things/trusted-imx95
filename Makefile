@@ -99,12 +99,12 @@ help: ## List the targets
 ## --- Developer targets ---
 
 .PHONY: clean
-clean: ## Remove the build output a target can make again, in its default place (scripts/make-clean.sh prints each path removed or kept)
+clean: ## Remove the build output a target can make again, in its default place, with the cached toolchain and System Manager sources and .tools/bin, so the next build needs the network (scripts/make-clean.sh prints each path removed or kept)
 	@scripts/make-clean.sh
 
 # Each stage is its own recipe line, so make -j keeps the order.
 .PHONY: ci
-ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in its order; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
+ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in the order the file lists them; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
 	@python3 -I scripts/spec-roadmap-check.py
 	@$(MAKE) --no-print-directory lint
 	@$(MAKE) --no-print-directory security
@@ -236,7 +236,7 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check; docs/: no survey note or process wording
+docs-check: references-check ## README.md, ROADMAP.md, AGENTS.md, CLAUDE.md and docs/: links, anchors, no internal host, IP or /home path, no process wording (docs/SPEC.md and docs/plans/ excepted); docs/: no survey note; README.md and docs/: references-check
 	@python3 scripts/docs-check.py .
 	@python3 scripts/doc-hygiene-check.py .
 
