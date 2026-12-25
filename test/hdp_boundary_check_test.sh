@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests of scripts/hdp-boundary-check.py: the repository keeps the
-# hsm-device-protocol row, and fixture trees that break each check (B1 to B5)
+# hsm-device-protocol row, and fixture trees that break each check (B1 to B6)
 # fail with the check named. Offline; writes only under $TMP_ROOT.
 # The recipe fixtures hold ${VAR} text that must reach the .bb file unexpanded.
 # shellcheck disable=SC2016
