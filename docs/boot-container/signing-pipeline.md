@@ -260,12 +260,12 @@ the side that lacks it. The last line is
 field, or an image that does not parse fails; nothing is skipped.
 
 The policy file is plain `KEY=VALUE` lines, parsed by the script and never sourced. `#` comments and
-blank lines are allowed. An unknown key, a repeated key, an empty value or a missing mandatory key is an
-error.
+blank lines are allowed. An unknown key, a repeated key, an empty value, a missing mandatory key or a NUL
+byte anywhere in the file is an error.
 
 | Key | Value | Check |
 |---|---|---|
-| `SRK_TABLE_HASH` | hex | equal to every OEM container's SRK table hash (case-insensitive, full length) |
+| `SRK_TABLE_HASH` | hex | equal to the hash of every OEM container's first SRK table (case-insensitive, full length) |
 | `PQC_SRK_TABLE_HASH` | optional; 128 hex digits (SHA-512) | the device's PQC SRK hash fuse: every OEM container must carry a second (ML-DSA) SRK table of this hash (case-insensitive). Without the key, the fuse is taken as not programmed, and an OEM container with a second table fails |
 | `USED_SRK_ID` | integer | equal to every OEM container's `used_srk_id` |
 | `SRK_REVOKE_MASK` | hex or integer | equal to every OEM container's `srk_revoke_mask`, compared numerically |
@@ -309,11 +309,11 @@ Every container the image holds is accounted for, and the check fails closed:
   manifest in number, order or role. Adjacent nxp containers count as one position.
 - A container with no SRK set (`srk_set: none`), or one the check cannot classify, fails.
 - An image with no OEM container fails.
-- Each OEM container is checked against the OEM keys of the policy. Its SRK table hash is computed from
-  its own SRK table.
+- Each OEM container is checked against the OEM keys of the policy. The hash of each SRK table is
+  computed from the container's own table. An OEM container has one or two tables; any other number fails.
 - Each SRK table hash file the parse writes must equal the computed hash of an OEM container. There must
   be one file per OEM container, or one in all. The files of the second table are held in the same way to
-  the OEM containers that have a second table.
+  the OEM containers that have a second table. A hash file that holds a NUL byte fails.
 - The merged binary of an nxp position must have its pinned SHA-256, and each nxp container must match the
   vendor record. The OEM values are not applied to it.
 - Each OEM container must carry exactly the image entries of its position. A substituted payload, a
@@ -324,7 +324,8 @@ Every container the image holds is accounted for, and the check fails closed:
 No policy values are committed. The policy covers the container's version fields (IMX95RM §13.5); the real values
 come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`make ahab-policy-test`,
 also in `make test`) writes a policy file from a test-PKI container's own parsed values in a temp
-directory, and checks the passing and each failing case.
+directory, and checks the passing and each failing case. It also checks hybrid containers, with and without
+`PQC_SRK_TABLE_HASH`.
 
 The real policy file is a reviewed file kept apart from the build that produces the image, and its absence
 fails the check. Where it is kept is proposed, not decided: that needs the owner's approval.
@@ -343,7 +344,7 @@ at the first rejection:
 | Stage | Checks | Rejects |
 |---|---|---|
 | 2.1 | `nxpimage ahab verify` (structure, payload digests, each signature against the SRK table inside the image), and every container signed: an unsigned container passes `verify` and is refused here | N1 (unsigned, `signature`), N3 (payload changed, `digest`), N4 and N5 (`signature`) |
-| 2.2 | the trust anchor: each container against the anchor of its role (the OEM SRK table hash of the policy, the vendor container's pin) and each OEM container's image entries against the manifest (`policy-check.sh`) | N2 and N10 (`anchor`), N11, N12 (O1 without the Cortex-M7 image) and N13 (`contents`) |
+| 2.2 | the trust anchor: each container against the anchor of its role (the OEM SRK table hashes of the policy, the second table's included, the vendor container's pin) and each OEM container's image entries against the manifest (`policy-check.sh`) | N2 and N10 (`anchor`), N11, N12 (O1 without the Cortex-M7 image) and N13 (`contents`) |
 | 2.3 | revocation and both version floors (`used_srk_id`, `srk_revoke_mask`, `fuse_version`, `sw_version` from `policy-check.sh`), and the used SRK index not revoked by the policy's own mask | N7, N8 and N9 (`policy`) |
 
 Each stage prints one line, `stage 2.x: PASS` or `stage 2.x: REJECT <class>: <reason>`, the class one

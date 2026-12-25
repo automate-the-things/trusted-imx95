@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unit test of scripts/ftpm-nv-select.sh, the fTPM NV backend selection (owner
-# ruling 1234) that secure-world-build.sh, platform-image-build.sh and
+# Unit test of scripts/ftpm-nv-select.sh, the fTPM NV backend selection
+# (docs/ftpm/cli.md) that secure-world-build.sh, platform-image-build.sh and
 # platform-image-parse.sh source. Runs the helper directly, one input class per
 # case: the environment, the conf files, the recipe default, and each refusal.
 set -euo pipefail

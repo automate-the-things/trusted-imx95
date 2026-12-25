@@ -53,6 +53,16 @@ check "missing pin file" 1 "no such file"
 run bash "$CHECK" "$PINS" "$TMP_ROOT/nodir"
 check "missing root" 1 "no such directory"
 
+# A pin file that lacks one of the two versions fails, also on a tree that
+# restates none.
+tree
+PINS_TEXT=$(<"$PINS")
+for v in SW_PYTHON_VERSION ALPINE_VERSION; do
+	printf '%s\n' "${PINS_TEXT/$'\n'"$v="/$'\n'"X_$v="}" >"$TMP_ROOT/pins.$v"
+	run env -u "$v" bash "$CHECK" "$TMP_ROOT/pins.$v" "$T"
+	check "pin file without $v" 1 "$v is not defined"
+done
+
 # A moved pin makes a formerly agreeing doc fail.
 tree
 printf 'python:3.13-slim-bookworm\n' >"$T/docs/a/ok.md"

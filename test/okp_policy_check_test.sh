@@ -401,6 +401,10 @@ vec close-state '{"step":"lifecycle_close","from":"oem_closed","to":"oem_closed"
 run python3 "$CHK" "$TMP_ROOT/close-state.jsonl"
 check "a close that does not start from OEM open fails" 1 "from 'oem_closed', want 'oem_open'"
 
+vec close-target '{"step":"lifecycle_close","from":"oem_open","to":"oem_open","via":"enclave","owner_approval":"OD-test"}'
+run python3 "$CHK" "$TMP_ROOT/close-target.jsonl"
+check "a close that does not move to OEM closed fails" 1 "to 'oem_open', want 'oem_closed'"
+
 vec clear-key "$kx" "{\"step\":\"key_import\",\"wrapped\":true,\"plaintext_key\":\"00\",$both}"
 run python3 "$CHK" "$TMP_ROOT/clear-key.jsonl"
 check "a key in the clear fails" 1 "key material in the clear"
@@ -412,6 +416,32 @@ check "a step the flow does not have fails closed" 1 "step 'key_export' is not a
 vec bad-json '{"step":'
 run python3 "$CHK" "$TMP_ROOT/bad-json.jsonl"
 check "a record that is not JSON stops the check" 2 "bad-json.jsonl:1:"
+
+# out_lacks <substring...>: the last run's output holds none of them.
+out_lacks() {
+	local s
+	for s in "$@"; do [[ "$OUT" != *"$s"* ]] || return 1; done
+}
+
+# A trace that is not UTF-8 is unreadable (2), not a broken rule (1).
+printf '\377\n' >"$TMP_ROOT/not-utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/not-utf8.jsonl"
+check "a trace that is not UTF-8 stops the check" 2 "okp-policy-check: $TMP_ROOT/not-utf8.jsonl: "
+expect "a trace that is not UTF-8 gives one line and no traceback" out_lacks Traceback $'\n'
+run bash -c 'python3 "$1" "$2" 2>/dev/null' _ "$CHK" "$TMP_ROOT/not-utf8.jsonl"
+check "a trace that is not UTF-8 stops the check with standard error dropped" 2
+expect "the message for a trace that is not UTF-8 goes to standard error" test -z "$OUT"
+
+# The bad byte comes after records that keep the row: none of them is judged.
+vec late-not-utf8 "$kx" "$imp" "$fuse" "$gate" "$close"
+printf '{"step":"\377"}\n' >>"$TMP_ROOT/late-not-utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/late-not-utf8.jsonl"
+check "a bad byte after valid records stops the check" 2 "okp-policy-check: $TMP_ROOT/late-not-utf8.jsonl: "
+expect "a bad byte after valid records leaves no record judged" out_lacks Traceback "ok " "FAIL "
+
+vec utf8 "${kx%\}}"',"note":"é"}' "$imp" "$fuse" "$gate" "$close"
+run python3 "$CHK" "$TMP_ROOT/utf8.jsonl"
+check "a trace with a non-ASCII UTF-8 character is read" 0 "ok 1 key_exchange: ok"
 
 vec bad-flags "$kx" '{"step":"key_import","status":"ok","wrapped":true,"request_flags":"strict"}'
 run python3 "$CHK" "$TMP_ROOT/bad-flags.jsonl"

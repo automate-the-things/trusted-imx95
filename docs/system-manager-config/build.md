@@ -230,7 +230,7 @@ diff that needs the owner's approval; it is not digest-pinned in `sm.lock`. `tes
 offline, with a fake build whose patched file widens the M7 block.
 
 The secure A55 agent, `AP-S`, has a list too: [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt)
-(41 lines), checked in every build with `scripts/sm-grants-check.sh --ap-s`. `AP-NS` has no list.
+(41 lines), checked in every `make system-manager` build with `scripts/sm-grants-check.sh --ap-s`. `AP-NS` has no list.
 
 ## 7b. This repository's third delta: no DDR grant over the secure window
 

@@ -364,7 +364,8 @@ int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
 
-	/* The four flag combinations of decision 241. */
+	/* The four flag combinations of the two-flag rule (the owner's decision;
+	 * RM00284 section 2.4.2 describes the flags). */
 	case_flags("both flags", both, true, true, false, true, ELE_ROLLBACK_PROTECTED, true);
 	/* Strict only skips the counter acknowledgement: fails closed (Q2 (c)). */
 	case_flags("strict only", ELE_REQ_STRICT_OPERATION, true, true, false, true,

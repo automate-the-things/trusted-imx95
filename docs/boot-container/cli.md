@@ -390,11 +390,12 @@ scripts/ahab/policy-check.sh /path/to/container.bin /path/to/policy.txt
 #### The policy file
 
 One `KEY=VALUE` per line; blank lines and lines that start with `#` are
-skipped. An unknown, repeated or empty key fails. There is no default policy.
+skipped. An unknown, repeated or empty key fails, and so does a NUL byte
+anywhere in the file. There is no default policy.
 
 | Key | Value | Compared |
 |---|---|---|
-| `SRK_TABLE_HASH` | hex | equals the OEM containers' SRK table hash |
+| `SRK_TABLE_HASH` | hex | equals the hash of the OEM containers' first SRK table |
 | `PQC_SRK_TABLE_HASH` | 128 hex digits | equals the hash of the OEM containers' second (ML-DSA) SRK table |
 | `USED_SRK_ID` | 0 to 3 | equal |
 | `SRK_REVOKE_MASK` | 0 to 0xF | equal |

@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 # (SC2034: ftpm_nv and ftpm_nv_src are the caller's; SC2154: so is ftpm_nv_who.)
-# The fTPM NV backend selection (owner ruling 1234), sourced by
+# The fTPM NV backend selection (the owner's decision), sourced by
 # scripts/secure-world-build.sh and scripts/platform-image-build.sh so both build
 # paths resolve TRUSTED_IMX95_FTPM_NV the same way: the environment, else the
 # local.conf template and the build directory's conf/*.conf (and every file they

@@ -62,9 +62,9 @@ Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-
 
 - **Per device, in this record:** `boot_image_digest` holds the digest of the signed boot image this device
   loaded at the pre-close gate, read back from that boot. It is SHA-256 (64 characters) or SHA-512 (128
-  characters) of the image as shipped, in lowercase hex. The checker refuses any other width, but it accepts
-  upper-case hex here and in every hash field except `payload_hashes`. A record without this field is
-  refused, in pre-close mode too.
+  characters) of the image as shipped, in lowercase hex. The checker refuses any other width and
+  any upper-case digit. It accepts upper-case hex in the SRK hashes and the public key hashes only. A record
+  without this field is refused. All of this holds in pre-close mode too.
 - **Per release, outside the record:** the expected digest is one value per release, computed with the same
   algorithm over the signed image to be shipped. It is a station input that comes with the release image,
   not a per-device fact, so no record field holds it.
@@ -94,8 +94,9 @@ is not readable JSON or a usage error. It refuses:
   personal data (operator name, full name, email, phone; a value is never judged, so use a role). A term matches
   anywhere in the name; case and punctuation are ignored;
 - a string of plain hex or base64 of 32 bytes or more outside the declared hash fields;
-- an SRK hash whose width does not match the silicon revision (256-bit on A0/A1, 512-bit on B0), and any other hash
-  field that is not hex of 64 or 128 characters;
+- an SRK hash whose width does not match the silicon revision (256-bit on A0/A1, 512-bit on B0), and a public key
+  hash that is not hex of 64 or 128 characters. Upper case is accepted in these fields;
+- a boot image digest that is not lowercase hex of 64 or 128 characters;
 - malformed nested evidence: a lock state that is not true or false (or an empty lock object), a step
   time that is not an RFC 3339 timestamp with a zone, and a payload hash that is null, not a string, or
   not lowercase hex of 64 or 128 characters. Each is named by its path; the member's name and value are

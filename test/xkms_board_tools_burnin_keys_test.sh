@@ -49,6 +49,7 @@ chmod +x "$fakebin/timeout"
 # certificates, on a new server and work directory; set RC and ENDED (the time
 # in seconds). It leads its own process group, so a signal to the group never
 # gets here. K_FILE is a file of the caller, put in the work directory first.
+# K_KEY and K_CERT are the names of a key and a certificate already on the server.
 K() {
 	local log=$1 vars=()
 	shift
@@ -57,6 +58,8 @@ K() {
 	rm -rf "$tmp/kms" "$w"
 	mkdir -p "$tmp/kms" "$w"
 	[ -z "${K_FILE:-}" ] || echo "the caller's own text" >"$w/$K_FILE"
+	[ -z "${K_KEY:-}" ] || echo "older key" >"$tmp/kms/$K_KEY"
+	[ -z "${K_CERT:-}" ] || { mkdir "$tmp/kms/.certs" && echo "older certificate" >"$tmp/kms/.certs/$K_CERT"; }
 	set +e
 	env FAKE_KMS="$tmp/kms" XKMS_CTL=xkmsctl XKMS_WORK="$w" BI_WRITE_CERT=1 "${vars[@]}" \
 		setsid "$tmp/wrap" "${K_DIR:-$burnin}/$1" "${@:2}" >"$log" 2>&1
@@ -171,7 +174,7 @@ ok "functional, a second signal: no private key is left" gone ca.key s.key c.key
 ok "functional, a second signal: no key is left on the server" no_func_key
 
 # the clean-up, which no signal ends, waits 10 seconds at most for each delete
-ok "functional, clean-up: a client gets 10 seconds" grep -q -- ' -k 5 10 .*cert delete' "$FAKE_SIG_DIR/timeouts"
+ok "functional, clean-up: a client gets 10 seconds" grep -q -- ' -k 5 10 .*key delete' "$FAKE_SIG_DIR/timeouts"
 # shellcheck disable=SC2016 # cond evaluates it
 ok "functional, clean-up: no client gets more" cond '! grep -- " -k 5 " "$FAKE_SIG_DIR/timeouts" | grep -qv -- " -k 5 10 "'
 K "$tmp/f7.log" BI_CTL_TIMEOUT=9 functional.sh
@@ -209,6 +212,179 @@ K "$tmp/fd.log" FAKE_CTL_FAIL=delete functional.sh
 ok "functional, no delete works: the private keys were made" made ca.key s.key c.key exported.bin
 ok "functional, no delete works: no private key is left" gone ca.key s.key c.key exported.bin refused.bin
 
+# Stub client before the stub xkmsctl. CLEAN says what its deletes do in the
+# clean-up, which begins after the last check (ca crl) or a signal: hang, slow,
+# hangget (they fail, and the next question gets no answer) or gone (they work,
+# with a failure as the answer). CLEAN=fail: no delete works in the whole run;
+# CLEAN=fail1: only that of the first key fails. CLEAN=askhang, certfail or
+# certhang: the question about a key or a certificate hangs or fails. It also
+# answers what the stub xkmsctl does not know, so that a normal run passes;
+# NOCOPY=1: except the copy.
+cat >"$tmp/cleanctl" <<'EOF'
+#!/bin/bash
+d=$FAKE_SIG_DIR
+case "$CLEAN $*" in
+"askhang key get "* | "certhang cert exists "*) exec sleep 120 ;;
+"certfail cert exists "*) echo "error: exists failed" >&2; exit 1 ;;
+esac
+case " $* " in
+" key copy "*)
+	[ -z "${NOCOPY:-}" ] || exit 1
+	echo "$*" >>"$FAKE_CTL_LOG"
+	exec cp "$FAKE_KMS/$3" "$FAKE_KMS/$4"
+	;;
+*" key encrypt-asym "*) exec xkmsctl key encrypt "${@: -2}" ;;
+*" key decrypt "*" --tag A ") exit 1 ;;
+" key rotate "* | " algorithms " | " backends list " | " status " | " ca bundle ") exit 0 ;;
+esac
+case " $* " in *" ca crl "*) date +%s >"$d/fired.end" ;; esac
+case " $* " in
+*" delete "*)
+	[ "$CLEAN" != fail ] || { echo "error: delete failed" >&2; exit 1; }
+	[ "$CLEAN" != fail1 ] || case $* in *-p256) echo "error: delete failed" >&2; exit 1 ;; esac
+	for f in "$d"/fired.*; do
+		[ -e "$f" ] || continue
+		echo "$*" >>"$d/clean-deletes"
+		case $CLEAN in
+		hang) exec sleep 120 ;;
+		slow) sleep 8 ;;
+		hangget) echo "error: delete failed" >&2; exit 1 ;;
+		gone) xkmsctl "$@"; echo "error: delete failed" >&2; exit 1 ;;
+		esac
+		break
+	done
+	;;
+*" key get "*)
+	# the child keeps the output open when this process is killed
+	[ "$CLEAN" != hangget ] || [ ! -e "$d/clean-deletes" ] || { sleep 120; exit 1; }
+	;;
+*" ca crl "*) exit 0 ;;
+esac
+exec xkmsctl "$@"
+EOF
+chmod +x "$tmp/cleanctl"
+FC() { # FC <log> <CLEAN> [VAR=value...]: functional.sh with that client and the prefix $b
+	K "$1" XKMS_CTL="$tmp/cleanctl" CLEAN="$2" "${@:3}" functional.sh --prefix "$b"
+}
+clean_line() { # clean_line <log> <text>: the one line of the clean-up is this text
+	[ "$(grep '^clean-up:' "$1")" = "clean-up: $2" ]
+}
+ndel() { wc -l <"$FAKE_SIG_DIR/clean-deletes"; }
+b=bi-func-t
+rest="key $b-p384, key $b-rsa, key $b-aes, key $b-rsae, key $b-rot, key $b-src, key $b-copy, key $b-exp, certificate $b-cert2"
+
+asked_first() { # each name made on the server was asked for before that
+	local a verb id x seen=" " n=0
+	while read -r a verb id x _; do
+		case "$a $verb" in
+		"key get" | "cert exists") seen="$seen$a:$id " ;;
+		"key generate" | "cert save" | "key copy")
+			[ "$verb" != copy ] || id=$x
+			n=$((n + 1))
+			case $seen in *" $a:$id "*) ;; *) echo "not asked for: $a $id"; return 1 ;; esac
+			;;
+		esac
+	done <"$FAKE_CTL_LOG"
+	[ "$n" = 12 ]
+}
+FC "$tmp/fc.log" none
+ok "functional, clean-up: a normal run exits 0" [ "$RC" = 0 ]
+ok "functional: asks for each of its 12 names before it makes them" asked_first
+ok "functional, clean-up: a normal run has no line" out_lacks "$tmp/fc.log" "clean-up:"
+ok "functional, clean-up: a normal run leaves no key" no_func_key
+ok "functional, clean-up: reaches its summary" out_has "$tmp/fc.log" "SUMMARY functional:"
+
+FC "$tmp/fc.log" fail
+ok "functional, every delete fails: each object left is named" clean_line "$tmp/fc.log" \
+	"not deleted on the server: key $b-p256, key $b-p384, key $b-ed, key $b-rsa, key $b-aes, key $b-rsae, key $b-rot, key $b-src, key $b-copy, key $b-exp, certificate $b-cert, certificate $b-cert2"
+ok "functional, every delete fails: exit 1, as the delete checks fail" [ "$RC" = 1 ]
+
+FC "$tmp/fc.log" fail1
+ok "functional, one delete fails: only that key is named" clean_line "$tmp/fc.log" "not deleted on the server: key $b-p256"
+ok "functional, one delete fails: exit 0, as in a normal run" [ "$RC" = 0 ]
+
+# a copy whose clean-up ends with a status of its own must fail that check
+cp -R "$burnin" "$tmp/mutexit"
+src=$(cat "$burnin/functional.sh")
+# shellcheck disable=SC2016 # the text of functional.sh, not expanded here
+last='{ echo "$line" >&3 || echo "$line" >&4; } 2>/dev/null'
+printf '%s\n' "${src//"$last"/"$last; exit 1"}" >"$tmp/mutexit/functional.sh"
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, mutant: the copy differs" cond '! cmp -s "$burnin/functional.sh" "$tmp/mutexit/functional.sh"'
+K_DIR=$tmp/mutexit FC "$tmp/fc.log" fail1
+ok "functional, mutant: the key is named" clean_line "$tmp/fc.log" "not deleted on the server: key $b-p256"
+ok "functional, mutant: the changed exit status is found" [ "$RC" = 1 ]
+
+# the words of a refused connection in the names do not hide a not-found answer
+b=bi-func-tls-denied FC "$tmp/fc.log" gone
+ok "functional, a prefix with tls: deletes were answered with a failure" [ "$(ndel)" -ge 10 ]
+ok "functional, a prefix with tls: what is gone is not named" out_lacks "$tmp/fc.log" "clean-up:"
+ok "functional, a prefix with tls: exit 0" [ "$RC" = 0 ]
+
+# what is on the server before the run stays there
+made_none() { # the run ended with exit 2 and made and deleted nothing
+	[ "$RC" = 2 ] && [ ! -s "$FAKE_CTL_KEYLOG" ] &&
+		! grep -qE '^(key (generate|copy|delete)|cert (save|delete)) ' "$FAKE_CTL_LOG"
+}
+K_KEY=$b-p256 FC "$tmp/fc.log" none
+ok "functional, an existing key: it is still there" [ "$(cat "$tmp/kms/$b-p256")" = "older key" ]
+ok "functional, an existing key: is named" out_has "$tmp/fc.log" "key $b-p256 already exists on the server: the prefix $b is in use"
+ok "functional, an existing key: exit 2, nothing made or deleted" made_none
+K_CERT=$b-cert FC "$tmp/fc.log" none
+ok "functional, an existing certificate: it is still there" [ "$(cat "$tmp/kms/.certs/$b-cert")" = "older certificate" ]
+ok "functional, an existing certificate: is named" out_has "$tmp/fc.log" "cert $b-cert already exists on the server: the prefix $b is in use"
+ok "functional, an existing certificate: exit 2, nothing made or deleted" made_none
+K_KEY=x$b-p256 K_CERT=${b}x-cert FC "$tmp/fc.log" none
+ok "functional, objects of other prefixes: exit 0" [ "$RC" = 0 ]
+ok "functional, objects of other prefixes: they are still there" [ -s "$tmp/kms/x$b-p256" -a -s "$tmp/kms/.certs/${b}x-cert" ]
+FC "$tmp/fc.log" none FAKE_CTL_FAIL=get
+ok "functional, the question about a key fails: exit 2, nothing made or deleted" made_none
+ok "functional, the question about a key fails: says so" out_has "$tmp/fc.log" "cannot tell if key $b-p256 is on the server"
+for c in askhang certfail certhang; do
+	FC "$tmp/fc.log" "$c" BI_CTL_TIMEOUT=5
+	ok "functional, $c: exit 2, nothing made or deleted" made_none
+	ok "functional, $c: says so" out_has "$tmp/fc.log" "cannot tell if "
+done
+
+FC "$tmp/fc.log" hang
+ok "functional, a delete hangs: the clean-up ends in time" in_time end
+ok "functional, a delete hangs: no call after it" [ "$(ndel)" = 1 ]
+ok "functional, a delete hangs: names what it did not try" clean_line "$tmp/fc.log" \
+	"delete not confirmed: key $b-p256; not tried: $rest"
+ok "functional, a delete hangs: exit 0, as in a normal run" [ "$RC" = 0 ]
+
+FC "$tmp/fc.log" hangget NOCOPY=1
+ok "functional, no answer after a failed delete: the clean-up ends in time" in_time end
+ok "functional, no answer after a failed delete: names what it did not try" clean_line "$tmp/fc.log" \
+	"delete not confirmed: key $b-p256; not tried: ${rest/"$b-copy"/"$b-copy (create not confirmed)"}"
+
+FC "$tmp/fc.log" hang FAKE_SIG=INT:cert:issue
+ok "functional, INT and a delete hangs: the clean-up ends in time" in_time INT:cert:issue
+ok "functional, INT and a delete hangs: exit 130" [ "$RC" = 130 ]
+ok "functional, INT and a delete hangs: names no certificate, as none was saved" clean_line "$tmp/fc.log" \
+	"delete not confirmed: key $b-p256; not tried: ${rest%, certificate*}"
+ok "functional, INT and a delete hangs: no private key is left" gone ca.key s.key c.key exported.bin refused.bin
+
+FC "$tmp/fc.log" slow
+ok "functional, slow deletes: at most 4 in the 30 seconds" [ "$(ndel)" -le 4 ]
+ok "functional, slow deletes: names what it did not try" grep -q "^clean-up:.* not tried: .*, certificate $b-cert2\$" "$tmp/fc.log"
+
+# the reader of the output ends just before the signal, as tee does on Ctrl-C
+mkdir -p "$tmp/closed"
+cat >"$tmp/closed/functional.sh" <<EOF
+#!/bin/bash
+mkfifo "\$FAKE_SIG_DIR/out"
+(cat "\$FAKE_SIG_DIR/out" >/dev/null 2>&1 & echo \$! >"\$FAKE_SIG_DIR/reader")
+exec "$burnin/functional.sh" "\$@" >"\$FAKE_SIG_DIR/out"
+EOF
+chmod +x "$tmp/closed/functional.sh"
+K_DIR=$tmp/closed FC "$tmp/fc.log" fail1 FAKE_SIG=INT:cert:issue
+ok "functional, closed output: the signal was sent" fired INT:cert:issue
+ok "functional, closed output: exit 130" [ "$RC" = 130 ]
+ok "functional, closed output: the line is on stderr" clean_line "$tmp/fc.log" "not deleted on the server: key $b-p256"
+# shellcheck disable=SC2012 # the names are plain
+ok "functional, closed output: every other key is deleted" [ "$(ls "$tmp/kms")" = "$b-p256" ]
+
 # a client that ignores TERM, as those of the cleanup do, still ends in time
 t0=$SECONDS
 # shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
@@ -233,6 +409,48 @@ for sig in INT TERM HUP; do
 			cond 'no_throwaway || out_has "$tmp/si.log" "killing its process group"'
 	done
 done
+
+# The worker's first get signals the script and is answered once the stop flag is
+# there. A call after that is one of a worker that did not look at the flag: it
+# is recorded, and it ends the worker's process group.
+cat >"$tmp/flagctl" <<'EOF'
+#!/bin/bash
+flag() { set -- "$XKMS_WORK"/.stop-writers.*; [ -e "$1" ]; }
+if flag; then
+	echo "$*" >>"$FAKE_SIG_DIR/after-flag"
+	kill -KILL 0
+fi
+case " $* " in
+*" key get bi-soak-"*"-sig "*)
+	FAKE_STEP=worker fakesig get
+	until flag; do sleep 1; done
+	;;
+esac
+exec xkmsctl "$@"
+EOF
+chmod +x "$tmp/flagctl"
+SF() { # SF <log>: soak.sh with one worker and that client
+	K "$1" XKMS_CTL="$tmp/flagctl" BI_CTL_TIMEOUT=600 FAKE_SIG=INT:worker:get \
+		soak.sh --seconds 600 --sample-secs 60 --workers 1 board.invalid
+}
+SF "$tmp/sf.log"
+ok "soak, stop flag: the signal was sent" fired INT:worker:get
+ok "soak, stop flag: exit 130" [ "$RC" = 130 ]
+ok "soak, stop flag: the worker makes no call after it" [ ! -e "$FAKE_SIG_DIR/after-flag" ]
+
+# a copy whose worker loop does not look at the flag must fail that check. It
+# waits longer for its worker, so that a slow host does not end it first.
+cp -R "$burnin" "$tmp/mutflag"
+src=$(cat "$burnin/soak.sh")
+# shellcheck disable=SC2016 # the text of soak.sh, not expanded here
+noflag=${src//' && [ ! -e "$BI_STOP_FLAG" ]'/}
+ok "soak, mutant: the worker loop differs" [ "$noflag" != "$src" ]
+slow=${noflag//bi_stop_writers 10/bi_stop_writers 600}
+ok "soak, mutant: the wait differs" [ "$slow" != "$noflag" ]
+printf '%s\n' "$slow" >"$tmp/mutflag/soak.sh"
+K_DIR=$tmp/mutflag SF "$tmp/sf.log"
+ok "soak, mutant: the signal was sent" fired INT:worker:get
+ok "soak, mutant: a call after the stop flag is found" [ -s "$FAKE_SIG_DIR/after-flag" ]
 
 # --- suite.sh interrupted -------------------------------------------------------
 # The first script signals the suite, or its group, and then ends well.

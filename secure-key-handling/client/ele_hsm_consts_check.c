@@ -1,5 +1,5 @@
 /* Compile-time check that the library's flag and return-code values are the
- * ones the client was written against (decision 241 path: the strict-operation
+ * ones the client was written against (RM00284 2.4.2: the strict-operation
  * and monotonic-counter flags). Compiled by scripts/ele-lib-build.sh and by
  * test/ele_client_test.sh against the fetched library headers (-fsyntax-only);
  * a mismatch fails the compile. The values are from hsm_key_store.h,

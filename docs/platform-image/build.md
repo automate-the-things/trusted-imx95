@@ -96,7 +96,7 @@ and `test/platform_image_kernel_config_test.sh`, run in `make test`.
 |---|---|
 | Build system | Yocto with NXP meta-imx |
 | BSP baseline | manifest imx-6.18.37-2.1.0, every layer at the manifest's commit; the release `system-manager/sm.lock` already pins |
-| Distro | our own headless distro, based on poky.conf with the fsl-imx-base settings it needs |
+| Distro | our own headless distro, based on `poky.conf`; it sets the `fsl` override, the generic Armv8.2-A tuning with the crypto extension, and PAM |
 | Signing | AHAB signing a separate step after the build, not inside it |
 
 ## The image recipes
@@ -105,9 +105,12 @@ Every setting below is a provisional default, pending the owner's answer on #14.
 `platform-image/recipes-core/images/trusted-imx95-image.bb` (production) and
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
 holds production keys). `conf/layer.conf` adds the layer's recipes and its
-bbappends to `BBFILES`. Each assignment in the recipes and the distro file has
-a comment that cites a design note or says MISSING;
-`test/platform_image_test.sh` checks that.
+bbappends to `BBFILES`. `test/platform_image_test.sh` checks that each
+assignment in these two recipes and the distro file has a comment directly above
+it that names a path ending in `.md`, a page under
+`https://docs.yoctoproject.org/` or a class of a layer that `manifest.lock` pins,
+or says MISSING. It does not check that the path, page or class exists, or that
+it supports the setting.
 
 | Setting | Where | Why |
 |---|---|---|
