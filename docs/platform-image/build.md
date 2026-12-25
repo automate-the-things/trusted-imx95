@@ -106,11 +106,12 @@ Every setting below is a provisional default, pending the owner's answer on #14.
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
 holds production keys). `conf/layer.conf` adds the layer's recipes and its
 bbappends to `BBFILES`. `test/platform_image_test.sh` checks that each
-assignment in these two recipes and the distro file has a comment directly above
-it that names a path ending in `.md`, a page under
-`https://docs.yoctoproject.org/` or a class of a layer that `manifest.lock` pins,
-or says MISSING. It does not check that the path, page or class exists, or that
-it supports the setting.
+unindented assignment in these two recipes and the distro file has a comment
+block directly above it, and that any line of the block contains `.md`, a page
+under `https://docs.yoctoproject.org/`, a class of a layer that `manifest.lock`
+pins, or MISSING. Any text that contains `.md` passes. The test skips an
+assignment to a flag (`name[flag]`). It does not check that the cited path, page
+or class exists, or that it supports the setting.
 
 | Setting | Where | Why |
 |---|---|---|
@@ -204,8 +205,10 @@ trusting it. Connect with `ssh -i <dir>/debug-key root@<board address>`.
 Reproducible builds and the SBOM stay at Yocto's defaults: the fallback
 `SOURCE_DATE_EPOCH`, the fixed `REPRODUCIBLE_TIMESTAMP_ROOTFS` and `create-spdx`
 (SPDX 3.0) are on. `test/platform_image_test.sh` fails if `layer.conf`, a
-distro file, a conf template or an image recipe sets the first two or removes
-the third.
+distro file, a conf template or an image recipe names one of the first two
+outside a comment. For `create-spdx` it looks only for a removal: `:remove` on
+`INHERIT`, or `:remove` or `-=` on `INHERIT_DISTRO`. It does not detect a plain
+assignment that leaves the class out.
 
 `make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>`
 (`scripts/platform-image-repro-check.sh`) compares two builds. On the build

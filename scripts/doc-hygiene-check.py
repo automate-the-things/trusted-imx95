@@ -34,10 +34,10 @@ PROCESS_WORDS = [
     (re.compile(r"\bruling", re.IGNORECASE), "process wording: ruling"),
     (re.compile(r"\bTenant\b"), "process wording: Tenant"),
     (re.compile(r"\blane ", re.IGNORECASE), "process wording: lane"),
-    (re.compile(r"\bowner items?\b", re.IGNORECASE), "process wording: owner item"),
+    (re.compile(r"\bowner\s+items?\b", re.IGNORECASE), "process wording: owner item"),
     # Only with a number: "an owner decision" in a sentence is plain text.
-    (re.compile(r"\bowner decisions?\s+#?\d", re.IGNORECASE), "process wording: owner decision number"),
-    (re.compile(r"\bqueue items?\s+#?\d", re.IGNORECASE), "process wording: queue item number"),
+    (re.compile(r"\bowner\s+decisions?\s+#?\d", re.IGNORECASE), "process wording: owner decision number"),
+    (re.compile(r"\bqueue\s+items?\s+#?\d", re.IGNORECASE), "process wording: queue item number"),
 ]
 # The published pages outside docs/.
 ROOT_PAGES = ("README.md", "ROADMAP.md") + docs_check.AGENT_GUIDES

@@ -69,6 +69,11 @@ expect "owner item fails" 1 "process wording: owner item" "$(fixture w-item docs
 expect "owner decision with a number fails" 1 "process wording: owner decision number" "$(fixture w-decision docs/b.md "Accepted, $owner_decision 12.")"
 expect "queue item with a number fails" 1 "process wording: queue item number" "$(fixture w-queue docs/b.md "Accepted, $queue_item 12.")"
 expect "queue items with numbers fails" 1 "process wording: queue item number" "$(fixture w-queues docs/b.md "Accepted, ${queue_item}s 12 and 13.")"
+expect "owner item with two spaces fails" 1 "process wording: owner item" "$(fixture w-item2 docs/b.md "See ${owner_item/ /  } 3.")"
+expect "owner decision with two spaces fails" 1 "process wording: owner decision number" "$(fixture w-decision2 docs/b.md "Accepted, ${owner_decision/ /  } 12.")"
+expect "queue item with two spaces fails" 1 "process wording: queue item number" "$(fixture w-queue2 docs/b.md "Accepted, ${queue_item/ /  } 12.")"
+expect "a phrase with two spaces, over two lines, fails on its first line" 1 "docs/b.md:1: process wording: queue item number" \
+	"$(fixture w-split docs/b.md "Accepted, ${queue_item/ /  }"$'\n'"12 applies.")"
 expect "an owner who decides passes" 0 "OK" "$(fixture w-decides docs/b.md "The owner decides this; it is an $owner_decision.")"
 expect "README.md at the root is read" 1 "README.md:1: process wording: owner decision number" "$(fixture w-readme README.md "Accepted, $owner_decision 12.")"
 expect "ROADMAP.md at the root is read" 1 "ROADMAP.md:1: process wording: queue item number" "$(fixture w-roadmap ROADMAP.md "Accepted, $queue_item 12.")"
