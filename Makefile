@@ -728,7 +728,7 @@ integration-test-device-lifecycle: ## Integration test of the device-lifecycle r
 # DL_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export DL_CAPTURE
 
-device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed); host-side, no board, verifies no signature
+device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss, fuses-before.txt, fuses-after.txt), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed), fuses-unchanged (the two fuse readings byte-equal, not parsed); host-side, no board, verifies no signature
 	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
 
