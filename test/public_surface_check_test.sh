@@ -223,6 +223,28 @@ mkdir -p "$t/test/fixtures/golden/evidence-bundle/v1"
 run python3 -I "$CHK" "$t"
 check "an empty golden directory fails" 1 "FAIL G1 goldens" "test/fixtures/golden/evidence-bundle/v1 is empty"
 
+# unlistable <name> <dir> <arg...>: with <dir> of the tree t unlistable, the check
+# exits 2, names the directory and prints no traceback.
+unlistable() {
+	local name=$1 dir=$2
+	shift 2
+	if [ "$(id -u)" = 0 ]; then
+		echo "skip: uid 0 can list any directory ($name)"
+		return
+	fi
+	chmod 000 "$t/$dir"
+	run python3 -I "$CHK" "$@" "$t"
+	chmod 755 "$t/$dir"
+	check "$name exits 2" 2 "public-surface-check: " "Permission denied" "$dir"
+	lacks "$name: no traceback" "Traceback"
+}
+
+t="$TMP_ROOT/unlistable"
+tree "$t"
+unlistable "a golden version directory that cannot be listed" "$GOLDEN/evidence-bundle/v1"
+unlistable "--freeze-record on a case directory that cannot be listed" "$GOLDEN/evidence-bundle/v1/rsa-ek-v2" \
+	--freeze-record r1
+
 run python3 -I "$CHK" "$TMP_ROOT/does-not-exist"
 check "an unreadable tree exits 2" 2 "not a readable directory"
 
