@@ -112,7 +112,7 @@ bi_ctl() {
 # 0: the server says the key does not exist, 3: the key exists, 2: no answer in
 # time, 1: anything else (connection, login, server, a client that did not run).
 bi_key_answer() {
-	local t=$2 re='(^|[^[:alnum:]_-])[Kk]ey {1,2}([Nn]ot [Ff]ound|does not exist)|(^|[^[:alnum:]_-])[Nn]o such key'
+	local t=$2 re='(^|[^[:alnum:]_-])[Kk]ey {1,2}([Nn]ot [Ff]ound|does not exist)|(^|[^[:alnum:]_-])[Nn]o such key($|[^[:alnum:]_-])'
 	case $1 in
 	0) return 3 ;;
 	124 | 137) return 2 ;;
@@ -121,7 +121,7 @@ bi_key_answer() {
 	# an id can hold any of the words below; its place keeps two spaces
 	[ -z "$3" ] || t=${t//"$3"/}
 	case $t in
-	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate*) return 1 ;;
+	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate* | *[Nn]o\ such\ key\ file*) return 1 ;;
 	esac
 	[[ $t =~ $re ]]
 }

@@ -81,6 +81,16 @@ ok "certificate, unchanged: passes" [ "$RC" = 0 ]
 	ok "certificate, changed: CRITICAL" cert_lost "$tmp/cs.log"
 	CS "$tmp/cs.log" 'echo other >"${crt:?}"; echo other >"${own:?}"'
 	ok "certificate, changed like the local file: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" 'eval "real_$(declare -f bi_ctl)"
+bi_ctl() { real_bi_ctl "$@" && [ "$1 $2" != "cert get" ]; }
+[ "$(bi_ctl cert get bi-x-cert)" = "$(cat "$crt")" ] && echo "the text is right"'
+	ok "certificate, a get that prints it and fails: the text is right" out_has "$tmp/cs.log" "the text is right"
+	ok "certificate, a get that prints it and fails: CRITICAL" cert_lost "$tmp/cs.log"
+	# the set saves a certificate file that is there already
+	LB "$tmp/cs.log" 'BI_WRITE_CERT=1; printf "a certificate" >"$BI_WORK/s.ca.crt"; bi_write_set s 1 bi-x
+[ "$(wc -c <"$FAKE_KMS/.certs/bi-x-cert")" = 13 ] && echo "saved without a newline"; bi_verify_set s; bi_summary t'
+	ok "certificate, no last newline: saved so" out_has "$tmp/cs.log" "saved without a newline"
+	ok "certificate, no last newline: passes" [ "$RC" = 0 ]
 }
 
 # --- the answer of a key get ----------------------------------------------------
@@ -93,6 +103,11 @@ cat >"$tmp/answers" <<EOF
 1|0|Key Not Found
 1|0|key $kid does not exist
 1|0|error: no such key: $kid
+1|0|error: no such key
+1|0|no such key $kid
+1|1|error: no such keystore
+1|1|error: no such key file
+1|1|no such key-store
 0|3|{"id":"$kid"}
 0|3|key $kid not found
 124|2|
