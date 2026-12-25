@@ -401,6 +401,10 @@ vec close-state '{"step":"lifecycle_close","from":"oem_closed","to":"oem_closed"
 run python3 "$CHK" "$TMP_ROOT/close-state.jsonl"
 check "a close that does not start from OEM open fails" 1 "from 'oem_closed', want 'oem_open'"
 
+vec close-target '{"step":"lifecycle_close","from":"oem_open","to":"oem_open","via":"enclave","owner_approval":"OD-test"}'
+run python3 "$CHK" "$TMP_ROOT/close-target.jsonl"
+check "a close that does not move to OEM closed fails" 1 "to 'oem_open', want 'oem_closed'"
+
 vec clear-key "$kx" "{\"step\":\"key_import\",\"wrapped\":true,\"plaintext_key\":\"00\",$both}"
 run python3 "$CHK" "$TMP_ROOT/clear-key.jsonl"
 check "a key in the clear fails" 1 "key material in the clear"
