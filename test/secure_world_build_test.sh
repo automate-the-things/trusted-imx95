@@ -1357,7 +1357,7 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # The artefact hashes in docs/secure-world/build.md hold for one build
 # configuration. build.md records the SHA-256 of that configuration: every
 # non-comment, non-blank line of bsp.lock (all the source, toolchain and wheel
-# pins), the uuid assignments, the optee_flags array and every make build step
+# pins), the uuid assignments, the optee_flags and bl31_args arrays and every make build step
 # of the script (bl31, optee-devkit, ftpm and optee, with their flags and
 # continuation lines), whitespace squeezed. This check recomputes it from the
 # files, so a changed pin or flag cannot leave old hashes standing.
@@ -1388,6 +1388,7 @@ optee_config_digest() {
 	done <"$lk"
 	while IFS= read -r l; do
 		if [[ "$l" == "optee_flags=("* ]]; then on=1; fi
+		if [[ "$l" == "bl31_args=("* ]]; then on=4; fi
 		if [[ "$l" == "ftpm_uuid="* || "$l" == "pkcs11_uuid="* ]]; then acc+="$l"$'\n'; fi
 		if [[ "$l" =~ ^step\ [a-z0-9-]+\ v?make\  ]]; then on=2; fi
 		# vmake's body: the env -i allow-list every vendor make runs under.
@@ -1400,6 +1401,7 @@ optee_config_digest() {
 		if [ "$on" = 1 ] && [[ "$l" == ")" ]]; then on=0; fi
 		if [ "$on" = 2 ] && [[ "$l" != *"\\" ]]; then on=0; fi
 		if [ "$on" = 3 ] && [[ "$l" == "vmake_path="* || "$l" == "}" ]]; then on=0; fi
+		if [ "$on" = 4 ] && [[ "$l" == *")" ]]; then on=0; fi
 	done <"$sc"
 	printf '%s' "$acc" | sha256sum | cut -d' ' -f1
 }
@@ -1442,6 +1444,12 @@ edited_copy() {
 }
 ftpm_script=$(edited_copy ftpm-script.sh "$sw" CFG_PKCS11_TA=y CFG_PKCS11_TA=n)
 expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
+# One argument of each line of the bl31_args array.
+dg_spd=$(edited_copy bl31-spd.sh "$sw" 'SPD=opteed' 'SPD=tspd')
+expect "a changed BL31 argument on the array's first line fails the digest guard" not_tied_with "$good" "$dg_spd"
+# shellcheck disable=SC2016 # the script's own ${pin[...]} text, matched literally
+dg_size=$(edited_copy bl31-size.sh "$sw" 'BL32_SIZE="${pin[BL32_SIZE]}"' 'BL32_SIZE="${pin[BL32_BASE]}"')
+expect "a changed BL31 argument on the array's last line fails the digest guard" not_tied_with "$good" "$dg_size"
 dg_inc=$(edited_copy flags.inc "$nv_inc" 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
 dg_conf=$(edited_copy conf.inc "$nv_inc" 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
 expect "a changed conf.mk set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_conf"

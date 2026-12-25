@@ -301,7 +301,7 @@ for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
 The hashes belong to one build configuration, pinned by a digest that `test/secure_world_build_test.sh` recomputes:
 every non-comment, non-blank line of `secure-world/bsp.lock` but `TFA_TAG` (it names `TFA_COMMIT`, is checked at
 fetch and reaches no build step), the script's two UUID assignments, its `optee_flags`
-array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, `optee-devkit`, `ftpm` with its flags, and `optee`), whitespace squeezed,
+and `bl31_args` arrays, the `vmake` environment allow-list and every `vmake` build step (`bl31`, `optee-devkit`, `ftpm` with its flags, and `optee`), whitespace squeezed,
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
@@ -313,7 +313,7 @@ The test fails when any pin, toolchain or wheel line of the lock, or any build a
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `5979c1e02e066a14541fc9a0dc6ce4ff8f6f545c8dd03d3e9e852825e8302b19`
+Build configuration digest: `372a64a51e3563547e14e0e4b2f37752822c5fc787f474890270a1f2de3606c5`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
@@ -328,7 +328,8 @@ trees and output under the container's `$TMPDIR`.
 
 *Scope.* `preflight` selects the inputs: its `secure_world` output is `false` only on a pull request whose changed files
 all miss `SECURE_WORLD_PATTERN` (`secure-world/`, the script, the pin file, the Dockerfile, `in-toolchain-image.sh`,
-`image-tag.sh`, the unit test, `ftpm-nv-select.sh`, `optee-ftpm-flags.inc`, `optee-ftpm_4.10.0.bb`,
+`image-tag.sh`, the unit test, `tfa-posture-check.py`, `optee-cve-check.py`, `scripts/ahab/boot-image.yaml`,
+`system-manager/ap-s-grants.txt`, `ftpm-nv-select.sh`, `optee-ftpm-flags.inc`, `optee-ftpm_4.10.0.bb`,
 `imx-atf-flags.inc`, `platform-image/conf/local.conf.template`, the `Makefile`, `ci.yml`). The job's own `if:` ends in
 `needs.preflight.outputs.secure_world != 'false'`, so a README-only PR skips the whole job (image build, setup and
 build) and the CI Gate counts it passed (mode `sw`). A push, schedule, manual run or the full tier always builds.
