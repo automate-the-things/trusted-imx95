@@ -17,12 +17,14 @@ ok "durability: the passphrase is in no output" no_pp "$tmp/u-dur.log"
 ok "durability: the passphrase is in no file of the work dir (ledgers)" no_pp "$tmp/bi"
 ok "durability: the passphrase reached the board as the unseal body" [ "$(cat "$R/run/unseal.body")" = "{\"secret\":\"$(printf '%s' "$upp" | base64 -w0)\"}" ]
 
-t0=$SECONDS
-BU "$tmp/u-dur-sealed.log" durability.sh --keys 2 board.invalid
+: >"$tmp/refused"
+FAKE_CTL_REFUSED=$tmp/refused BU "$tmp/u-dur-sealed.log" durability.sh --keys 2 board.invalid
 ok "re-sealing board, no --unseal-file: durability.sh FAILs" [ "$RC" != 0 ]
 ok "re-sealing board, no --unseal-file: the restart is named sealed" out_has "$tmp/u-dur-sealed.log" "xkmsd is sealed after the graceful restart: pass --unseal-file"
 ok "re-sealing board, no --unseal-file: not the generic line" out_lacks "$tmp/u-dur-sealed.log" "xkmsd does not answer after the graceful restart"
-ok "re-sealing board, no --unseal-file: FAILs in under 10 s (XKMS_READY_WAIT)" [ $((SECONDS - t0)) -lt 10 ]
+# bi_ready asks once a second: XKMS_READY_WAIT=2 is 2 requests after each of the 3 restarts
+ok "re-sealing board, no --unseal-file: XKMS_READY_WAIT=2 asks twice after each of the 3 restarts" \
+	[ "$(grep -cx "key list" "$tmp/refused")" = 6 ]
 
 # between the restart and the unseal the node is sealed for 2 s: the writers'
 # refused creates are unknown, never lost. The deadline (BU_WAIT) leaves room

@@ -349,7 +349,8 @@ cat >"$fakebin/xkmsctl" <<'EOF'
 # that fail (generate, encrypt, sign, get, list, verify); "badsig" makes sign
 # answer without a signature. Certificates are files in $FAKE_KMS/.certs, and a
 # key file it writes holds throwaway text. FAKE_CTL_LOG lists every call,
-# FAKE_CTL_KEYLOG the path of every private key file written.
+# FAKE_CTL_KEYLOG the path of every private key file written, FAKE_CTL_REFUSED
+# every call that a sealed barrier refused.
 k=$FAKE_KMS
 a=()
 while [ $# -gt 0 ]; do case $1 in -o | --server) shift 2 ;; *) a+=("$1"); shift ;; esac; done
@@ -387,7 +388,11 @@ if [ "$1" = cert ]; then
 fi
 case " ${FAKE_CTL_FAIL:-} " in *" $v "*) echo "error: $v failed" >&2; exit 1 ;; esac
 # FAKE_CTL_SEALED: like xkmsd, a sealed barrier refuses every key request
-[ -z "${FAKE_CTL_SEALED:-}" ] || [ -e "$XKMS_FAKE_ROOT/run/unsealed" ] || { echo "error: barrier is sealed" >&2; exit 1; }
+[ -z "${FAKE_CTL_SEALED:-}" ] || [ -e "$XKMS_FAKE_ROOT/run/unsealed" ] || {
+	[ -z "${FAKE_CTL_REFUSED:-}" ] || echo "$*" >>"$FAKE_CTL_REFUSED"
+	echo "error: barrier is sealed" >&2
+	exit 1
+}
 case $v in
 generate)
 	# FAKE_CTL_NOSPACE_AFTER: while the burn-in filler exists, creates past
