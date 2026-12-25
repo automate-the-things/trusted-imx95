@@ -201,6 +201,19 @@ mkpol "$alt" "${hash,,}" "$id" "$((mask))" "$fuse"
 run "$POLICY" "$bin" "$alt"
 check "the hash compares case-insensitively and the mask numerically" 0 "policy: OK"
 
+# CRLF line ends, spaces and tabs around keys and values, no newline at the end.
+messy=
+while IFS= read -r l; do
+	case "$l" in *=*) l="  ${l%%=*}"$'\t'"=  ${l#*=} " ;; esac
+	messy+=$l$'\r\n'
+done <"$good"
+printf '%s' "${messy%$'\r\n'}" >"$TMP_ROOT/messy.policy"
+run "$POLICY" "$bin" "$good"
+plain_out=$OUT
+run "$POLICY" "$bin" "$TMP_ROOT/messy.policy"
+check "a policy with CRLF, spaces and no final newline passes" 0 "policy: OK"
+expect "it gives the result of the plain policy" [ "$OUT" = "$plain_out" ]
+
 # C2: a wrong SRK table hash; a hash that is a prefix of the right one.
 first=${hash:0:1}
 [ "$first" = 0 ] && flipped=1 || flipped=0

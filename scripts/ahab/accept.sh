@@ -22,7 +22,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-# num <text> <max>: policy-check.sh's policy number parser.
+# num and policy_read: policy-check.sh's policy file parser.
 # shellcheck source=scripts/ahab/policy-num.sh
 . "$here/policy-num.sh"
 FAMILY=mimx9596
@@ -207,38 +207,21 @@ stage22() {
 	echo "stage 2.2: PASS"
 }
 
-# polval <key> <max>: the value of <key> in the policy file as a decimal
-# number, read with policy-check.sh's own parser (num); fails when the key is
-# absent or the value is not a number in 0..<max>.
-polval() { # <key> <max>
-	local line k v
-	while IFS= read -r line || [ -n "$line" ]; do
-		line=${line%$'\r'}
-		line=${line#"${line%%[![:space:]]*}"}
-		case "$line" in "" | "#"*) continue ;; esac
-		k=${line%%=*}
-		k=${k%"${k##*[![:space:]]}"}
-		[ "$k" = "$1" ] || continue
-		v=${line#*=}
-		v=${v#"${v%%[![:space:]]*}"}
-		v=${v%"${v##*[![:space:]]}"}
-		num "$v" "$2"
-		return
-	done <"$policy"
-	return 1
-}
-
 stage23() {
 	local m why='' id mask pre
 	policycheck
 	compared || early 2.3
+	if ! policy_read "$policy"; then
+		printf '%s\n' "$policy_err" >"$work/policy.ev"
+		reject 2.3 policy "$policy_err" "$work/policy.ev"
+	fi
 	# Revocation: the SRK index a container is signed with (equal to the
 	# policy's, or policy-check.sh reports a used_srk_id mismatch below) must
 	# not be revoked by the mask the policy approves for its role.
 	for pre in "" NXP_; do
 		# policy-check.sh accepted both values (compared above), so a value
 		# its own parser cannot read here is an error, never a skipped check.
-		if ! id=$(polval "${pre}USED_SRK_ID" 3) || ! mask=$(polval "${pre}SRK_REVOKE_MASK" 15); then
+		if ! id=$(num "${pol[${pre}USED_SRK_ID]-}" 3) || ! mask=$(num "${pol[${pre}SRK_REVOKE_MASK]-}" 15); then
 			printf '%s\n' "cannot read ${pre}USED_SRK_ID or ${pre}SRK_REVOKE_MASK from $policy" >"$work/policy.ev"
 			reject 2.3 policy "${pre}USED_SRK_ID or ${pre}SRK_REVOKE_MASK cannot be read for the revocation check" "$work/policy.ev"
 		fi

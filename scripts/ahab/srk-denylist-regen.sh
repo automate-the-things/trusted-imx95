@@ -15,6 +15,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
 list=$here/srk-denylist.txt
 
 die() {
@@ -41,27 +43,7 @@ case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is i
 
 # The SRK table of srk-hash-check.sh: the four public keys, srk0 as signer
 # (SPSDK needs one to load the config; nothing is exported or signed).
-cat >"$work/srk.yaml" <<'EOF'
-family: mimx9596
-revision: b0
-target_memory: standard
-output: unused.bin
-containers:
-  - container:
-      srk_set: oem
-      used_srk_id: 0
-      srk_revoke_mask: '0x00'
-      fuse_version: 0
-      sw_version: 0
-      signer: type=file;file_path=srk0.pem
-      images: []
-      srk_table:
-        srk_array:
-          - srk0.pub
-          - srk1.pub
-          - srk2.pub
-          - srk3.pub
-EOF
+srk_table_config srk0.pem pub >"$work/srk.yaml"
 table=$(cd "$work" && "$py" -I "$here/srk-hash.py" srk.yaml 2>"$work/hash.log") ||
 	{ tail -n 3 "$work/hash.log" >&2; die "srk-hash.py failed"; }
 [ ${#table} -eq 128 ] || die "srk-hash.py returned an unexpected hash '$table'"
