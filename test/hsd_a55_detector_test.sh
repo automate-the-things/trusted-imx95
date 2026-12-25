@@ -11,24 +11,13 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=test/lib.sh
 . "$here/lib.sh"
+# shellcheck source=test/hsd_a55_cc_lib.sh
+. "$here/hsd_a55_cc_lib.sh"
 
 src=$ROOT/hsm-self-defence/a55
 doc=$ROOT/docs/hsm-self-defence/a55-detector.md
 
-if ! command -v cc >/dev/null 2>&1; then
-	echo "FAIL hsd_a55_detector: no C compiler (cc) on PATH; the host tests cannot run"
-	exit 1
-fi
-
-cflags=(-std=c99 -Wall -Wextra -Werror -O1 -g)
-mode=plain
-printf 'int main(void){return 0;}\n' >"$TMP_ROOT/probe.c"
-if cc "${cflags[@]}" -fsanitize=address,undefined "$TMP_ROOT/probe.c" -o "$TMP_ROOT/probe" >/dev/null 2>&1 &&
-	"$TMP_ROOT/probe" >/dev/null 2>&1; then
-	cflags+=("-fsanitize=address,undefined" -fno-sanitize-recover=undefined)
-	mode=sanitized
-fi
-echo "hsd_a55_detector: compiler flags: ${cflags[*]} ($mode)"
+hsd_a55_cc_setup hsd_a55_detector
 
 bin=$TMP_ROOT/detector_test
 run cc "${cflags[@]}" -I"$src" -o "$bin" "$src/detector_test.c" "$src/detector.c"
