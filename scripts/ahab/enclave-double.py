@@ -61,10 +61,7 @@ SALT_FLAGS_AT = 14  # u16, in the payload
 PEER_DIGEST_FROM_END = 64  # input_peer_public_key_digest, 32 bytes
 FIXED_INFO_FROM_END = 32  # SHA-256 of input_user_fixed_info, or zero, 32 bytes
 ECDH_HKDF_SHA256_KEY_IMPORT = 0x09020109
-SALT_PEER_DIGEST = 0x01
-SALT_SRKH = 0x02
-WRAP_INFO = b"oemelefwkeyimportwrap256"
-CMAC_INFO = b"oemelefwkeyimportcmac256"
+SALT_PEER_DIGEST = 0x01  # bit 0; bit 1 (0x02) is the SRK hash salt, which the message step refuses
 
 
 class Refused(Exception):
@@ -118,8 +115,8 @@ def accept(own_path, msg_path, oem_path, blob_path, want_path):
     shared = own.exchange(ec.ECDH(), oem)
     salt = peer_digest if salt_flags & SALT_PEER_DIGEST else bytes(32)
     mk = kic.hkdf_sha256(shared, salt, b"", 32)
-    wrap_sk = kic.hkdf(mk, WRAP_INFO)
-    cmac_sk = kic.hkdf(mk, CMAC_INFO)
+    wrap_sk = kic.hkdf(mk, kic.WRAP_INFO)
+    cmac_sk = kic.hkdf(mk, kic.CMAC_INFO)
 
     if not kic.cmac_ok(cmac_sk, blob[: -kic.SIG_LEN], sig):
         raise Refused("cmac")

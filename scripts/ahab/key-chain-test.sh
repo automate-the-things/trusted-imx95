@@ -180,19 +180,11 @@ refused tlv "blob with a wrong signature tag"
 
 # A flipped byte inside the signed payload: step 3 refuses it before the
 # double runs.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 size=$(wc -c <"$work/msg.bin")
 block=$(u16 "$work/msg.bin" 12)
 [ "$block" -gt 16 ] && [ "$block" -lt "$size" ] || die "implausible signature block offset $block (size $size)"
 body_off=$((16 + (block - 16) / 2))
-cp "$work/msg.bin" "$work/flipped.bin"
-cur=$(od -An -tu1 -j "$body_off" -N 1 "$work/msg.bin" | tr -d ' ')
-if [ "$cur" = 255 ]; then new='\000'; else new='\377'; fi
-printf '%b' "$new" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
+flip_byte "$work/msg.bin" "$body_off" "$work/flipped.bin"
 if sigcheck "$work/flipped.bin"; then bad "flipped signed byte accepted at step 3"; else ok "flipped signed byte refused at step 3"; fi
 # A non-zero user fixed info digest (the payload's last 32 bytes, right before
 # the signature block): SPSDK derives with the plaintext fixed info, which the

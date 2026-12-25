@@ -9,6 +9,22 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/.." && pwd -P)
 
+# The byte helpers of okp-msg-config.sh, on bytes 01 02 ff 03.
+(
+	work=$(mktemp -d)
+	trap 'rm -rf "${work:?}"' EXIT
+	# shellcheck source=scripts/ahab/okp-msg-config.sh
+	. "$root/scripts/ahab/okp-msg-config.sh"
+	hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
+	printf '\001\002\377\003' >"$work/in"
+	flip_byte "$work/in" 1 "$work/other"
+	flip_byte "$work/in" 2 "$work/ff"
+	got="$(u16 "$work/in" 0) $(hex "$work/other") $(hex "$work/ff") $(hex "$work/in")"
+	[ "$got" = "513 01ffff03 01020003 0102ff03" ] ||
+		{ echo "FAIL: the byte helpers of okp-msg-config.sh gave $got" >&2; exit 1; }
+)
+echo "ok: u16 reads little-endian and flip_byte changes one byte of a copy"
+
 before=$(cd "$root" && git status --porcelain --ignored)
 rc=0
 out=$("$root/scripts/ahab/key-exchange-test.sh" 2>&1) || rc=$?

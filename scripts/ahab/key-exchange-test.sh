@@ -46,26 +46,11 @@ config srk0.pem msg
 ok "message built"
 if verify msg.bin; then ok "message verifies"; else tail -n 3 "$work/verify.log" >&2; bad "message does not verify"; fi
 
-# tamper <offset> <name>: copy msg.bin with the byte at <offset> set to 0xff
-# (or 0x00 when it already is 0xff).
-tamper() {
-	cp "$work/msg.bin" "$work/$2.bin"
-	cur=$(od -An -tu1 -j "$1" -N 1 "$work/msg.bin" | tr -d ' ')
-	if [ "$cur" = 255 ]; then
-		printf '\000' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	else
-		printf '\377' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	fi
-}
+# tamper <offset> <name>: <name>.bin, msg.bin with the byte at <offset> flipped.
+tamper() { flip_byte "$work/msg.bin" "$1" "$work/$2.bin"; }
 size=$(wc -c <"$work/msg.bin")
 [ "$size" -gt 600 ] || die "the message is only $size bytes"
 
-# u16 <file> <offset>: little-endian 16-bit value.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 # Offsets come from the message itself: the container header (byte 12) gives the
 # signature block, whose header gives the SRK table (+6) and the signature (+8).
 block=$(u16 "$work/msg.bin" 12)
