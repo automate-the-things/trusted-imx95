@@ -208,11 +208,14 @@ ok "functional, clean-up: no client gets more" cond '! grep -- " -k 5 " "$FAKE_S
 K "$tmp/f7.log" BI_CTL_TIMEOUT=9 functional.sh
 ok "functional, clean-up: a lower limit is kept" grep -q -- ' -k 5 9 .*cert delete' "$FAKE_SIG_DIR/timeouts"
 
-# a file of the caller with the name of a key: refused, and the file stays
-for f in ca.key s.key c.key exported.bin refused.bin; do
+# a file of the caller with the name of a key or a certificate: refused, and the
+# file stays
+for f in ca.key s.key c.key exported.bin refused.bin ca.crt s.crt c.crt; do
+	would=delete
+	[ "${f%.crt}" = "$f" ] || would=replace
 	K_FILE=$f K "$tmp/fo.log" functional.sh
 	ok "functional, the caller's $f: exit 2" [ "$RC" = 2 ]
-	ok "functional, the caller's $f: is named" out_has "$tmp/fo.log" "$w/$f already exists"
+	ok "functional, the caller's $f: is named" out_has "$tmp/fo.log" "$w/$f already exists, and this script would $would it"
 	ok "functional, the caller's $f: stays as it was" [ "$(cat "$w/$f")" = "the caller's own text" ]
 	# shellcheck disable=SC2016 # cond evaluates it
 	ok "functional, the caller's $f: no key is made" cond '[ ! -s "$FAKE_CTL_KEYLOG" ] && ! grep -q generate "$FAKE_CTL_LOG"'
@@ -416,6 +419,13 @@ for c in "key p256" "key copy" "key ed" "cert cert" "cert cert2"; do
 	"cert cert") ok "$n: the delete check says why" out_has "$tmp/fc.log" "FAIL cert delete: the creation of cert $id was not confirmed" ;;
 	esac
 done
+rotated() { grep -q " key rotate $1\$" "$FAKE_SIG_DIR/timeouts"; }
+FC "$tmp/fc.log" none
+ok "functional: its own key is rotated" rotated "$b-aes"
+FC "$tmp/fc.log" none OTHER="$b-aes"
+ok "functional, another client makes key $b-aes first: another key is rotated" rotated "$b-rot"
+ok "functional, another client makes key $b-aes first: it is not rotated" cond '! rotated "$b-aes"'
+ok "functional, another client makes key $b-aes first: the check says why" out_has "$tmp/fc.log" "FAIL key rotate: the creation of key $b-aes was not confirmed"
 for c in "key rot" "cert cert2"; do
 	id=$b-${c#* } what="key $b-${c#* }"
 	[ "${c%% *}" = key ] || what="certificate $id"

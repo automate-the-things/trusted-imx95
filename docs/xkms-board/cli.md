@@ -240,7 +240,7 @@ each one proves. `<board>` is the one positional argument.
 | `--server <url>` | `XKMS_SERVER` | xkmsctl's own | xkmsd's URL or socket path |
 | `--ctl <path>` | `XKMS_CTL` | `xkmsctl` | the client program |
 | `--ctl-args "<args>"` | `XKMS_CTL_ARGS` | none | more client arguments, split at spaces |
-| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs, ledgers and test certificates; private test keys are made there and removed, but a killed run can leave one, so keep it private. `functional.sh` does not start when `ca.key`, `s.key`, `c.key`, `exported.bin` or `refused.bin` is already there. The soak and the write sets use the file names `<set>.ca.key` there and delete them, so keep no file of that name in it |
+| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs, ledgers and test certificates; private test keys are made there and removed, but a killed run can leave one, so keep it private. `functional.sh` does not start when `ca.key`, `s.key`, `c.key`, `exported.bin` or `refused.bin`, which it would delete, or `ca.crt`, `s.crt` or `c.crt`, which it would replace, is already there; the certificates stay, so give each run its own directory. The soak and the write sets use the file names `<set>.ca.key` there and delete them, so keep no file of that name in it |
 | `--unseal-file <file>` | `XKMS_UNSEAL_FILE` | none | unseal after each restart; the same rules as for the deploy |
 | `--dry-run` | | off | print the plan; contact nothing |
 | `-h`, `--help` | | | print the usage |
@@ -264,7 +264,7 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 | --- | --- |
 | 0 | PASS, or `powerloss.sh` skipped |
 | 1 | FAIL or CRITICAL; also, in most scripts, one of the script's own options given without its value |
-| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys already in the work directory, a `--prefix` in use on the server or no usable answer about that |
+| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys or certificates already in the work directory, a `--prefix` in use on the server or no usable answer about that |
 | 130 | interrupted: `functional.sh`, `soak.sh`, `netface.sh` (INT and TERM only), `suite.sh` (INT only), or a script while its background writers ran |
 
 ### suite.sh
