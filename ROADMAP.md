@@ -15,10 +15,11 @@ None yet: a milestone opens once the owner approves this file and docs/SPEC.md.
 
 ## Complete
 
-- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — done
+None.
 
 ## Now
 
+- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — open
 - **system-manager-config** — NXP's System Manager configured for the Cortex-M7 over SCMI — issue #379 — open: the board steps remain ([build record](docs/system-manager-config/build.md))
 - **xkms-board** — xkmsd from go-xkms on the board's Linux side, with a deploy, automatic rollback, a burn-in suite and an eMMC rescue path — issue #382 — open: the burn-in run on the board remains
 - **platform-image** — the board's Linux image, booting from the eMMC and running xkmsd — issue #204 — blocked: owner approval of the production boot medium and the eMMC writes; the RAM boot and the on-target checks have not run on a board ([board-boot.md](docs/platform-image/board-boot.md))
