@@ -1,9 +1,11 @@
 # ftpm — the image parse under `rpmb`
 
 > **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-23
-> How the image parse takes the NV selector. The configuration is [build.md](build.md); the design is
-> [README.md](README.md). The variables are in [cli.md](cli.md#build-variables). Nothing here builds an
-> image, programs a key, a fuse, a life-cycle state or the RPMB key.
+
+How the image parse takes the NV selector. The configuration is [build.md](build.md); the design is
+[README.md](README.md), which also lists [what is not decided](README.md#open-questions-for-the-owner). The variables
+are in [cli.md](cli.md#build-variables). Nothing here builds an image, programs a key, a fuse, a life-cycle state or
+the RPMB key. No image was built with `rpmb` and no board has run one ([Still open](#still-open)).
 
 ## What the parse does with the selector
 

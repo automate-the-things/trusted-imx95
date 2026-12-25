@@ -20,6 +20,25 @@ make integration-test
 need git, and `security` refuses a shallow clone. [Toolchain images](toolchain-images.md) explains `docker-run` and
 `integration-test`. None of these checks touches a board.
 
+| Target | What it does |
+|---|---|
+| `make all` | Runs `build`, `lint` and `test`, in this order |
+| `make ci` | Runs the stages of a pull request's CI that need no runner, registry or secret: `spec-roadmap-check.py`, `lint`, `security`, `build`, `coverage` and `integration-test-local`. It leaves out the image builds, the `sm-toolchain-check` and `secure-world` builds, and the checks of the pull request itself. The integration tests run in the current environment, not in the integration image |
+| `make coverage-report` | Runs the unit tests once and prints each project script as `tested` or `untested`, without a threshold. A failing test still fails it |
+| `make clean` | Removes the build output that a make target can make again; see [below](#clean) |
+
+### clean
+
+`make clean` removes only these paths of the checkout, and prints each one it removes:
+
+- `out/system-manager`, `.secure-world/out`, `.ele-lib/out` and `.tools/bin`;
+- `.platform-image/out`, and `out.repro-a` and `out.repro-b` beside it. A new platform image takes hours to build.
+
+It keeps `out/boot-image`, which can hold an image signed by an external signer, and `build/xkms`, `build/go-xkms` and
+`build/board-rescue`, which no make target builds. An output directory that you set yourself, for example with
+`SW_OUT`, stays too. If a path to remove goes through a symbolic link, or git tracks a file under it, the command fails
+and removes nothing.
+
 ## build
 
 - Every shell and Python script that git tracks parses.
@@ -51,10 +70,10 @@ Each part can run alone.
 | No IPv4 address, except the documentation ranges of RFC 5737 | the published pages | `docs-check` |
 | No path into a user's home directory; write `~` or `$HOME` | the published pages | `docs-check` |
 | No file name that ends in `-survey.md` | `docs/` | `docs-check` |
-| None of the process words in `PROCESS_WORDS` of [doc-hygiene-check.py](../../scripts/doc-hygiene-check.py) | `docs/`, except `docs/SPEC.md` and `docs/plans/` | `docs-check` |
+| None of the process words in `PROCESS_WORDS` of [doc-hygiene-check.py](../../scripts/doc-hygiene-check.py), and no "owner decision" or "queue item" followed by its number: state the rule itself. A phrase split over two lines is found too | `README.md`, `ROADMAP.md`, `AGENTS.md`, `CLAUDE.md` and `docs/`, except `docs/SPEC.md` and `docs/plans/` | `docs-check` |
 | An NXP document that a page cites is in the [references list](../references/README.md), and a cited revision equals the one there | `README.md` and `docs/` | `references-check`, part of `docs-check` |
 
-The published pages are `README.md`, `ROADMAP.md` and every Markdown file under `docs/`, tracked or not.
+The published pages are `README.md`, `ROADMAP.md`, the agent guides `AGENTS.md` and `CLAUDE.md`, and every Markdown file under `docs/`, tracked or not.
 
 - The host, address and path rules also read code blocks. The references check skips code blocks.
 - External links are not opened. Check them yourself.

@@ -84,7 +84,8 @@ What the run showed the configuration and the scripts must do:
   `DISTRO_FEATURES_BACKFILL_CONSIDERED`.
 - NXP's `fsl-imx-fb-minimal.conf` at the lock's meta-imx commit sets the
   obsolete `DISTRO_FEATURES_DEFAULT`. So the distro requires `poky.conf` and
-  carries over the settings it needs from `fsl-imx-base.inc`.
+  sets what it needs itself; the comment above each setting names a design
+  note, a page of the Yocto documentation or a layer file, or says MISSING.
 - The layer set includes meta-perl, which the layer configuration of meta-imx-sdk
   depends on, and meta-multimedia, for the `wireplumber` and `dvb-apps` bbappends
   of meta-imx.

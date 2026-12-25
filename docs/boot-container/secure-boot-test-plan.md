@@ -53,7 +53,7 @@ All of these run in the coverage job.
 | What | Test |
 |---|---|
 | Every fixture of section 2, with its stage and reason | `test/ahab_accept_test.sh` |
-| Policy and manifest: keys, contents, the floors for `fuse_version` and `sw_version` | `test/ahab_policy_test.sh` |
+| Policy and manifest: keys, contents, the hash of a second SRK table, the floors for `fuse_version` and `sw_version` | `test/ahab_policy_test.sh` |
 | Changed containers and key tables | `test/ahab_tamper_test.sh` |
 | Signing with test keys, the Cortex-M7 container included; the option table of the read-only `nxpele` wrapper | `test/ahab_sign_test.sh` |
 | Signing through a test HSM; no fallback to a key file; the test HSM's own refusals; its ML-DSA signatures on a plain message; a hybrid container, ECDSA P-384 and ML-DSA, signed through two test HSMs, with a changed byte in either signature refused | `test/ahab_hsm_test.sh` |

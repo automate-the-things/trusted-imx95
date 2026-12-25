@@ -42,7 +42,7 @@ ele_installer_sha256=a24f0e6be783a09281d44b0c2fb26ed719038387441e7ef325b9d4c5145
 # STAND-IN too.
 
 # NXP firmware-ele-imx 2.0.7 (the installer pinned above), file
-# mx95b0-ahab-container.img: a hash only, never the file (owner decision 1873,
-# queue item 480). The SHA-256 was computed from the container a platform-image
+# mx95b0-ahab-container.img: a hash only, never the file, by the
+# owner's decision (docs/boot-container/boot-image.md). The SHA-256 was computed from the container a platform-image
 # build deployed from that installer.
 ele_container_sha256=0758418cea02b4e284c005330ea4ee8312bf81cdbf81b3ac624085b5cd433d58

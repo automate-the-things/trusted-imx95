@@ -34,7 +34,7 @@ This page states facts only. What the Cortex-M7 does to the network on tamper is
   all for AON and WAKEUP; the device configuration has the full list.
 - The owners come from the patched `configs/other/mx95frdm-pro.cfg` (patches 0001 to 0004; 0004 only adds three
   fault lines to LM0's list and changes no owner), with the device
-  configuration's defines resolved. The check derives every owner from that file in each build (see
+  configuration's defines resolved. The check derives every owner from that file in each `make system-manager` build (see
   [What the check enforces](#what-the-check-enforces)) and also holds the owners against
   [`m7-grants.txt`](../../system-manager/m7-grants.txt) and [`ap-s-grants.txt`](../../system-manager/ap-s-grants.txt).
 
@@ -156,8 +156,8 @@ change a slice is set by the domain access control (IMX95RM §19.5).
   marks a control the map does not assign to one of the two HSIO slices.
 
 The fixed list and the default states match IMX95RM §19.3.10. The owners come from the patched
-configuration, checked in every build, so if a patch moves a slice to another agent, the map has to change in the
-same reviewed diff.
+configuration, checked in every `make system-manager` build, so if a patch moves a slice to another agent, the map has
+to change in the same reviewed diff.
 
 ## SCMI identifiers
 
@@ -166,7 +166,7 @@ Each numeric SCMI power-domain identifier equals the slice index above, for all 
 `DEV_SM_PD_WAKEUP` as `PWR_MIX_SLICE_IDX_<x>`, and `devices/MIMX95/drivers/fsl_power.h` lines 55-77 define
 `PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. The M7's one power-domain
 grant,
-`PD_M7` = 17, is checked in every build against [`m7-scmi.txt`](../../system-manager/m7-scmi.txt)
+`PD_M7` = 17, is checked in every `make system-manager` build against [`m7-scmi.txt`](../../system-manager/m7-scmi.txt)
 ([build.md](build.md), section 7c).
 
 ## Not recorded

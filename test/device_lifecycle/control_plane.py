@@ -88,7 +88,7 @@ elif verb == "enroll":
     print("enroll-01: enrolled")
 elif verb == "device-attest":
     if sys.argv[2] != "tpm":
-        refuse(f"device-attest-01 format {sys.argv[2]}: only tpm (ruling 927)")
+        refuse(f"device-attest-01 format {sys.argv[2]}: only tpm (docs/device-lifecycle/README.md)")
     if st["steps"] != ["endorse-01", "enroll-01"]:
         refuse("device-attest-01 before enroll-01")
     st["steps"].append("device-attest-01")

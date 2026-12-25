@@ -78,9 +78,9 @@ run fail "a venv inside the clone fails" "inside the clone" SPSDK_VENV="$inside"
 script=$real_script
 run fail "an installed 3.12.0 fails naming both versions" "3.12.0" SPSDK_VENV="$work/venv-old" -- --dry-run
 [[ $last == *"$pin"* ]] || bad "the mismatch message does not name the pin $pin: $last"
-run pass "the pinned version passes" "ruling 1234" SPSDK_VENV="$work/venv-pin" -- --dry-run
-count=$(grep -c 'ruling 1234' <<<"$last" || true)
-if [ "$count" -ge 4 ]; then ok "four steps each name ruling 1234"; else bad "expected 4 steps with ruling 1234, got $count: $last"; fi
+run pass "the pinned version passes" "provisioning station only" SPSDK_VENV="$work/venv-pin" -- --dry-run
+count=$(grep -c 'provisioning station only' <<<"$last" || true)
+if [ "$count" -ge 4 ]; then ok "four steps are each marked provisioning station only"; else bad "expected 4 steps marked provisioning station only, got $count: $last"; fi
 if [[ $last == *"ran none of these steps"* ]]; then ok "it says it runs no step"; else bad "it does not say it runs no step"; fi
 
 if [ -s "$log" ]; then bad "a device double was called: $(cat "$log")"; else ok "the device doubles were never called"; fi

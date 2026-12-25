@@ -63,8 +63,13 @@ d_links() {
 	done
 }
 
+# shared_rules FILE: the host, IP and path rules of docs-check. Prints nothing when they pass.
+shared_rules() { python3 "$ROOT/scripts/docs-check.py" --files "$1" 2>&1 || echo "refused by docs-check.py --files"; }
+
+# The local pattern refuses what the shared rules accept: any dotted quad, and /home/ inside a longer path.
 d_private() {
-	grep -qE '/home/|\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b' "$1" && echo "host, IP or /home path"
+	shared_rules "$1"
+	grep -qE '[^[:space:]]/home/|\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b' "$1" && echo "dotted quad or nested /home path"
 }
 
 d_all() {
@@ -166,7 +171,10 @@ ip_sections() {
 # The tag is cited once in the preamble and applies to every section.
 ip_tag() { grep -q 'lf-6.18.37-2.1.0' "$1" || echo "tag not cited"; }
 ip_words() { grep -inE '\b(shall|must|closes|fixes|resolves)\b|^>' <(unquote_banner "$1") || true; }
-ip_private() { grep -nE '/home/|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$1" || true; }
+ip_private() {
+	shared_rules "$1"
+	grep -nE '[^[:space:]]/home/|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$1" || true
+}
 
 if [ -f "$IP" ]; then pass "input-paths note exists"; else fail "input-paths note exists"; fi
 OUT=$(ip_headings "$IP"); if [ -z "$OUT" ]; then pass "input-paths note has every input heading"; else fail "input-paths note has every input heading: $OUT"; fi
@@ -231,6 +239,34 @@ for p in "d_words $DESIGN" "d_words $TR" "ip_words $IP"; do
 	quote_neg "$c" "$p" "quote right after the banner" '{ print } NR == 4 { print "> A quote." }'
 	quote_neg "$c" "$p" "banner with a wrong first line" 'NR == 3 { $0 = "> **State: NORMATIVE**" } { print }'
 	quote_neg "$c" "$p" "banner with a wrong second line" 'NR == 4 { $0 = $0 " More." } { print }'
+done
+rm -rf "$TMPD"
+
+# Block 7: private paths and addresses.
+# Negative: a line added to a temp copy of a note is found, for the reason given.
+private_neg() { # check page line reason
+	local out
+	{ cat "$2"; printf '%s\n' "$3"; } >"$TMPD/private.md"
+	out=$("$1" "$TMPD/private.md")
+	case "$out" in
+	*"$4"*) pass "negative: $1 refuses '$3': ${2##*/}" ;;
+	*) fail "negative: $1 refuses '$3': ${2##*/}: got '$out'" ;;
+	esac
+}
+TMPD=$(mktemp -d)
+for p in "d_private $DESIGN" "d_private $TR" "ip_private $IP"; do
+	c=${p%% *}
+	p=${p#* }
+	quad="dotted quad"
+	nested="nested /home path"
+	if [ "$c" = ip_private ]; then
+		quad=":host 192.0.2.10"
+		nested=":see src/home/notes"
+	fi
+	private_neg "$c" "$p" "see /home/someone/notes" ": a /home path"
+	private_neg "$c" "$p" "host 192.168.1.20" ": an IP address"
+	private_neg "$c" "$p" "host 192.0.2.10" "$quad"
+	private_neg "$c" "$p" "see src/home/notes" "$nested"
 done
 rm -rf "$TMPD"
 

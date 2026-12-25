@@ -175,6 +175,9 @@ mkpol() {
 mkpol "$pki/sgl.policy" 0 0x0 1 1
 mkpol "$pki/revoked.policy" 1 0x2 1 1
 mkpol "$pki/p1.policy" 0 0x0 0 0
+# The P1 policy with an anchor for a second SRK table, and with a NUL byte.
+{ cat "$pki/p1.policy"; printf 'PQC_SRK_TABLE_HASH='; printf 'A%.0s' {1..128}; echo; } >"$pki/p1-pqc.policy"
+{ cat "$pki/p1.policy"; printf '# \0\n'; } >"$pki/p1-nul.policy"
 # Zero-padded numbers, as policy-check.sh reads them: revoking index 1, and not.
 mkpol "$pki/revoked-hexpad.policy" 0x00001 0x00002 1 1
 mkpol "$pki/revoked-decpad.policy" 00001 00002 1 1
@@ -283,11 +286,17 @@ acc "N7: a zero-padded hex policy not revoking the used index passes 2.3" 0 n7 k
 acc "N7: a zero-padded decimal policy not revoking the used index passes 2.3" 0 n7 kept-decpad sgl "$P21" "$P22" "$P23" "accept: OK"
 acc "N8: fuse_version below the floor is rejected at 2.3" 1 n8 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "fuse_version MISMATCH"
 acc "N9: a revoke mask other than the policy's is rejected at 2.3" 1 n9 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "srk_revoke_mask MISMATCH"
+acc "a classical image under a policy with PQC_SRK_TABLE_HASH is rejected at 2.2" 1 p1 p1-pqc p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash"
+acc "a policy file with a NUL byte is rejected at 2.2 as policy" 1 p1 p1-nul p1 "$P21" "stage 2.2: REJECT policy: the policy file holds a NUL byte"
 
 # One stage alone: each later-stage fixture passes the stages before its own.
 run "$ACCEPT" --stage 2.3 "$pki/n2.bin" "$pki/p1.policy" "$pki/p1.yaml"
 check "--stage 2.3 alone passes N2 (its anchor is 2.2's)" 0 "$P23"
 case "$OUT" in *"accept: OK"*) fail "--stage prints no accept verdict" ;; *) pass "--stage prints no accept verdict" ;; esac
+run "$ACCEPT" --stage 2.2 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
+check "--stage 2.2 alone rejects a missing second SRK table as anchor" 1 "stage 2.2: REJECT anchor: pqc_srk_table_hash"
+run "$ACCEPT" --stage 2.3 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
+check "--stage 2.3 alone passes a missing second SRK table (its anchor is 2.2's)" 0 "$P23"
 run "$ACCEPT" --stage 2.2 "$pki/n8.bin" "$pki/sgl.policy" "$pki/sgl.yaml"
 check "--stage 2.2 alone passes N8 (its floor is 2.3's)" 0 "$P22"
 run "$ACCEPT" --stage 2.2 "$pki/n1.bin" "$pki/sgl.policy" "$pki/sgl.yaml"

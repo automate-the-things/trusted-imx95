@@ -60,8 +60,9 @@ provisional with the rest of this file. They fix no root, binding or wire format
 - The fTPM's EK derives from a seed in secure-world storage, not from the chip: wiping that storage changes the EK. Whether a
   copy of that storage carries the EK to another board depends on its encryption: OP-TEE encrypts its objects with keys
   derived from the hardware unique key, so if that key is bound to the chip, copied files do not decrypt on another
-  board, and whether the i.MX 95 port derives it from the enclave is **unconfirmed**
-  ([ftpm NV storage](../ftpm/README.md#nv-storage)). Copying the encrypted files is not the same as obtaining the
+  board. The pinned i.MX 95 port has the enclave derive that key, but whether its value is unique to the device is
+  **unconfirmed** ([ftpm NV storage](../ftpm/README.md#nv-storage)). That the enclave derives it is read from the source
+  (imx-optee-os `99f4089`, `core/drivers/crypto/ele/ele.c:723-742`) and has not been seen on a board. Copying the encrypted files is not the same as obtaining the
   decrypted seed: whoever holds the decrypted seed has the EK on any board. An EK alone is therefore never evidence of a particular chip, and a
   factory record of an EK is only as trustworthy as the place that made it.
 

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""doc-hygiene-check: the public docs/ tree holds design and how-to text only.
+"""doc-hygiene-check: the public docs hold design and how-to text only.
 
 Usage: doc-hygiene-check.py <root>
 
 Fails, naming file and line, on:
   - any file under docs/ whose name ends in -survey.md;
-  - process wording in docs/**/*.md (docs/SPEC.md and docs/plans/ excepted,
-    the row plans being written under the plan-before-lane process): the words
-    "ruling", "Tenant", "lane " and "owner item";
+  - process wording in README.md, ROADMAP.md, the agent guides AGENTS.md and
+    CLAUDE.md, and docs/**/*.md (docs/SPEC.md and docs/plans/ excepted,
+    the row plans being written under the plan-before-lane process): the words "ruling", "Tenant", "lane " and "owner item", and
+    "owner decision" or "queue item" with a number after it;
   - an internal host, an IP literal outside the documentation ranges, or a
-    /home/ path in docs/**/*.md (the rules of scripts/docs-check.py).
+    /home/ path in the same files (the rules of scripts/docs-check.py).
+
+A root page that is absent is no error. A process phrase split over two lines
+of a paragraph is found, on the line where it starts.
 
 Vendor documents are cited by document, revision and section only; this check
 cannot judge paraphrase, so it guards the wording that marks process notes.
@@ -31,7 +35,12 @@ PROCESS_WORDS = [
     (re.compile(r"\bTenant\b"), "process wording: Tenant"),
     (re.compile(r"\blane ", re.IGNORECASE), "process wording: lane"),
     (re.compile(r"\bowner items?\b", re.IGNORECASE), "process wording: owner item"),
+    # Only with a number: "an owner decision" in a sentence is plain text.
+    (re.compile(r"\bowner decisions?\s+#?\d", re.IGNORECASE), "process wording: owner decision number"),
+    (re.compile(r"\bqueue items?\s+#?\d", re.IGNORECASE), "process wording: queue item number"),
 ]
+# The published pages outside docs/.
+ROOT_PAGES = ("README.md", "ROADMAP.md") + docs_check.AGENT_GUIDES
 # The owner's text: its words are not this check's to change.
 WORD_EXEMPT = {os.path.join("docs", "SPEC.md")}
 # Row plans are written under the plan-before-lane process; the vendor-text
@@ -54,10 +63,15 @@ def doc_files(root):
     return out
 
 
+def root_pages(root):
+    """The ROOT_PAGES that <root> has."""
+    return [n for n in ROOT_PAGES if os.path.isfile(os.path.join(root, n))]
+
+
 def findings(root):
-    """(path, line number or 0, rule) for every breach under <root>/docs."""
+    """(path, line number or 0, rule) for every breach in the root pages and under <root>/docs."""
     found = []
-    for rel in doc_files(root):
+    for rel in root_pages(root) + doc_files(root):
         if rel.endswith("-survey.md"):
             found.append((rel, 0, "a survey note (*-survey.md) in the public docs"))
         if not rel.endswith(".md"):
@@ -66,8 +80,11 @@ def findings(root):
             lines = f.read().splitlines()
         for i, line in enumerate(lines, 1):
             if not word_exempt(rel):
+                # The next line of the paragraph, joined, shows a phrase split over the two.
+                after = lines[i].lstrip(" \t>") if i < len(lines) else ""
+                joined = f"{line.rstrip()} {after}" if after else line
                 for rx, rule in PROCESS_WORDS:
-                    if rx.search(line):
+                    if rx.search(line) or any(m.start() < len(line.rstrip()) for m in rx.finditer(joined)):
                         found.append((rel, i, rule))
             for rule in docs_check.hygiene(line):
                 found.append((rel, i, rule))
@@ -88,7 +105,7 @@ def main(argv):
     if found:
         print(f"doc-hygiene-check: FAIL, {len(found)} finding(s)")
         return 1
-    print(f"doc-hygiene-check: OK ({len(doc_files(root))} files under docs/)")
+    print(f"doc-hygiene-check: OK ({len(doc_files(root))} files under docs/, {len(root_pages(root))} at the root)")
     return 0
 
 
