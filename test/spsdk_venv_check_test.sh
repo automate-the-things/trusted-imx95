@@ -59,11 +59,11 @@ esac
 EOF
 chmod +x "$bin/python3"
 
-run() { # run NAME CHECK-OUTPUT [CHECK-STATUS [NXPIMAGE-STATUS]]: build a venv named NAME with pip check printing CHECK-OUTPUT
+run() { # run NAME CHECK-OUTPUT [CHECK-STATUS [NXPIMAGE-STATUS [NXPIMAGE-VERSION]]]: build a venv named NAME with pip check printing CHECK-OUTPUT
 	venv="$work/venv-$1"
-	log="$work/$1.log"
+	log="$work/${1//\//-}.log"
 	: >"$log"
-	out=$(PATH="$bin:$PATH" SPSDK_VENV="$venv" FAKE_LOG="$log" FAKE_PIN="$pin" FAKE_CHECK="$2" \
+	out=$(PATH="$bin:$PATH" SPSDK_VENV="$venv" FAKE_LOG="$log" FAKE_PIN="${5:-$pin}" FAKE_CHECK="$2" \
 		FAKE_CHECK_RC="${3:-}" FAKE_NXP_RC="${4:-0}" bash "$script" 2>&1)
 	rc=$?
 }
@@ -83,6 +83,19 @@ expect_fail() { # expect_fail NAME WORD: rc 1, output names WORD, venv removed
 		bad "$1: output lacks '$2': $out"
 	elif [ -e "$venv" ]; then
 		bad "$1: the failed venv was left at $venv"
+	else
+		ok "$1"
+	fi
+}
+expect_refused() { # expect_refused NAME WORD FILE: rc 1, output names WORD, FILE is kept and pip installed nothing
+	if [ "$rc" != 1 ]; then
+		bad "$1: rc=$rc want 1: $out"
+	elif [[ $out != *"$2"* ]]; then
+		bad "$1: output lacks '$2': $out"
+	elif [ ! -e "$3" ]; then
+		bad "$1: $3 was removed"
+	elif [ -s "$log" ]; then
+		bad "$1: pip installed into $venv"
 	else
 		ok "$1"
 	fi
@@ -140,6 +153,52 @@ expect_ok "an allowed finding under status 1 keeps the venv"
 
 run nxpfail "" "" 3
 expect_fail "nxpimage --version exiting nonzero fails and removes the fresh venv" "exited 3"
+
+run nxpother "" "" 0 3.14.0
+expect_fail "nxpimage reporting another version fails and removes the fresh venv" "reports 'nxpimage, version 3.14.0'"
+
+# An existing venv is only checked: a wrong nxpimage is named and the venv stays.
+existing() { # existing NAME VERSION STATUS: a venv whose nxpimage reports VERSION and exits STATUS
+	mkdir -p "$work/venv-$1/bin"
+	printf '#!/bin/sh\necho "nxpimage, version %s"\nexit %s\n' "$2" "$3" >"$work/venv-$1/bin/nxpimage"
+	chmod +x "$work/venv-$1/bin/nxpimage"
+}
+existing oldfail "$pin" 4
+run oldfail ""
+expect_refused "an existing venv whose nxpimage exits nonzero is refused and kept" "exited 4" "$venv/bin/nxpimage"
+existing oldother 3.14.0 0
+run oldother ""
+expect_refused "an existing venv with another SPSDK version is refused and kept" \
+	"reports 'nxpimage, version 3.14.0'" "$venv/bin/nxpimage"
+
+# A directory that is no venv is refused and left as it is.
+mkdir "$work/venv-foreign"
+: >"$work/venv-foreign/keep"
+run foreign ""
+expect_refused "a directory that holds something else is refused and kept" "exists but holds no nxpimage" "$venv/keep"
+if [ "$(id -u)" = 0 ]; then
+	echo "skip: a directory that cannot be listed (root lists every directory)"
+else
+	mkdir "$work/venv-unlisted"
+	: >"$work/venv-unlisted/keep"
+	chmod 000 "$work/venv-unlisted"
+	run unlisted ""
+	chmod 700 "$work/venv-unlisted"
+	expect_refused "a directory that cannot be listed is refused and kept" "cannot list $venv" "$venv/keep"
+fi
+
+# The script refuses a venv inside its own clone; the clone here is a scratch copy.
+clone="$work/venv-clone"
+mkdir -p "$clone/scripts"
+cp -R "$ROOT/scripts/ahab" "$clone/scripts/ahab"
+script="$clone/scripts/ahab/spsdk-venv.sh"
+run clone/inside ""
+expect_refused "a venv inside the clone is refused" "is inside the clone" "$script"
+if [ -e "$venv" ]; then
+	bad "a refused venv inside the clone is not created: $venv exists"
+else
+	ok "a refused venv inside the clone is not created"
+fi
 
 [ "$fails" -eq 0 ] || {
 	echo "$fails failure(s)"
