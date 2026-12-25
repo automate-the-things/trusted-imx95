@@ -3,18 +3,84 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-The host commands of the `manifest-board-layers` row. Both only read files and never touch a board, a TPM or the enclave.
-The board script `scripts/manifest-board-layers/collect-layers.sh` and its arguments are in
-[board-validation.md](board-validation.md).
+The commands of the `manifest-board-layers` row. One runs on the board: it reads the enclave, the firmware TPM and the
+kernel's lists, and writes one new directory. The others run on a host, only read files and never touch a board, a TPM
+or the enclave. The steps for the board are in [board-validation.md](board-validation.md).
 
 | Command | Runs on | Purpose |
 |---|---|---|
+| [`collect-layers.sh`](#collect-layerssh) | board (Cortex-A55 Linux) | Write a capture of the evidence for one nonce |
 | [`make manifest-evidence-capture-check MBL_CAPTURE=<dir>`](#make-manifest-evidence-capture-check) | host | Check a capture of the evidence for one nonce |
 | [`manifest-evidence-capture-check.py`](#manifest-evidence-capture-checkpy) | host | The script behind that target |
 
-`scripts/manifest-board-layers/collect-layers.sh` writes ten of the twelve files of such a capture; the operator adds the
-two fuse readings. It has not been run on the board, and no capture of the board is stored. The captures under `test/fixtures/manifest-evidence/`
-are synthetic. The quotes under `test/testdata/manifest-evidence-quote/` were written by `tpm2_quote` with a software TPM.
+`collect-layers.sh` writes ten of the [twelve files](#the-capture-directory) of a capture; the operator adds the two fuse
+readings. It has not been run on the board, and no capture of the board is stored. The captures under
+`test/fixtures/manifest-evidence/` are synthetic. The quotes under `test/testdata/manifest-evidence-quote/` were written by
+`tpm2_quote` with a software TPM.
+
+## collect-layers.sh
+
+`scripts/manifest-board-layers/collect-layers.sh` takes the enclave attestation, the firmware TPM's endorsement key (EK)
+and a quote over the nonce, copies the event log, the IMA list and the EK certificate, and writes them as one new
+directory. It verifies nothing and creates no key.
+
+```text
+ELE_ATTEST_CMD="<tmpfs>/ele_client attest" COLLECT_EVIDENCE_CMD="<tmpfs>/collect-evidence.sh" \
+  <tmpfs>/collect-layers.sh --nonce HEX32 --response-version N --ek-handle 0x81HHHHHH --ek-template NAME \
+  --quote-key CONTEXT --pcrs SELECTION --ek-cert FILE [--event-log PATH] [--ima-list PATH] -o OUT_DIR
+```
+
+It takes no positional argument. A flag given twice keeps the last value. A value that holds a control character is
+refused. There is no help flag: any unknown argument prints the usage line and exits 2.
+
+| Flag | Value | Default | Required |
+|---|---|---|---|
+| `--nonce` | the verifier's nonce, exactly 32 lowercase hex digits (16 bytes) | none | yes |
+| `--response-version` | the version of the enclave's attestation response, `2` or `3` | none | yes |
+| `--ek-handle` | the EK's persistent handle, `0x81000000` to `0x81FFFFFF`, eight hex digits | none | yes |
+| `--ek-template` | a name for the EK template, 1 to 64 characters of `A-Z a-z 0-9 . _ -` | none | yes |
+| `--quote-key` | the key that signs the quote: a persistent handle in the same range, or a readable context file. The key must exist | none | yes |
+| `--pcrs` | the registers to quote: a bank, a colon and registers `0` to `23` separated by commas, with `+` between banks, such as `sha256:0,1,2+sha1:10`. The banks are `sha1`, `sha256`, `sha384`, `sha512`, `sha3_256`, `sha3_384` and `sha3_512` | none | yes |
+| `--ek-cert` | a readable file that holds the EK certificate in DER. The collector copies it and does not check its format | none | yes |
+| `--event-log` | the boot event log, a readable file | `/sys/kernel/security/tpm0/binary_bios_measurements` | no |
+| `--ima-list` | the IMA measurement list, a readable file | `/sys/kernel/security/ima/binary_runtime_measurements` | no |
+| `-o` | the directory to write. It must not exist, not even as a link; its parent must be a directory in which the collector can create one. Slashes at the end are dropped | none | yes |
+
+| Variable | Value | Default | Required |
+|---|---|---|---|
+| `COLLECT_EVIDENCE_CMD` | the command that runs [collect-evidence.sh](../device-lifecycle/cli.md#collect-evidencesh), split on spaces. The collector passes it the nonce, the response version, the two EK values and an output file | none | yes |
+| `ELE_ATTEST_CMD` | the attestation command, which `collect-evidence.sh` runs; [its page](../device-lifecycle/cli.md#collect-evidencesh) describes it | none | yes |
+
+**Output.** On success, `collect-layers: wrote OUT_DIR (add fuses-before.txt and fuses-after.txt)` on stdout, and OUT_DIR
+with mode 0700. The files are those of [the capture directory](#the-capture-directory) without the two fuse readings. The
+collector's own message for a refusal or a failed step is one `collect-layers: <reason>` line on stderr; the command that
+failed can print more. OUT_DIR is built as a hidden temporary directory beside it and renamed last, so a run that fails
+leaves no OUT_DIR.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | OUT_DIR was written |
+| 1 | A step failed: the evidence bundle, `tpm2_quote`, `tpm2_readpublic`, a copy, an empty output file, the temporary directory or the rename. The message is `step failed: <step>; no capture was written` |
+| 2 | Refused before any step ran: a missing, unknown or malformed argument, an unset variable, a file that cannot be read, an OUT_DIR that exists or a parent that is not a directory |
+| 129, 130, 143 | Stopped by SIGHUP, SIGINT or SIGTERM. The temporary directory is removed |
+
+A refusal of `collect-evidence.sh`, which exits 2 there, is a failed step here and exits 1.
+
+**Needs.** `bash`, coreutils, `tpm2_quote` and `tpm2_readpublic` (tpm2-tools), `collect-evidence.sh` and the enclave client.
+No image recipe installs the collector.
+
+**Example.** `/run/m3` stands for a directory on a tmpfs of the board that already holds the two collectors, the client, a
+context file of the quoting key and the EK certificate. The key, the registers and the certificate are placeholders:
+[board-validation.md](board-validation.md) names what is still open about them.
+
+```bash
+ELE_ATTEST_CMD="/run/m3/ele_client attest" COLLECT_EVIDENCE_CMD="/run/m3/collect-evidence.sh" \
+  /run/m3/collect-layers.sh --nonce 00112233445566778899aabbccddeeff --response-version 2 \
+  --ek-handle 0x81010001 --ek-template rsa2048 --quote-key /run/m3/ak.ctx --pcrs sha256:0,1,2 \
+  --ek-cert /run/m3/ek-cert.der -o /run/m3/capture
+```
+
+In use, the nonce is a fresh one the verifier chose, never a fixed value.
 
 ## make manifest-evidence-capture-check
 
