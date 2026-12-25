@@ -138,7 +138,7 @@ has secure-key-handling/architecture.md "Security constraints" \
 # EK portability depends on chip-bound storage encryption; it is never asserted.
 has device-lifecycle/architecture.md "Security constraints" \
 	"Whether a copy of that storage carries the EK to another board depends on its encryption" \
-	"whether the i.MX 95 port derives it from the enclave is **unconfirmed**" \
+	"The pinned i.MX 95 port has the enclave derive that key, but whether its value is unique to the device is **unconfirmed**" \
 	"Copying the encrypted files is not the same as obtaining the decrypted seed"
 dl=$(section "$DOCS/device-lifecycle/architecture.md" "Security constraints")
 expect "device-lifecycle does not assert that a storage copy carries the EK" \
@@ -182,6 +182,9 @@ weakened "RNG readiness assumed" secure-key-handling/architecture.md "Security c
 weakened "EK portability made unconditional" device-lifecycle/architecture.md "Security constraints" \
 	"board depends on its encryption" "board whatever its encryption" \
 	"Whether a copy of that storage carries the EK to another board depends on its encryption"
+weakened "unconfirmed uniqueness of the hardware unique key dropped" device-lifecycle/architecture.md "Security constraints" \
+	", but whether its value is unique to the device is" "" \
+	"but whether its value is unique to the device is **unconfirmed**"
 
 # Each provisioning record carries a station signature by an HSM-held key over the
 # whole record, the stated minimum; the envelope is go-trusted-platform's.

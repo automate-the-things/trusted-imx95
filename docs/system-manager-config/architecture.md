@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This page is the detail of the `system-manager-config` row of [SPEC.md](../SPEC.md): what the System Manager
-configuration must hold, how each patch changes NXP's file, and how the build checks it. SPEC.md wins over this page.
+configuration must hold, how each patch changes NXP's file, and how `make system-manager` checks it. SPEC.md wins over this page.
 Vendor facts cite a document and section listed in [references/README.md](../references/README.md). A fact those
 documents do not give is under [Missing](#missing); a choice still to be made is under
 [Open questions](#open-questions). The commands are in [cli.md](cli.md).
@@ -25,7 +25,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
   [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
   are the accepted configuration.
-- Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
+- Both [build routes](#build-routes-and-gates) apply the same four patches, and every `make system-manager`
+  build runs the gates listed there. The image recipe only applies the patches.
 - Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
   imx-sm whose patched M7 block is the committed allowlist, the grants that allowlist gives the Cortex-M7, and the
@@ -57,7 +58,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   ([SPEC.md](../SPEC.md), Boundaries); this page links to it and does not restate it.
 - [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt) is the contract with trusted-firmware's
   `frdm-imx95-m7` profile: every SCMI permission the M7 agent holds, with its number, as the generated
-  `config_scmi.h` gives it. Every build checks the generated table against it ([build.md](build.md), section 7c).
+  `config_scmi.h` gives it. Every `make system-manager` build checks the generated table against it
+  ([build.md](build.md), section 7c).
   The profile may request only what it lists; checking the profile against it is trusted-firmware's row.
 
 ## Power domains and PHYs
@@ -82,7 +84,7 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 These are this project's design constraints on the System Manager configuration, not vendor statements and not
 configuration values taken from a reference. A configuration, build or board step that breaks one stops; none of them
 is waived for a test. A line marked *proposed* is not approved by the owner yet, and its question is still open. Where
-the build does not check a constraint, the line says so, and that gap is open. The
+`make system-manager` does not check a constraint, the line says so, and that gap is open. The
 A55-side rules on the secure world (what the secure and non-secure A55 agents may hold, the secure window, debug) are
 in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints) and are not restated here.
 
@@ -121,8 +123,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 ### Agent rights
 
-- Rights are deny by default: an agent holds only the grants on the reviewed list. The build checks this for the M7
-  block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 1) and for the secure A55 agent, `AP-S`
+- Rights are deny by default: an agent holds only the grants on the reviewed list. Every `make system-manager`
+  build checks this for the M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 1) and for the secure A55 agent, `AP-S`
   ([`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt)). A list for `AP-NS` is open.
 - The non-secure A55 agent (AP-NS) holds the system power protocol and the M7 machine (`LMM_1`) at notify or less:
   Linux never resets or powers off the system, and never boots, stops, suspends or re-vectors the M7 (*proposed*).
@@ -172,10 +174,10 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   tool for it, not the answer.
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
   `nodbg` (*proposed*).
-- No `test` keys or test-only APIs for any agent in a production configuration. The build checks the M7 block
-  ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
-  [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the build as an unlisted line; the
-  list holds one, `test=0` on its mailbox line. No check refuses a `test` key on `AP-NS`, and that gap is open.
+- No `test` keys or test-only APIs for any agent in a production configuration. Every `make system-manager` build checks the
+  M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
+  [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the `make system-manager` build as an
+  unlisted line; the list holds one, `test=0` on its mailbox line. No check refuses a `test` key on `AP-NS`, and that gap is open.
 - The System Manager's debug UART reveals M33 program counters and enclave reset causes; the product carrier does not
   expose it, and System Manager logs go over SCMI only to the agents that need them (*proposed*).
 - The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is
@@ -249,8 +251,8 @@ to `sys_reset`, and nothing else: `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_SW
    `lm_reset` to `sys_reset` or `sys_shutdown`.
 2. The patch is pinned: `sm.lock` carries the patches' digest (`sm_patch_sha256`) and the patched file's
    (`sm_patched_config_sha256`); `scripts/sm-build.sh` refuses to build on a mismatch.
-3. On the patched file `scripts/sm-fault-posture-check.py --strict` reports the four M7 faults closed, in every build
-   ([fault-posture.md](fault-posture.md)).
+3. On the patched file `scripts/sm-fault-posture-check.py --strict` reports the four M7 faults closed, in every
+   `make system-manager` build ([fault-posture.md](fault-posture.md)).
 4. Two `make system-manager` builds produce a byte-identical `m33_image.bin`.
 5. On the board (step B4 of [docs/plans/379.md](../plans/379.md), not done): an M7 that stops serving `WDOG5`, or
    locks up, resets the whole system, and LM1 does not restart alone.
@@ -258,8 +260,8 @@ to `sys_reset`, and nothing else: `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_SW
 ### Revert
 
 Drop patch 0001 and restore the two `sm.lock` digests. The four faults are then `lm_reset` again, which the fault
-posture check reports as not closed, so its `--strict` run stops the build until the posture check's closing values
-change as well.
+posture check reports as not closed, so its `--strict` run stops the `make system-manager` build until the posture check's
+closing values change as well.
 
 ## M7 grant delta (patch 0002)
 
@@ -282,8 +284,8 @@ Kept: `CHANNEL db=0 ... type=a2p, test=default`. The configuration tool needs a 
 is the one `test` key allowed in the M7 block. The others go because production builds carry no `test` keys or
 test-only APIs. What the M7 keeps is the allowlist below, checked against the patched PRO file.
 
-The M7 keeps full rights on its own performance domain (`PERF_M7`), and every build checks that. Whether the firmware
-needs them is shown by board step B3 of [docs/plans/379.md](../plans/379.md), not done.
+The M7 keeps full rights on its own performance domain (`PERF_M7`), and every `make system-manager` build checks that.
+Whether the firmware needs them is shown by board step B3 of [docs/plans/379.md](../plans/379.md), not done.
 
 ### Acceptance criteria
 
@@ -304,7 +306,7 @@ needs them is shown by board step B3 of [docs/plans/379.md](../plans/379.md), no
 
 Drop patch 0002, restore the two `sm.lock` digests, and regenerate the allowlist
 (`scripts/sm-grants-check.sh --print` with `system-manager/m7-grants.txt`) from the file the other patches leave; the
-build's `test` key check then fails on the M7 block until that check changes as well.
+`test` key check of `make system-manager` then fails on the M7 block until that check changes as well.
 
 ## Secure window delta (patch 0003)
 
@@ -322,8 +324,8 @@ keeps `DDR READONLY` over `0x080000000` to `0x089FFFFFF` and `0x08E000000` to `0
 
 ### Acceptance criteria
 
-1. `scripts/sm-grants-check.sh --secure-window` passes on the patched file in every build, and fails on any non-`AP-S`
-   DDR grant that overlaps the window.
+1. `scripts/sm-grants-check.sh --secure-window` passes on the patched file in every `make system-manager` build, and
+   fails on any non-`AP-S` DDR grant that overlaps the window.
 2. `test/sm_build_test.sh` keeps the four unpatched lines, under their domain headers, as a fixture that must fail,
    and checks that 0003 turns them into a passing file and changes only `DDR` lines. It does not check which domain
    the lines belong to.
@@ -356,14 +358,14 @@ else.
 1. `test/sm_build_test.sh` checks offline that 0004 only adds lines, that they are exactly these three faults, each on
    `sys_reset`, and that `sm.lock` names 0004 and carries the patches' digest.
 2. On the file with 0001 to 0004 applied, `scripts/sm-fault-posture-check.py --strict` exits 0 with every fault
-   closed, in every build ([fault-posture.md](fault-posture.md)).
+   closed, in every `make system-manager` build ([fault-posture.md](fault-posture.md)).
 3. `make system-manager` applies the four patches and builds twice; it is also the check that the configuration tool
    accepts the three names on this board file.
 
 ### Revert
 
 Drop 0004 and restore the two `sm.lock` digests. The three faults are then open again in the posture check, whose
-`--strict` run stops the build.
+`--strict` run stops the `make system-manager` build.
 
 ## Missing
 

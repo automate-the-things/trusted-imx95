@@ -198,7 +198,7 @@ symbols, and the two rollback-counter functions are the weak stubs.
 it and not `CFG_INSECURE=y`.
 
 It does not refuse the upstream default TA signing key: the `n` build signs the PKCS#11 TA with `keys/default_ta.pem`
-too (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner key is needed. The ELE derives the hardware unique key on the board; that it does so is part of step (c).
+too (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner key is needed. The ELE derives the hardware unique key (`core/drivers/crypto/ele/ele.c:723-742`), and OP-TEE panics if that fails; that the call succeeds on the board, and that the key is unique to the device, are **unconfirmed**.
 
 **`CFG_ENABLE_EMBEDDED_TESTS=n`.** Removes the core's internal test PTAs and the TA heap allocator test (the table
 above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) compiles mbedTLS's

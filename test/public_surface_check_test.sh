@@ -7,8 +7,9 @@
 # --freeze-record prints a record of a tree and writes nothing, and refuses a
 # bad release name and a tree it cannot record. A scratch tree that holds its
 # own record passes; one that then drops a surface, changes a major, or edits or
-# removes a recorded golden fails, as does a malformed record. The repository
-# holds no record.
+# removes a recorded golden fails, as does a malformed record. A record that is
+# not a regular file of the tree is refused. The repository is held to the
+# checks of the tree it is, with a record or without one.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -102,10 +103,17 @@ refused() {
 }
 
 run python3 -I "$CHK" "$ROOT"
-check "the repository keeps its public surface list" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks"
-expect "the repository prints pre-freeze on each check line" marked
-expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+if [ -e "$ROOT/$FREEZE" ] || [ -L "$ROOT/$FREEZE" ]; then
+	check "the repository keeps its public surface list and its freeze record" 0 \
+		"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" \
+		"ok F1 no removal" "ok F2 majors" "ok F3 golden digests" "public-surface-check: OK (6 checks"
+	lacks "the repository prints no pre-freeze" "pre-freeze"
+else
+	check "the repository keeps its public surface list" 0 \
+		"ok L1 surfaces" "ok L2 vendor pins" "ok G1 goldens" "public-surface-check: OK (3 checks"
+	expect "the repository prints pre-freeze on each check line" marked
+	expect "the repository holds no freeze record" test ! -e "$ROOT/$FREEZE"
+fi
 
 t="$TMP_ROOT/ok"
 tree "$t"
@@ -271,6 +279,31 @@ tree "$t"
 : >"$t/$GOLDEN/station-record/v1/"$'a\nb.json'
 refused "--freeze-record on a control character in a golden's name exits 1" 1 "has a control character in its name" r1 "$t"
 
+t="$TMP_ROOT/rec-empty"
+tree "$t"
+mkdir "$t/$GOLDEN/evidence-bundle/v1/empty"
+refused "--freeze-record on an empty case directory exits 1" 1 \
+	"$GOLDEN/evidence-bundle/v1/empty is an empty directory" r1 "$t"
+
+t="$TMP_ROOT/rec-empty-deep"
+tree "$t"
+mkdir -p "$t/$GOLDEN/evidence-bundle/v1/case/empty"
+refused "--freeze-record on an empty directory one level deeper exits 1" 1 \
+	"$GOLDEN/evidence-bundle/v1/case/empty is an empty directory" r1 "$t"
+
+t="$TMP_ROOT/rec-empty-link"
+tree "$t"
+mkdir "$t/empty"
+ln -s ../../../../../empty "$t/$GOLDEN/evidence-bundle/v1/link"
+refused "--freeze-record on a link to an empty directory exits 1" 1 "v1/link is a symbolic link" r1 "$t"
+lacks "a link to an empty directory is one fault" "is an empty directory"
+
+t="$TMP_ROOT/rec-nofile"
+tree "$t"
+rm -r "${t:?}/$GOLDEN"
+mkdir -p "$t/$GOLDEN/evidence-bundle/v1/empty" "$t/$GOLDEN/station-record/v1/empty"
+refused "--freeze-record on goldens that hold no file exits 1" 1 "$GOLDEN holds no file" r1 "$t"
+
 # A tree that holds a record.
 
 t="$TMP_ROOT/frozen"
@@ -279,6 +312,30 @@ run python3 -I "$CHK" "$t"
 check "a tree that holds its own record passes" 0 "ok F1 no removal" "ok F2 majors" "ok F3 golden digests" \
 	"public-surface-check: OK (6 checks"
 lacks "a tree that holds a record is not pre-freeze" "pre-freeze"
+
+ln -s frozen "$TMP_ROOT/frozen-link"
+run python3 -I "$CHK" "$TMP_ROOT/frozen-link"
+check "a link to a tree that holds its own record passes" 0 "public-surface-check: OK (6 checks"
+
+# The record has to be a regular file of the tree. The same record passes as a
+# file, so each case below fails only because of the link.
+
+t="$TMP_ROOT/linked-record"
+tree "$t"
+cp "$TMP_ROOT/frozen/$FREEZE" "$t/$FREEZE"
+run python3 -I "$CHK" "$t"
+check "another tree's record passes as a regular file" 0 "public-surface-check: OK (6 checks"
+rm "$t/$FREEZE"
+ln -s "$TMP_ROOT/frozen/$FREEZE" "$t/$FREEZE"
+run python3 -I "$CHK" "$t"
+check "a record that is a link to another tree's record exits 2" 2 "$FREEZE is not a regular file of the tree"
+
+t="$TMP_ROOT/linked-surface"
+frozen "$t"
+mv "$t/public-surface" "$TMP_ROOT/surface-target"
+ln -s "$TMP_ROOT/surface-target" "$t/public-surface"
+run python3 -I "$CHK" "$t"
+check "a record in a linked public-surface directory exits 2" 2 "$FREEZE is not a regular file of the tree"
 
 t="$TMP_ROOT/frozen-nolist"
 frozen "$t"
@@ -415,11 +472,11 @@ check "a record that is not UTF-8 exits 2" 2 "$FREEZE: not UTF-8"
 rm "$t/$FREEZE"
 mkdir "$t/$FREEZE"
 run python3 -I "$CHK" "$t"
-check "a record that is a directory exits 2" 2 "$FREEZE"
+check "a record that is a directory exits 2" 2 "$FREEZE is not a regular file of the tree"
 
 rmdir "$t/$FREEZE"
 ln -s gone "$t/$FREEZE"
 run python3 -I "$CHK" "$t"
-check "a record that is a dangling link exits 2" 2 "$FREEZE"
+check "a record that is a dangling link exits 2" 2 "$FREEZE is not a regular file of the tree"
 
 finish

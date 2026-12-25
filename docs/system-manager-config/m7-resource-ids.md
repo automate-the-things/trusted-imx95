@@ -28,7 +28,7 @@ The repository's delta is [`system-manager/patches/`](../../system-manager/patch
 reactions (B lines 433, 434, 436, 437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404,
 412), patches 0003 and 0004 do not touch the M7 block (0004 adds three fault lines to LM0's list, before it).
 [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after the four patches and is the
-file `scripts/sm-grants-check.sh` holds every build to.
+file `scripts/sm-grants-check.sh` holds every `make system-manager` build to.
 
 ## 2. The M7 logical machine
 
@@ -146,12 +146,12 @@ CAN, UART and timer clocks come with their resources (`CLK_CAN1`, listed in
 - The M7 has both `LPUART3` and `LPUART7` (B 404, 405).
 - The M7 has all four pins: `GPIO_IO14`, `GPIO_IO15`, `GPIO_IO36` and `GPIO_IO37` (B 420-423).
 - Patch 0002 removes the M7's test grants, so the patched file has fewer M7 lines than the board file. The result is
-  [`m7-grants.txt`](../../system-manager/m7-grants.txt), which every build checks.
+  [`m7-grants.txt`](../../system-manager/m7-grants.txt), which every `make system-manager` build checks.
 
 ## 8. Not recorded here
 
 - The numeric identifiers are not in any board or device configuration file. Those of every SCMI permission the M7
   holds, clocks and `PERF_M7` included, are in [`m7-scmi.txt`](../../system-manager/m7-scmi.txt), taken from the
-  pinned headers and checked in every build ([build.md](build.md), section 7c). This page gives no reset-domain
+  pinned headers and checked in every `make system-manager` build ([build.md](build.md), section 7c). This page gives no reset-domain
   identifiers: the M7 holds no reset-domain permission.
 - The definitions of `MU8_B` and `V2X_SHE1` are in mix files not listed in section 1.

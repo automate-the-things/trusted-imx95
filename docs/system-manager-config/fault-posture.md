@@ -8,7 +8,7 @@ watchdog owner and safety type beside the value that `scripts/sm-fault-posture-c
 The verdicts come from the configuration file. No fault reaction has been run on a board.
 
 The checker is `scripts/sm-fault-posture-check.py` (python3, stdlib only,
-offline); its tests are `test/sm_fault_posture_check_test.sh`. It gates the build:
+offline); its tests are `test/sm_fault_posture_check_test.sh`. It gates `make system-manager`:
 `scripts/sm-build.sh` runs it as `--strict --lock <lock> <patched cfg>` on each tree, after the power-domain map
 check and before `make`, and any exit but 0 stops the build ([build.md](build.md) section 1).
 
@@ -20,7 +20,7 @@ check and before `make`, and any exit but 0 stops the build ([build.md](build.md
   `37d8f4c2…1d63`, equal to `sm_config_sha256`. After
   `system-manager/patches/0001` to `0004` applied in name order with
   `git apply`, it has `02a86405…38a2`, equal to `sm_patched_config_sha256`.
-  The build checks both.
+  Every `make system-manager` build checks both.
 - **Syntax**, `sm/doc/config.md` at that commit:
   - lines 711-757, the configtool commands; `LMn` (727-736) opens an LM
     section and takes `name=` and `safe=`; line 733 gives the safety type as

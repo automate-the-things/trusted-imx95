@@ -11,7 +11,7 @@ build setting and touches no board. Python 3, standard library only.
 The lock pins mode 0, no debug monitor, for the product image.
 Mode 2, NXP's default, is for development builds only, which are never signed with the production key.
 
-Every build runs it. `scripts/sm-build.sh` builds each of its two trees with `make V=1`, keeps the output as
+Every `make system-manager` build runs it. `scripts/sm-build.sh` builds each of its two trees with `make V=1`, keeps the output as
 `build-<n>.log` beside the tree, then runs
 `scripts/sm-monitor-check.py --lock <lock> --tree <tree> --log <build-n.log>` and stops on any exit but 0, so a build
 whose map, ELF, image or compiler command lines disagree with the lock's `sm_monitor_mode` fails. A passing build's

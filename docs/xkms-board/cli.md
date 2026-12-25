@@ -240,7 +240,7 @@ each one proves. `<board>` is the one positional argument.
 | `--server <url>` | `XKMS_SERVER` | xkmsctl's own | xkmsd's URL or socket path |
 | `--ctl <path>` | `XKMS_CTL` | `xkmsctl` | the client program |
 | `--ctl-args "<args>"` | `XKMS_CTL_ARGS` | none | more client arguments, split at spaces |
-| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs, ledgers and test certificates; private test keys are made there and removed, but a killed run can leave one, so keep it private. `functional.sh` does not start when `ca.key`, `s.key`, `c.key`, `exported.bin` or `refused.bin` is already there |
+| `--work <dir>` | `XKMS_WORK` | a new temporary directory | logs, ledgers and test certificates; private test keys are made there and removed, but a killed run can leave one, so keep it private. `functional.sh` does not start when `ca.key`, `s.key`, `c.key`, `exported.bin` or `refused.bin` is already there. The soak and the write sets use the file names `<set>.ca.key` there and delete them, so keep no file of that name in it |
 | `--unseal-file <file>` | `XKMS_UNSEAL_FILE` | none | unseal after each restart; the same rules as for the deploy |
 | `--dry-run` | | off | print the plan; contact nothing |
 | `-h`, `--help` | | | print the usage |
@@ -264,7 +264,7 @@ Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
 | --- | --- |
 | 0 | PASS, or `powerloss.sh` skipped |
 | 1 | FAIL or CRITICAL; also, in most scripts, one of the script's own options given without its value |
-| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys already in the work directory |
+| 2 | usage error, or the script cannot start: no `xkmsctl`, a refused unseal file, no work directory or, for `functional.sh`, a file with the name of one of its private keys already in the work directory, a `--prefix` in use on the server or no usable answer about that |
 | 130 | interrupted: `functional.sh`, `soak.sh`, `netface.sh` (INT and TERM only), `suite.sh` (INT only), or a script while its background writers ran |
 
 ### suite.sh
@@ -292,7 +292,7 @@ running script has ended, and no further script starts. The record then has no
 
 | Script | Option | Default | Meaning |
 | --- | --- | --- | --- |
-| `functional.sh` | `--prefix <id>` | `bi-func-<pid>` | key id prefix |
+| `functional.sh` | `--prefix <id>` | `bi-func-<pid>` | prefix of the key and certificate names; it must not be in use on the server, and the script stops when a name it would make is already there |
 | `concurrency.sh` | `--clients <n>` | `8` | parallel clients |
 | | `--rounds <n>` | `10` | rounds |
 | `durability.sh` | `--keys <n>` | `20` | keys to write |
@@ -318,6 +318,12 @@ running script has ended, and no further script starts. The record then has no
 | | `--keys <n>` | `20` | keys to write first |
 | | `--writer-secs <n>` | `6` | seconds of writes before the reboot |
 | | `--cycles <n>` | `1` | reboots |
+
+When `functional.sh` cannot delete a key or certificate it made on the server, its
+last line starts with `clean-up:` and names each one, also those it did not try
+because a call timed out or 30 seconds had passed. `delete not confirmed` means
+that the server gave no usable answer: the object may be gone. When both outputs
+are closed, the line is lost.
 
 `diskfull.sh` has no switch that arms it: **starting it without `--dry-run`
 fills the disk.** It removes its filler file when it ends.

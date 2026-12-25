@@ -186,7 +186,9 @@ check_runbook() {
 	# a step row (table row starting with a step number) must not move the life cycle
 	if grep -E '^\| [0-9][abc]? \|' "$f" | grep -iE 'life[ -]cycle' >/dev/null; then echo "life cycle in a step row"; fi
 	grep -qF 'verb: none yet' -i "$f" || echo "no 'verb: none yet'"
-	grep -qE '/home/' "$f" && echo "contains a /home path"
+	# docs-check.py holds the shared host, IP and path rules; the grep adds /home/ inside a longer path.
+	python3 "$ROOT/scripts/docs-check.py" --files "$f" 2>&1 || echo "refused by docs-check.py --files"
+	grep -qE '[^[:space:]]/home/' "$f" && echo "contains a nested /home path"
 	return 0
 }
 
@@ -207,6 +209,10 @@ neg_runbook() { # name sed-expression
 neg_runbook "runbook status line removed" '/^> \*\*Status:/d'
 neg_runbook "runbook 6b label removed" '/^\| 6b \|/d'
 neg_runbook "runbook closing keyword" 's/^## Scope and defaults$/Closes #177\n&/'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
+neg_runbook "runbook /home path" '$a see /home/someone/notes'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
+neg_runbook "runbook /home path inside a longer path" '$a see src/home/notes'
 neg_runbook "runbook life cycle in a step" 's/^(\| 3 \|.*) \|/\1 life cycle |/'
 
 # the README link to the runbook, and that the file is really needed
