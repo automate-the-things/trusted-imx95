@@ -4,8 +4,10 @@
 # (docs/device-lifecycle/board-validation.md). The passing captures are written
 # by the real collector against doubles of the enclave command and
 # tpm2_readpublic, with the nonce from the stand-in control plane; every bundle
-# the checker passes is then accepted by its endorse. One failing capture per
-# rule. No board, no TPM, no enclave; synthetic bytes only, made at test time.
+# the checker passes is then accepted by its endorse. Each refusal
+# of the checker has a failing capture; one that breaks several checks compares
+# the FAIL line of each. No board, no TPM, no enclave; synthetic bytes only, made
+# at test time.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
