@@ -150,12 +150,20 @@ echo 'Name: xkmsd' >"$P/proc/43/status"
 echo 'VmRSS: 51200 kB' >"$P/proc/44/status"
 echo 'VmRSS: 51200 kB' >"$P/proc/45/status"
 : >"$P/proc/46/fd/0"
-PS() { # PS <MainPID>: bi_proc_sample against the view of that process; set RC
-	LB "$tmp/ps.log" "BI_ROOT='$P'; bi_board() { systemctl() { echo '$1'; }; eval \"\$1\"; }; bi_proc_sample"
+PS() { # PS <MainPID> [<code>]: bi_proc_sample against the view of that process; set RC
+	LB "$tmp/ps.log" "BI_ROOT='$P'; ${2:-:}; bi_board() { systemctl() { echo '$1'; }; eval \"\$1\"; }; bi_proc_sample"
 }
 PS 42
 ok "bi_proc_sample, a full view: succeeds" [ "$RC" = 0 ]
 ok "bi_proc_sample, a full view: size and count" [ "$(cat "$tmp/ps.log")" = "51200 2" ]
+# shellcheck disable=SC2016 # the code runs in LB's shell
+lsfail='ls() { command ls "$@"; return 1; }'
+PS 42 "$lsfail"
+ok "bi_proc_sample, entries and an ls that fails: succeeds" [ "$RC" = 0 ]
+ok "bi_proc_sample, entries and an ls that fails: size and count" [ "$(cat "$tmp/ps.log")" = "51200 2" ]
+PS 44 "$lsfail"
+ok "bi_proc_sample, no entry and an ls that fails: fails" [ "$RC" = 1 ]
+ok "bi_proc_sample, no entry and an ls that fails: prints nothing" [ ! -s "$tmp/ps.log" ]
 while IFS='|' read -r p what; do
 	PS "$p"
 	ok "bi_proc_sample, $what: fails" [ "$RC" = 1 ]
