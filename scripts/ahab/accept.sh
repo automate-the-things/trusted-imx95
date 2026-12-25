@@ -4,7 +4,9 @@
 # ("Release acceptance"), in order, stopping at the first rejection:
 #   2.1  the signature verifier: nxpimage ahab verify (structure, payload
 #        digests, signature against the SRK table inside the image), and every
-#        container signed (an unsigned container passes nxpimage verify);
+#        container signed (an unsigned container passes nxpimage verify); an
+#        OEM container with two SRK tables (hybrid: ECDSA, then ML-DSA) needs
+#        two signatures, and msg-sig-check.py checks both a second time;
 #   2.2  the trust anchor: each container against the anchor of its role and
 #        each OEM container's image entries against the manifest
 #        (scripts/ahab/policy-check.sh: manifest, vendor pin, srk_table_hash,
@@ -89,27 +91,39 @@ firstlines() {
 	done <"$f"
 }
 
-stage21() {
-	local log=$work/verify.log ev=$work/verify.ev
-	if (cd "$work" && "$nxpimage" ahab verify -f "$FAMILY" -r "$REVISION" -b "$image") >"$log" 2>&1; then
-		:
-	else
-		firstlines "$log" "Signature verification FAILED" >"$ev"
-		[ ! -s "$ev" ] || reject 2.1 signature "nxpimage ahab verify: a signature does not verify against the SRK table in the image" "$ev"
-		firstlines "$log" "Image hash(Error)" >"$ev"
-		[ ! -s "$ev" ] || reject 2.1 digest "nxpimage ahab verify: a payload does not match its image hash" "$ev"
-		firstlines "$log" "(Error)" "Error:" "rror:" >"$ev"
-		reject 2.1 structure "nxpimage ahab verify failed" "$ev"
-	fi
-	# nxpimage verify passes a container with srk_set none: every container
-	# must carry a signature made with an SRK of its own table.
-	if ! "$venv/bin/python" -I -c '
-import sys
+# read_containers: exit 0 when every container is signed; else the last line of
+# signed.log is "U <text>" (unsigned) or "S <text>" (structure). Each OEM
+# container with two SRK tables is written to the work directory as hybrid<k>.bin,
+# with the public key its used SRK index selects in each table as
+# hybrid<k>-srk<table>.pub.
+read_containers() {
+	"$venv/bin/python" -I -c '
+import os, struct, sys
+from spsdk.crypto.crypto_types import SPSDKEncoding
 from spsdk.image.ahab.ahab_image import AHABImage
 from spsdk.utils.family import FamilyRevision
 d = open(sys.argv[1], "rb").read()
+u16 = lambda at: struct.unpack_from("<H", d, at)[0]
+# SPSDK parses no container whose second signature record is missing, so the two
+# records are looked for first, in the container bytes (IMX95RM section 13.5).
+def lacks_second(c):
+    if d[c + 4] & 15 != 2:
+        return False
+    b = c + u16(c + 12)
+    srk, sig = u16(b + 6), u16(b + 8)
+    if not srk or d[b + srk + 3] != 0x5A or d[b + srk + 4] != 2:
+        return False
+    if not sig or d[b + sig + 3] != 0xD8:
+        return True
+    second = b + sig + u16(b + sig + 1)
+    return second + 8 > b + u16(b + 1) or d[second + 3] != 0xD8
 try:
     o = AHABImage.find_offset_of_ahab(d, True)
+    k = 0
+    while d[o + 0x4000 * k + 3 : o + 0x4000 * k + 4] == b"\x87":
+        if lacks_second(o + 0x4000 * k):
+            sys.exit("U container %d is unsigned: two SRK tables, fewer than two signatures" % k)
+        k += 1
     img = AHABImage.parse(d[o:], FamilyRevision(sys.argv[2], sys.argv[3]))
 except Exception as e:
     sys.exit("S cannot be parsed: %s" % e)
@@ -120,7 +134,47 @@ for k, c in enumerate(img.ahab_containers):
     sb = c.signature_block
     if st not in ("nxp", "oem") or sb is None or sb.srk_assets is None or sb.signature is None:
         sys.exit("U container %d is unsigned (srk_set %s)" % (k, st))
-' "$image" "$FAMILY" "$REVISION" >"$work/signed.log" 2>&1; then
+    tables = sb.srk_assets.srk_count
+    if st != "oem" or tables == 1:
+        continue
+    if tables != 2:
+        sys.exit("S container %d has %d SRK tables, want one or two" % (k, tables))
+    if sb.signature_2 is None:
+        sys.exit("U container %d is unsigned: two SRK tables, fewer than two signatures" % k)
+    base = os.path.join(sys.argv[4], "hybrid%d" % k)
+    start = o + c.get_container_offset(k)
+    with open(base + ".bin", "wb") as f:
+        f.write(d[start:start + c.length])
+    try:
+        for t, table in enumerate(sb.srk_assets._srk_tables):
+            key = table.srk_records[int(str(c.flag_used_srk_id), 0)].get_public_key()
+            key.save("%s-srk%d.pub" % (base, t), SPSDKEncoding.PEM)
+    except Exception as e:
+        sys.exit("S container %d: the used SRK of table %d cannot be read: %s" % (k, t, e))
+' "$image" "$FAMILY" "$REVISION" "$work" >"$work/signed.log" 2>&1
+}
+
+stage21() {
+	local log=$work/verify.log ev=$work/verify.ev
+	if (cd "$work" && "$nxpimage" ahab verify -f "$FAMILY" -r "$REVISION" -b "$image") >"$log" 2>&1; then
+		:
+	else
+		firstlines "$log" "Signature verification FAILED" >"$ev"
+		[ ! -s "$ev" ] || reject 2.1 signature "nxpimage ahab verify: a signature does not verify against the SRK table in the image" "$ev"
+		firstlines "$log" "Image hash(Error)" >"$ev"
+		[ ! -s "$ev" ] || reject 2.1 digest "nxpimage ahab verify: a payload does not match its image hash" "$ev"
+		if ! read_containers; then
+			case "$(tail -n 1 "$work/signed.log")" in
+			"U "*": two SRK tables, "*) reject 2.1 signature "$(tail -n 1 "$work/signed.log" | cut -c 3-)" ;;
+			esac
+		fi
+		firstlines "$log" "(Error)" "Error:" "rror:" >"$ev"
+		reject 2.1 structure "nxpimage ahab verify failed" "$ev"
+	fi
+	# nxpimage verify passes a container with srk_set none: every container
+	# must carry a signature made with an SRK of its own table, and an OEM
+	# container with two SRK tables a second one.
+	if ! read_containers; then
 		local m
 		m=$(tail -n 1 "$work/signed.log")
 		case "$m" in
@@ -129,6 +183,20 @@ for k, c in enumerate(img.ahab_containers):
 		*) reject 2.1 structure "the containers cannot be read: $m" ;;
 		esac
 	fi
+	# Both signatures of each hybrid container, without SPSDK's parser.
+	local f k rc
+	for f in "$work"/hybrid*.bin; do
+		[ -f "$f" ] || continue
+		k=${f##*/hybrid}
+		k=${k%.bin}
+		rc=0
+		"$venv/bin/python" -I "$here/msg-sig-check.py" "$f" "${f%.bin}-srk0.pub" "${f%.bin}-srk1.pub" >"$log" 2>&1 || rc=$?
+		case "$rc" in
+		0) ;;
+		1) reject 2.1 signature "msg-sig-check.py: a signature of container $k does not verify against its SRK table" "$log" ;;
+		*) reject 2.1 structure "msg-sig-check.py cannot check the signatures of container $k" "$log" ;;
+		esac
+	done
 	echo "stage 2.1: PASS"
 }
 

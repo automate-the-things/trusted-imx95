@@ -494,7 +494,7 @@ ahab-policy-test: ## Check a test-PKI container against a policy file written fr
 ahab-tamper-test: ## Tamper a test-PKI container (truncation, entry hash, used SRK id, SRK table) and check nxpimage ahab verify rejects each (no board, no fuse)
 	@test/ahab_tamper_test.sh
 
-ahab-accept-test: ## Run scripts/ahab/accept.sh (stages 2.1 verify, 2.2 anchor and contents, 2.3 revocation and floors) on every negative fixture N1-N13 and P1, built from a test PKI (no board, no fuse)
+ahab-accept-test: ## Run scripts/ahab/accept.sh (stages 2.1 verify, 2.2 anchor and contents, 2.3 revocation and floors) on every negative fixture N1-N17, P1 and P2, built from a test PKI (no board, no fuse)
 	@test/ahab_accept_test.sh
 
 ahab-wic-place-test: ## Run scripts/ahab/wic-place.sh on a small image file made at run time: the signed container lands at the planner's u-boot extent and passes accept.sh, bytes outside the extent are unchanged, an oversize or rejected container is refused (test PKI, no device, no board)

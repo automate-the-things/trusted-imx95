@@ -13,14 +13,23 @@ pki="$TMP_ROOT/pki"
 mkdir -p "$pki"
 
 # Three key sets: srk0-3 the approved OEM set, srk4-7 the stand-in vendor set,
-# srk8-11 a set outside the approved one.
+# srk8-11 a set outside the approved one. pqc0-3 are the approved ML-DSA set of
+# the hybrid fixtures, pqc4-7 another one.
 pids=()
 for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
 	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen$i.log" &
 	pids+=("$!")
 done
+pqc_pids=()
+for i in 0 1 2 3 4 5 6 7; do
+	"$venv/bin/nxpcrypto" key generate -k mldsa65 -o "$pki/pqc$i.pem" >/dev/null 2>"$pki/keygen-pqc$i.log" &
+	pqc_pids+=("$!")
+done
 for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
 	wait "${pids[i]}" || { tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
+done
+for i in 0 1 2 3 4 5 6 7; do
+	wait "${pqc_pids[i]}" || { tail -n 3 "$pki/keygen-pqc$i.log"; fail "nxpcrypto key generate failed for pqc$i"; finish; exit 1; }
 done
 # rnd <bytes> <file>: four zero bytes, then <bytes>-4 random bytes. SPSDK
 # "nxpimage ahab verify" reads a fourth container slot at 0xC000, where the
@@ -43,6 +52,8 @@ img() {
 		"$2" "$load" "$entry" "$type" "$core"
 }
 # cont <srk_set> <srk base> <used_srk_id> <revoke mask> <fuse> <sw> <kind:file>...: one container block.
+# PQC=<first ML-DSA key> makes it hybrid: a second SRK table of the four ML-DSA
+# keys from that one, and a second signature with the key at <used_srk_id>.
 cont() {
 	local set=$1 base=$2 id=$3 mask=$4 fuse=$5 sw=$6 s
 	shift 6
@@ -53,12 +64,18 @@ cont() {
 	echo "      fuse_version: $fuse"
 	echo "      sw_version: $sw"
 	[ "$set" = none ] || echo "      signer: type=file;file_path=srk$((base + id)).pem"
+	[ -z "${PQC:-}" ] || echo "      signer_#2: type=file;file_path=pqc$((PQC + id)).pem"
 	echo "      images:"
 	for s in "$@"; do img "${s%%:*}" "${s#*:}"; done
 	if [ "$set" != none ]; then
 		echo "      srk_table:"
 		echo "        srk_array:"
 		for s in 0 1 2 3; do echo "          - srk$((base + s)).pub"; done
+		if [ -n "${PQC:-}" ]; then
+			echo "        srk_table_#2:"
+			echo "          srk_array:"
+			for s in 0 1 2 3; do echo "            - pqc$((PQC + s)).pub"; done
+		fi
 	fi
 }
 # export_bin <name> <container block file>...: nxpimage ahab export of the
@@ -96,6 +113,12 @@ blk o1-a55 oem 0 0 0x00 0 0 spl:spl.bin
 blk o2 oem 0 0 0x00 0 0 a55:bl31.bin
 blk o1-rogue oem 8 0 0x00 0 0 m7:m7.bin spl:spl.bin
 blk o2-rogue oem 8 0 0x00 0 0 a55:bl31.bin
+# The hybrid containers are signed with SRK 1 of both tables, so that a check
+# that always takes the first key of a table fails on them.
+PQC=0 blk o1-hyb oem 0 1 0x00 0 0 m7:m7.bin spl:spl.bin
+PQC=0 blk o2-hyb oem 0 1 0x00 0 0 a55:bl31.bin
+PQC=4 blk o1-hyb-other oem 0 1 0x00 0 0 m7:m7.bin spl:spl.bin
+PQC=4 blk o2-hyb-other oem 0 1 0x00 0 0 a55:bl31.bin
 
 collect() {
 	local n
@@ -128,9 +151,29 @@ export_bin n10 vb-other o1 o2
 export_bin n11 vb o1
 export_bin n12 vb o1-a55 o2
 export_bin n13 vb o2 o1
+export_bin p2 vb o1-hyb o2-hyb
+export_bin n17 vb o1-hyb-other o2-hyb-other
 collect
 [ "$FAILS" = 0 ] || { finish; exit 1; }
+bcf=$(find "$pki" -name '*.bcf')
+if [ -z "$bcf" ]; then
+	pass "no export wrote a fuse script"
+else
+	fail "an export wrote a fuse script" "$bcf"
+fi
 
+# pqchash <bin> <container>: the hash of the container's second SRK table.
+pqchash() {
+	"$venv/bin/python" -I -c '
+import sys
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+d = open(sys.argv[1], "rb").read()
+o = AHABImage.find_offset_of_ahab(d, True)
+c = AHABImage.parse(d[o:], FamilyRevision("mimx9596", "b0")).ahab_containers[int(sys.argv[2])]
+print(c.signature_block.srk_assets.compute_srk_hash(1).hex().upper())
+' "$1" "$2"
+}
 # rec <bin> <container>: "<srk table hash> <used_srk_id> <mask> <fuse> <sw>" of one container.
 rec() {
 	"$venv/bin/python" -I -c '
@@ -175,6 +218,13 @@ mkpol() {
 mkpol "$pki/sgl.policy" 0 0x0 1 1
 mkpol "$pki/revoked.policy" 1 0x2 1 1
 mkpol "$pki/p1.policy" 0 0x0 0 0
+# The hybrid image's policy, with and without the hash of its ML-DSA table, and
+# the classical image's with it.
+PQC_HASH=$(pqchash "$pki/p2.bin" 1)
+mkpol "$pki/p2-nokey.policy" 1 0x0 0 0
+for p in p2-nokey:p2 p1:p1-key; do
+	{ cat "$pki/${p%:*}.policy"; echo "PQC_SRK_TABLE_HASH=$PQC_HASH"; } >"$pki/${p#*:}.policy"
+done
 # The P1 policy with an anchor for a second SRK table, and with a NUL byte.
 { cat "$pki/p1.policy"; printf 'PQC_SRK_TABLE_HASH='; printf 'A%.0s' {1..128}; echo; } >"$pki/p1-pqc.policy"
 { cat "$pki/p1.policy"; printf '# \0\n'; } >"$pki/p1-nul.policy"
@@ -266,8 +316,71 @@ nd=$(dd if="$pki/n5.bin" bs=1 skip="$poff" count="$psize" status=none | sha384su
 nd=${nd%% *}
 for ((i = 0; i < 96; i += 2)); do setbyte "$pki/n5.bin" $((hoff + i / 2)) $((16#${nd:i:2})); done
 
+# N14: one byte of O1's ML-DSA signature changed. sig2 <bin> <container>: the
+# offset of its second signature record, which follows the first (container k at
+# 0x4000 * k; a record holds its length at byte 1 and its tag 0xd8 at byte 3).
+sig2() {
+	local c=$((0x4000 * $2)) s
+	s=$((c + $(u16 "$1" $((c + 12)))))
+	s=$((s + $(u16 "$1" $((s + 8)))))
+	s=$((s + $(u16 "$1" $((s + 1)))))
+	[ "$(u8 "$1" $((c + 3)))" = 135 ] && [ "$(u8 "$1" $((s + 3)))" = 216 ] && [ "$(u16 "$1" $((s + 1)))" -gt 3000 ] || return 1
+	echo "$s"
+}
+if ! s1=$(sig2 "$pki/p2.bin" 1) || ! s2=$(sig2 "$pki/p2.bin" 2); then
+	fail "the ML-DSA signature record of O1 or O2 is not where the container says"
+	finish
+	exit 1
+fi
+cp "$pki/p2.bin" "$pki/n15.bin"
+cp "$pki/p1.bin" "$pki/n16.bin"
+cp "$pki/p2.bin" "$pki/n14.bin"
+setbyte "$pki/n14.bin" $((s1 + 108)) $(($(u8 "$pki/p2.bin" $((s1 + 108))) ^ 0x01))
+# The same change in O2, and O1 with no readable second signature record.
+cp "$pki/p2.bin" "$pki/n14-o2.bin"
+setbyte "$pki/n14-o2.bin" $((s2 + 108)) $(($(u8 "$pki/p2.bin" $((s2 + 108))) ^ 0x01))
+cp "$pki/p2.bin" "$pki/onesig.bin"
+setbyte "$pki/onesig.bin" $((s1 + 3)) 0
+
+# A copy of the scripts with a stand-in for "nxpimage ahab verify", so that the
+# checks accept.sh runs after it at 2.1 are the ones under test.
+own="$TMP_ROOT/own"
+mkdir -p "$own/scripts" "$TMP_ROOT/ownvenv/bin"
+cp -R "$ROOT/scripts/ahab" "$own/scripts/ahab"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$venv/bin/python" >"$TMP_ROOT/ownvenv/bin/python"
+# shellcheck disable=SC2016 # the written script expands them, not this one
+printf '#!/usr/bin/env bash\n[ "${1:-} ${2:-}" != "ahab verify" ] || exit 0\nexec "%s" "$@"\n' "$venv/bin/nxpimage" >"$TMP_ROOT/ownvenv/bin/nxpimage"
+printf '#!/usr/bin/env bash\necho "%s"\n' "$TMP_ROOT/ownvenv" >"$own/scripts/ahab/spsdk-venv.sh"
+chmod +x "$TMP_ROOT/ownvenv/bin/python" "$TMP_ROOT/ownvenv/bin/nxpimage" "$own/scripts/ahab/spsdk-venv.sh"
+
 # acc <name> <rc> <bin> <policy> <manifest> <substring>...: accept.sh's verdict.
+# The cases are independent, so two run at a time, each with its own work
+# directory; accs waits for them and prints and counts their results in order.
+naccs=0
 acc() {
+	[ $((naccs - $(find "$pki" -name 'acc*.fails' | wc -l))) -lt 2 ] || wait -n || true
+	# shellcheck disable=SC2030 # the case's own count, handed over in a file
+	(
+		FAILS=0
+		acc_one "$@"
+		echo "$FAILS" >"$pki/acc$naccs.fails"
+	) >"$pki/acc$naccs.txt" 2>&1 &
+	naccs=$((naccs + 1))
+}
+accs() {
+	local i
+	wait
+	for ((i = 0; i < naccs; i++)); do
+		cat "$pki/acc$i.txt"
+		if [ -s "$pki/acc$i.fails" ]; then
+			# shellcheck disable=SC2031 # the parent's count is the one meant
+			FAILS=$((FAILS + $(<"$pki/acc$i.fails")))
+		else
+			fail "acceptance case $i ended without a result"
+		fi
+	done
+}
+acc_one() {
 	local name=$1 rc=$2 bin=$3 pol=$4 man=$5
 	shift 5
 	run "$ACCEPT" "$pki/$bin.bin" "$pki/$pol.policy" "$pki/$man.yaml"
@@ -301,13 +414,24 @@ acc "N7: a policy with CRLF, spaces and no final newline passes 2.3" 0 n7 kept-m
 acc "N7: the same policy revoking the used index is rejected at 2.3" 1 n7 revoked-messy sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
 acc "N8: fuse_version below the floor is rejected at 2.3" 1 n8 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "fuse_version MISMATCH"
 acc "N9: a revoke mask other than the policy's is rejected at 2.3" 1 n9 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "srk_revoke_mask MISMATCH"
+acc "P2: the hybrid image under a policy naming both hashes is accepted" 0 p2 p2 p1 "$P21" "$P22" "$P23" "accept: OK"
+acc "N14: a changed ML-DSA signature byte is rejected at 2.1 as a signature failure" 1 n14 p2 p1 "stage 2.1: REJECT signature:"
+acc "N15: a hybrid image under a policy without the ML-DSA table's hash is rejected at 2.2" 1 n15 p2-nokey p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash" "policy none"
+acc "N16: a classical image under a policy with that hash is rejected at 2.2" 1 n16 p1-key p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash" "container none"
+acc "N17: another ML-DSA table, correctly signed, is rejected at 2.2" 1 n17 p2 p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash"
+ACCEPT="$own/scripts/ahab/accept.sh" acc "N14 is rejected by the check of msg-sig-check.py too" 1 n14 p2 p1 "stage 2.1: REJECT signature: msg-sig-check.py: a signature of container 1" "invalid signature (ML-DSA)"
+ACCEPT="$own/scripts/ahab/accept.sh" acc "so is the same change in O2" 1 n14-o2 p2 p1 "stage 2.1: REJECT signature: msg-sig-check.py: a signature of container 2" "invalid signature (ML-DSA)"
+acc "two SRK tables without a second signature are rejected at 2.1 as unsigned" 1 onesig p2 p1 "stage 2.1: REJECT signature: container 1 is unsigned"
 acc "a classical image under a policy with PQC_SRK_TABLE_HASH is rejected at 2.2" 1 p1 p1-pqc p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash"
 acc "a policy file with a NUL byte is rejected at 2.2 as policy" 1 p1 p1-nul p1 "$P21" "stage 2.2: REJECT policy: the policy file holds a NUL byte"
+accs
 
 # One stage alone: each later-stage fixture passes the stages before its own.
 run "$ACCEPT" --stage 2.3 "$pki/n2.bin" "$pki/p1.policy" "$pki/p1.yaml"
 check "--stage 2.3 alone passes N2 (its anchor is 2.2's)" 0 "$P23"
 case "$OUT" in *"accept: OK"*) fail "--stage prints no accept verdict" ;; *) pass "--stage prints no accept verdict" ;; esac
+run "$ACCEPT" --stage 2.3 "$pki/n15.bin" "$pki/p2-nokey.policy" "$pki/p1.yaml"
+check "--stage 2.3 alone passes N15 (its anchor is 2.2's)" 0 "$P23"
 run "$ACCEPT" --stage 2.2 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
 check "--stage 2.2 alone rejects a missing second SRK table as anchor" 1 "stage 2.2: REJECT anchor: pqc_srk_table_hash"
 run "$ACCEPT" --stage 2.3 "$pki/p1.bin" "$pki/p1-pqc.policy" "$pki/p1.yaml"
