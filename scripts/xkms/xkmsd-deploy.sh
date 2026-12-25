@@ -303,12 +303,14 @@ r_install() {
 
 r_start() { systemctl start "$UNIT" || { echo "board: systemctl start $UNIT failed"; return 1; }; }
 
-r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
-	local p=$1 line t la st ino hp
+r_sockaddr() { # r_sockaddr <pid>: local address of pid's first LISTEN socket (on port $PORT when set), from ss, then netstat
+	local p=$1 line a
 	if type ss >/dev/null 2>&1; then
 		while read -r line; do
 			[[ $line == *"pid=$p,"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(ss -ltnp 2>/dev/null)
 	fi
@@ -316,9 +318,17 @@ r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT
 		while read -r line; do
 			[[ $line == *" $p/"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(netstat -ltnp 2>/dev/null)
 	fi
+	return 1
+}
+
+r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
+	local p=$1 t la st ino hp
+	r_sockaddr "$p" >/dev/null && return 0
 	hp=""
 	[ -z "${PORT:-}" ] || hp=$(printf '%04X' "$PORT")
 	for t in tcp tcp6; do
@@ -435,25 +445,10 @@ r_health() { # r_health [<go-xkms commit>]
 }
 
 r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
-	local p line a="" la st hx port h ino t fam=""
+	local p a="" la st hx port h ino t fam=""
 	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
 	[ "${p:-0}" != 0 ] || return 1
-	if type ss >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *"pid=$p,"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(ss -ltnp 2>/dev/null)
-	fi
-	if [ -z "$a" ] && type netstat >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *" $p/"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(netstat -ltnp 2>/dev/null)
-	fi
+	a=$(r_sockaddr "$p") || a=""
 	for t in tcp tcp6; do
 		[ -z "$a" ] && [ -r "$R/proc/net/$t" ] || continue
 		while read -r _ la _ st _ _ _ _ _ ino _; do
@@ -918,7 +913,7 @@ board_send() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "$port" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
+			r_sockaddr r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"

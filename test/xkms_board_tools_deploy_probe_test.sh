@@ -14,6 +14,18 @@ for probe in "ss" "netstat"; do
 	FAKE_TOOLS=$probe XKMS_STAMP=20260101T000010Z D "$tmp/probe-$probe.log" board.invalid "$tmp/b-new"
 	ok "probe $probe: deploy succeeds" [ "$RC" = 0 ]
 done
+# an ss that lists nothing: netstat is asked next, before /proc
+mkdir -p "$tmp/opt-mute/ss"
+printf '#!/bin/bash\n: >"$XKMS_FAKE_ROOT/run/ss.called"\n' >"$tmp/opt-mute/ss/ss"
+chmod +x "$tmp/opt-mute/ss/ss"
+ln -s "$FAKE_OPT/netstat" "$tmp/opt-mute/netstat"
+R=$tmp/board-ss-mute
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+FAKE_OPT=$tmp/opt-mute FAKE_TOOLS="ss netstat" FAKE_LADDR=192.0.2.44:8443 XKMS_STAMP=20260101T000014Z D "$tmp/probe-mute.log" board.invalid "$tmp/b-new"
+ok "probe ss without a match: deploy succeeds" [ "$RC" = 0 ]
+ok "probe ss without a match: ss was asked" [ -e "$R/run/ss.called" ]
+ok "probe ss without a match: netstat's address is probed" out_has "$R/run/curl.argv" "https://192.0.2.44:8443/v1/barrier/status"
 R=$tmp/board-proc-port
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
