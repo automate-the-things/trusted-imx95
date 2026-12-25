@@ -23,9 +23,15 @@ need git, and `security` refuses a shallow clone. [Toolchain images](toolchain-i
 | Target | What it does |
 |---|---|
 | `make all` | Runs `build`, `lint` and `test`, in this order |
-| `make ci` | Runs the stages of a pull request's CI that need no runner, registry or secret: `spec-roadmap-check.py`, `lint`, `security`, `build`, `coverage` and `integration-test-local`. It leaves out the image builds, the `sm-toolchain-check` and `secure-world` builds, and the checks of the pull request itself. The integration tests run in the current environment, not in the integration image |
+| `make ci` | Runs the stages of a pull request's CI that need no runner, registry or secret: `spec-roadmap-check.py`, `lint`, `security`, `build`, `coverage` and `integration-test-local`, in the order `ci.yml` lists them. It always runs the integration tests; see [below](#integration-tests-in-ci). It leaves out the image builds, the `sm-toolchain-check` and `secure-world` builds, and the checks of the pull request itself. The integration tests run in the current environment, not in the integration image |
 | `make coverage-report` | Runs the unit tests once and prints each project script as `tested` or `untested`, without a threshold. A failing test still fails it |
 | `make clean` | Removes the build output that a make target can make again; see [below](#clean) |
+
+### Integration tests in CI
+
+`make ci` always runs the integration tests. The CI of a pull request runs them only when the pull request has the
+`ci:full` label and changes a path that `INTEGRATION_PATTERN` in [ci.yml](../../.github/workflows/ci.yml) matches. The
+merge queue runs them whatever the change touches.
 
 ### clean
 
@@ -34,7 +40,10 @@ need git, and `security` refuses a shallow clone. [Toolchain images](toolchain-i
 - `out/system-manager`, `.secure-world/out`, `.ele-lib/out` and `.tools/bin`;
 - `.platform-image/out`, and `out.repro-a` and `out.repro-b` beside it. A new platform image takes hours to build.
 
-It keeps `out/boot-image`, which can hold an image signed by an external signer, and `build/xkms`, `build/go-xkms` and
+`out/system-manager` also holds the cached Arm toolchain and System Manager sources, and `.tools/bin` the tools that
+`make tools` installs. After `make clean`, the next `make system-manager` or `make tools` needs the network.
+
+`make clean` keeps `out/boot-image`, which can hold an image signed by an external signer, and `build/xkms`, `build/go-xkms` and
 `build/board-rescue`, which no make target builds. An output directory that you set yourself, for example with
 `SW_OUT`, stays too. If a path to remove goes through a symbolic link, or git tracks a file under it, the command fails
 and removes nothing.
@@ -77,11 +86,12 @@ The published pages are `README.md`, `ROADMAP.md`, the agent guides `AGENTS.md` 
 
 - The host, address and path rules also read code blocks. The references check skips code blocks.
 - External links are not opened. Check them yourself.
-- A finding prints the file, the line and the rule. For the host, address and path rules it does not print the text.
+- A finding prints the file, the line and the rule; a `-survey.md` finding prints no line number. For the host, address and path rules it does not print the text.
+- The revision check skips a document that the references list names only under "Missing documents".
 - `INFO ... is indexed but no doc cites it` is not a failure.
 - `python3 scripts/references-check.py --list .` also prints each revision that matches.
 
-`python3 scripts/spec-roadmap-check.py` has no make target. CI runs it. It fails when a feature's status in
+`python3 scripts/spec-roadmap-check.py` has no make target of its own. `make ci` and CI run it. It fails when a feature's status in
 [docs/SPEC.md](../SPEC.md) does not fit its section in [ROADMAP.md](../../ROADMAP.md), when a feature is in only one of
 the two files, or when a status is not in this table:
 

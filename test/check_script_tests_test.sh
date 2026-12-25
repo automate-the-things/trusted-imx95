@@ -251,6 +251,14 @@ run bash "$CST" 60
 check "unsharded: every test and the count" 0 "--- test/t01_test.sh" "--- test/zz_new_test.sh" "3 of 5 scripts tested (60%, threshold 60%)"
 case $OUT in *check-script-tests-shard*) fail "unsharded: no trace block" "$OUT" ;; *) pass "unsharded: no trace block" ;; esac
 
+# A test that runs a file outside the counted set: it adds nothing to the count.
+mkdir -p "$t/scripts/sub"
+printf '#!/bin/sh\nexit 0\n' >"$t/scripts/sub/other.sh"
+cp "$t/scripts/sub/other.sh" "$t/scripts/tool-pins.sh"
+mk_test t04 'bash scripts/sub/other.sh; bash scripts/tool-pins.sh'
+run bash "$CST" --report
+check "report: a file that is not counted adds nothing" 0 "tested    scripts/alpha.sh" "untested  scripts/never.sh" "3 of 5 scripts tested (60%)"
+
 # This repository's own tests and weight table: a partition for 1 to 8 shards,
 # and the 7-shard plan's (CI's Unit tests matrix) longest shard load at most
 # 20 % above its shortest, with at most one noisy test in each shard and the

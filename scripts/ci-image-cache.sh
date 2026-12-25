@@ -298,11 +298,7 @@ ghcr() {
       local id
       if [ "$fam" = toolchain ]; then
         make docker-build-toolchain "$@"
-        # publish runs on a push or a dispatch, a trusted run, so
-        # in-toolchain-image.sh starts its container by image ID only, and the daemon's tag is one a pull request's job can move. The
-        # image is the ID docker-build-toolchain recorded, read with `make -s
-        # toolchain-ref`, never the tag. The archive trivy scans, the history
-        # check and the pushed tag all name that ID.
+        # A tag can move, so the image is named by the ID docker-build-toolchain recorded.
         id=$(make -s toolchain-ref "$@") || die "make -s toolchain-ref failed; refusing the push"
       else
         # The integration image is published as the run built it (its
@@ -435,7 +431,7 @@ case ${1:-} in
     [ -n "${RELEASE_REGISTRY_TOKEN:-}" ] || die "RELEASE_REGISTRY_TOKEN is not set (the release runner's env file exports it)"
     [ "${RELEASE_REGISTRY:-$host}" = "$host" ] || die "RELEASE_REGISTRY is not this forge's registry; refusing the push"
     DOCKER_CONFIG=$cfg docker buildx version >/dev/null 2>&1 \
-      || die "publish needs the runner's docker buildx CLI plugin (v5, above)"
+      || die "publish needs the runner's docker buildx CLI plugin"
     if registry_digest "$remote" >/dev/null; then
       echo "ci-image-cache: the registry holds $remote; nothing to publish"
       exit 0
