@@ -1,7 +1,7 @@
 """srk-hash.py: print the OEM (or the vendor) SRK table hash of an AHAB config.
 
-Run by srk-hash-check.sh and boot-image.sh with the pinned SPSDK venv's python,
-as `python -I srk-hash.py [--srk-set oem|nxp] <config.yaml>` from the directory
+Run it with the pinned SPSDK venv's python, as
+`python -I srk-hash.py [--srk-set oem|nxp] <config.yaml>` from the directory
 the config's relative paths resolve from. It loads the configuration with SPSDK
 (no signing, no export, no fuse script) and prints the hash as upper-case hex
 on one line.

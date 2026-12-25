@@ -46,26 +46,11 @@ config srk0.pem msg
 ok "message built"
 if verify msg.bin; then ok "message verifies"; else tail -n 3 "$work/verify.log" >&2; bad "message does not verify"; fi
 
-# tamper <offset> <name>: copy msg.bin with the byte at <offset> set to 0xff
-# (or 0x00 when it already is 0xff).
-tamper() {
-	cp "$work/msg.bin" "$work/$2.bin"
-	cur=$(od -An -tu1 -j "$1" -N 1 "$work/msg.bin" | tr -d ' ')
-	if [ "$cur" = 255 ]; then
-		printf '\000' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	else
-		printf '\377' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	fi
-}
+# tamper <offset> <name>: <name>.bin, msg.bin with the byte at <offset> flipped.
+tamper() { flip_byte "$work/msg.bin" "$1" "$work/$2.bin"; }
 size=$(wc -c <"$work/msg.bin")
 [ "$size" -gt 600 ] || die "the message is only $size bytes"
 
-# u16 <file> <offset>: little-endian 16-bit value.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 # Offsets come from the message itself: the container header (byte 12) gives the
 # signature block, whose header gives the SRK table (+6) and the signature (+8).
 block=$(u16 "$work/msg.bin" 12)
@@ -79,9 +64,9 @@ echo "offsets from the header: signature block $block, SRK table $srk_off, signa
 sig_data_off=$((sig_off + 8 + 10)) # a byte inside the r value of the signature
 tamper "$((srk_off + 20))" tampered-srk-table
 if verify tampered-srk-table.bin; then bad "tampered srk-table accepted"; else ok "tampered srk-table rejected"; fi
-# SPSDK verify does not reject a flipped body byte; the independent check below does.
+# SPSDK verify's result on a flipped body byte is recorded, not asserted: the signature check below rejects the same file.
 tamper "$body_off" tampered-body
-if verify tampered-body.bin; then ok "SPSDK verify accepts a flipped body byte (the signature check below rejects it)"; else ok "SPSDK verify rejects a flipped body byte"; fi
+if verify tampered-body.bin; then echo "info: SPSDK verify accepts a flipped body byte"; else echo "info: SPSDK verify rejects a flipped body byte"; fi
 
 # Check the signature independently: SPSDK verify accepted a flipped signature byte.
 sigcheck() { "$venv/bin/python" -I "$here/msg-sig-check.py" "$1" "$2" >"$work/sigcheck.log" 2>&1; }
