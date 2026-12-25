@@ -89,9 +89,9 @@ static uint8_t gen_flags(uint32_t f)
 	return o;
 }
 
-/* Fill the acknowledgement from the library's return code. A counter warning
- * (HSM_KEY_STORE_COUNTER) means the update was accepted without the counter
- * advancing: the strict operation is acknowledged, the counter flag is not. */
+/* Fill the acknowledgement from the library's return code. Any error returns
+ * false, the counter warning (HSM_KEY_STORE_COUNTER) included: the outcome is
+ * then unknown. */
 static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *ack)
 {
 	/* Called only after the started marker. Anything but HSM_NO_ERROR, the
@@ -348,8 +348,6 @@ static int hsm_pubkey(void *p, const struct ele_key_params *kp, uint32_t key_id,
 
 const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve, hsm_pubkey };
 
-/* The service step of the child: open the service, run the one operation,
- * close the service. res->status stays -1 unless the answer is valid. */
 /* The child's stream to the parent is one marker byte, then the result: 'S' is
  * written just before the update call (generate or delete) runs; 'N' goes in
  * front of the result when no update call was started. A parent that sees 'S'
@@ -479,6 +477,8 @@ static int pub_key_len(enum ele_key_alg alg, uint16_t *len)
 	return -1;
 }
 
+/* The service step of the child: open the service, run the one operation,
+ * close the service. res->status stays -1 unless the answer is valid. */
 static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;

@@ -1,15 +1,7 @@
 /* Command-line front end of the client over the HSM library backend.
  * PROVISIONAL. Built for aarch64 by scripts/ele-lib-build.sh; this repository
  * never runs it on a board. It prints the commit state of every update, and
- * never a key: a key is an id.
- *
- *   ele_client <store-id> <nonce-fd> gen <key-params>
- *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key;
- *       sign takes the key's parameter, which sets the scheme and the
- *       signature length (64 or 96 bytes)
- *   ele_client [--raw] <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>
- *       the signature on stdout: one line of lowercase hex, or --raw bytes
- *   ele_client <store-id> <nonce-fd> del <key-id>
+ * never a private key: a key is an id. usage() lists the commands and options.
  * The nonce is a credential: read from the descriptor, never from argv.
  */
 /* realpath (XSI): the output-path check in attest. */
@@ -315,6 +307,25 @@ static int attest(const struct ele_cli_cmd *cmd)
 	return rc;
 }
 
+/* Writes buf to stdout: the raw bytes, or one line of lowercase hex. Every
+ * write, the flush and the stream error flag are checked. Returns 0 or 1. */
+static int put_bytes(const uint8_t *buf, size_t len, bool raw)
+{
+	size_t i;
+
+	if (raw) {
+		if (fwrite(buf, 1, len, stdout) != len)
+			return 1;
+	} else {
+		for (i = 0; i < len; i++)
+			if (printf("%02x", buf[i]) < 0)
+				return 1;
+		if (putchar('\n') == EOF)
+			return 1;
+	}
+	return fflush(stdout) != 0 || ferror(stdout) ? 1 : 0;
+}
+
 /* The parsed command, from the attest dispatch to the key-store operation's
  * report. The updates go through the trace recorder (ele_trace.h), which
  * forwards every call to ele_hsm_ops; *id and *st are what was reported. */
@@ -327,7 +338,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	struct ele_nonce_slot *slot;
 	uint32_t id = 0;
 	uint8_t sig[128] = { 0 };
-	size_t n = sizeof(sig), i;
+	size_t n = sizeof(sig);
 	static uint8_t msg[ELE_MSG_MAX];
 	size_t msg_len = 0;
 	static uint8_t data[ELE_DATA_MAX];
@@ -426,22 +437,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		break;
 	case ELE_CLI_SIGN:
 		rc = ele_sign(&cl, cmd.params, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
-		if (rc == 0 && cmd.raw) {
-			/* The signature bytes, exactly, on stdout. */
-			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))
-				rc = 1;
-		} else if (rc == 0) {
-			/* One line of lowercase hex, two digits per byte. */
-			for (i = 0; i < n && rc == 0; i++)
-				if (printf("%02x", sig[i]) < 0)
-					rc = 1;
-			if (rc == 0 && putchar('\n') == EOF)
-				rc = 1;
-		}
-		/* Every write above is checked; the flush and the stream error
-		 * flag catch what a buffer held back (/dev/full, a closed pipe). */
-		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
-			rc = 1;
+		if (rc == 0)
+			rc = put_bytes(sig, n, cmd.raw);
 		if (rc == 1 && st == ELE_NOT_COMMITTED && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the signature to stdout\n");
 		break;
@@ -468,18 +465,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	case ELE_CLI_GET:
 		data_len = sizeof(data);
 		rc = ele_retrieve_data(&cl, cmd.data_id, data, &data_len) == 0 ? 0 : 1;
-		if (rc == 0 && cmd.raw) {
-			if (fwrite(data, 1, data_len, stdout) != data_len || ferror(stdout))
-				rc = 1;
-		} else if (rc == 0) {
-			for (i = 0; i < data_len && rc == 0; i++)
-				if (printf("%02x", data[i]) < 0)
-					rc = 1;
-			if (rc == 0 && putchar('\n') == EOF)
-				rc = 1;
-		}
-		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
-			rc = 1;
+		if (rc == 0)
+			rc = put_bytes(data, data_len, cmd.raw);
 		if (rc == 1 && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the data to stdout\n");
 		break;
@@ -489,18 +476,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		 * lowercase hex or exactly with --raw. */
 		n = ELE_PUB_MAX;
 		rc = ele_public_key(&cl, cmd.params, cmd.key_id, sig, &n) == 0 ? 0 : 1;
-		if (rc == 0 && cmd.raw) {
-			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))
-				rc = 1;
-		} else if (rc == 0) {
-			for (i = 0; i < n && rc == 0; i++)
-				if (printf("%02x", sig[i]) < 0)
-					rc = 1;
-			if (rc == 0 && putchar('\n') == EOF)
-				rc = 1;
-		}
-		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
-			rc = 1;
+		if (rc == 0)
+			rc = put_bytes(sig, n, cmd.raw);
 		if (rc == 1 && ferror(stdout))
 			fprintf(stderr, "ele_client: cannot write the public key to stdout\n");
 		break;
@@ -633,9 +610,10 @@ int main(int argc, char **argv)
 	uint32_t id = 0;
 	int rc;
 
-	/* No core file and no ptrace may carry the credential; the one copy of
-	 * the nonce is locked in memory and erased as soon as the store is open
-	 * (ele_hsm_open) or on any failure. */
+	/* No core file and no ptrace may carry the credential. ele_hsm_open keeps
+	 * a pointer to the locked nonce and erases it only when the memory lock
+	 * fails; otherwise run_op erases it just before the fork, or
+	 * ele_hsm_close does when no operation ran. */
 	if (ele_harden_process() != 0) {
 		fprintf(stderr, "ele_client: cannot make the process non-dumpable\n");
 		return 2;

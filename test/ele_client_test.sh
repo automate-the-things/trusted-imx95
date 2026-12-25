@@ -11,6 +11,16 @@ script=$ROOT/scripts/ele-lib-build.sh
 lock=$ROOT/secure-key-handling/ele-lib.lock
 tmp=$TMP_ROOT
 
+# show_skips: prints the "skip:" lines of the last run when it passed; the
+# output of a failed run is already in its FAIL line.
+show_skips() {
+	local l
+	[ "$RC" = 0 ] || return 0
+	while IFS= read -r l; do
+		case $l in skip:*) printf '%s\n' "$l" ;; esac
+	done <<<"$OUT"
+}
+
 run bash "$script" --check-lock
 check "check-lock on the shipped lock" 0 "lock OK"
 
@@ -140,11 +150,13 @@ if command -v cc >/dev/null 2>&1; then
 	check "client tests compile" 0
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
+	show_skips
 	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
 		"$d/ele_cli_args.c" "$d/ele_client.c" "$d/ele_cli_args_test.c"
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
 	check "cli args: strict numbers (4294967297, 1junk, -1, '' refused), nonce never from argv" 0 "all passed"
+	show_skips
 
 	# The trace formatter's key_params: optional, generate only. A record
 	# without it is the line it was before the field existed; a generate that
@@ -265,6 +277,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "backend test compiles against the double" 0
 	run "$tmp/ele_hsm_backend_test"
 	check "backend: flags sent (strict+counter; delete strict only; no CREATE/PLAINTEXT) and HSM_NO_ERROR/HSM_KEY_STORE_COUNTER/other" 0 "all passed"
+	show_skips
 
 	# The command line over the same double.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
@@ -776,6 +789,23 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	else
 		fail "/dev/full or stdbuf is not available here"
 	fi
+	# sign, get and pub, hexadecimal and raw: a full stdout exits 1, and each
+	# names what it could not write.
+	full_stdout() { # full_stdout WHAT ARGS...
+		local what=$1 rc=0
+		shift
+		ELE_FAKE_DATA=$ds "$tmp/ele_cli" "$@" 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		if [ "$rc" = 1 ] && grep -q "cannot write the $what to stdout" "$tmp/full.err"; then
+			pass "$* with a full stdout exits 1 and says so"
+		else
+			fail "$* with a full stdout: exit $rc, want 1 and 'cannot write the $what'" "$(cat "$tmp/full.err")"
+		fi
+	}
+	for raw in "" --raw; do
+		full_stdout signature ${raw:+"$raw"} 5 3 sign ecdsa-p256 7 6
+		full_stdout data ${raw:+"$raw"} 5 3 get 9
+		full_stdout "public key" ${raw:+"$raw"} 5 3 pub ecdsa-p256 7
+	done
 	# A result that cannot be written: exit 1, the key id and its state on stderr.
 	if [ -w /dev/full ]; then
 		rc=0
