@@ -212,6 +212,18 @@ static void test_kernel_log(void)
 		   "SYS Boot reason: por, origin: -1, errid: -1\n"));
 	CHECK(r.sm_sys_boot.state == HSD_MALFORMED, "malformed is sticky");
 
+	/* " reason: " twice in a line: only the first one is looked at. */
+	r = klog(T("[ 0.5] foo reason: x SYS Boot reason: por, origin: 1, errid: 2\n"));
+	CHECK(r.sm_sys_boot.state == HSD_ABSENT &&
+		      r.sm_lm_boot.state == HSD_ABSENT,
+	      "another reason before the marker: line skipped");
+	r = klog(T("SYS Boot reason: por, origin: 1, errid: 2 "
+		   "LM Boot reason: sw, origin: 7, errid: 0\n"));
+	CHECK(r.sm_sys_boot.state == HSD_MALFORMED &&
+		      r.sm_sys_boot.reason[0] == '\0' &&
+		      r.sm_lm_boot.state == HSD_ABSENT,
+	      "two markers in a line: the first slot is malformed");
+
 	/* Overlong lines: with the marker malformed, without it skipped. */
 	snprintf(line, sizeof(line), "%sSYS Boot reason: por, origin: 0, errid: 0\n",
 		 fill(' ', HSD_LINE_MAX, ""));
