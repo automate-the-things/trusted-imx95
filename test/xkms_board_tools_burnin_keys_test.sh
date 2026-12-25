@@ -219,10 +219,28 @@ ok "functional, no delete works: no private key is left" gone ca.key s.key c.key
 # CLEAN=fail1: only that of the first key fails. CLEAN=askhang, certfail or
 # certhang: the question about a key or a certificate hangs or fails. It also
 # answers what the stub xkmsctl does not know, so that a normal run passes;
-# NOCOPY=1: except the copy.
+# NOCOPY=1: except the copy. OTHER=<name>: another client makes that object just
+# before its create, which is refused. CUT=<name>: the client is killed after the
+# create of that object, before its answer.
 cat >"$tmp/cleanctl" <<'EOF'
 #!/bin/bash
 d=$FAKE_SIG_DIR
+case "$1 $2" in
+"key generate") n=$3 f=$FAKE_KMS/$3 ;;
+"key copy") n=$4 f=$FAKE_KMS/$4 ;;
+"cert save") n=$3 f=$FAKE_KMS/.certs/$3 ;;
+*) n="" ;;
+esac
+if [ -n "$n" ] && [ "$n" = "${OTHER:-}" ]; then
+	mkdir -p "${f%/*}"
+	echo "another client's" >"${f:?}"
+	echo "error: $n already exists" >&2
+	exit 1
+fi
+if [ -n "$n" ] && [ "$n" = "${CUT:-}" ]; then
+	xkmsctl "$@"
+	kill -KILL $$
+fi
 case "$CLEAN $*" in
 "askhang key get "* | "certhang cert exists "*) exec sleep 120 ;;
 "certfail cert exists "*) echo "error: exists failed" >&2; exit 1 ;;
@@ -345,6 +363,56 @@ for c in askhang certfail certhang; do
 	ok "functional, $c: exit 2, nothing made or deleted" made_none
 	ok "functional, $c: says so" out_has "$tmp/fc.log" "cannot tell if "
 done
+
+# an object whose create had no good answer is never deleted
+not_deleted() { ! grep -qE "^(key|cert) delete $1\$" "$FAKE_CTL_LOG"; }
+only_left() { # only_left <key|cert> <name>: of this prefix only that is on the server
+	local f have=""
+	for f in "$tmp/kms/$b"-* "$tmp/kms/.certs/$b"-*; do
+		[ ! -e "$f" ] || have="$have ${f#"$tmp/kms/"}"
+	done
+	[ "$1" = key ] && [ "$have" = " $2" ] || [ "$have" = " .certs/$2" ]
+}
+for c in "key p256" "key copy" "key ed" "cert cert" "cert cert2"; do
+	id=$b-${c#* } dir=$tmp/kms what="key $b-${c#* }"
+	[ "${c%% *}" = key ] || dir=$tmp/kms/.certs what="certificate $id"
+	FC "$tmp/fc.log" none OTHER="$id"
+	n="functional, another client makes $what first"
+	ok "$n: it is still there" [ "$(cat "$dir/$id")" = "another client's" ]
+	ok "$n: no delete is tried" not_deleted "$id"
+	ok "$n: it is named" clean_line "$tmp/fc.log" "create not confirmed, not deleted: $what"
+	ok "$n: everything else is deleted" only_left "${c%% *}" "$id"
+	ok "$n: exit 1" [ "$RC" = 1 ]
+	case $c in
+	"key ed") ok "$n: the delete check says why" out_has "$tmp/fc.log" "FAIL key delete, then get fails: the creation of key $id was not confirmed" ;;
+	"cert cert") ok "$n: the delete check says why" out_has "$tmp/fc.log" "FAIL cert delete: the creation of cert $id was not confirmed" ;;
+	esac
+done
+for c in "key rot" "cert cert2"; do
+	id=$b-${c#* } what="key $b-${c#* }"
+	[ "${c%% *}" = key ] || what="certificate $id"
+	FC "$tmp/fc.log" none CUT="$id"
+	n="functional, the create of $what is cut off"
+	ok "$n: no delete is tried" not_deleted "$id"
+	ok "$n: it is named" clean_line "$tmp/fc.log" "create not confirmed, not deleted: $what"
+	ok "$n: only it is left" only_left "${c%% *}" "$id"
+done
+FC "$tmp/fc.log" none NOCOPY=1
+ok "functional, a refused create that made nothing: no delete is tried" not_deleted "$b-copy"
+ok "functional, a refused create that made nothing: has no line" out_lacks "$tmp/fc.log" "clean-up:"
+
+# the answers of the server go to a file of the script's own
+K_FILE=.cleanup.out FC "$tmp/fc.log" none
+ok "functional, the caller's .cleanup.out: exit 0" [ "$RC" = 0 ]
+ok "functional, the caller's .cleanup.out: stays as it was" [ "$(cat "$w/.cleanup.out")" = "the caller's own text" ]
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, the caller's .cleanup.out: no other such file is left" cond '[ "$(ls -A "$w" | grep -c "^\.cleanup")" = 1 ]'
+mkdir -p "$tmp/nomk"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/nomk/mktemp"
+chmod +x "$tmp/nomk/mktemp"
+FC "$tmp/fc.log" none PATH="$tmp/nomk:$PATH"
+ok "functional, no file for the answers: exit 2, nothing made or deleted" made_none
+ok "functional, no file for the answers: says so" out_has "$tmp/fc.log" "cannot make a file in $w"
 
 FC "$tmp/fc.log" hang
 ok "functional, a delete hangs: the clean-up ends in time" in_time end
