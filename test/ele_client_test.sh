@@ -608,7 +608,7 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	elif command -v script >/dev/null 2>&1; then
 		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign ecdsa-p256 7 6 6<>/dev/tty 3<&8" /dev/null
 	else
-		echo "SKIP: a terminal on the message fd: neither python3 nor script(1) is installed"
+		fail "a terminal on the message fd: neither python3 nor script(1) is on PATH"
 		OUT=skip
 	fi
 	if [ "$OUT" != skip ]; then
