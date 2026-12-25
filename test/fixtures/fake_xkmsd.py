@@ -17,10 +17,10 @@ Environment:
                          in admin-key.pem at every start), sigterm-silent,
                          sigterm-nonzero, sigterm-die, sealed-shutdown,
                          sealed-text, shutdown-qualified, shutdown-json,
-                         shutdown-json-qualified (see the term handler); exit-early (right
-                         after its first ready status answer the node logs
-                         'Server shutdown complete' and exits 0, before any
-                         signal)
+                         shutdown-json-qualified (see the term handler);
+                         exit-early (the node logs 'Server shutdown complete'
+                         at the unseal and exits 0 after its first ready
+                         status answer, before any signal)
   FAKE_TLS               the server certificates. By default the sealed node
                          serves the bootstrap certificate init wrote
                          (unified-tls/cert.pem); the first unseal writes a
@@ -52,6 +52,16 @@ Environment:
                          of its config to DIR/config.yaml, DIR/unseal.posted
                          when an unseal request reaches it, and DIR/conn.log
                          (see rec below)
+  FAKE_PV, FAKE_REV      the version and the commit -version prints; both must
+                         be set for -version
+  FAKE_STAMP             -version with one field broken: wrongcommit,
+                         shortcommit, nocommit, commitextra, wrongversion,
+                         noversion, versionextra; pvonly prints 'xkmsd PV'
+                         and nothing else
+  FAKE_REFUSE            how a configuration with no default_backend is
+                         refused: ca (the server CA bundle is missing), near
+                         (other words), plain (the right words, not as JSON);
+                         by default the right words as a JSON log line
 """
 import base64
 import json
@@ -233,7 +243,8 @@ rec_lock = threading.Lock()
 def rec(line):
     # FAKE_RECORD/conn.log: one line per connection the REST listener
     # accepts ("accept TIME UNSEALED"), per held connection the client
-    # closed ("close TIME") and per request it answers ("get PATH UNSEALED").
+    # closed ("close TIME") and per GET, when it arrives and before the peer
+    # check ("get PATH UNSEALED"). A POST is not recorded here.
     if record:
         with rec_lock, open(record + "/conn.log", "a") as f:
             f.write(line + "\n")
