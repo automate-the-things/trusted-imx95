@@ -114,13 +114,16 @@ initrd is three stages, with one event each. IMA records in its own list, not in
 | Boot ROM, enclave firmware | nothing in this tree | named, with the reason: the ROM and the enclave authenticate the first container and write no event log; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#boot-rom-and-enclave) |
 | System Manager | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#system-manager) |
 | Cortex-M7 image | nothing in this tree | named, with the reason: in the first container, loaded by the ROM and enclave flow; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#cortex-m7-image) |
-| First boot loader (U-Boot SPL) | nothing in this tree | open: SPL is loaded by the ROM and enclave flow | loads BL31, OP-TEE and U-Boot proper and measures none of them ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
+| First boot loader (U-Boot SPL) | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow, and no earlier stage in this tree measures it | loads BL31, OP-TEE and U-Boot proper and measures none of them ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
 | Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | not measured |
 | Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | not measured, forwarding off |
 | Firmware TPM trusted application | OP-TEE | its digest; the TA replays the handed log into its registers at start | replay off |
 | Boot loader (U-Boot proper) | its loader | its digest | not measured |
 | Kernel, command line, initrd | the boot loader | one event each, extended into the firmware TPM and appended to the log the kernel reads | no log; the boot loader has no firmware TPM driver, and reaching the TPM from it needs the TPM's storage outside the REE file system |
 | User space (IMA) | the kernel | the IMA list, extended into the firmware TPM once the TPM is present when IMA starts | TPM-bypass: the list is a log checked against the built image ([ima.md](../hsm-self-defence/ima.md)) |
+
+The first OEM container, which holds the System Manager, the Cortex-M7 image and U-Boot SPL, also holds the OEI
+([boot-image.yaml](../../scripts/ahab/boot-image.yaml)), which has no row in this table and no line in the list of stages.
 
 ## Event log
 
