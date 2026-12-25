@@ -29,7 +29,7 @@ has_nul() { ! tr -d '\000' <"$1" | cmp -s - "$1"; }
 ! has_nul "$policy" || fail "the policy file holds a NUL byte: $policy"
 bin=$(realpath "$bin")
 
-# num <text> <max>: the policy number parser, shared with accept.sh.
+# num and policy_read: the policy file parser, shared with accept.sh.
 # shellcheck source=scripts/ahab/policy-num.sh
 . "$here/policy-num.sh"
 
@@ -39,32 +39,8 @@ MAX_MASK=15
 MAX_FUSE=255
 MAX_SW=65535
 
-# trim <text>: prints <text> without leading and trailing whitespace.
-trim() {
-	local s=$1
-	s=${s#"${s%%[![:space:]]*}"}
-	s=${s%"${s##*[![:space:]]}"}
-	printf '%s' "$s"
-}
-
-# --- The policy file: keys, no sourcing.
-declare -A pol=()
-while IFS= read -r line || [ -n "$line" ]; do
-	line=$(trim "${line%$'\r'}")
-	case "$line" in "" | "#"*) continue ;; esac
-	[[ "$line" == *=* ]] || fail "policy line is not KEY=VALUE: $line"
-	k=$(trim "${line%%=*}")
-	v=$(trim "${line#*=}")
-	case "$k" in
-	SRK_TABLE_HASH | USED_SRK_ID | SRK_REVOKE_MASK | FUSE_VERSION_MIN | SW_VERSION_MIN | PQC_SRK_TABLE_HASH) ;;
-	NXP_CONTAINER_SHA256 | NXP_SRK_TABLE_HASH | NXP_USED_SRK_ID | NXP_SRK_REVOKE_MASK | NXP_FUSE_VERSION | NXP_SW_VERSION) ;;
-	[A-Z0-9_]*_IMAGE_SHA256 | [A-Z0-9_]*_LOAD_ADDRESS | [A-Z0-9_]*_ENTRY_POINT) ;;
-	*) fail "unknown policy key: $k" ;;
-	esac
-	[ -z "${pol[$k]+x}" ] || fail "repeated policy key: $k"
-	[ -n "$v" ] || fail "empty value for policy key: $k"
-	pol[$k]=$v
-done <"$policy"
+# --- The policy file: policy_read fills pol.
+policy_read "$policy" || fail "$policy_err"
 for k in SRK_TABLE_HASH USED_SRK_ID SRK_REVOKE_MASK FUSE_VERSION_MIN SW_VERSION_MIN; do
 	[ -n "${pol[$k]+x}" ] || fail "missing policy key: $k"
 done

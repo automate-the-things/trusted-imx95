@@ -183,6 +183,19 @@ mkpol "$pki/revoked-hexpad.policy" 0x00001 0x00002 1 1
 mkpol "$pki/revoked-decpad.policy" 00001 00002 1 1
 mkpol "$pki/kept-hexpad.policy" 0x00001 0x00000 1 1
 mkpol "$pki/kept-decpad.policy" 00001 00000 1 1
+# messy <policy> <file>: the policy with CRLF line ends, spaces and tabs around
+# keys and values and no newline at the end.
+messy() {
+	local l text=
+	while IFS= read -r l; do
+		case "$l" in *=*) l="  ${l%%=*}"$'\t'"=  ${l#*=} " ;; esac
+		text+=$l$'\r\n'
+	done <"$1"
+	printf '%s' "${text%$'\r\n'}" >"$2"
+}
+messy "$pki/kept-hexpad.policy" "$pki/kept-messy.policy"
+messy "$pki/revoked.policy" "$pki/revoked-messy.policy"
+{ cat "$pki/sgl.policy"; echo "USED_SRK_ID=0"; } >"$pki/dup.policy"
 
 # Manifests: one OEM container; and the device layout V1, O1, O2.
 entry() { # <kind> <file>
@@ -284,6 +297,8 @@ acc "N7: a zero-padded hex policy revoking the used index is rejected at 2.3" 1 
 acc "N7: a zero-padded decimal policy revoking the used index is rejected at 2.3" 1 n7 revoked-decpad sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
 acc "N7: a zero-padded hex policy not revoking the used index passes 2.3" 0 n7 kept-hexpad sgl "$P21" "$P22" "$P23" "accept: OK"
 acc "N7: a zero-padded decimal policy not revoking the used index passes 2.3" 0 n7 kept-decpad sgl "$P21" "$P22" "$P23" "accept: OK"
+acc "N7: a policy with CRLF, spaces and no final newline passes 2.3" 0 n7 kept-messy sgl "$P21" "$P22" "$P23" "accept: OK"
+acc "N7: the same policy revoking the used index is rejected at 2.3" 1 n7 revoked-messy sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
 acc "N8: fuse_version below the floor is rejected at 2.3" 1 n8 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "fuse_version MISMATCH"
 acc "N9: a revoke mask other than the policy's is rejected at 2.3" 1 n9 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "srk_revoke_mask MISMATCH"
 acc "a classical image under a policy with PQC_SRK_TABLE_HASH is rejected at 2.2" 1 p1 p1-pqc p1 "$P21" "stage 2.2: REJECT anchor: pqc_srk_table_hash"
@@ -303,6 +318,17 @@ run "$ACCEPT" --stage 2.2 "$pki/n1.bin" "$pki/sgl.policy" "$pki/sgl.yaml"
 check "--stage 2.2 alone rejects the unsigned N1 as anchor" 1 "stage 2.2: REJECT anchor:"
 run "$ACCEPT" --stage 2.4 "$pki/n6.bin" "$pki/sgl.policy" "$pki/sgl.yaml"
 check "an unknown stage is a usage error" 2 "unknown stage"
+
+# Stage 2.3 reads the policy file itself: with a policy-check.sh that lets a
+# repeated key through, it still refuses the file.
+fx=$TMP_ROOT/fx/scripts/ahab
+mkdir -p "$fx"
+for f in "$ROOT"/scripts/ahab/*; do [ ! -f "$f" ] || cp -p "$f" "$fx/"; done
+printf '#!/usr/bin/env bash\necho "policy: 1 container(s) to check"\necho "policy: OK"\n' >"$fx/policy-check.sh"
+run "$fx/accept.sh" --stage 2.3 "$pki/n6.bin" "$pki/sgl.policy" "$pki/sgl.yaml"
+check "stage 2.3 passes a policy file it can read" 0 "$P23"
+run "$fx/accept.sh" --stage 2.3 "$pki/n6.bin" "$pki/dup.policy" "$pki/sgl.yaml"
+check "stage 2.3 rejects a policy file it cannot read" 1 "stage 2.3: REJECT policy: repeated policy key: USED_SRK_ID" "accept: evidence for stage 2.3:"
 
 # Missing inputs: no stage runs.
 run "$ACCEPT" "$pki/n6.bin" "$pki/none.policy" "$pki/sgl.yaml"

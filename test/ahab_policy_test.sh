@@ -958,6 +958,18 @@ check "a repeated key fails" 1 "repeated policy key: USED_SRK_ID" "policy: FAILE
 { cat "$good"; echo "EXTRA_KEY=1"; } >"$TMP_ROOT/unknown.policy"
 run "$POLICY" "$bin" "$TMP_ROOT/unknown.policy"
 check "an unknown key fails" 1 "unknown policy key: EXTRA_KEY" "policy: FAILED"
+# CRLF line ends, spaces and tabs around keys and values, no newline at the end.
+messy=
+while IFS= read -r l; do
+	case "$l" in *=*) l="  ${l%%=*}"$'\t'"=  ${l#*=} " ;; esac
+	messy+=$l$'\r\n'
+done <"$good"
+printf '%s' "${messy%$'\r\n'}" >"$TMP_ROOT/messy.policy"
+run "$POLICY" "$bin" "$good"
+plain_out=$OUT
+run "$POLICY" "$bin" "$TMP_ROOT/messy.policy"
+check "a policy with CRLF, spaces and no final newline passes" 0 "policy: OK"
+expect "it gives the result of the plain policy" [ "$OUT" = "$plain_out" ]
 printf 'SRK_TABLE_HASH=%s\nUSED_SRK_ID=%s\nSRK_REVOKE_MASK=%s\n' "$hash" "$id" "$mask" >"$TMP_ROOT/missing.policy"
 run "$POLICY" "$bin" "$TMP_ROOT/missing.policy"
 check "a missing key fails" 1 "missing policy key: FUSE_VERSION_MIN" "policy: FAILED"
