@@ -257,7 +257,8 @@ python3 -I "$W" nomem "$TMP_ROOT/nomem-dir" --dir || fail "writer: nomem --dir"
 run python3 "$CHK" --dt-dir "$TMP_ROOT/nomem-dir" --stage live
 check "no /memory node: --stage live fails a --dt-dir capture" 1 \
 	"FAIL memory: / -" "FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
-# An empty directory has no root cells either: malformed input, before any check runs.
+# An empty directory has no root cells: malformed input. This case and the explicit --stage built case
+# above check results that do not depend on the live-stage rule for a tree without /memory.
 mkdir -p "$TMP_ROOT/empty-dir"
 run python3 "$CHK" --dt-dir "$TMP_ROOT/empty-dir" --stage live
 check "an empty --dt-dir: --stage live fails" 2 "error: / has no #address-cells"
