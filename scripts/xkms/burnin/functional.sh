@@ -15,11 +15,12 @@ copy, export and delete for keys, and generate-ca, issue, save, exists, get,
 list and delete for certificates, plus the read-only status calls. Wrong
 signatures and tampered ciphertext must be refused. Every key and certificate
 it makes on the server is deleted at the end, and the private keys in the work
-directory too. A last line names what could not be deleted on the server. The
-clean-up ends within a minute, also when the server is dead. The board target
-is not needed. It does not start when the work directory already holds ca.key,
-s.key, c.key, exported.bin or refused.bin, or when the prefix is in use on the
-server.
+directory too. An object whose creation the server did not confirm is left
+there. A last line names what is left or could not be deleted on the server.
+The clean-up ends within a minute, also when the server is dead. The board
+target is not needed. It does not start when the work directory already holds
+ca.key, s.key, c.key, exported.bin or refused.bin, or when the prefix is in use
+on the server.
 
   --prefix <id>   key id prefix (default bi-func-<pid>), not in use on the server
 EOF
@@ -72,13 +73,16 @@ contains() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 # 2 no answer in time, 1 anything else; the answer is in said. A file takes it:
 # a pipe could stay open after a KILL.
 absent() {
-	local f=$BI_WORK/.cleanup.out verb=get rc out
+	local f verb=get rc out
 	[ "$1" = key ] || verb=exists
-	rm -f "$f"
+	f=$(mktemp "$BI_WORK/.cleanup.XXXXXX" 2>/dev/null) && [ -n "$f" ] || {
+		said="cannot make a file in $BI_WORK"
+		return 1
+	}
 	C "$1" "$verb" "$2" >"$f" 2>&1
 	rc=$?
 	said=$(cat "$f" 2>/dev/null)
-	rm -f "$f"
+	rm -f "${f:?}"
 	case $rc in 124 | 137) return 2 ;; esac
 	out=${said//"$2"/} # the name can hold any of the words below
 	if [ "$1" = cert ]; then
@@ -96,7 +100,7 @@ absent() {
 	return 1
 }
 cleanup() {
-	local e kind id name rc t0=$SECONDS late="" left="" unsure="" untried="" line
+	local e kind id name rc t0=$SECONDS late="" left="" unsure="" unmade="" untried="" line
 	trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed output does not stop it
 	BI_CTL_KILL=5             # the clients ignore TERM too, so a timeout must KILL
 	rm_keys                   # first: each call below can take BI_CTL_TIMEOUT seconds
@@ -107,10 +111,18 @@ cleanup() {
 		kind=${e%% *} id=${e#* }
 		name="$kind $id"
 		[ "$kind" = key ] || name="certificate $id"
-		[ -n "${acked["$e"]:-}" ] || name="$name (create not confirmed)"
 		# no more calls after one that timed out, or after 30 seconds in all
 		if [ -n "$late" ] || [ $((SECONDS - t0)) -ge 30 ]; then
+			[ -n "${acked["$e"]:-}" ] || name="$name (create not confirmed)"
 			untried="$untried, $name"
+			continue
+		fi
+		# it can be another client's: ask, never delete
+		if [ -z "${acked["$e"]:-}" ]; then
+			absent "$kind" "$id"
+			rc=$?
+			[ "$rc" != 2 ] || late=1
+			[ "$rc" = 0 ] || unmade="$unmade, $name"
 			continue
 		fi
 		C "$kind" delete "$id" >/dev/null 2>&1
@@ -129,8 +141,8 @@ cleanup() {
 		esac
 		unsure="$unsure, $name"
 	done
-	[ -n "$left$unsure$untried" ] || return 0
-	line="${left:+; not deleted on the server: ${left#, }}${unsure:+; delete not confirmed: ${unsure#, }}${untried:+; not tried: ${untried#, }}"
+	[ -n "$left$unsure$unmade$untried" ] || return 0
+	line="${left:+; not deleted on the server: ${left#, }}${unsure:+; delete not confirmed: ${unsure#, }}${unmade:+; create not confirmed, not deleted: ${unmade#, }}${untried:+; not tried: ${untried#, }}"
 	line="clean-up:${line#;}"
 	# stderr when the output is closed
 	{ echo "$line" >&3 || echo "$line" >&4; } 2>/dev/null
@@ -151,6 +163,11 @@ trap cleanup EXIT
 
 gen() { made+=("key $1"); C key generate "$@" >/dev/null && acked["key $1"]=1; }
 save() { made+=("cert $1"); C cert save "$@" && acked["cert $1"]=1; }
+mine() { # mine <kind> <id>: the server confirmed that this run made it
+	[ -z "${acked["$1 $2"]:-}" ] || return 0
+	echo "the creation of $1 $2 was not confirmed, so it is not deleted"
+	return 1
+}
 
 t_generate() {
 	gen "$pfx-p256" --key-algorithm ecdsa --curve P-256 --key-type signing &&
@@ -215,7 +232,7 @@ t_export() {
 	C key export "$pfx-exp" "$BI_WORK/exported.bin" && [ -s "$BI_WORK/exported.bin" ]
 }
 t_export_refused() { ! C key export "$pfx-p256" "$BI_WORK/refused.bin" >/dev/null 2>&1; }
-t_delete() { C key delete "$pfx-ed" >/dev/null && ! C key get "$pfx-ed" >/dev/null 2>&1 && deleted["key $pfx-ed"]=1; }
+t_delete() { mine key "$pfx-ed" && C key delete "$pfx-ed" >/dev/null && ! C key get "$pfx-ed" >/dev/null 2>&1 && deleted["key $pfx-ed"]=1; }
 
 t_cert_ca() { C cert generate-ca --cn "$pfx-ca" --output "$BI_WORK/ca.crt" --key-output "$BI_WORK/ca.key" && [ -s "$BI_WORK/ca.crt" ]; }
 t_cert_issue() {
@@ -231,7 +248,7 @@ t_cert_get() {
 	[ "$(printf '%s' "$o" | bi_sha)" = "$(printf '%s' "$(cat "$BI_WORK/s.crt")" | bi_sha)" ]
 }
 t_cert_list() { local o; o=$(C cert list) && contains "$o" "$pfx-cert"; }
-t_cert_delete() { local o; C cert delete "$pfx-cert" >/dev/null && o=$(C cert exists "$pfx-cert") && contains "$o" "does not exist" && deleted["cert $pfx-cert"]=1; }
+t_cert_delete() { local o; mine cert "$pfx-cert" && C cert delete "$pfx-cert" >/dev/null && o=$(C cert exists "$pfx-cert") && contains "$o" "does not exist" && deleted["cert $pfx-cert"]=1; }
 
 # optional server features: a server that says it is not configured is a SKIP, anything else must succeed
 t_optional() {

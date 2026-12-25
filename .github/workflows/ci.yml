@@ -1760,11 +1760,12 @@ env:
   # trusted-imx95: a PR runs the secure-world-build job (image build, tool
   # setup and `make secure-world`) only when a changed file matches this
   # extended regex: every file the build reads, that is the lock and its
-  # directory, the script, the make target, the Dockerfile and pin file the
+  # directory, the script, the two checkers it runs, the AP-S grants, the
+  # boot-image map, the make target, the Dockerfile and pin file the
   # image comes from, the unit test, the fTPM NV selector the script reads
   # (optee-ftpm-flags.inc and the fTPM TA recipe), the TF-A release set
   # (imx-atf-flags.inc, #377), and this workflow. Any doubt runs it.
-  SECURE_WORLD_PATTERN: '^(secure-world/|scripts/secure-world-build\.sh$|scripts/ftpm-nv-select\.sh$|scripts/tool-pins\.sh$|scripts/in-toolchain-image\.sh$|scripts/image-tag\.sh$|build/docker/devcontainer/Dockerfile$|test/secure_world_build_test\.sh$|platform-image/recipes-security/optee/optee-ftpm-flags\.inc$|platform-image/recipes-security/optee/optee-ftpm_4\.10\.0\.bb$|platform-image/recipes-bsp/imx-atf/imx-atf-flags\.inc$|platform-image/conf/local\.conf\.template$|Makefile$|\.github/workflows/ci\.yml$)'
+  SECURE_WORLD_PATTERN: '^(secure-world/|scripts/secure-world-build\.sh$|scripts/tfa-posture-check\.py$|scripts/optee-cve-check\.py$|scripts/ahab/boot-image\.yaml$|system-manager/ap-s-grants\.txt$|scripts/ftpm-nv-select\.sh$|scripts/tool-pins\.sh$|scripts/in-toolchain-image\.sh$|scripts/image-tag\.sh$|build/docker/devcontainer/Dockerfile$|test/secure_world_build_test\.sh$|platform-image/recipes-security/optee/optee-ftpm-flags\.inc$|platform-image/recipes-security/optee/optee-ftpm_4\.10\.0\.bb$|platform-image/recipes-bsp/imx-atf/imx-atf-flags\.inc$|platform-image/conf/local\.conf\.template$|Makefile$|\.github/workflows/ci\.yml$)'
   # v1.26.1 (Tenant Agent m1128 (9)): the repository's releasability test, which
   # a docs-only PR still runs because make coverage skips on it. CUSTOMIZE: the
   # `go test` arguments, package and -run pattern (for example
@@ -3475,7 +3476,7 @@ jobs:
           # balanced), the required caps and the two-way backlog overflow.
           # #178: it moves with ShellCheck 0.12.0's here-string greps (SC2337).
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "8060b991787929fd320c166a8b72c152501de35cadb390635946637ba073c40a"
+          PRODUCER_SHA256 = "ecbbb835d3c751b8d7d363a14d60bd14c5af43483a0558067d832aaabf7c8e35"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
