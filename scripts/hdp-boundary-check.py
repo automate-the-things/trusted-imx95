@@ -29,10 +29,17 @@ Checks, each one line of output:
   docs/hsm-device-protocol/xkmsd-node.md section 2 proposes. With no recipe
   the check holds and says the recipe is missing. The policy is proposed and
   pending owner approval: a B5 violation prints a NOTICE and does not fail
-  the run; B1 to B4 fail closed.
+  the run.
+- B6 version: public-surface/surfaces.lock exists, names no key twice, and its
+  hdp_device_side_release and hdp_device_side_commit are the go-xkms tag and
+  the SRCREV that every image recipe of xkmsd or go-xkms pins. Both are `none`
+  when there is no recipe, or when a recipe names no tag or no SRCREV.
 
-Exit status: 0 when every check holds, 1 when one does not, 2 when the tree
-cannot be read.
+B1 to B4 and B6 fail the run; B5 does not.
+
+Exit status: 0 when B1 to B4 and B6 hold, 1 when one of them does not, 2 when
+the tree cannot be read or a document, recipe or list the check reads is not
+UTF-8 text (a YAML or JSON file that is not UTF-8 text is a B3 fault).
 """
 
 import json
@@ -87,9 +94,16 @@ def owner_issue(text):
     return SUCCESSOR.sub("go-xkms #1521", text)
 
 
+class NotText(OSError):
+    """A file that is not UTF-8 text: the tree cannot be read (exit 2)."""
+
+
 def read(path):
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except UnicodeDecodeError as err:
+        raise NotText(f"{path}: not UTF-8 text") from err
 
 
 def spec_row(text, name):
@@ -187,7 +201,7 @@ def declares_protocol(path, lower):
     otherwise. An unparsable JSON file is a fault, never skipped."""
     try:
         text = read(path)
-    except UnicodeDecodeError:
+    except NotText:
         return "is not UTF-8 text and cannot be inspected"
     if lower.endswith(".json"):
         try:
