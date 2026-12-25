@@ -308,9 +308,28 @@ ok "functional, no delete works: no private key is left" gone ca.key s.key c.key
 # NOCOPY=1: except the copy. OTHER=<name>: another client makes that object just
 # before its create, which is refused. CUT=<name>: the client is killed after the
 # create of that object, before its answer.
+# ODD=<call>:<answer> gives one call another answer, once: the get of the missing
+# key (missing), the get after the delete (delete) or the export that must be
+# refused (export).
 cat >"$tmp/cleanctl" <<'EOF'
 #!/bin/bash
 d=$FAKE_SIG_DIR
+case "${ODD%%:*} $*" in
+"missing key get "*-nonexistent | "export key export "*"-p256 "*) odd=1 ;;
+"delete key get "*-ed) ! grep -qxF "key delete $3" "$FAKE_CTL_LOG" || odd=1 ;;
+esac
+if [ -n "${odd:-}" ] && (set -C; : >"$d/odd") 2>/dev/null; then
+	case ${ODD#*:} in
+	hang) exec sleep 120 ;;
+	conn) echo "error: failed to $2: dial tcp 192.0.2.1:8443: connect: connection refused" ;;
+	asym) echo "error: failed to export: export not allowed for asymmetric keys" ;;
+	missing) echo "error: failed to export: key $3 not found" ;;
+	file) echo "key" >"$4"; echo "error: key $3 is not exportable" ;;
+	accept) ;;
+	esac >&2
+	[ "${ODD#*:}" != accept ] || exit 0
+	exit 1
+fi
 case "$1 $2" in
 "key generate") n=$3 f=$FAKE_KMS/$3 ;;
 "key copy") n=$4 f=$FAKE_KMS/$4 ;;
@@ -397,6 +416,35 @@ ok "functional: asks for each of its 12 names before it makes them" asked_first
 ok "functional, clean-up: a normal run has no line" out_lacks "$tmp/fc.log" "clean-up:"
 ok "functional, clean-up: a normal run leaves no key" no_func_key
 ok "functional, clean-up: reaches its summary" out_has "$tmp/fc.log" "SUMMARY functional:"
+
+# a refusal must be the server's own answer
+one_fail() { # one_fail <log> <check> <text>: that is the only FAIL, and it was the odd call
+	[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 1 ] && [ "$(grep -c '^FAIL ' "$1")" = 1 ] && out_has "$1" "FAIL $2: $3"
+}
+for c in missing delete export; do
+	case $c in
+	missing) n="key get of a missing key fails" ;;
+	delete) n="key delete, then get fails" ;;
+	export) n="key export of a non-exportable key is refused" ;;
+	esac
+	ok "functional, $n: the normal answer passes" grep -qxF "PASS $n" "$tmp/fc.log"
+	FC "$tmp/fo.log" none ODD=$c:hang BI_CTL_TIMEOUT=5
+	ok "functional, $n: a timeout FAILs" one_fail "$tmp/fo.log" "$n" "no answer in time"
+	FC "$tmp/fo.log" none ODD=$c:conn
+	ok "functional, $n: a connection error FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to "
+	[ "$c" != delete ] || ok "functional, a delete that is not proven: the clean-up asks again" \
+		[ "$(grep -cxF "key delete $b-ed" "$FAKE_CTL_LOG")" = 2 ]
+done
+n="key export of a non-exportable key is refused"
+FC "$tmp/fo.log" none ODD=export:asym
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, export: the refusal for asymmetric keys passes" cond '[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 0 ]'
+FC "$tmp/fo.log" none ODD=export:missing
+ok "functional, export: a not-found answer FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to export: key"
+FC "$tmp/fo.log" none ODD=export:file
+ok "functional, export: a refusal that leaves a file FAILs" one_fail "$tmp/fo.log" "$n" "the export left a file"
+FC "$tmp/fo.log" none ODD=export:accept
+ok "functional, export: an accepted export FAILs" one_fail "$tmp/fo.log" "$n" "the export was accepted"
 
 FC "$tmp/fc.log" fail
 ok "functional, every delete fails: each object left is named" clean_line "$tmp/fc.log" \

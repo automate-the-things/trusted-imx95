@@ -92,20 +92,14 @@ absent() {
 	said=$(cat "$f" 2>/dev/null)
 	rm -f "${f:?}"
 	case $rc in 124 | 137) return 2 ;; esac
-	out=${said//"$2"/} # the name can hold any of the words below
 	if [ "$1" = cert ]; then
+		out=${said//"$2"/} # the name can hold any of the words below
 		[ "$rc" = 0 ] || return 1
 		! contains "$out" "does not exist" || return 0
 		! contains "$out" "exists" || return 3
 		return 1
 	fi
-	[ "$rc" != 0 ] || return 3
-	# the same answers as in bi_key_absent
-	case $out in
-	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate*) return 1 ;;
-	*[Nn]ot\ [Ff]ound* | *"does not exist"* | *[Nn]o\ such\ key*) return 0 ;;
-	esac
-	return 1
+	bi_key_answer "$rc" "$said" "$2"
 }
 cleanup() {
 	local e kind id name rc t0=$SECONDS late="" left="" unsure="" unmade="" untried="" line
@@ -186,7 +180,12 @@ t_generate() {
 }
 t_list() { local o; o=$(C key list) && contains "$o" "$pfx-p256" && contains "$o" "$pfx-aes"; }
 t_get() { local o; o=$(C key get "$pfx-p256") && contains "$o" "$pfx-p256"; }
-t_get_missing() { ! C key get "$pfx-nonexistent" >/dev/null 2>&1; }
+no_key() { # no_key <id>: the server says that the key does not exist
+	absent key "$1" && return 0
+	echo "${said:-no answer in time}"
+	return 1
+}
+t_get_missing() { no_key "$pfx-nonexistent"; }
 t_signverify() { # <key>
 	local j sig
 	j=$(C -o json key sign "$1" "payload-$1") || return 1
@@ -239,8 +238,27 @@ t_export() {
 	gen "$pfx-exp" --key-type symmetric --algorithm aes-256-gcm --key-size 256 --exportable || return 1
 	C key export "$pfx-exp" "$BI_WORK/exported.bin" && [ -s "$BI_WORK/exported.bin" ]
 }
-t_export_refused() { ! C key export "$pfx-p256" "$BI_WORK/refused.bin" >/dev/null 2>&1; }
-t_delete() { mine key "$pfx-ed" && C key delete "$pfx-ed" >/dev/null && ! C key get "$pfx-ed" >/dev/null 2>&1 && deleted["key $pfx-ed"]=1; }
+t_export_refused() {
+	local out rc
+	out=$(C key export "$pfx-p256" "$BI_WORK/refused.bin" 2>&1)
+	rc=$?
+	if [ -e "$BI_WORK/refused.bin" ] || [ -L "$BI_WORK/refused.bin" ]; then
+		echo "the export left a file (exit $rc): $out"
+		return 1
+	fi
+	case $rc in
+	0) echo "the export was accepted: $out"; return 1 ;;
+	124 | 137) echo "${out:-no answer in time}"; return 1 ;;
+	esac
+	# only the server's own refusals: xkmsctl puts "failed to export" before
+	# every error, a lost connection too
+	case ${out//"$pfx-p256"/} in
+	*"not exportable"* | *"export not allowed for asymmetric keys"*) return 0 ;;
+	esac
+	echo "${out:-no answer}"
+	return 1
+}
+t_delete() { mine key "$pfx-ed" && C key delete "$pfx-ed" >/dev/null && no_key "$pfx-ed" && deleted["key $pfx-ed"]=1; }
 
 t_cert_ca() { C cert generate-ca --cn "$pfx-ca" --output "$BI_WORK/ca.crt" --key-output "$BI_WORK/ca.key" && [ -s "$BI_WORK/ca.crt" ]; }
 t_cert_issue() {
