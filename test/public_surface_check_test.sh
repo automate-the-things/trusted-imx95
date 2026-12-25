@@ -144,6 +144,38 @@ listed "$t" "station_record_version=1"
 run python3 -I "$CHK" "$t"
 check "a key listed twice fails" 1 "key station_record_version listed twice"
 
+t="$TMP_ROOT/notkv"
+tree "$t"
+listed "$t" "station_record_version"
+run python3 -I "$CHK" "$t"
+check "a line that is not key=value fails" 1 "FAIL L1 surfaces" ": not a key=value line" "1 of 3 checks fail"
+
+t="$TMP_ROOT/commit"
+tree "$t"
+put "$t" hdp_device_side_commit 0123abc
+run python3 -I "$CHK" "$t"
+check "a commit that is not 40 digits fails" 1 "FAIL L1 surfaces" \
+	"hdp_device_side_commit is not a 40-digit commit" "1 of 3 checks fail"
+
+t="$TMP_ROOT/notnumber"
+tree "$t"
+put "$t" evidence_bundle_version 1.0
+put "$t" station_record_version 1.0
+put "$t" update_interface_version later
+run python3 -I "$CHK" "$t"
+check "a version that is not a whole number fails" 1 "FAIL L1 surfaces" \
+	"evidence_bundle_version is not a whole number" "station_record_version is not a whole number" \
+	"update_interface_version is neither none nor a whole number" "1 of 3 checks fail"
+
+t="$TMP_ROOT/noconstant"
+tree "$t"
+printf 'VERSION = 1\n' >"$t/scripts/device-lifecycle-capture-check.py"
+run python3 -I "$CHK" "$t"
+check "a reader without FORMAT fails" 1 "scripts/device-lifecycle-capture-check.py holds no FORMAT" "1 of 3 checks fail"
+printf 'FORMAT = "trusted-imx95/endorse-evidence"\n' >"$t/scripts/device-lifecycle-capture-check.py"
+run python3 -I "$CHK" "$t"
+check "a reader without VERSION fails" 1 "scripts/device-lifecycle-capture-check.py holds no VERSION" "1 of 3 checks fail"
+
 t="$TMP_ROOT/format"
 tree "$t"
 put "$t" evidence_bundle_format "trusted-imx95/other"
@@ -179,6 +211,14 @@ tree "$t"
 put "$t" vendor_pin_enclave_messages ""
 run python3 -I "$CHK" "$t"
 check "a vendor format with no pin fails" 1 "vendor_pin_enclave_messages names no <file>:<key>"
+
+t="$TMP_ROOT/badpin"
+tree "$t"
+put "$t" vendor_pin_boot_container "nocolon :nofile nokey:"
+run python3 -I "$CHK" "$t"
+check "a pin that is not <file>:<key> fails" 1 "FAIL L2 vendor pins" \
+	"vendor_pin_boot_container: nocolon is not <file>:<key>" "vendor_pin_boot_container: :nofile is not <file>:<key>" \
+	"vendor_pin_boot_container: nokey: is not <file>:<key>" "1 of 3 checks fail"
 
 t="$TMP_ROOT/nofile"
 tree "$t"
@@ -296,6 +336,23 @@ tree "$t"
 ln -s after-a1.json "$t/$GOLDEN/station-record/v1/link.json"
 refused "--freeze-record on a golden that is a symbolic link exits 1" 1 "link.json is a symbolic link" r1 "$t"
 
+t="$TMP_ROOT/rec-linked-root"
+tree "$t"
+mv "$t/$GOLDEN" "$t/moved"
+ln -s ../../moved "$t/$GOLDEN"
+refused "--freeze-record on a linked golden directory exits 1" 1 "$GOLDEN is reached through a symbolic link" r1 "$t"
+
+t="$TMP_ROOT/rec-bytes"
+tree "$t"
+: >"$t/$GOLDEN/station-record/v1/"$'\377.json'
+refused "--freeze-record on a golden's name that is not UTF-8 exits 1" 1 "has a name that is not UTF-8" r1 "$t"
+
+t="$TMP_ROOT/rec-fifo"
+tree "$t"
+mkfifo "$t/$GOLDEN/station-record/v1/pipe.json"
+refused "--freeze-record on a golden that is a named pipe exits 1" 1 \
+	"$GOLDEN/station-record/v1/pipe.json is not a regular file" r1 "$t"
+
 t="$TMP_ROOT/rec-control"
 tree "$t"
 : >"$t/$GOLDEN/station-record/v1/"$'a\nb.json'
@@ -351,6 +408,13 @@ rm "$t/$FREEZE"
 ln -s "$TMP_ROOT/frozen/$FREEZE" "$t/$FREEZE"
 run python3 -I "$CHK" "$t"
 check "a record that is a link to another tree's record exits 2" 2 "$FREEZE is not a regular file of the tree"
+
+t="$TMP_ROOT/linked-inside"
+frozen "$t"
+mv "$t/$FREEZE" "$t/public-surface/other.lock"
+ln -s other.lock "$t/$FREEZE"
+run python3 -I "$CHK" "$t"
+check "a record that is a link to another file of the tree exits 2" 2 "$FREEZE is not a regular file of the tree"
 
 t="$TMP_ROOT/linked-surface"
 frozen "$t"
