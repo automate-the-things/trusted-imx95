@@ -214,16 +214,27 @@ bi_need() { # bi_need ctl|board|work
 	done
 }
 
-bi_check() { # bi_check <name> <command...>: record PASS or FAIL
-	local name=$1
+# bi_check <name> <command...>: record PASS or FAIL. The output goes to a new
+# file that is removed once it is open, so a signal inside the command leaves
+# none. Without that file the command does not run, and the check is a FAIL.
+bi_check() {
+	local name=$1 bi_f bi_w bi_r
 	shift
 	BI_CHECKS=$((BI_CHECKS + 1))
-	if "$@" >"${BI_WORK:-/tmp}/.last.out" 2>&1; then
+	if ! { bi_f=$(mktemp "${BI_WORK:-/tmp}/.check.XXXXXX") && [ -n "$bi_f" ] && exec {bi_w}>"$bi_f" && exec {bi_r}<"$bi_f"; } 2>/dev/null; then
+		[ -z "$bi_f" ] || rm -f "${bi_f:?}"
+		BI_FAILED=$((BI_FAILED + 1))
+		echo "FAIL $name: not run, cannot make a file for its output in ${BI_WORK:-/tmp}"
+		return 0
+	fi
+	rm -f "${bi_f:?}"
+	if "$@" >&"$bi_w" 2>&1; then
 		echo "PASS $name"
 	else
 		BI_FAILED=$((BI_FAILED + 1))
-		echo "FAIL $name: $(head -c 300 "${BI_WORK:-/tmp}/.last.out" | tr '\n' ' ')"
+		echo "FAIL $name: $(head -c 300 <&"$bi_r" | tr '\n' ' ')"
 	fi
+	exec {bi_w}>&- {bi_r}<&-
 }
 
 bi_fail() { # a failure found by the script's own logic
@@ -234,6 +245,7 @@ bi_fail() { # a failure found by the script's own logic
 
 # bi_wfail: a write that was refused. BI_WRITE_FAIL_OK=1 (disk-full, load) makes it a note:
 # a refused write was never acknowledged, so it is not in the ledger and nothing is owed for it.
+# BI_REFUSED counts the main process only: a writer in a subshell has its own count.
 bi_wfail() {
 	BI_REFUSED=$((${BI_REFUSED:-0} + 1))
 	if [ "${BI_WRITE_FAIL_OK:-0}" = 1 ]; then return 0; fi
@@ -245,8 +257,11 @@ bi_crit() { # an acknowledged write lost or corrupted
 	echo "CRITICAL: $*"
 }
 
-bi_summary() { # bi_summary <name>: the PASS/FAIL line and the exit status
+# bi_summary <name>: the refused writes of the main process when there are any,
+# then the PASS/FAIL line, and the exit status
+bi_summary() {
 	local v=PASS
+	[ "${BI_REFUSED:-0}" -eq 0 ] || echo "refused writes: $BI_REFUSED"
 	if [ "$BI_FAILED" -ne 0 ] || [ "$BI_CRIT" -ne 0 ]; then v=FAIL; fi
 	echo "SUMMARY $1: $v checks=$BI_CHECKS failed=$BI_FAILED critical=$BI_CRIT"
 	[ "$v" = PASS ]
@@ -343,9 +358,11 @@ bi_restart() {
 }
 
 # --- the durability ledger: every acknowledged write is recorded, then re-checked ----------
-# A ledger line is: kind|id|a|b|c|d, written only after xkmsctl reported success.
-# kinds: sym (key id, ciphertext, nonce, tag, plaintext), sig (key id, signature, message),
-#        meta (key id, sha256 of the key's metadata), cert (cert id, PEM sha256).
+# A ledger line is: kind|id|a|b|c|d. A try is written before the create is sent;
+# every other kind only after xkmsctl reported success.
+# kinds: try (key id), ack (key id, its create was acknowledged),
+#        sym (key id, ciphertext, nonce, tag, plaintext), sig (key id, signature, message),
+#        meta (key id, sha256 of the key's metadata), cert (cert id, PEM sha256, PEM file).
 
 bi_ledger() { echo "$BI_WORK/ledger.${1:-main}"; }
 

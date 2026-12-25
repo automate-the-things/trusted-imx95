@@ -257,8 +257,8 @@ each one proves. `<board>` is the one positional argument.
 | `TMPDIR` | `/tmp` | where the work directory is made when none is given |
 | `XKMS_FAKE_ROOT` | none | tests only |
 
-Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, then
-`SUMMARY <name>: ...`.
+Output: one `PASS` or `FAIL` line per check, `CRITICAL` for lost data, `refused
+writes: <n>` when the script's main process had any, then `SUMMARY <name>: ...`.
 
 | Exit | Meaning |
 | --- | --- |

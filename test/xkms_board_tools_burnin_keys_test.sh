@@ -424,6 +424,7 @@ FC "$tmp/fc.log" none
 ok "functional: its own key is rotated" rotated "$b-aes"
 FC "$tmp/fc.log" none OTHER="$b-aes"
 ok "functional, another client makes key $b-aes first: another key is rotated" rotated "$b-rot"
+# shellcheck disable=SC2016 # cond evaluates it
 ok "functional, another client makes key $b-aes first: it is not rotated" cond '! rotated "$b-aes"'
 ok "functional, another client makes key $b-aes first: the check says why" out_has "$tmp/fc.log" "FAIL key rotate: the creation of key $b-aes was not confirmed"
 for c in "key rot" "cert cert2"; do
@@ -445,6 +446,18 @@ ok "functional, the caller's .cleanup.out: exit 0" [ "$RC" = 0 ]
 ok "functional, the caller's .cleanup.out: stays as it was" [ "$(cat "$w/.cleanup.out")" = "the caller's own text" ]
 # shellcheck disable=SC2016 # cond evaluates it
 ok "functional, the caller's .cleanup.out: no other such file is left" cond '[ "$(ls -A "$w" | grep -c "^\.cleanup")" = 1 ]'
+# so does the output of each check, also when a signal ends one
+no_check_file() {
+	local f
+	for f in "$w"/.check.*; do [ ! -e "$f" ] || return 1; done
+}
+K_FILE=.last.out FC "$tmp/fc.log" none
+ok "functional, the caller's .last.out: exit 0" [ "$RC" = 0 ]
+ok "functional, the caller's .last.out: stays as it was" [ "$(cat "$w/.last.out")" = "the caller's own text" ]
+ok "functional: no output file of a check is left" no_check_file
+FC "$tmp/fc.log" none FAKE_SIG=INT:cert:issue
+ok "functional, INT inside a check: the signal was sent" fired INT:cert:issue
+ok "functional, INT inside a check: no output file is left" no_check_file
 mkdir -p "$tmp/nomk"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/nomk/mktemp"
 chmod +x "$tmp/nomk/mktemp"
