@@ -65,7 +65,7 @@ D "$tmp/rb3.log" --rollback 20260101T000003Z board.invalid
 ok "--rollback refuses a backup that fails its SHA256SUMS" [ "$RC" != 0 ]
 ok "--rollback of a tampered backup leaves live data alone" restored "$R" "$tmp/snapD"
 D "$tmp/rb4.log" --rollback ../etc board.invalid
-ok "--rollback rejects a stamp that is a path" [ "$RC" != 0 ]
+ok "--rollback rejects a stamp that is a path" [ "$RC" = 2 ]
 D "$tmp/dry2.log" --rollback 20260101T000003Z --dry-run board.invalid
 ok "--rollback --dry-run prints a plan" out_has "$tmp/dry2.log" "plan:"
 

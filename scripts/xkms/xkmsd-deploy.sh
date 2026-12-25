@@ -96,6 +96,11 @@ die() {
 	exit 1
 }
 
+usage_err() {
+	echo "xkmsd-deploy: $1 (see --help)" >&2
+	exit 2
+}
+
 # ---------------------------------------------------------------------------
 # Board side. Sent over ssh; keep to POSIX tools a board has.
 # ---------------------------------------------------------------------------
@@ -778,25 +783,25 @@ while [ $# -gt 0 ]; do
 	--unseal-only) only=unseal ;;
 	--barrier-status) only=status ;;
 	--unseal-file)
-		[ $# -ge 2 ] || die "--unseal-file needs a file"
+		[ $# -ge 2 ] || usage_err "--unseal-file needs a file"
 		unseal_file=$2
 		shift
 		;;
 	--rollback)
-		[ $# -ge 2 ] || die "--rollback needs a stamp"
+		[ $# -ge 2 ] || usage_err "--rollback needs a stamp"
 		rollback=$2
 		shift
 		;;
-	-*) die "unknown option $1" ;;
+	-*) usage_err "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
 	shift
 done
 
 if [ -n "$only" ]; then
-	[ -z "$rollback" ] || die "--unseal-only and --barrier-status refuse --rollback"
-	[ "$only" = status ] || [ -n "$unseal_file" ] || die "--unseal-only needs --unseal-file"
-	[ ${#pos[@]} -eq 1 ] || die "--unseal-only and --barrier-status take the ssh target only, no build dir"
+	[ -z "$rollback" ] || usage_err "--unseal-only and --barrier-status refuse --rollback"
+	[ "$only" = status ] || [ -n "$unseal_file" ] || usage_err "--unseal-only needs --unseal-file"
+	[ ${#pos[@]} -eq 1 ] || usage_err "--unseal-only and --barrier-status take the ssh target only, no build dir"
 elif [ -n "$rollback" ]; then
 	[ ${#pos[@]} -eq 1 ] || { usage >&2; exit 2; }
 else
@@ -804,15 +809,15 @@ else
 	builddir=${pos[1]}
 fi
 target=${pos[0]}
-case $target in -* | *[[:space:]]*) die "bad ssh target" ;; esac
+case $target in -* | *[[:space:]]*) usage_err "bad ssh target" ;; esac
 
 stamp=${XKMS_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 case $stamp in
 [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
-*) die "stamp must look like 20261124T120000Z" ;;
+*) usage_err "stamp must look like 20261124T120000Z" ;;
 esac
 [ -z "$rollback" ] || stamp=$rollback
-case $rollback in "" | [0-9]*T*Z) ;; *) die "bad stamp" ;; esac
+case $rollback in "" | [0-9]*T*Z) ;; *) usage_err "bad stamp" ;; esac
 
 keep=${XKMS_KEEP:-5}
 wait_s=${XKMS_HEALTH_WAIT:-30}
@@ -820,9 +825,9 @@ settle=${XKMS_SETTLE:-3}
 minkb=${XKMS_MIN_FREE_KB:-51200}
 fake=${XKMS_FAKE_ROOT:-}
 for v in "$keep" "$wait_s" "$settle" "$minkb"; do
-	case $v in '' | *[!0-9]*) die "numeric option expected, got '$v'" ;; esac
+	case $v in '' | *[!0-9]*) usage_err "numeric option expected, got '$v'" ;; esac
 done
-case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) die "bad XKMS_UI_HOST" ;; esac
+case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) usage_err "bad XKMS_UI_HOST" ;; esac
 
 # The unseal file holds the barrier passphrase: a regular file of the
 # caller's, mode 600. It is read here and sent only on the ssh session's stdin.
