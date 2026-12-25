@@ -79,9 +79,9 @@ echo "offsets from the header: signature block $block, SRK table $srk_off, signa
 sig_data_off=$((sig_off + 8 + 10)) # a byte inside the r value of the signature
 tamper "$((srk_off + 20))" tampered-srk-table
 if verify tampered-srk-table.bin; then bad "tampered srk-table accepted"; else ok "tampered srk-table rejected"; fi
-# SPSDK verify does not reject a flipped body byte; the independent check below does.
+# SPSDK verify's result on a flipped body byte is recorded, not asserted: the signature check below rejects the same file.
 tamper "$body_off" tampered-body
-if verify tampered-body.bin; then ok "SPSDK verify accepts a flipped body byte (the signature check below rejects it)"; else ok "SPSDK verify rejects a flipped body byte"; fi
+if verify tampered-body.bin; then echo "info: SPSDK verify accepts a flipped body byte"; else echo "info: SPSDK verify rejects a flipped body byte"; fi
 
 # Check the signature independently: SPSDK verify accepted a flipped signature byte.
 sigcheck() { "$venv/bin/python" -I "$here/msg-sig-check.py" "$1" "$2" >"$work/sigcheck.log" 2>&1; }
