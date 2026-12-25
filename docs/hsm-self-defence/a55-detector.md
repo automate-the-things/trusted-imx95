@@ -210,8 +210,10 @@ fail it.
   input, a second `--set` of the same input, or a path the reader would refuse (empty,
   absolute, a `..` component) is a usage error.
 - `--out PATH` (default `/run/hsd-a55/record`): the record text (see
-  [Record format](#record-format)). PATH has to name a file, with a file name under 256
-  bytes. It is written atomically: the parent directory is
+  [Record format](#record-format)). PATH has to name a file; a file name of 256 bytes or
+  more is a usage error. The temp file's name is 6 bytes plus the digits of the process ID
+  longer, so keep the name to 242 bytes: a longer one can fail with exit 2.
+  It is written atomically: the parent directory is
   opened with `O_NOFOLLOW` and must exist (the command creates no directory), a temp file
   is created in it with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0640, written, `fsync`ed and
   `renameat` over the final name, then the directory is `fsync`ed. A symlink at the final
@@ -258,7 +260,8 @@ GPIO line named `case-open` to `case-switch`.
   a missing or failing `dmesg`, a failing `dmsetup`, or either printing nothing (output
   was due). A fault removes the old snapshot (a stale snapshot must read as absent, not
   as current), prints `detector-collect: <name> not collected (<why>); old snapshot
-  removed` on stderr, collects the other inputs and makes the script exit 1. The
+  removed` on stderr, collects the other inputs and makes the script exit 1. If the
+  old snapshot cannot be removed, the line ends with `old snapshot not removed` instead. The
   collector reads no sysfs file itself; the reader does. Exit 0 when no input is a fault,
   1 when one is, 2 when OUTDIR is refused or the script is stopped by HUP, INT or TERM.
   Commands come from `PATH`.

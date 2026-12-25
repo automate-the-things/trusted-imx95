@@ -43,7 +43,7 @@ The caller names the key type on the `ele_client` command line, in `gen <key-par
 
 A set with mixed curves is refused. `scripts/ahab/boot-image-sign.sh:229` runs the script on `BI_SRK_PUBKEYS` before it signs anything, writes the hash into each image entry (`:312`) and records the type, curve and hash (`:364-365`).
 
-The test key sets take their curve from `AHAB_TEST_CURVE`, `secp256r1` or `secp384r1`, default `secp384r1` (`scripts/ahab/boot-image.sh:61`, `sign-test.sh:23`, `hsm-sign-test.sh:58` and `srk-hash-check.sh:18` in the same folder).
+The test key sets take their curve from `AHAB_TEST_CURVE`, `secp256r1` or `secp384r1`, default `secp384r1`. `boot-image.sh`, `sign-test.sh`, `hsm-sign-test.sh` and `srk-hash-check.sh` in `scripts/ahab/` read it.
 
 ## What is not built
 

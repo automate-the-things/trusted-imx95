@@ -207,7 +207,7 @@ int ele_trace_write(int fd, const struct ele_trace_line *l);
 |---|---|---|
 | `ELE_MSG_MAX` | `65536` | Largest message to sign, in bytes |
 | `ELE_CLI_NONCE_BAD` | `-1` | The nonce could not be read or is malformed |
-| `ELE_CLI_NONCE_NOLOCK` | `-2` | The memory could not be locked. Nothing was read |
+| `ELE_CLI_NONCE_NOLOCK` | `-2` | The process could not be made non-dumpable, its memory could not be locked, the slot could not be made, or `out` is null. Nothing was read |
 
 `enum ele_cli_op`: `ELE_CLI_GEN`, `ELE_CLI_SIGN`, `ELE_CLI_DEL`, `ELE_CLI_ATTEST`, `ELE_CLI_PUT`, `ELE_CLI_GET`, `ELE_CLI_PUB`.
 
