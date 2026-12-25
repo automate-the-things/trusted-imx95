@@ -143,8 +143,9 @@ The client imports no key. Wrapped-key import belongs to the `oem-key-provisioni
 
 The library's key delete takes the strict-operation flag only: `op_delete_key_args_t` has a key identifier and flags,
 and the one flag is `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (`include/hsm/internal/hsm_delete_key.h:29-34`, `:54`). The
-enclave can therefore never acknowledge both flags for a delete. The client sends the strict flag alone and reports
-every delete as deleted, **not rollback-protected**, with exit 1. A deleted key can come back if the key store is
+enclave can therefore never acknowledge both flags for a delete. The client sends the strict flag alone. A
+delete that the library reports as done is reported as deleted, **not rollback-protected**, with exit 1; any other
+result after the delete started is an unknown outcome, exit 3. A deleted key can come back if the key store is
 rolled back to an earlier copy. The gap is a question for the vendor, and the client has no second way to delete.
 
 ## What is bound
