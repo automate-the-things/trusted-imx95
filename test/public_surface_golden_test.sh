@@ -3,11 +3,11 @@
 # test/fixtures/golden, judged by three parts that each take a tree and use the
 # tree's own files. The reader part runs device-lifecycle-capture-check on every
 # bundle case, the writer part runs collect-evidence.sh on the case's inputs
-# (doubles return the case's own bytes) and compares its bundle with the golden,
-# and the record part runs the record checker on every record case.
+# (doubles return the case's own bytes), compares its bundle with the golden and
+# runs the tree's reader on it, and the record part runs the record checker on every record case.
 # On a tree without public-surface/freeze.lock the cases are those named below
 # and the writer comparison is byte for byte. On a tree with one the cases are
-# the record's golden lines, and the collector may add keys. The repository is
+# the record's golden lines, and the collector may add keys its reader accepts. The repository is
 # judged as the tree it is, and scratch copies with and without a record are
 # judged too. No key, no board.
 set -uo pipefail
@@ -132,6 +132,14 @@ load_cases() {
 	[ "${#CASES[@]}" -gt 0 ] || fault "$FREEZE: the record names no $kind case"
 }
 
+# reader_passes <tree> <dir>: the tree's bundle reader passes the directory; prints its output.
+reader_passes() {
+	local out rc=0
+	out=$(make -C "$1" device-lifecycle-capture-check DL_CAPTURE="$2" 2>&1) || rc=1
+	printf '%s\n' "$out"
+	[ "$rc" -eq 0 ] && [[ $out == *"SUMMARY device-lifecycle-capture-check: PASS"* ]]
+}
+
 # reader_part <tree>: the tree's bundle reader passes every bundle case.
 reader_part() {
 	local tree=$1 c out dir
@@ -146,8 +154,7 @@ reader_part() {
 				fault "reader $c: the directory does not hold exactly the six files"
 			fi
 		fi
-		if out=$(make -C "$tree" device-lifecycle-capture-check DL_CAPTURE="$dir" 2>&1) &&
-			[[ $out == *"SUMMARY device-lifecycle-capture-check: PASS"* ]]; then
+		if out=$(reader_passes "$tree" "$dir"); then
 			echo "reader $c: passes"
 		else
 			fault "reader $c: the reader refuses the golden: $out"
@@ -199,9 +206,10 @@ EOF
 }
 
 # writer_part <tree>: the tree's collector writes every bundle case: byte for byte
-# without a freeze record, with every key and value of the golden with one.
+# without a freeze record, with every key and value of the golden with one. The
+# tree's reader passes the written bundle beside the case's other five files.
 writer_part() {
-	local tree=$1 c out golden
+	local tree=$1 c f out golden
 	BAD=0
 	load_cases "$tree" bundle
 	for c in "${CASES[@]}"; do
@@ -222,6 +230,17 @@ writer_part() {
 			echo "writer $c: holds every key and value"
 		else
 			fault "writer $c: $out"
+		fi
+		rm -rf "${W:?}/written"
+		mkdir "$W/written"
+		for f in $SIX; do
+			[ "$f" = d3-bundle.json ] || cp "$tree/$BUNDLE_DIR/$c/$f" "$W/written/$f"
+		done
+		cp "$W/out.json" "$W/written/d3-bundle.json"
+		if out=$(reader_passes "$tree" "$W/written"); then
+			echo "writer $c: the reader passes the written bundle"
+		else
+			fault "writer $c: the reader refuses the written bundle: $out"
 		fi
 	done
 	return "$BAD"
@@ -352,6 +371,7 @@ run writer_part "$ROOT"
 for c in rsa-ek-v2 ecc-ek-v3; do
 	check "$c: the collector runs on the case's inputs" 0 "writer v1/$c: the collector wrote"
 	check "$c: $WRITER_RULE" 0 "writer v1/$c: $WRITES"
+	check "$c: the reader passes the bundle the collector wrote" 0 "writer v1/$c: the reader passes the written bundle"
 done
 run record_part "$ROOT"
 for c in after-a1 after-b0 before-a1; do
@@ -414,20 +434,35 @@ check "a recorded tree with nothing changed passes the three parts" 0 \
 	"writer v1/rsa-ek-v2: holds every key and value" "writer v1/ecc-ek-v3: holds every key and value" \
 	"record v1/after-a1: accepted" "record v1/after-b0: accepted" "record v1/before-a1: accepted"
 
-# additions <name> <old> <new>: a collector that adds a key passes with the record and fails without it.
+# additions <name> <old> <new> <reader old> <reader new>: a collector that adds a key the reader accepts
+# passes with the record and fails without it.
 additions() {
 	frozen_tree "$1"
 	swap "$COLLECT" "$2" "$3"
+	swap "$READER" "$4" "$5"
 	run writer_part "$TREE"
 	check "$1: the writer part passes with a record" 0 \
-		"writer v1/rsa-ek-v2: holds every key and value" "writer v1/ecc-ek-v3: holds every key and value"
+		"writer v1/rsa-ek-v2: holds every key and value" "writer v1/ecc-ek-v3: holds every key and value" \
+		"writer v1/rsa-ek-v2: the reader passes the written bundle" \
+		"writer v1/ecc-ek-v3: the reader passes the written bundle"
 	rm "$TREE/$FREEZE"
 	run writer_part "$TREE"
 	check "$1: the writer part fails without a record" 1 \
 		"fault writer v1/rsa-ek-v2: the bundle is not the golden byte for byte"
 }
-additions key-added-at-the-top '"version":1}' '"version":1,"extra":1}'
-additions key-added-in-ele-attestation '{"response_version":%s' '{"extra":1,"response_version":%s'
+additions key-added-at-the-top '"version":1}' '"version":1,"extra":1}' \
+	'set(bundle) != TOP_KEYS' 'set(bundle) - {"extra"} != TOP_KEYS'
+additions key-added-in-ele-attestation '{"response_version":%s' '{"extra":1,"response_version":%s' \
+	'set(part) != keys' 'set(part) - {"extra"} != keys'
+
+# a collector that adds a key the reader does not know keeps every golden key, and the reader refuses its bundle
+frozen_tree key-the-reader-refuses
+swap "$COLLECT" '"version":1}' '"version":1,"extra":1}'
+run writer_part "$TREE"
+check "a key the collector adds and the reader refuses fails the writer part" 1 \
+	"writer v1/rsa-ek-v2: holds every key and value" "writer v1/ecc-ek-v3: holds every key and value" \
+	"fault writer v1/rsa-ek-v2: the reader refuses the written bundle" \
+	"fault writer v1/ecc-ek-v3: the reader refuses the written bundle" "'extra'"
 
 # writer_refuses <name> <old> <new> <fault>: a collector that changes or drops a key fails with the record.
 writer_refuses() {
