@@ -4,8 +4,9 @@
 # double enclave-double.py: SPSDK builds a key_exchange_req and hands back the
 # master key it derived, the message signature is checked, SPSDK wraps a test
 # key under that master key, and the double derives the master key on its own
-# side and accepts the blob only if the key matches. Four wrong inputs must be
-# refused. It matches SPSDK with itself, not the vendor's specification of the
+# side and accepts the blob only if the key matches. Six wrong inputs must be
+# refused, one of them by the signature check before the double runs. It
+# matches SPSDK with itself, not the vendor's specification of the
 # enclave, and proves nothing about a device; nothing is sent to a device.
 # No key, master key or shared secret is printed; they stay in the work
 # directory, removed on exit.
@@ -180,19 +181,11 @@ refused tlv "blob with a wrong signature tag"
 
 # A flipped byte inside the signed payload: step 3 refuses it before the
 # double runs.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 size=$(wc -c <"$work/msg.bin")
 block=$(u16 "$work/msg.bin" 12)
 [ "$block" -gt 16 ] && [ "$block" -lt "$size" ] || die "implausible signature block offset $block (size $size)"
 body_off=$((16 + (block - 16) / 2))
-cp "$work/msg.bin" "$work/flipped.bin"
-cur=$(od -An -tu1 -j "$body_off" -N 1 "$work/msg.bin" | tr -d ' ')
-if [ "$cur" = 255 ]; then new='\000'; else new='\377'; fi
-printf '%b' "$new" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
+flip_byte "$work/msg.bin" "$body_off" "$work/flipped.bin"
 if sigcheck "$work/flipped.bin"; then bad "flipped signed byte accepted at step 3"; else ok "flipped signed byte refused at step 3"; fi
 # A non-zero user fixed info digest (the payload's last 32 bytes, right before
 # the signature block): SPSDK derives with the plaintext fixed info, which the

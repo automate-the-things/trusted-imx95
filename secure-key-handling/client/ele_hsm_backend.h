@@ -33,8 +33,6 @@ extern const struct ele_ops ele_hsm_ops;
  * one forked child of each operation. Returns 0, -1, or ELE_HSM_OPEN_NOLOCK.
  * The store is only ever opened as an existing one, never CREATE here. */
 int ele_hsm_open(struct ele_hsm_ctx *ctx, uint32_t key_store_id, uint32_t *nonce);
-/* The nonce is a credential: *nonce is erased on every path, and so is the
- * library argument structure holding its copy. */
 
 /* Device attestation (RM00284 Rev. 4.5, section 3.12), through the library's
  * hsm_dev_attest. The challenge is 4 bytes on attestation API version 1 and
@@ -89,6 +87,7 @@ extern void (*ele_hsm_scrub_hook)(size_t len);
 /* ele_hsm_open locks all process memory (mlockall) before the library sees the
  * nonce, and fails closed when that fails. */
 #define ELE_HSM_OPEN_NOLOCK (-2) /* ele_hsm_open: the memory could not be locked */
+/* Clears the context; erases the caller's nonce when no operation ran. */
 void ele_hsm_close(struct ele_hsm_ctx *ctx);
 
 #endif

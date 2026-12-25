@@ -375,7 +375,7 @@ departs from the reference manual rules cited here; a board run or the Security 
 
 | Deviation | Class | What the test image does | Cite |
 |---|---|---|---|
-| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the manual lists the M33, A55 and M7 values and reserves the others. No board run has confirmed that the enclave accepts it. | IMX95RM §13.5 |
+| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values that the layout check holds are those of the M33, A55 and M7. No board run has confirmed that the enclave accepts it. | IMX95RM §13.5 |
 | `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. The manual says otherwise: the load address is a system-map address. No board run has confirmed that the enclave accepts `0x0`. | IMX95RM §3.2, IMX95RM §3.3, IMX95RM §13.5 |
 | `sig-align-4` | unconfirmed | SPSDK 3.15.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block. The manual says otherwise: each part starts on an 8-byte boundary, with zero padding, which is what the layout check wants. `nxpimage ahab verify` accepts the 4-byte form; no board run has confirmed that the enclave does. | IMX95RM §13.6 |
 

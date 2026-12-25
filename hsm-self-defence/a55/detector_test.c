@@ -4,6 +4,7 @@
 #include "detector.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int fails;
@@ -112,6 +113,24 @@ static struct hsd_record klog(struct hsd_text t)
 	return r;
 }
 
+/* The log in a heap block of its exact size, with no NUL after it: the
+ * address sanitizer reports a read past the end. */
+static struct hsd_record klog_exact(const char *s)
+{
+	size_t n = strlen(s);
+	char *p = malloc(n);
+	struct hsd_record r;
+
+	if (p == NULL) {
+		printf("FAIL out of memory\n");
+		exit(1);
+	}
+	memcpy(p, s, n);
+	r = klog(TN(p, n));
+	free(p);
+	return r;
+}
+
 static int reason_is(const struct hsd_reason_field *f, const char *name,
 		     int32_t origin, int32_t errid)
 {
@@ -211,6 +230,37 @@ static void test_kernel_log(void)
 	r = klog(T("SYS Boot reason: por, origin: x, errid: -1\n"
 		   "SYS Boot reason: por, origin: -1, errid: -1\n"));
 	CHECK(r.sm_sys_boot.state == HSD_MALFORMED, "malformed is sticky");
+
+	/* " reason: " twice in a line: each one is looked at. */
+	r = klog(T("[ 0.5] foo reason: x SYS Boot reason: por, origin: 1, errid: 2\n"));
+	CHECK(reason_is(&r.sm_sys_boot, "por", 1, 2) &&
+		      r.sm_lm_boot.state == HSD_ABSENT,
+	      "another reason before the marker: the marker is read");
+	r = klog(T("SYS Boot reason: por, origin: 1, errid: 2 "
+		   "LM Boot reason: sw, origin: 7, errid: 0\n"));
+	CHECK(r.sm_sys_boot.state == HSD_MALFORMED &&
+		      r.sm_sys_boot.reason[0] == '\0' &&
+		      reason_is(&r.sm_lm_boot, "sw", 7, 0),
+	      "two markers in a line: the first is malformed, the second read");
+	r = klog(T("SYS Boot reason: por, origin: 1, errid: 2 "
+		   "CPU Shutdown reason: sw, origin: 7, errid: 0\n"));
+	CHECK(r.sm_sys_boot.state == HSD_MALFORMED &&
+		      r.sm_lm_boot.state == HSD_ABSENT &&
+		      r.sm_sys_shutdown.state == HSD_MALFORMED &&
+		      r.sm_lm_shutdown.state == HSD_MALFORMED,
+	      "second marker with an unknown scope");
+	r = klog_exact("foo reason: x LM Boot reason: ");
+	CHECK(r.sm_lm_boot.state == HSD_MALFORMED &&
+		      r.sm_sys_boot.state == HSD_ABSENT,
+	      "second marker at the end of the line");
+	r = klog_exact("foo reason: x LM Boot reason:");
+	CHECK(r.sm_lm_boot.state == HSD_ABSENT,
+	      "second marker cut at the end of the line");
+	snprintf(line, sizeof(line), "%sfoo reason: x SYS Boot reason: por, origin: 0, errid: 0\n",
+		 fill(' ', HSD_LINE_MAX, ""));
+	r = klog(T(line));
+	CHECK(r.sm_sys_boot.state == HSD_MALFORMED,
+	      "second marker in an overlong line");
 
 	/* Overlong lines: with the marker malformed, without it skipped. */
 	snprintf(line, sizeof(line), "%sSYS Boot reason: por, origin: 0, errid: 0\n",
@@ -555,8 +605,7 @@ static const char golden_absent[] =
 	"watchdog.state=absent\n"
 	"watchdog.trust=a55-self-reported\n";
 
-/* Every line is key=value, keys strictly increasing (sorted, unique), and
- * no key or value names a verdict or a key action. */
+/* Every line is key=value, keys strictly increasing (sorted, unique). */
 static int sorted_lines(const char *s)
 {
 	char prev[128] = "", cur[128];

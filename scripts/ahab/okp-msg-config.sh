@@ -5,12 +5,31 @@
 # by key-chain-test.sh for its key_import configuration (its key_exchange_req
 # is another one).
 # Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config()
-# and okp_key_import_config(); runs nothing. Test values only.
+# and okp_key_import_config(), and the byte helpers u16() and flip_byte() that
+# the four scripts read and tamper their messages with; runs nothing. Test
+# values only.
 
 # shellcheck disable=SC2034 # read by the scripts that source this file
 OKP_FAMILY=mimx9596
 # shellcheck disable=SC2034
 OKP_REVISION=b0
+
+# u16 <file> <offset>: print the little-endian 16-bit value at <offset>.
+u16() {
+	local lo hi
+	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
+	echo $((lo + hi * 256))
+}
+
+# flip_byte <source> <offset> <target>: copy <source> to <target> with the byte
+# at <offset> set to 0xff, or to 0x00 when it already is 0xff.
+flip_byte() {
+	local cur new='\377'
+	cur=$(od -An -tu1 -j "$2" -N 1 "$1" | tr -d ' ')
+	if [ "$cur" = 255 ]; then new='\000'; fi
+	cp "$1" "$3"
+	printf '%b' "$new" | dd of="$3" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
 
 # okp_key_exchange_req_config <signer pem> <output name>: print the
 # key_exchange_req configuration (nxpimage signed-msg export -c). The fields

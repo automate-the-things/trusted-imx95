@@ -14,8 +14,9 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
   i.MX 95 (RM00284 section 3.45).
 - op must be one of the HSM API services the row uses: key_generate,
   key_update, key_delete (key store and key management, RM00284 section 3.2),
-  sign (section 3.4), data_storage (section 3.8), attest (section 3.12). Any
-  other op fails: the check knows no other service, so it fails closed.
+  sign (section 3.4), data_storage (section 3.8), attest (section 3.12),
+  pub_key_recovery (section 3.21). Any other op fails: the check knows no
+  other service, so it fails closed.
 - No record carries a key in the clear ("plaintext_key"), and key_generate
   has "generated_in": "enclave": keys are generated and held in the enclave's
   key store and never leave it in the clear (RM00284 sections 2.4, 3.2).

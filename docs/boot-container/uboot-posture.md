@@ -40,12 +40,13 @@ How the defconfig was found, at the pinned commits:
   configuration fragment; `meta-imx-sdk/recipes-bsp/u-boot/u-boot-imx_%.bbappend`
   adds a build dependency only. This repository adds no U-Boot fragment either.
 
-To reproduce the result, use an out-of-tree build directory: `make O=<dir>
-CROSS_COMPILE=<pinned toolchain prefix> imx95_19x19_frdm_pro_defconfig`, then
+To reproduce the result, unpack the pinned U-Boot in `<uboot>` and use a build directory outside it, `<dir>`, given as
+an absolute path. `make` runs in the U-Boot tree, and the checker runs from the root of this repository:
 
 ```sh
-scripts/uboot-posture-check.py --env board/nxp/imx95_frdm/imx95_frdm.env \
-    --include-dir include <dir>/.config
+make -C <uboot> O=<dir> CROSS_COMPILE=<pinned toolchain prefix> imx95_19x19_frdm_pro_defconfig
+scripts/uboot-posture-check.py --env <uboot>/board/nxp/imx95_frdm/imx95_frdm.env \
+    --include-dir <uboot>/include <dir>/.config
 ```
 
 This resolves the configuration only. It does not build U-Boot.
@@ -252,8 +253,15 @@ The checker walks the boot commands as text. It runs nothing.
   authentication failed. It is CLOSED only when the AHAB path is reached, nothing on the way was uncertain, and
   every path ends at the AHAB path, after its failure with no unauthenticated boot, or at `reset` or `poweroff`.
   It is UNKNOWN (`no-boot-path-found`) when the walk finds no boot path.
-- `env:raw-boot` reads every value with each run-time assignment any value makes applied. It is UNKNOWN when a
-  command name in it is not followed.
+- `env:raw-boot` reads the value of every variable, on the boot path or not, with each run-time assignment any value
+  makes applied. It lists the variables whose own commands include an unauthenticated boot command. It is UNKNOWN when
+  it lists none and a command name in a value is not followed.
+- `env:raw-boot` skips two kinds of value. One is a bare alias: a single literal word that names `booti`, `bootz`,
+  `bootm`, `go`, `bootelf`, `bootvx`, `zboot`, `boota`, `bootaux`, `fastboot` or `sdp`, with no argument
+  (`kboot=booti`). It boots nothing itself; a variable that uses it as a command name (`${kboot} ${loadaddr}`) is
+  listed. With an argument, the value is read as any other. The other is a value that is not followed.
+- `env:raw-boot` does not count a `booti`, `bootz` or `bootm` of `${cntr_addr}`, or a `run` of another variable: the
+  variable that holds the boot command is listed, not the one that runs it.
 - `BOOTCOMMAND`, read from the `.config` alone, is OPEN when it names an unauthenticated command or a `booti`,
   `bootz` or `bootm` not on `${cntr_addr}`. It is CLOSED only when the AHAB path is reached and every branch ends
   at it or at `reset` or `poweroff`. Otherwise it is UNKNOWN: it is unset, has a `run` target or a `${var}`

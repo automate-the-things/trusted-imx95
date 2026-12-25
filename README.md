@@ -71,7 +71,7 @@ Read the linked guide before you run a command that takes a device or an SSH des
 | `oem-key-provisioning` | [architecture](docs/oem-key-provisioning/architecture.md) |
 | `hsm-device-protocol` | [xkmsd node](docs/hsm-device-protocol/xkmsd-node.md), [board validation](docs/hsm-device-protocol/board-validation.md), [commands](docs/hsm-device-protocol/cli.md) |
 | `device-lifecycle` | [overview](docs/device-lifecycle/README.md) |
-| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md), [commands](docs/manifest-board-layers/cli.md) |
+| `manifest-board-layers` | [overview](docs/manifest-board-layers/README.md), [board validation](docs/manifest-board-layers/board-validation.md), [commands](docs/manifest-board-layers/cli.md) |
 | `pq-ahab` | [overview](docs/pq-ahab/README.md) |
 | `enclave-key-parameters` | [overview](docs/enclave-key-parameters/README.md) |
 | `public-surface-stability` | [overview](docs/public-surface-stability/README.md) |

@@ -76,16 +76,8 @@ else
 	bad "independent check of the blob failed"
 fi
 
-# tamper <offset> <name>: copy tlv.bin with the byte at <offset> flipped.
-tamper() {
-	cp "$work/tlv.bin" "$work/$2.bin"
-	cur=$(od -An -tu1 -j "$1" -N 1 "$work/tlv.bin" | tr -d ' ')
-	if [ "$cur" = 255 ]; then
-		printf '\000' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	else
-		printf '\377' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	fi
-}
+# tamper <offset> <name>: <name>.bin, tlv.bin with the byte at <offset> flipped.
+tamper() { flip_byte "$work/tlv.bin" "$1" "$work/$2.bin"; }
 rejected() { # rejected <what> <blob> <mksk file>
 	local rc=0
 	tool check "$2" "$3" "$work/raw.bin" >"$work/check.log" 2>&1 || rc=$?

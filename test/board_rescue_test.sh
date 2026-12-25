@@ -1563,14 +1563,16 @@ rehearsal_unreadable_cmdline_refuses
 
 # A rehearsal reboots like an eMMC system: only the test switch
 # (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
-# device directory. A rehearsal listener without the switch, with a reboot
-# stub first on PATH, must run "reboot -f" after its OK.
+# device directory. A rehearsal listener without the switch, with stubs of
+# reboot and sync first on PATH, must run "reboot -f" after its OK. The sync
+# stub does nothing, so the check does not wait for the host's disk.
 rehearsal_reboots() {
 	local out p pid
 	mkdir -p "$tmp/rbbin"
 	# shellcheck disable=SC2016 # the stub's own $*
 	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
-	chmod +x "$tmp/rbbin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$tmp/rbbin/sync"
+	chmod +x "$tmp/rbbin/reboot" "$tmp/rbbin/sync"
 	rm -f "$tmp/rbport" "$tmp/reboot.called"
 	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
 		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
@@ -2078,15 +2080,15 @@ wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
 ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
 ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
-# The board runs init under busybox ash: the same failed open there, when the
-# host has busybox (the CI devcontainer does).
+# The board runs init under busybox ash: the same failed open there. A host
+# without busybox fails; the image make test runs in is Alpine, which has it.
 if command -v busybox >/dev/null 2>&1 && busybox sh -c : 2>/dev/null; then
 	wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog" WD_SH="busybox sh"
 	ok "wdog: busybox ash: a device that cannot be opened gives status 1 (got $WD_RC)" test "$WD_RC" -eq 1
 	ok "wdog: busybox ash: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 	ok "wdog: busybox ash: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
 else
-	echo "skip wdog: busybox ash: no busybox on this host"
+	fail "wdog: busybox ash" "busybox (with its sh applet) is required and is not on PATH"
 fi
 wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
 ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1

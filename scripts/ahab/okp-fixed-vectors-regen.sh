@@ -79,12 +79,6 @@ for pair in key_import.bin:key_import.tlv srk0.pub:srk0.pub; do
 	f=${pair#*:}
 	if cmp -s "$work/${pair%%:*}" "$fixtures/$f"; then echo "ok: $f byte-identical"; else echo "FAIL: $f differs" >&2; fails=$((fails + 1)); fi
 done
-# u16 <file> <offset>: little-endian 16-bit value.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 msg=$work/key_exchange_req.bin
 old=$fixtures/key_exchange_req.msg
 block=$(u16 "$msg" 12)

@@ -71,7 +71,7 @@ stale() {
   [ $((now - t)) -ge "$min_age" ]
 }
 
-# image_lock: take the daemon's image lock (v5, above), waiting up to
+# image_lock: take the daemon's image lock, waiting up to
 # REAP_LOCK_WAIT seconds; 1 when it is not taken. image_unlock drops it.
 lock="${prefix}image-lock"
 lock_id=

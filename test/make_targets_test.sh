@@ -104,15 +104,15 @@ expect "clean: a copy inside another work tree stays whole" all_there "$t" out/s
 
 # --- make ci, make all ----------------------------------------------------------
 
-# steps <target>: the targets its dry run calls through make, in order.
+# steps <target> [<dir>]: the steps of its own recipe, in order; MAKE=: keeps the dry run out of each sub-make.
 steps() {
 	local line
-	run make -n --no-print-directory -C "$ROOT" "$1"
+	run make -n --no-print-directory -C "${2:-$ROOT}" MAKE=: "$1"
 	STEPS=
 	while IFS= read -r line; do
 		case $line in
 		*spec-roadmap-check.py) STEPS+="spec-roadmap-check " ;;
-		*make\ --no-print-directory\ *) STEPS+="${line##*--no-print-directory } " ;;
+		': --no-print-directory '*) STEPS+="${line##*--no-print-directory } " ;;
 		esac
 	done <<<"$OUT"
 }
@@ -124,6 +124,24 @@ expect "ci: the stages in the order of ci.yml (got: $STEPS)" \
 steps all
 check "all: the dry run succeeds" 0
 expect "all: build, lint, test in order (got: $STEPS)" test "$STEPS" = "build lint test "
+
+# A Makefile whose ci lost the build step, while the step before it calls build.
+lost="$TMP_ROOT/lost"
+scratch "$lost"
+in_ci=0
+while IFS= read -r line; do
+	case $line in
+	ci:*) in_ci=1 ;;
+	'') in_ci=0 ;;
+	security:*) line+=$'\n\t@$(MAKE) --no-print-directory build' ;;
+	esac
+	[ "$in_ci" = 1 ] && [[ $line == *'--no-print-directory build' ]] && continue
+	printf '%s\n' "$line"
+done <"$ROOT/Makefile" >"$lost/Makefile"
+steps ci "$lost"
+check "ci: the dry run without the build step succeeds" 0
+expect "ci: a lost step shows though a sub-make calls it (got: $STEPS)" \
+	test "$STEPS" = "spec-roadmap-check lint security coverage integration-test-local "
 
 run make -s --no-print-directory -C "$ROOT"
 check "a bare make prints the target list" 0 "Targets:"

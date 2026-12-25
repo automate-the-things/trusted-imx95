@@ -107,18 +107,18 @@ ok "--barrier-status: reports the sealed barrier" cond '[ "$RC" = 0 ] && out_has
 : >"$FAKE_SSH_LOG"
 D "$tmp/uo-rb.log" --unseal-only --unseal-file "$upf" --rollback 20260101T000000Z board.invalid
 # shellcheck disable=SC2016 # cond evaluates it
-ok "--unseal-only refuses --rollback" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-rb.log" "refuse --rollback"'
+ok "--unseal-only refuses --rollback" cond '[ "$RC" = 2 ] && out_has "$tmp/uo-rb.log" "refuse --rollback"'
 D "$tmp/uo-nf.log" --unseal-only board.invalid
 # shellcheck disable=SC2016 # cond evaluates it
-ok "--unseal-only needs --unseal-file" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-nf.log" "needs --unseal-file"'
+ok "--unseal-only needs --unseal-file" cond '[ "$RC" = 2 ] && out_has "$tmp/uo-nf.log" "needs --unseal-file"'
 D "$tmp/uo-bd.log" --unseal-only --unseal-file "$upf" board.invalid "$tmp/b-new"
 # shellcheck disable=SC2016 # cond evaluates it
-ok "--unseal-only refuses a build dir" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-bd.log" "no build dir"'
+ok "--unseal-only refuses a build dir" cond '[ "$RC" = 2 ] && out_has "$tmp/uo-bd.log" "no build dir"'
 D "$tmp/uo-dry.log" --dry-run --unseal-only --unseal-file "$upf" board.invalid
 # shellcheck disable=SC2016 # cond evaluates it
 ok "--unseal-only --dry-run exits 0 with a plan" cond '[ "$RC" = 0 ] && out_has "$tmp/uo-dry.log" "plan: ssh board.invalid: no stop, install or backup"'
 D "$tmp/uo-644.log" --unseal-only --unseal-file "$tmp/u-644.pp" board.invalid
-ok "--unseal-only refuses a mode 644 file" [ "$RC" != 0 ]
+ok "--unseal-only refuses a mode 644 file" [ "$RC" = 1 ]
 ok "--unseal-only refusals and --dry-run contact nothing" [ ! -s "$FAKE_SSH_LOG" ]
 
 unset XKMS_DEPLOY

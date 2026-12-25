@@ -34,6 +34,7 @@ printf '%s\n' '#!/bin/sh' \
 	'	read -r _ name <go.mod' \
 	'	cp "$STUB/gosum.$name" go.sum ;;' \
 	'install)' \
+	'	[ ! -e "$STUB/install-fails" ] || { echo "stub: go install refused"; exit 1; }' \
 	'	echo "GOTOOLCHAIN=$GOTOOLCHAIN CGO_ENABLED=$CGO_ENABLED GOFLAGS=$GOFLAGS" >>"$STUB/env"' \
 	'	eval "pkg=\${$#}"' \
 	'	b=${pkg##*/}' \
@@ -41,6 +42,7 @@ printf '%s\n' '#!/bin/sh' \
 	'	printf "#!/bin/sh\n" >"$GOBIN/$b"' \
 	'	chmod +x "$GOBIN/$b" ;;' \
 	'version)' \
+	'	[ ! -e "$STUB/version-fails" ] || { echo "stub: go version refused" >&2; exit 1; }' \
 	'	printf "%s: go1.27.4\n" "$3"' \
 	'	cat "$STUB/vm.${3##*/}" ;;' \
 	'*) echo "stand-in go: unexpected $*" >&2; exit 2 ;;' \
@@ -162,7 +164,7 @@ build_case "$PINS"
 check "trivy linking the old x/net fails" 1 "the built trivy does not record the pinned ' dep $XNET $TRIVY_XNET_VERSION"
 absent "trivy with the old x/net is not installed" "$CASE/out/trivy"
 
-# A missing pin, a failing `go get` and missing arguments fail.
+# A missing pin, a failing go command and missing arguments fail.
 new_case
 build_case "$(pins_with "GITLEAKS_XCRYPTO_SUM=" "GITLEAKS_XCRYPTO_X=")"
 check "missing dependency sum fails" 1 "GITLEAKS: GITLEAKS_XCRYPTO_VERSION or GITLEAKS_XCRYPTO_SUM missing"
@@ -174,6 +176,16 @@ new_case
 : >"$CASE/get-fails"
 build_case "$PINS"
 check "failing go get fails" 1 "stub: go get refused" "ACTIONLINT: go get"
+new_case
+: >"$CASE/install-fails"
+build_case "$PINS"
+check "failing go install fails" 1 "stub: go install refused" "ACTIONLINT: go install $AL/cmd/actionlint failed"
+absent "failing go install installs no actionlint" "$CASE/out/actionlint"
+new_case
+: >"$CASE/version-fails"
+build_case "$PINS"
+check "failing go version -m fails" 1 "stub: go version refused" "go-tools-build: ACTIONLINT: "
+absent "failing go version -m installs no actionlint" "$CASE/out/actionlint"
 run sh "$BUILD"
 check "no arguments fails" 2 "usage: go-tools-build.sh"
 
