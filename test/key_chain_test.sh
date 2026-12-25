@@ -2,7 +2,7 @@
 # key_chain_test.sh: scripts/ahab/key-chain-test.sh end to end (the key
 # exchange, then the import of the wrapped key, against the host-only enclave
 # double scripts/ahab/enclave-double.py). Checks that the double recovers the
-# test key, that each of the five wrong inputs is refused at its step, that no
+# test key, that each of the six wrong inputs is refused at its step, that no
 # 64-hex run (a key, a master key or a shared secret) appears in the output,
 # and that the clone is unchanged. Throwaway keys, pinned SPSDK, sends nothing,
 # no board, no fuse.
