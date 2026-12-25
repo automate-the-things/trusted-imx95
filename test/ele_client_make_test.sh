@@ -198,7 +198,7 @@ EOF
 		check "control: an object with $c is caught by the check" test_refs "$tmp/$c.o"
 	done
 	for f in ele_hsm_fake.c ele_hsm_cli_double.c ele_stub.c; do
-		cc "${hcflags[@]}" -c -o "$tmp/tonly.o" "$cdir/$f" >"$tmp/tonly.log" 2>&1
+		cc "${hcflags[@]}" -c -o "$tmp/tonly.o" "$cdir/testdata/$f" >"$tmp/tonly.log" 2>&1
 		check "$f does not compile without -DELE_TEST" test $? -ne 0
 		check "$f names the test-only error" grep -q "test-only: $f must never be built into a production object" "$tmp/tonly.log"
 	done

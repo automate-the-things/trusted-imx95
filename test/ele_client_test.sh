@@ -144,9 +144,10 @@ case $OUT in *"not empty and was not made"*) fail "an empty --work was refused" 
 
 # The client policy tests, built with the host compiler.
 d=$ROOT/secure-key-handling/client
+dbl=$ROOT/secure-key-handling/client/testdata
 if command -v cc >/dev/null 2>&1; then
-	run cc -std=c99 -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_client_test" \
-		"$d/ele_client.c" "$d/ele_stub.c" "$d/ele_client_test.c"
+	run cc -std=c99 -DELE_TEST -Wall -Wextra -Werror -I"$d" -I"$dbl" -o "$tmp/ele_client_test" \
+		"$d/ele_client.c" "$dbl/ele_stub.c" "$d/ele_client_test.c"
 	check "client tests compile" 0
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
@@ -244,7 +245,7 @@ check "the shipped ele_client link line names neither the success double nor the
 # The check bites: a copy of the script with the double added is refused.
 # shellcheck disable=SC2016 # the script's own text, not to be expanded here
 while IFS= read -r line; do
-	printf '%s\n' "${line/'"$cdir/ele_client.c"'/'"$cdir/ele_hsm_cli_double.c" "$cdir/ele_client.c"'}"
+	printf '%s\n' "${line/'"$cdir/ele_client.c"'/'"$cdir/testdata/ele_hsm_cli_double.c" "$cdir/ele_client.c"'}"
 done <"$script" >"$tmp/ele-lib-build.mut.sh"
 cmp -s "$script" "$tmp/ele-lib-build.mut.sh" && fail "the mutated build script copy is identical to the original"
 run link_check "$tmp/ele-lib-build.mut.sh"
@@ -257,7 +258,7 @@ check "a build script that links the success double is refused, naming it" 1 "el
 if [ -n "${ELE_SRC:-}" ] && [ -d "$ELE_SRC/include/hsm" ]; then
 	inc=(-I"$ELE_SRC/include" -I"$ELE_SRC/include/hsm" -I"$ELE_SRC/include/common" -I"$ELE_SRC/include/she"
 		-I"$ELE_SRC/include/crrm" -I"$ELE_SRC/include/prime" -I"$ELE_SRC/src/plat/ele/include"
-		-I"$ELE_SRC/src/common/include" -I"$d" -DPSA_COMPLIANT)
+		-I"$ELE_SRC/src/common/include" -I"$d" -I"$dbl" -DPSA_COMPLIANT)
 	run cc -std=gnu11 -fsyntax-only "${inc[@]}" "$d/ele_hsm_consts_check.c"
 	check "backend flag constants equal the library header's (strict 1<<7, counter 1<<5, delete strict only)" 0
 	# The check bites: a wrong expected value fails the compile.
@@ -271,7 +272,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 
 	# The shipped backend against a test double of libele_hsm (built on the
 	# library's headers): the flags it sends and its return-code translation.
-	bsrc=("$d/ele_hsm_backend.c" "$d/ele_hsm_fake.c" "$d/ele_client.c")
+	bsrc=("$d/ele_hsm_backend.c" "$dbl/ele_hsm_fake.c" "$d/ele_client.c")
 	run cc -std=gnu11 -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_hsm_backend_test" \
 		"${bsrc[@]}" "$d/ele_hsm_backend_test.c"
 	check "backend test compiles against the double" 0
@@ -300,7 +301,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# checks of its stdout writes run against a test-only backend double,
 	# linked with the same command line source; it is not part of the shipped build.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
-		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
+		"$dbl/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the success double" 0
 	# Control for the nm check above: the success double's symbols do show in its own build.
 	nm "$tmp/ele_cli_ok" >"$tmp/ele_cli_ok.nm" 2>&1 || fail "nm could not read the success-double CLI"
@@ -937,7 +938,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
 	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
-		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
+		-o "$tmp/ele_cli_hook" "$dbl/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles with the publication seam" 0
 	if grep -qw between_renames < <(nm "$tmp/ele_cli") || grep -qw between_renames < <(nm "$tmp/ele_cli_ok"); then
 		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
@@ -1475,7 +1476,7 @@ K2FDS
 	# (test-only copies: the double withholds the counter acknowledgement and
 	# the client's classifier no longer asks for it) writes a trace the check
 	# refuses.
-	src=$(cat "$cdir/ele_hsm_cli_double.c")
+	src=$(cat "$cdir/testdata/ele_hsm_cli_double.c")
 	mut=${src/'ack->counter_acked = (flags & ELE_REQ_MONOTONIC_COUNTER) != 0;'/'ack->counter_acked = false;'}
 	[ "$mut" != "$src" ] || fail "the double mutation did not apply"
 	printf '%s\n' "$mut" >"$tmp/mut/ele_hsm_cli_double.c"

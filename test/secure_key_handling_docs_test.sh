@@ -120,7 +120,8 @@ expect "the old sentence passes only while the client traces no data storage" \
 # is a cite without it.
 bare_cites() {
 	local f n=0 line
-	for f in "$ROOT"/docs/secure-key-handling/*.md "$ROOT"/secure-key-handling/client/*.[ch]; do
+	for f in "$ROOT"/docs/secure-key-handling/*.md "$ROOT"/secure-key-handling/client/*.[ch] \
+		"$ROOT"/secure-key-handling/client/testdata/*.[ch]; do
 		while IFS= read -r line; do
 			if [[ "$line" =~ RM00284(\ §|,|\.(\ |$)) ]]; then
 				echo "$f: $line"
