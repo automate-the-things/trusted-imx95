@@ -68,7 +68,8 @@ build() {
 	if ! (cd "$dir" && GOBIN="$dir/bin" go install ${ldflags:+"-ldflags=$ldflags"} "$pkg"); then
 		die "$name: go install $pkg failed"
 	fi
-	go version -m "$dir/bin/$bin" | tr '\t' ' ' >"$dir/version.txt" || die "$name: go version -m $bin failed"
+	go version -m "$dir/bin/$bin" >"$dir/version.raw" || die "$name: go version -m $bin failed"
+	tr '\t' ' ' <"$dir/version.raw" >"$dir/version.txt" || die "$name: cannot convert the go version -m output of $bin"
 	while IFS= read -r line; do
 		grep -qxF "$line" "$dir/version.txt" || die "$name: the built $bin does not record the pinned '$line'"
 	done <"$dir/want.bin"
