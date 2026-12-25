@@ -5,7 +5,8 @@
 # -fsanitize=address,undefined when the compiler supports it) into a temp
 # dir, runs it, checks that the record format the doc describes is the one
 # the test pins, and that a mutant which guesses a malformed counter fails
-# the test. No cc fails the test; nothing is skipped. Nothing opens a device.
+# the test. Also runs hsd-a55-detect with a directory fsync that fails (a
+# link-time double) and with an out path that is too long. No cc fails the test; nothing is skipped. Nothing opens a device.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=test/lib.sh
@@ -80,5 +81,59 @@ else
 		check "mutant parser accepting trailing junk fails the test" nonzero "FAIL"
 	fi
 fi
+
+# The command's output step. The double fails fsync with EIO on a directory
+# only; every other fsync is the real one.
+cat >"$TMP_ROOT/fsync_double.c" <<'EOF'
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+
+int __wrap_fsync(int fd)
+{
+	struct stat st;
+
+	if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+		errno = EIO;
+		return -1;
+	}
+	return __real_fsync(fd);
+}
+EOF
+detect_src=("$src/detector_main.c" "$src/reader.c" "$src/detector.c")
+run cc "${cflags[@]}" -I"$src" -o "$TMP_ROOT/detect" "${detect_src[@]}"
+check "hsd-a55-detect compiles" 0
+run cc "${cflags[@]}" -I"$src" -Wl,--wrap=fsync -o "$TMP_ROOT/detect_nosync" \
+	"${detect_src[@]}" "$TMP_ROOT/fsync_double.c"
+check "hsd-a55-detect with the fsync double compiles" 0
+
+tree=$TMP_ROOT/tree
+o=$TMP_ROOT/out
+mkdir -p "$tree" "$o"
+run "$TMP_ROOT/detect" --root "$tree" --out "$TMP_ROOT/want"
+check "detect: an empty tree writes a record" 0 "record=written"
+printf 'old\n' >"$o/record"
+run "$TMP_ROOT/detect_nosync" --root "$tree" --out "$o/record"
+check "detect: a failed fsync of the directory exits 2" 2 "record=not-written errno=5"
+expect "detect: the new record is in place after a failed directory fsync" \
+	cmp -s "$o/record" "$TMP_ROOT/want"
+expect "detect: no temp file after a failed directory fsync" \
+	test "$(find "$o" -mindepth 1)" = "$o/record"
+
+# An out path that is too long is refused before anything is written.
+name256=$(printf '%256s' '' | tr ' ' n)
+dir4096=$(printf '%4096s' '' | tr ' ' /)
+rm -f "$o/record"
+run "$TMP_ROOT/detect" --root "$tree" --out "$o/$name256"
+check "detect: a file name of 256 bytes is a usage error" 1 "usage error: --out must name a file"
+run "$TMP_ROOT/detect" --root "$tree" --out "$dir4096$o/record"
+check "detect: a directory over 4095 bytes is a usage error" 1 "usage error: --out must name a file"
+expect "detect: an out path that is too long writes nothing" test -z "$(find "$o" -mindepth 1)"
+run "$TMP_ROOT/detect" --root "$tree" --out "$o/${name256:0:200}"
+check "detect: a file name of 200 bytes is accepted" 0 "record=written"
 
 finish
