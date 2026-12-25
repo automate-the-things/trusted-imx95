@@ -4,8 +4,9 @@
 # double enclave-double.py: SPSDK builds a key_exchange_req and hands back the
 # master key it derived, the message signature is checked, SPSDK wraps a test
 # key under that master key, and the double derives the master key on its own
-# side and accepts the blob only if the key matches. Four wrong inputs must be
-# refused. It matches SPSDK with itself, not the vendor's specification of the
+# side and accepts the blob only if the key matches. Six wrong inputs must be
+# refused, one of them by the signature check before the double runs. It
+# matches SPSDK with itself, not the vendor's specification of the
 # enclave, and proves nothing about a device; nothing is sent to a device.
 # No key, master key or shared secret is printed; they stay in the work
 # directory, removed on exit.
