@@ -303,12 +303,14 @@ r_install() {
 
 r_start() { systemctl start "$UNIT" || { echo "board: systemctl start $UNIT failed"; return 1; }; }
 
-r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
-	local p=$1 line t la st ino hp
+r_sockaddr() { # r_sockaddr <pid>: local address of pid's first LISTEN socket (on port $PORT when set), from ss, then netstat
+	local p=$1 line a
 	if type ss >/dev/null 2>&1; then
 		while read -r line; do
 			[[ $line == *"pid=$p,"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(ss -ltnp 2>/dev/null)
 	fi
@@ -316,9 +318,17 @@ r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT
 		while read -r line; do
 			[[ $line == *" $p/"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(netstat -ltnp 2>/dev/null)
 	fi
+	return 1
+}
+
+r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
+	local p=$1 t la st ino hp
+	r_sockaddr "$p" >/dev/null && return 0
 	hp=""
 	[ -z "${PORT:-}" ] || hp=$(printf '%04X' "$PORT")
 	for t in tcp tcp6; do
@@ -435,25 +445,10 @@ r_health() { # r_health [<go-xkms commit>]
 }
 
 r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
-	local p line a="" la st hx port h ino t fam=""
+	local p a="" la st hx port h ino t fam=""
 	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
 	[ "${p:-0}" != 0 ] || return 1
-	if type ss >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *"pid=$p,"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(ss -ltnp 2>/dev/null)
-	fi
-	if [ -z "$a" ] && type netstat >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *" $p/"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(netstat -ltnp 2>/dev/null)
-	fi
+	a=$(r_sockaddr "$p") || a=""
 	for t in tcp tcp6; do
 		[ -z "$a" ] && [ -r "$R/proc/net/$t" ] || continue
 		while read -r _ la _ st _ _ _ _ _ ino _; do
@@ -788,12 +783,12 @@ while [ $# -gt 0 ]; do
 	--unseal-only) only=unseal ;;
 	--barrier-status) only=status ;;
 	--unseal-file)
-		[ $# -ge 2 ] || usage_err "--unseal-file needs a file"
+		[ $# -ge 2 ] && [ -n "$2" ] || usage_err "--unseal-file needs a file"
 		unseal_file=$2
 		shift
 		;;
 	--rollback)
-		[ $# -ge 2 ] || usage_err "--rollback needs a stamp"
+		[ $# -ge 2 ] && [ -n "$2" ] || usage_err "--rollback needs a stamp"
 		rollback=$2
 		shift
 		;;
@@ -832,6 +827,10 @@ fake=${XKMS_FAKE_ROOT:-}
 for v in "$keep" "$wait_s" "$settle" "$minkb"; do
 	case $v in '' | *[!0-9]*) usage_err "numeric option expected, got '$v'" ;; esac
 done
+port=${XKMS_PORT:-8443}
+# the form and the length first: a long number would overflow the comparison
+case $port in 0* | *[!0-9]* | ??????*) usage_err "XKMS_PORT must be a port, 1 to 65535" ;; esac
+[ "$port" -le 65535 ] || usage_err "XKMS_PORT must be a port, 1 to 65535"
 case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) usage_err "bad XKMS_UI_HOST" ;; esac
 
 # The unseal file holds the barrier passphrase: a regular file of the
@@ -867,7 +866,7 @@ if [ "$dry" = 1 ]; then
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
-		echo "plan: REST listener: port ${XKMS_PORT:-8443} (XKMS_PORT), never the gRPC one"
+		echo "plan: REST listener: port $port (XKMS_PORT), never the gRPC one"
 		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem (freshly initialised data gains it at the first unseal); with neither file nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
@@ -912,9 +911,9 @@ board_send() {
 	shift
 	[ $# -eq 0 ] || args=$(printf '%q ' "$@")
 	{
-		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-8443}" "${XKMS_UI_HOST:-}"
+		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "$port" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
+			r_sockaddr r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"

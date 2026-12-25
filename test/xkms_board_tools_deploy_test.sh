@@ -37,6 +37,9 @@ U() { # U <name> <message> <args...>: a usage error, exit 2 with the message and
 st=20260101T000000Z
 U "--unseal-file without a value" "--unseal-file needs a file" board.invalid "$tmp/b-new" --unseal-file
 U "--rollback without a value" "--rollback needs a stamp" board.invalid --rollback
+U "an empty --unseal-file" "--unseal-file needs a file" --unseal-file "" board.invalid "$tmp/b-new"
+U "an empty --rollback with the target" "--rollback needs a stamp" --rollback "" board.invalid
+U "an empty --rollback with the target and a build dir" "--rollback needs a stamp" --rollback "" board.invalid "$tmp/b-new"
 U "an unknown option" "unknown option --nosuch" --nosuch board.invalid "$tmp/b-new"
 U "--unseal-only with --rollback" "--unseal-only and --barrier-status refuse --rollback" --unseal-only --rollback "$st" board.invalid
 U "--barrier-status with --rollback" "--unseal-only and --barrier-status refuse --rollback" --barrier-status --rollback "$st" board.invalid
@@ -50,6 +53,14 @@ XKMS_HEALTH_WAIT=5x U "a non-numeric XKMS_HEALTH_WAIT" "numeric option expected,
 XKMS_SETTLE=5x U "a non-numeric XKMS_SETTLE" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
 XKMS_MIN_FREE_KB=5x U "a non-numeric XKMS_MIN_FREE_KB" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
 XKMS_UI_HOST='a/b' U "a bad XKMS_UI_HOST" "bad XKMS_UI_HOST" board.invalid "$tmp/b-new"
+for v in abc 0 08443 65536 70000 18446744073709560059; do
+	XKMS_PORT=$v U "XKMS_PORT=$v" "XKMS_PORT must be a port, 1 to 65535" board.invalid "$tmp/b-new"
+done
+for v in "" 65535; do
+	XKMS_PORT=$v D "$tmp/port.log" --dry-run board.invalid "$tmp/b-new"
+	ok "XKMS_PORT='$v': accepted" [ "$RC" = 0 ]
+	ok "XKMS_PORT='$v': the plan names port ${v:-8443}" out_has "$tmp/port.log" "REST listener: port ${v:-8443} (XKMS_PORT)"
+done
 
 # --- success path ------------------------------------------------------------
 R=$tmp/boardA

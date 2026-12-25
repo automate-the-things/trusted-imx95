@@ -184,7 +184,7 @@ absent "failing go install installs no actionlint" "$CASE/out/actionlint"
 new_case
 : >"$CASE/version-fails"
 build_case "$PINS"
-check "failing go version -m fails" 1 "stub: go version refused" "go-tools-build: ACTIONLINT: "
+check "failing go version -m fails" 1 "stub: go version refused" "ACTIONLINT: go version -m actionlint failed"
 absent "failing go version -m installs no actionlint" "$CASE/out/actionlint"
 run sh "$BUILD"
 check "no arguments fails" 2 "usage: go-tools-build.sh"

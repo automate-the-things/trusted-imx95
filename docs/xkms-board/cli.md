@@ -167,7 +167,7 @@ you. Its first line is the barrier passphrase and must not be empty.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `XKMS_PORT` | `8443` | xkmsd's REST port, never the gRPC one |
+| `XKMS_PORT` | `8443` | xkmsd's REST port, a number from 1 to 65535, never the gRPC one |
 | `XKMS_UI_HOST` | none | host the probes use instead of the listener's own address; with `XKMS_PORT` it also names the listener when no address is found |
 | `XKMS_KEEP` | `5` | backups to keep after a successful deploy |
 | `XKMS_HEALTH_WAIT` | `30` | seconds to wait for the unit and its listener, and for the barrier after an unseal |
