@@ -789,6 +789,23 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	else
 		fail "/dev/full or stdbuf is not available here"
 	fi
+	# sign, get and pub, hexadecimal and raw: a full stdout exits 1, and each
+	# names what it could not write.
+	full_stdout() { # full_stdout WHAT ARGS...
+		local what=$1 rc=0
+		shift
+		ELE_FAKE_DATA=$ds "$tmp/ele_cli" "$@" 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		if [ "$rc" = 1 ] && grep -q "cannot write the $what to stdout" "$tmp/full.err"; then
+			pass "$* with a full stdout exits 1 and says so"
+		else
+			fail "$* with a full stdout: exit $rc, want 1 and 'cannot write the $what'" "$(cat "$tmp/full.err")"
+		fi
+	}
+	for raw in "" --raw; do
+		full_stdout signature ${raw:+"$raw"} 5 3 sign ecdsa-p256 7 6
+		full_stdout data ${raw:+"$raw"} 5 3 get 9
+		full_stdout "public key" ${raw:+"$raw"} 5 3 pub ecdsa-p256 7
+	done
 	# A result that cannot be written: exit 1, the key id and its state on stderr.
 	if [ -w /dev/full ]; then
 		rc=0
