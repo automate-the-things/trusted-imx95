@@ -28,6 +28,8 @@
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=test/ahab_test_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ahab_test_lib.sh"
 
 HSMSIGN="$ROOT/scripts/ahab/hsm-sign-test.sh"
 SIGN="$ROOT/scripts/ahab/sign-test.sh"
@@ -48,11 +50,7 @@ if [ -s "$bin" ]; then
 	run "$SIGN" verify "$bin"
 	check "(a) the handed-back HSM-signed container passes nxpimage ahab verify" 0 "verify: OK"
 	# (b) The payload is the image's last bytes; its hash is in the signed image array.
-	cp "$bin" "$TMP_ROOT/flip.bin"
-	last=$(($(stat -c %s "$bin") - 1))
-	v=$(od -An -tu1 -j"$last" -N1 "$bin" | tr -d ' ')
-	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
-	printf "$(printf '\\%03o' $((v ^ 0xff)))" | dd of="$TMP_ROOT/flip.bin" bs=1 seek="$last" conv=notrunc status=none
+	flip "$bin" "$TMP_ROOT/flip.bin" $(($(stat -c %s "$bin") - 1))
 	run "$SIGN" verify "$TMP_ROOT/flip.bin"
 	check "(b) the HSM-signed container with one payload byte flipped is rejected" nonzero "verify: FAILED"
 else
@@ -244,22 +242,7 @@ done
 # stand-in .bcf file (plain text, no fuse command) in the export's work
 # directory: the run must pass --no-fuse-scripts and still fail on the file.
 shim=$TMP_ROOT/fuse-shim
-mkdir -p "$shim/bin"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/python" >"$shim/bin/python"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/nxpcrypto" >"$shim/bin/nxpcrypto"
-{
-	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\nlog=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/export-args"
-	cat <<'EOF'
-if [ "${1:-} ${2:-}" = "ahab export" ]; then
-	printf '%s\n' "$*" >>"$log"
-	"$real" "$@"
-	echo "shim stand-in, not a fuse script" >ahab_oem0_srk0_hash_nxpele.bcf
-	exit 0
-fi
-exec "$real" "$@"
-EOF
-} >"$shim/bin/nxpimage"
-chmod +x "$shim/bin/python" "$shim/bin/nxpcrypto" "$shim/bin/nxpimage"
+fuse_shim "$venv" "$shim" "$TMP_ROOT/export-args"
 run env SPSDK_VENV="$shim" AHAB_OUT_DIR="$TMP_ROOT/fuse-out" "$HSMSIGN"
 check "(g) a fuse script left after the HSM-signed export fails the run" nonzero \
 	"left a fuse script" "ahab_oem0_srk0_hash_nxpele.bcf"
@@ -332,20 +315,11 @@ at=${OUT#*valid; signature at offset }
 ecdsa_at=${at%%;*}
 at=${at#*ML-DSA signature at offset }
 mldsa_at=${at%%$'\n'*}
-# flip <offset> <out> [<container>]: <container>, by default the ML-DSA-65 one,
-# with the byte at <offset> inverted.
-flip() {
-	local v
-	cp "${3:-$hy/out/m7-container.bin}" "$2"
-	v=$(od -An -tu1 -j"$1" -N1 "$2" | tr -d ' ')
-	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
-	printf "$(printf '\\%03o' $((v ^ 0xff)))" | dd of="$2" bs=1 seek="$1" conv=notrunc status=none
-}
 sigcheck() { "$venv/bin/python" -I "$ROOT/scripts/ahab/msg-sig-check.py" "$@"; }
 if [ -s "$hy/out/m7-container.bin" ] && [[ "$ecdsa_at" =~ ^[0-9]+$ && "$mldsa_at" =~ ^[0-9]+$ ]]; then
 	pubs=("$hy/out/srk0.pub" "$hy/out/pqc-srk0.pub")
-	flip $((ecdsa_at + 5)) "$hy/flip-ecdsa.bin"
-	flip $((mldsa_at + 5)) "$hy/flip-mldsa.bin"
+	flip "$hy/out/m7-container.bin" "$hy/flip-ecdsa.bin" $((ecdsa_at + 5))
+	flip "$hy/out/m7-container.bin" "$hy/flip-mldsa.bin" $((mldsa_at + 5))
 	bg verify-ecdsa "$SIGN" verify "$hy/flip-ecdsa.bin"
 	bg verify-mldsa "$SIGN" verify "$hy/flip-mldsa.bin"
 	run sigcheck "$hy/flip-mldsa.bin" "${pubs[@]}"
@@ -388,7 +362,7 @@ check "(j) mldsa87: a hybrid container is signed through two test HSMs and both 
 at=${OUT#*ML-DSA signature at offset }
 at=${at%%$'\n'*}
 if [ -s "$hy/out87/m7-container.bin" ] && [[ "$at" =~ ^[0-9]+$ ]]; then
-	flip $((at + 5)) "$hy/flip-87.bin" "$hy/out87/m7-container.bin"
+	flip "$hy/out87/m7-container.bin" "$hy/flip-87.bin" $((at + 5))
 	run "$SIGN" verify "$hy/flip-87.bin"
 	check "(j) mldsa87: nxpimage ahab verify rejects a flipped ML-DSA signature byte" nonzero "verify: FAILED"
 	run sigcheck "$hy/flip-87.bin" "$hy/out87/srk0.pub" "$hy/out87/pqc-srk0.pub"

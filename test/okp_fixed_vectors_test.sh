@@ -18,6 +18,8 @@
 set -u
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=test/ahab_test_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ahab_test_lib.sh"
 
 fx="$ROOT/test/fixtures/okp-msg"
 ahab="$ROOT/scripts/ahab"
@@ -54,11 +56,6 @@ check "key_import CMAC valid and the wrapped key unwraps" 0 "CMAC valid, wrapped
 # u8 <file> <offset> / u16 <file> <offset>: unsigned byte, little-endian 16-bit.
 u8() { od -An -tu1 -j "$2" -N 1 "$1" | tr -d ' '; }
 u16() { echo $(($(u8 "$1" "$2") + $(u8 "$1" $(($2 + 1))) * 256)); }
-# flip <src> <offset> <dst>: a copy of src with the byte at offset inverted.
-flip() {
-	cp "$1" "$3"
-	printf '%b' "\\0$(printf '%03o' $((255 - $(u8 "$1" "$2"))))" | dd of="$3" bs=1 seek="$2" conv=notrunc 2>/dev/null
-}
 
 # key_exchange_req: offsets from its own headers (container header byte 12 is
 # the signature block; block +8 is the signature, an 8-byte header then r || s).
@@ -71,19 +68,19 @@ if [ "$(u16 "$msg" 1)" -eq "$msize" ] && [ $((sig + 8 + 96)) -le "$msize" ]; the
 else
 	fail "key_exchange_req layout" "size $msize, header length $(u16 "$msg" 1), signature at $sig"
 fi
-flip "$msg" $((sig + 8 + 10)) "$TMP_ROOT/m-sig.bin"
+flip "$msg" "$TMP_ROOT/m-sig.bin" $((sig + 8 + 10))
 sigcheck "$TMP_ROOT/m-sig.bin"
 check "key_exchange_req: flipped signature byte (r) fails" 1 "invalid signature"
-flip "$msg" $((sig + 8 + 48 + 10)) "$TMP_ROOT/m-sig-s.bin"
+flip "$msg" "$TMP_ROOT/m-sig-s.bin" $((sig + 8 + 48 + 10))
 sigcheck "$TMP_ROOT/m-sig-s.bin"
 check "key_exchange_req: flipped signature byte (s) fails" 1 "invalid signature"
-flip "$msg" $((16 + (block - 16) / 2)) "$TMP_ROOT/m-body.bin"
+flip "$msg" "$TMP_ROOT/m-body.bin" $((16 + (block - 16) / 2))
 sigcheck "$TMP_ROOT/m-body.bin"
 check "key_exchange_req: flipped message body byte fails" 1 "invalid signature"
-flip "$msg" 1 "$TMP_ROOT/m-len.bin"
+flip "$msg" "$TMP_ROOT/m-len.bin" 1
 sigcheck "$TMP_ROOT/m-len.bin"
 check "key_exchange_req: flipped container length field fails" 1 "invalid signature"
-flip "$msg" 12 "$TMP_ROOT/m-blk.bin"
+flip "$msg" "$TMP_ROOT/m-blk.bin" 12
 sigcheck "$TMP_ROOT/m-blk.bin"
 check "key_exchange_req: flipped signature block offset fails" nonzero
 
@@ -97,16 +94,16 @@ if [ "$(u8 "$blob" $((wrapped - 1)))" -eq 40 ] && [ "$(u8 "$blob" $((bsize - 17)
 else
 	fail "key_import layout" "size $bsize"
 fi
-flip "$blob" $((bsize - 1)) "$TMP_ROOT/b-cmac.bin"
+flip "$blob" "$TMP_ROOT/b-cmac.bin" $((bsize - 1))
 impcheck "$TMP_ROOT/b-cmac.bin"
 check "key_import: flipped CMAC byte fails" 1 "CMAC mismatch"
-flip "$blob" $((wrapped + 10)) "$TMP_ROOT/b-wrapped.bin"
+flip "$blob" "$TMP_ROOT/b-wrapped.bin" $((wrapped + 10))
 impcheck "$TMP_ROOT/b-wrapped.bin"
 check "key_import: flipped wrapped-key byte fails" 1 "CMAC mismatch"
-flip "$blob" $((wrapped - 1)) "$TMP_ROOT/b-len.bin"
+flip "$blob" "$TMP_ROOT/b-len.bin" $((wrapped - 1))
 impcheck "$TMP_ROOT/b-len.bin"
 check "key_import: flipped wrapped-key length field fails" nonzero
-flip "$blob" 0 "$TMP_ROOT/b-tag.bin"
+flip "$blob" "$TMP_ROOT/b-tag.bin" 0
 impcheck "$TMP_ROOT/b-tag.bin"
 check "key_import: flipped first TLV tag fails" 1 "CMAC mismatch"
 # Another MK_SK (the label's raw-key value) must not check the committed blob.
