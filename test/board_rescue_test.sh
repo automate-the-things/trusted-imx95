@@ -1563,14 +1563,16 @@ rehearsal_unreadable_cmdline_refuses
 
 # A rehearsal reboots like an eMMC system: only the test switch
 # (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
-# device directory. A rehearsal listener without the switch, with a reboot
-# stub first on PATH, must run "reboot -f" after its OK.
+# device directory. A rehearsal listener without the switch, with stubs of
+# reboot and sync first on PATH, must run "reboot -f" after its OK. The sync
+# stub does nothing, so the check does not wait for the host's disk.
 rehearsal_reboots() {
 	local out p pid
 	mkdir -p "$tmp/rbbin"
 	# shellcheck disable=SC2016 # the stub's own $*
 	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
-	chmod +x "$tmp/rbbin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$tmp/rbbin/sync"
+	chmod +x "$tmp/rbbin/reboot" "$tmp/rbbin/sync"
 	rm -f "$tmp/rbport" "$tmp/reboot.called"
 	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
 		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
