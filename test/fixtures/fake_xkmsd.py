@@ -155,6 +155,15 @@ def refuse_config(why):
     sys.exit(1)
 
 
+def refuse_ca(p):
+    # The refusal to start without the server CA bundle at p (status 1).
+    print(json.dumps({"level": "ERROR", "msg": "Failed to create server",
+                      "error": "failed to initialize qrdb storage: failed to create embedded qrdb node: qrdb node: "
+                               "build unified server TLS config: failed to read %s: open %s: no such file or directory"
+                               % (p, p)}), flush=True)
+    sys.exit(1)
+
+
 if mode != "serve-any":
     # As xkmsd: an enabled listener needs a port (the file's, or
     # XKMS_SERVER_REST_PORT / XKMS_SERVER_GRPC_PORT); then a key backend.
@@ -168,12 +177,7 @@ if mode != "serve-any" and not re.search(r"^default_backend:", cfg, re.M):
     # words), plain (the right words, not as the JSON log line).
     refuse = os.environ.get("FAKE_REFUSE", "")
     if refuse == "ca":
-        p = re.search(r'ca_file: "([^"]+)"', cfg).group(1)
-        print(json.dumps({"level": "ERROR", "msg": "Failed to create server",
-                          "error": "failed to initialize qrdb storage: failed to create embedded qrdb node: qrdb node: "
-                                   "build unified server TLS config: failed to read %s: open %s: no such file or directory"
-                                   % (p, p)}), flush=True)
-        sys.exit(1)
+        refuse_ca(re.search(r'ca_file: "([^"]+)"', cfg).group(1))
     if refuse == "near":
         refuse_config("default_backend must be specified: no backends enabled")
     if refuse == "plain":
@@ -190,12 +194,7 @@ cafile_cfg = re.search(r'ca_file: "([^"]+)"', cfg)
 if mode != "serve-any" and cafile_cfg and not os.path.exists(cafile_cfg.group(1)):
     # v0.67.0-alpha on a state init never wrote: the server CA bundle the
     # configuration names is missing, the daemon refuses to start.
-    p = cafile_cfg.group(1)
-    print(json.dumps({"level": "ERROR", "msg": "Failed to create server",
-                      "error": "failed to initialize qrdb storage: failed to create embedded qrdb node: qrdb node: "
-                               "build unified server TLS config: failed to read %s: open %s: no such file or directory"
-                               % (p, p)}), flush=True)
-    sys.exit(1)
+    refuse_ca(cafile_cfg.group(1))
 if mode == "rekey":
     # A daemon that rewrites a key at every start (one more line in the
     # admin client key, which still loads).
