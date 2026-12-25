@@ -58,7 +58,8 @@ Every field has a state:
 
 One rule holds at every layer: an input is absent only when an explicit existence test
 says so (`ENOENT` or `ENOTDIR` from the reader's open, `test -e`, `test -d` or
-`command -v` on the board); any other failure to read it is a fault and a `FAIL`. The
+`command -v` on the board, and for the case-open line `gpioget`'s own answer for an
+unknown line name); any other failure to read it is a fault and a `FAIL`. The
 capture script records it as `fault`, the collector exits 1 and so fails the boot unit,
 the reader marks it `unreadable` and the command exits 3, and the capture check prints a
 `FAIL` line. A fault is never read as absent.
@@ -103,8 +104,9 @@ probe. The detector looks for lines containing
 
     <scope> <kind> reason: <name>, origin: <int>, errid: <int>
 
-anywhere in a line (so a timestamp or driver prefix is allowed), where `<scope>` is `SYS`
-or `LM` preceded by a space or the line start, `<kind>` is `Boot` or `Shutdown` in any
+The first ` reason: ` of a line decides: the two words before it are read as `<scope>` and
+`<kind>`, and a later one is not looked at. A timestamp or driver prefix before `<scope>`
+is allowed. `<scope>` is `SYS` or `LM` preceded by a space or the line start, `<kind>` is `Boot` or `Shutdown` in any
 ASCII case, `<name>` is 1 to 31 of `[A-Za-z0-9_]`, and each `<int>` is a decimal with an
 optional minus sign within the 32-bit signed range (`-1` is the driver's "not valid").
 The text after `errid` must end the line. This gives four slots: `sm.sys_boot`,
@@ -113,8 +115,8 @@ The text after `errid` must end the line. This gives four slots: `sm.sys_boot`,
 - A line whose `<kind> reason: ` is not preceded by a known scope makes both slots of
   that kind malformed: it is not assigned to a scope by guess.
 - A slot's line that does not match, or is longer than `HSD_LINE_MAX`, makes the slot
-  malformed. Lines without `boot reason: ` or `shutdown reason: ` are skipped, whatever
-  their length.
+  malformed. A line with no ` reason: `, or whose first one does not follow the word
+  `boot` or `shutdown` (any case), is skipped, whatever its length.
 - A repeat of the same slot with equal values is fine; a repeat that disagrees makes it
   malformed, and a malformed slot stays malformed. The caller passes one boot's log.
 
@@ -231,7 +233,8 @@ status and whether the record was written, for example:
 
     hsd-a55-detect: version=4 present=10 absent=1 malformed=0 unreadable=0 kernel-log=ok ... case-switch=ok record=written
 
-When the record was not written, the line ends with `record=not-written errno=<n>`.
+On exit 2 the line ends with `record=not-written errno=<n>`. It says so also when only the
+final `fsync` of the directory failed and the new record is in place.
 
 No input text is echoed: it can be long and attacker-shaped. A usage error prints a
 usage line instead.
@@ -249,8 +252,9 @@ GPIO line named `case-open` to `case-switch`.
   and dropped, so it is not cut off by a closed pipe.
 - Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
   the name is replaced, not followed.
-- Absent and could not read are kept apart. Only an explicit existence test says not
-  available (`command -v` for `dmsetup` and `gpioget`, below). Could not read is a fault:
+- Absent and could not read are kept apart. An input is not available only when
+  `command -v` finds no `dmsetup` or no `gpioget`, or when `gpioget` gives its own answer
+  for an unknown line name (both below). Could not read is a fault:
   a missing or failing `dmesg`, a failing `dmsetup`, or either printing nothing (output
   was due). A fault removes the old snapshot (a stale snapshot must read as absent, not
   as current), prints `detector-collect: <name> not collected (<why>); old snapshot

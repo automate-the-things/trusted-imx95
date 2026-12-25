@@ -18,7 +18,7 @@
 enclave-firmware|named|-|-|the ROM and the enclave authenticate the first container and write no event log; covered by the enclave's signed report|Boot ROM and enclave
 system-manager|named|-|-|loaded by the ROM and enclave flow; covered by the enclave's signed report|System Manager
 cortex-m7|named|-|-|in the first container, loaded by the ROM and enclave flow; covered by the enclave's signed report|Cortex-M7 image
-u-boot-spl|named|-|-|the first measuring stage is not measured by a predecessor|U-Boot SPL
+u-boot-spl|named|-|-|loaded by the ROM and enclave flow, and no earlier stage in this tree measures it|U-Boot SPL
 bl31|event|unset|unset|unset|TF-A BL31
 op-tee|event|unset|unset|unset|OP-TEE OS and early TAs
 ftpm-ta|event|unset|unset|unset|fTPM TA
