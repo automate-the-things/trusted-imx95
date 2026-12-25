@@ -80,7 +80,7 @@ verifies no signature: it holds no root, and the verifier is go-xkms's endorse-0
 |---|---|
 | `files` | a file D3, F1 or F2 does not name, a missing file, an entry that is not a regular file |
 | `bundle` | not one JSON object, a repeated key, another key set at any level, another `format`, `version` or `binding` than [evidence-bundle.md](evidence-bundle.md#fields), a response version other than the integer 2 or 3 or other than `d3-args.txt` passed, a signature or signed region that is not canonical unpadded base64url, a signature that is not 96 bytes, an empty signed region or one over 512 bytes; a `d3-args.txt` that is missing, is not UTF-8, has a line that is not one of its three `key=value` lines, repeats a key or lacks one |
-| `nonce` | `d3-nonce.hex` missing, not UTF-8, not one line of hex or not 16 bytes, a bundle that is not one JSON object or has no `ele_attestation` object, a `verifier_nonce` or signed region that is not canonical unpadded base64url, a `verifier_nonce` other than `d3-nonce.hex`, the nonce not exactly once in the signed region |
+| `nonce` | `d3-nonce.hex` missing, not UTF-8, not one line of hex or not 16 bytes, a bundle that is not one JSON object or has no attestation object, a `verifier_nonce` or signed region that is not canonical unpadded base64url, a `verifier_nonce` other than `d3-nonce.hex`, the nonce not exactly once in the signed region |
 | `ek` | a bundle that is not one JSON object or has no `ftpm_ek` object, `ftpm_ek.public` not canonical unpadded base64url or not equal to `d3-ek.tss`, a missing `d3-ek.tss`, an area under 4 bytes, a size field other than the remaining length, a type other than RSA (0x0001) or ECC (0x0023), a `d3-args.txt` that `bundle` refuses, a handle in it outside 0x81000000 to 0x81FFFFFF, a template in it that is not 1 to 64 of `[A-Za-z0-9._-]`, a template in the bundle other than the one in it |
 | `fuses-unchanged` | `fuses-before.txt` or `fuses-after.txt` missing, not a regular file, empty, not ASCII or without a final newline, or the two not byte-equal; the line names the first line that differs and prints no fuse value |
 
@@ -91,11 +91,11 @@ EK of the bundle. A passing capture is no evidence that go-xkms accepts the bund
 enclave call and `tpm2_readpublic`, has the stand-in control plane's `endorse` accept each passing bundle, and checks
 failing captures for each of the five checks. These rules have no failing capture:
 
-- `bundle`: another key set at the top level or in `ftpm_ek`; an `ele_attestation` or `ftpm_ek` that is not an object; an
-  integer `version` other than 1 (the capture has `true`); a signed region that is not base64url, and base64url that is
-  not canonical; an empty signed region; a bundle that is not UTF-8.
+- `bundle`: another key set at the top level or in `ftpm_ek`; an attestation object or `ftpm_ek` that is not a JSON
+  object; an integer `version` other than 1 (the capture has `true`); a signed region that is not base64url, and
+  base64url that is not canonical; an empty signed region; a bundle that is not UTF-8.
 - `d3-args.txt`, read by `bundle` and `ek`: not UTF-8, a repeated key, a missing key.
-- `nonce`: more than one line in `d3-nonce.hex`; a bundle object without an `ele_attestation` object; a `verifier_nonce`
+- `nonce`: more than one line in `d3-nonce.hex`; a bundle object without an attestation object; a `verifier_nonce`
   or signed region that is not base64url.
 - `ek`: a bundle object without an `ftpm_ek` object; an `ftpm_ek.public` that is not base64url; a template in
   `d3-args.txt` that the collector does not take.
