@@ -116,7 +116,7 @@ ok "soak: throwaway keys were made" grep -q '^key generate bi-soak-.*-t[0-9]' "$
 ok "soak: no throwaway key is left on the server" no_throwaway
 ok "soak: a normal end kills no client" out_lacks "$tmp/soak.log" "killing its process group"
 
-ok "soak: the same PID before and after passes" grep -qE '^PASS xkmsd did not restart during the soak \(pid ([1-9][0-9]*) -> \1\)$' "$tmp/soak.log"
+ok "soak: the same PID before and after passes" grep -qxF "PASS xkmsd did not restart during the soak (pid $(cat "$R/run/pid") -> $(cat "$R/run/pid"))" "$tmp/soak.log"
 
 # PIDK <log> <before> <after>: a soak whose board gives these MainPIDs; the
 # client writes the second one when the soak makes its signature key.
