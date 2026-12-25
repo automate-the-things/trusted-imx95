@@ -161,10 +161,11 @@ start)
 		;;
 	esac
 	echo active >"$st"
-	bump
 	rm -f "$R/run/unsealed" # every start re-seals the barrier
 	mkdir -p "$R/proc/4242"
 	echo xkmsd >"$R/proc/4242/comm"
+	printf 'Name:\txkmsd\nVmRSS:\t   51200 kB\n' >"$R/proc/4242/status"
+	bump # after the mkdir, which it links the new MainPID to
 	case $body in *NOLISTEN*) ;; *)
 		# the /proc view of a daemon listening on 8443 (0x20FB), plus a
 		# connected socket on port 80 that is not a listener (state 01)

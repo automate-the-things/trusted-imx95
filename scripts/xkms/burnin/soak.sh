@@ -21,7 +21,8 @@ soak is verified afterwards (a loss is CRITICAL).
 FAIL when: the error rate exceeds --max-error-pct, RSS grew by more than
 --max-rss-growth-pct, descriptors by more than --max-fd-growth, or xkmsd
 restarted (its PID changed) during the run, or its PID cannot be read. Without
-a PID at the start the soak does not begin.
+a PID at the start the soak does not begin. It also fails when the first or the
+last board sample has no RSS or no descriptor count, or could not be taken.
 
 An interruption (INT, TERM or HUP) stops the clients and exits 130. A client
 that does not end within 10 seconds is killed, which can leave a throwaway key
@@ -78,11 +79,12 @@ fi
 bi_need ctl board work
 stamp=$(date -u +%H%M%S)-$$
 bi_ready 30 || { bi_fail "xkmsd does not answer"; bi_summary soak; exit 1; }
-# two readings that are both empty or 0 are equal too, so each must be a real
-# process ID; without the first one no restart could be seen
-is_pid() { case $1 in '' | 0 | *[!0-9]*) return 1 ;; esac; }
+# positive <text>: a number above 0. Two readings that are both empty or 0 are
+# equal too, so each process ID and each sample value must be one.
+positive() { case $1 in '' | 0* | *[!0-9]*) return 1 ;; esac; }
+# without the first process ID no restart could be seen
 pid0=$(bi_mainpid 2>/dev/null) || pid0=""
-is_pid "$pid0" || { bi_fail "cannot read xkmsd's PID before the soak (MainPID '$pid0')"; bi_summary soak; exit 1; }
+positive "$pid0" || { bi_fail "cannot read xkmsd's PID before the soak (MainPID '$pid0')"; bi_summary soak; exit 1; }
 
 # On every way out the clients stop, and no private key stays in the work dir.
 BI_STOP_FLAG=$BI_WORK/.stop-writers.$$
@@ -162,7 +164,9 @@ done
 
 : >"$BI_WORK/samples"
 while [ "$SECONDS" -lt "$end" ]; do
-	s=$(bi_proc_sample) && echo "$(date -u +%H:%M:%S) $s" >>"$BI_WORK/samples"
+	# a sample without a reading is a line with the time alone
+	s=$(bi_proc_sample) || s=""
+	echo "$(date -u +%H:%M:%S)${s:+ $s}" >>"$BI_WORK/samples"
 	# in the background: a trap runs during a wait, but only after a foreground
 	# sleep. Its output is closed so it never holds suite.sh's pipe to tee open.
 	sleep "$sample" >/dev/null 2>&1 &
@@ -175,7 +179,7 @@ BI_WRITERS=()
 echo "soak-end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 pid1=$(bi_mainpid 2>/dev/null) || pid1=""
-if is_pid "$pid1"; then
+if positive "$pid1"; then
 	bi_check "xkmsd did not restart during the soak (pid $pid0 -> $pid1)" [ "$pid0" = "$pid1" ]
 else
 	bi_fail "cannot read xkmsd's PID after the soak (MainPID '$pid1', before it $pid0)"
@@ -209,9 +213,16 @@ mapfile -t smp <"$BI_WORK/samples"
 if [ "${#smp[@]}" -ge 2 ]; then
 	read -r _ rss0 fd0 <<<"${smp[0]}"
 	read -r _ rss1 fd1 <<<"${smp[${#smp[@]} - 1]}"
-	echo "daemon: RSS ${rss0} -> ${rss1} KiB, descriptors ${fd0} -> ${fd1} over ${#smp[@]} samples ($BI_WORK/samples)"
-	bi_check "RSS growth within ${maxrss}%" [ $((rss1 * 100)) -le $((rss0 * (100 + maxrss))) ]
-	bi_check "descriptor growth within $maxfd" [ $((fd1 - fd0)) -le "$maxfd" ]
+	none=""
+	positive "$rss0" && positive "$fd0" || none=first
+	positive "$rss1" && positive "$fd1" || none="${none:+$none and the }last"
+	if [ -z "$none" ]; then
+		echo "daemon: RSS ${rss0} -> ${rss1} KiB, descriptors ${fd0} -> ${fd1} over ${#smp[@]} samples ($BI_WORK/samples)"
+		bi_check "RSS growth within ${maxrss}%" [ $((rss1 * 100)) -le $((rss0 * (100 + maxrss))) ]
+		bi_check "descriptor growth within $maxfd" [ $((fd1 - fd0)) -le "$maxfd" ]
+	else
+		bi_fail "no memory size and descriptor count in the $none board sample, so no growth is known ($BI_WORK/samples)"
+	fi
 else
 	bi_fail "fewer than two board samples"
 fi

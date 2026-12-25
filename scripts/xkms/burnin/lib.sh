@@ -559,7 +559,15 @@ bi_verify_set() {
 	fi
 }
 
-# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from the board.
+# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from
+# the board. Without both numbers, each above 0, it prints nothing and fails.
 bi_proc_sample() {
-	bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT); [ \"\$p\" != 0 ] && echo \"\$(awk '/^VmRSS/{print \$2}' /proc/\$p/status) \$(ls /proc/\$p/fd | wc -l)\"" 2>/dev/null
+	local out
+	out=$(bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT)
+case \$p in '' | 0* | *[!0-9]*) exit 1 ;; esac
+r=\$(awk '/^VmRSS:/{print \$2}' $BI_ROOT/proc/\$p/status)
+f=\$(ls $BI_ROOT/proc/\$p/fd) && [ -n \"\$f\" ] || exit 1
+echo \"rss=\$r fds=\$(echo \"\$f\" | wc -l)\"" 2>/dev/null) || return 1
+	[[ $out =~ ^rss=([1-9][0-9]*)\ fds=\ *([1-9][0-9]*)$ ]] || return 1
+	echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
 }

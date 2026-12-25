@@ -126,6 +126,17 @@ case " $* " in *" key generate bi-soak-"*"-sig "*) printf '%s' "$PID_AFTER" >"$X
 exec xkmsctl "$@"
 EOF
 chmod +x "$tmp/pidctl"
+# what /proc shows of PID 100: good has a memory size and descriptors, norss no
+# memory size, nofds no descriptor, nodir no list of them
+for v in good norss nofds nodir; do
+	mkdir -p "$R/proc/view.$v/fd"
+	printf 'Name:\txkmsd\nVmRSS:\t   51200 kB\n' >"$R/proc/view.$v/status"
+	touch "$R/proc/view.$v/fd/0" "$R/proc/view.$v/fd/1"
+done
+printf 'Name:\txkmsd\n' >"$R/proc/view.norss/status"
+rm -f "$R/proc/view.nofds/fd/0" "$R/proc/view.nofds/fd/1"
+rm -rf "$R/proc/view.nodir/fd"
+ln -sfn view.good "$R/proc/100"
 PIDK() {
 	printf '%s' "$2" >"$R/run/pid"
 	K "$1" XKMS_CTL="$tmp/pidctl" PID_AFTER="$3" soak.sh --seconds 1 --sample-secs 1 board.invalid
@@ -143,6 +154,50 @@ done
 PIDK "$tmp/pid.log" 100 101
 ok "soak, a changed PID: exit 1" [ "$RC" = 1 ]
 ok "soak, a changed PID: the check fails" out_has "$tmp/pid.log" "FAIL xkmsd did not restart during the soak (pid 100 -> 101)"
+
+# SMP <log> <first> <later>: a soak whose first board sample has the one view of
+# PID 100, and every later one the other; "noanswer": the board does not answer.
+# It is run again for longer when a slow host gave it one sample.
+mkdir -p "$tmp/smp"
+cat >"$tmp/smp/ssh" <<'EOF'
+#!/bin/bash
+case $* in
+*VmRSS*)
+	v=$SMP_LATER
+	[ -e "$FAKE_SIG_DIR/sampled" ] || v=$SMP_FIRST
+	: >"$FAKE_SIG_DIR/sampled"
+	[ "$v" != noanswer ] || exit 255
+	ln -sfn "view.$v" "$XKMS_FAKE_ROOT/proc/100"
+	;;
+esac
+exec "${0%/*}/../fakebin/ssh" "$@"
+EOF
+chmod +x "$tmp/smp/ssh"
+SMP() {
+	local secs
+	for secs in 3 30 120; do
+		K "$1" PATH="$tmp/smp:$PATH" SMP_FIRST="$2" SMP_LATER="$3" soak.sh --seconds "$secs" --sample-secs 1 board.invalid
+		[ "$(wc -l <"$w/samples")" -lt 2 ] || break
+	done
+	ln -sfn view.good "$R/proc/100"
+}
+no_reading() { # no_reading <log> <which>: that one FAIL, and no growth check
+	[ "$RC" = 1 ] && [ "$(grep -c '^FAIL ' "$1")" = 1 ] && out_lacks "$1" " growth within " &&
+		out_has "$1" "FAIL no memory size and descriptor count in the $2 board sample"
+}
+SMP "$tmp/smp.log" good good
+ok "soak, two good samples: exit 0" [ "$RC" = 0 ]
+ok "soak, two good samples: the memory check passes" out_has "$tmp/smp.log" "PASS RSS growth within 20%"
+ok "soak, two good samples: the descriptor check passes" out_has "$tmp/smp.log" "PASS descriptor growth within 20"
+ok "soak, two good samples: both values are read" out_has "$tmp/smp.log" "daemon: RSS 51200 -> 51200 KiB, descriptors 2 -> 2 over"
+for v in norss nofds nodir noanswer; do
+	SMP "$tmp/smp.log" "$v" good
+	ok "soak, first sample $v: one FAIL names it" no_reading "$tmp/smp.log" first
+	SMP "$tmp/smp.log" good "$v"
+	ok "soak, last sample $v: one FAIL names it" no_reading "$tmp/smp.log" last
+done
+SMP "$tmp/smp.log" norss noanswer
+ok "soak, neither sample has a reading: one FAIL names both" no_reading "$tmp/smp.log" "first and the last"
 
 K "$tmp/dur.log" durability.sh --keys 2 board.invalid
 ok "durability: exit 0" [ "$RC" = 0 ]
