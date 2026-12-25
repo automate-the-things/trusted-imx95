@@ -10,8 +10,8 @@ slices and the open questions are in [plan 763](../plans/763.md).
 ## What main does today
 
 No release container is signed with a hybrid set. `rm-layout-check.py` checks the layout of one when it is given `--pqc-srk-hash`; no script gives it that option. Every other container is signed with one ECDSA key set;
-one host test signs a hybrid container with throwaway keys
-([signing-pipeline.md](../boot-container/signing-pipeline.md#hybrid-container)). These files touch the hybrid set:
+two host tests sign hybrid containers with throwaway keys. `test/ahab_hsm_test.sh` signs through two test HSMs and checks both signatures
+([signing-pipeline.md](../boot-container/signing-pipeline.md#hybrid-container)); `test/ahab_policy_test.sh` signs with key files and runs the policy check on the result. These files touch the hybrid set:
 
 | File | What it does |
 |---|---|
@@ -23,6 +23,10 @@ one host test signs a hybrid container with throwaway keys
 | `scripts/ahab/msg-sig-check.py` | with a third argument, checks the ECDSA and the ML-DSA signature of a container with two SRK tables |
 | `scripts/ahab/rm-layout-check.py` | with `--pqc-srk-hash`, holds each OEM container to the hybrid shape: an ECDSA P-384 table first, an ML-DSA-65 or ML-DSA-87 table second, the hash of each table and the length of each signature. It verifies no signature. Without the option it refuses a container with two tables. A single ML-DSA table always fails. No script passes the option |
 | `test/ahab_rm_layout_test.sh` | runs the layout check on hybrid fixtures it writes, good and bad. They hold no real signature |
+| `scripts/ahab/policy-check.sh` | compares the hash of each OEM container's second SRK table with the optional policy key `PQC_SRK_TABLE_HASH`. With the key, every OEM container must have a second table of that hash; without it, a second table fails |
+| `test/ahab_policy_test.sh` | runs the policy check on hybrid and classical test containers, with and without that key |
+| `scripts/ahab/accept.sh` | rejects a mismatch of the second SRK table's hash at stage 2.2, class `anchor` |
+| `test/ahab_accept_test.sh` | checks that a classical image under a policy with `PQC_SRK_TABLE_HASH` is rejected at stage 2.2 |
 | `test/okp/record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
 
 `scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys, without `--pqc`, before it signs, so `make boot-image` cannot
@@ -35,7 +39,7 @@ SPSDK must hash the data the same way first.
 
 ## What is not built
 
-- the export, policy anchor and acceptance of a container with two SRK tables, and the layout check of one in `make boot-image`;
+- the export and the complete acceptance of a container with two SRK tables, and the layout check of one in `make boot-image`;
 - the statement in a manifest of which SRK set an image carries;
 - the check of a board capture.
 

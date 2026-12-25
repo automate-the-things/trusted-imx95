@@ -3,7 +3,8 @@
 > **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
 > are defects in this file. Issue #378. The NV selector, the EK template and tpm2-tools in
-> the production image are decided. What is still open is in [README.md](README.md#open-questions-for-the-owner).
+> the production image are decided. No board has run this configuration, the defaults marked provisional below can
+> change, and what is still open is in [README.md](README.md#open-questions-for-the-owner).
 
 The recipes parse, the TA and OP-TEE with the early TA compile, the kernel `.config` is checked under bitbake and the
 image builds ([What the build host showed](#what-the-build-host-showed)). Nothing here programs a key, a fuse, a
