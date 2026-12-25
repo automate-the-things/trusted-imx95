@@ -87,7 +87,8 @@ if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1; then
 		check "$f test object (-DELE_TEST) has the hooks, so the check sees them" has_hooks "$tmp/test-${f%.c}.o"
 	done
 else
-	echo "note: no cc or nm: the test-hook symbol check is skipped"
+	echo "FAIL no cc or nm: the test-hook symbol check cannot run"
+	fails=1
 fi
 
 # Header-free, so it runs in CI (`make test`) without the vendor source: the
