@@ -324,8 +324,8 @@ if [ -n "${odd:-}" ] && (set -C; : >"$d/odd") 2>/dev/null; then
 	conn) echo "error: failed to $2: dial tcp 192.0.2.1:8443: connect: connection refused" ;;
 	asym) echo "error: failed to export: export not allowed for asymmetric keys" ;;
 	missing) echo "error: failed to export: key $3 not found" ;;
-	file) echo "key" >"$4"; echo "error: key $3 is not exportable" ;;
-	accept) ;;
+	file) echo "key" >"$4"; echo "key text of the client"; echo "error: key $3 is not exportable" ;;
+	accept) echo "key text of the client" ;;
 	esac >&2
 	[ "${ODD#*:}" != accept ] || exit 0
 	exit 1
@@ -442,9 +442,11 @@ ok "functional, export: the refusal for asymmetric keys passes" cond '[ -e "$FAK
 FC "$tmp/fo.log" none ODD=export:missing
 ok "functional, export: a not-found answer FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to export: key"
 FC "$tmp/fo.log" none ODD=export:file
-ok "functional, export: a refusal that leaves a file FAILs" one_fail "$tmp/fo.log" "$n" "the export left a file"
+ok "functional, export: a refusal that leaves a file FAILs" one_fail "$tmp/fo.log" "$n" "the export left a file (exit 1)"
+ok "functional, export: a left file: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
 FC "$tmp/fo.log" none ODD=export:accept
-ok "functional, export: an accepted export FAILs" one_fail "$tmp/fo.log" "$n" "the export was accepted"
+ok "functional, export: an accepted export FAILs" one_fail "$tmp/fo.log" "$n" "the export was accepted (exit 0)"
+ok "functional, export: an accepted export: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
 
 FC "$tmp/fc.log" fail
 ok "functional, every delete fails: each object left is named" clean_line "$tmp/fc.log" \

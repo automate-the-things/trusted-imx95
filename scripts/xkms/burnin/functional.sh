@@ -243,11 +243,11 @@ t_export_refused() {
 	out=$(C key export "$pfx-p256" "$BI_WORK/refused.bin" 2>&1)
 	rc=$?
 	if [ -e "$BI_WORK/refused.bin" ] || [ -L "$BI_WORK/refused.bin" ]; then
-		echo "the export left a file (exit $rc): $out"
+		echo "the export left a file (exit $rc)"
 		return 1
 	fi
 	case $rc in
-	0) echo "the export was accepted: $out"; return 1 ;;
+	0) echo "the export was accepted (exit 0)"; return 1 ;;
 	124 | 137) echo "${out:-no answer in time}"; return 1 ;;
 	esac
 	# only the server's own refusals: xkmsctl puts "failed to export" before
