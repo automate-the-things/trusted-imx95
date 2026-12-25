@@ -555,8 +555,7 @@ static const char golden_absent[] =
 	"watchdog.state=absent\n"
 	"watchdog.trust=a55-self-reported\n";
 
-/* Every line is key=value, keys strictly increasing (sorted, unique), and
- * no key or value names a verdict or a key action. */
+/* Every line is key=value, keys strictly increasing (sorted, unique). */
 static int sorted_lines(const char *s)
 {
 	char prev[128] = "", cur[128];
