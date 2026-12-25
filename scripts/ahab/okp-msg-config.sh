@@ -3,11 +3,12 @@
 # okp-fixed-vectors-regen.sh, so the exercises and the fixed vectors of
 # test/fixtures/okp-msg are built from one configuration of each message, and
 # by key-chain-test.sh for its key_import configuration (its key_exchange_req
-# is another one).
-# Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config()
-# and okp_key_import_config(), and the byte helpers u16() and flip_byte() that
-# the four scripts read and tamper their messages with; runs nothing. Test
-# values only.
+# is another one). Also sourced by srk-denylist-regen.sh and srk-hash-check.sh
+# for the configuration that holds an SRK table only.
+# Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config(),
+# okp_key_import_config() and srk_table_config(), and the byte helpers u16()
+# and flip_byte() that the four message scripts read and tamper their messages
+# with; runs nothing. Test values only.
 
 # shellcheck disable=SC2034 # read by the scripts that source this file
 OKP_FAMILY=mimx9596
@@ -106,5 +107,32 @@ command:
     signing_algorithm: CMAC
     import_key: raw.bin
     oem_import_mk_sk_key: '0x$2'
+EOF
+}
+
+# srk_table_config <signer file> <pub|pem>: print an AHAB configuration
+# without images, whose SRK table is srk0..srk3 with that suffix, for
+# srk-hash.py. All files are in the work directory.
+srk_table_config() {
+	cat <<EOF
+family: $OKP_FAMILY
+revision: $OKP_REVISION
+target_memory: standard
+output: unused.bin
+containers:
+  - container:
+      srk_set: oem
+      used_srk_id: 0
+      srk_revoke_mask: '0x00'
+      fuse_version: 0
+      sw_version: 0
+      signer: type=file;file_path=$1
+      images: []
+      srk_table:
+        srk_array:
+          - srk0.$2
+          - srk1.$2
+          - srk2.$2
+          - srk3.$2
 EOF
 }
