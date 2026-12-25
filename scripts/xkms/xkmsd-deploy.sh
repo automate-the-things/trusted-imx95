@@ -3,8 +3,10 @@
 # Deploy an xkmsd build to the board with a backup, a health check and an
 # automatic rollback.
 #
-#   scripts/xkms/xkmsd-deploy.sh [--dry-run] <ssh target> <build dir>
+#   scripts/xkms/xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build dir>
 #   scripts/xkms/xkmsd-deploy.sh --rollback <stamp> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --barrier-status [--dry-run] <ssh target>
 #
 # Runs from a host that can ssh to the board as root. The board-side steps
 # are the r_* functions below: they are sent over ssh on stdin, so nothing
@@ -12,7 +14,8 @@
 # no configuration, key or unseal material is ever read out or printed.
 #
 # Environment (all optional):
-#   XKMS_SSH_OPTS     extra ssh options (default: BatchMode, ConnectTimeout=10)
+#   XKMS_SSH_OPTS     ssh options, in place of the default ones
+#                     (-o BatchMode=yes -o ConnectTimeout=10)
 #   XKMS_KEEP         backups to keep (default 5)
 #   XKMS_HEALTH_WAIT  seconds to wait for the unit and its listener (30)
 #   XKMS_SETTLE       seconds the unit must stay up after the check (3)
@@ -20,6 +23,7 @@
 #   XKMS_PORT         TCP port of the daemon's HTTPS REST listener (default
 #                     8443; never the gRPC one, 9443); the board needs one of
 #                     ss, netstat or /proc/net/tcp{,6}
+#   XKMS_UI_HOST      host the probes use instead of the listener's own address
 #   XKMS_STAMP        backup name (default: the UTC time now); tests set it
 #   XKMS_FAKE_ROOT    prefix for every board path; tests only, empty on a board
 set -uo pipefail
@@ -71,8 +75,9 @@ Exit status: 0 done, 1 a failure, 2 usage; after an interruption 129 (HUP),
 130 (INT, Ctrl-C) or 143 (TERM), whether or not the restore worked: read the
 last lines. KILL, a lost network or a power cut cannot be caught: the board
 stays as it was at that moment, and --rollback <stamp> is then the way back.
-The newest 5 backups are kept. xkmsd has no config validate mode: the config
-is checked by the start itself, and a bad one fails step 5.
+The newest XKMS_KEEP backups are kept, 5 by default. xkmsd has no config
+validate mode: the config is checked by the start itself, and a bad one fails
+step 5.
 
   --unseal-file <f>   a local file (mode 600, yours) whose first line is the
                       barrier passphrase (the SO PIN); curl on the board sends
@@ -94,6 +99,11 @@ EOF
 die() {
 	echo "xkmsd-deploy: $*" >&2
 	exit 1
+}
+
+usage_err() {
+	echo "xkmsd-deploy: $1 (see --help)" >&2
+	exit 2
 }
 
 # ---------------------------------------------------------------------------
@@ -294,7 +304,7 @@ r_install() {
 r_start() { systemctl start "$UNIT" || { echo "board: systemctl start $UNIT failed"; return 1; }; }
 
 r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
-	local p=$1 line t la st ino f hp
+	local p=$1 line t la st ino hp
 	if type ss >/dev/null 2>&1; then
 		while read -r line; do
 			[[ $line == *"pid=$p,"* ]] || continue
@@ -778,25 +788,25 @@ while [ $# -gt 0 ]; do
 	--unseal-only) only=unseal ;;
 	--barrier-status) only=status ;;
 	--unseal-file)
-		[ $# -ge 2 ] || die "--unseal-file needs a file"
+		[ $# -ge 2 ] || usage_err "--unseal-file needs a file"
 		unseal_file=$2
 		shift
 		;;
 	--rollback)
-		[ $# -ge 2 ] || die "--rollback needs a stamp"
+		[ $# -ge 2 ] || usage_err "--rollback needs a stamp"
 		rollback=$2
 		shift
 		;;
-	-*) die "unknown option $1" ;;
+	-*) usage_err "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
 	shift
 done
 
 if [ -n "$only" ]; then
-	[ -z "$rollback" ] || die "--unseal-only and --barrier-status refuse --rollback"
-	[ "$only" = status ] || [ -n "$unseal_file" ] || die "--unseal-only needs --unseal-file"
-	[ ${#pos[@]} -eq 1 ] || die "--unseal-only and --barrier-status take the ssh target only, no build dir"
+	[ -z "$rollback" ] || usage_err "--unseal-only and --barrier-status refuse --rollback"
+	[ "$only" = status ] || [ -n "$unseal_file" ] || usage_err "--unseal-only needs --unseal-file"
+	[ ${#pos[@]} -eq 1 ] || usage_err "--unseal-only and --barrier-status take the ssh target only, no build dir"
 elif [ -n "$rollback" ]; then
 	[ ${#pos[@]} -eq 1 ] || { usage >&2; exit 2; }
 else
@@ -804,15 +814,15 @@ else
 	builddir=${pos[1]}
 fi
 target=${pos[0]}
-case $target in -* | *[[:space:]]*) die "bad ssh target" ;; esac
+case $target in -* | *[[:space:]]*) usage_err "bad ssh target" ;; esac
 
 stamp=${XKMS_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 case $stamp in
 [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
-*) die "stamp must look like 20261124T120000Z" ;;
+*) usage_err "stamp must look like 20261124T120000Z" ;;
 esac
 [ -z "$rollback" ] || stamp=$rollback
-case $rollback in "" | [0-9]*T*Z) ;; *) die "bad stamp" ;; esac
+case $rollback in "" | [0-9]*T*Z) ;; *) usage_err "bad stamp" ;; esac
 
 keep=${XKMS_KEEP:-5}
 wait_s=${XKMS_HEALTH_WAIT:-30}
@@ -820,9 +830,9 @@ settle=${XKMS_SETTLE:-3}
 minkb=${XKMS_MIN_FREE_KB:-51200}
 fake=${XKMS_FAKE_ROOT:-}
 for v in "$keep" "$wait_s" "$settle" "$minkb"; do
-	case $v in '' | *[!0-9]*) die "numeric option expected, got '$v'" ;; esac
+	case $v in '' | *[!0-9]*) usage_err "numeric option expected, got '$v'" ;; esac
 done
-case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) die "bad XKMS_UI_HOST" ;; esac
+case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) usage_err "bad XKMS_UI_HOST" ;; esac
 
 # The unseal file holds the barrier passphrase: a regular file of the
 # caller's, mode 600. It is read here and sent only on the ssh session's stdin.

@@ -180,8 +180,8 @@ you. Its first line is the barrier passphrase and must not be empty.
 | Exit | Meaning |
 | --- | --- |
 | 0 | done; for `--barrier-status`, xkmsd answered, sealed or not |
-| 1 | any refusal or failure, a failed deploy that was restored, an unknown option, a bad value, a refused unseal file, or the wrong arguments for `--unseal-only` or `--barrier-status` |
-| 2 | the wrong number of arguments for a deploy or a rollback |
+| 1 | any refusal or failure, a failed deploy that was restored, or a refused unseal file |
+| 2 | a usage error: an unknown option, a missing or bad value of an option or a variable, options that do not go together, or the wrong number of arguments; the board is not contacted |
 | 129, 130, 143 | a deploy interrupted by HUP, INT (Ctrl-C) or TERM, whether or not the restore worked: read the last lines |
 
 ## Upgrade

@@ -15,6 +15,7 @@ ok "deploy --help: not every failure restores the backup" out_lacks "$tmp/u.log"
 ok "deploy --help: the exit statuses of an interruption" out_has "$tmp/u.log" "after an interruption 129 (HUP),
 130 (INT, Ctrl-C) or 143 (TERM)"
 ok "deploy --help: what cannot be caught" out_has "$tmp/u.log" "KILL, a lost network or a power cut cannot be caught"
+ok "deploy --help: XKMS_KEEP sets how many backups are kept" out_has "$tmp/u.log" "The newest XKMS_KEEP backups are kept, 5 by default."
 ok "deploy --help: XKMS_UI_HOST applies to every listener" out_has "$tmp/u.log" "XKMS_UI_HOST replaces the address the probes use, whatever address the daemon"
 ok "deploy --help: XKMS_UI_HOST is not for a wildcard listener only" out_lacks "$tmp/u.log" "a wildcard address"
 : >"$FAKE_SSH_LOG"
@@ -24,6 +25,31 @@ ok "deploy --dry-run prints a plan" out_has "$tmp/dry.log" "plan:"
 ok "deploy --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 D "$tmp/bad.log" onlyone
 ok "deploy with one argument is a usage error" [ "$RC" = 2 ]
+U() { # U <name> <message> <args...>: a usage error, exit 2 with the message and no ssh call
+	local name=$1 msg=$2
+	shift 2
+	: >"$FAKE_SSH_LOG"
+	D "$tmp/usage.log" "$@"
+	ok "$name: exit 2" [ "$RC" = 2 ]
+	ok "$name: says why" out_has "$tmp/usage.log" "xkmsd-deploy: $msg (see --help)"
+	ok "$name: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+}
+st=20260101T000000Z
+U "--unseal-file without a value" "--unseal-file needs a file" board.invalid "$tmp/b-new" --unseal-file
+U "--rollback without a value" "--rollback needs a stamp" board.invalid --rollback
+U "an unknown option" "unknown option --nosuch" --nosuch board.invalid "$tmp/b-new"
+U "--unseal-only with --rollback" "--unseal-only and --barrier-status refuse --rollback" --unseal-only --rollback "$st" board.invalid
+U "--barrier-status with --rollback" "--unseal-only and --barrier-status refuse --rollback" --barrier-status --rollback "$st" board.invalid
+U "--unseal-only without --unseal-file" "--unseal-only needs --unseal-file" --unseal-only board.invalid
+U "--barrier-status with a build dir" "--unseal-only and --barrier-status take the ssh target only, no build dir" --barrier-status board.invalid "$tmp/b-new"
+U "an ssh target with a space" "bad ssh target" "board invalid" "$tmp/b-new"
+U "a bad --rollback stamp" "bad stamp" --rollback ../etc board.invalid
+XKMS_STAMP=today U "a bad XKMS_STAMP" "stamp must look like 20261124T120000Z" board.invalid "$tmp/b-new"
+XKMS_KEEP=5x U "a non-numeric XKMS_KEEP" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_HEALTH_WAIT=5x U "a non-numeric XKMS_HEALTH_WAIT" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_SETTLE=5x U "a non-numeric XKMS_SETTLE" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_MIN_FREE_KB=5x U "a non-numeric XKMS_MIN_FREE_KB" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_UI_HOST='a/b' U "a bad XKMS_UI_HOST" "bad XKMS_UI_HOST" board.invalid "$tmp/b-new"
 
 # --- success path ------------------------------------------------------------
 R=$tmp/boardA
@@ -366,7 +392,7 @@ done
 chmod 644 "$pf"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
-ok "unseal file mode 644: refused" [ "$RC" != 0 ]
+ok "unseal file mode 644: refused, exit 1" [ "$RC" = 1 ]
 ok "unseal file mode 644: says why" out_has "$tmp/unseal-mode.log" "must be mode 600"
 ok "unseal file mode 644: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 chmod 600 "$pf"
@@ -376,7 +402,7 @@ printf '\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"
 chmod 600 "$pfe"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-empty.log" --unseal-file "$pfe" board.invalid "$tmp/b-new"
-ok "unseal file with an empty first line: refused" [ "$RC" != 0 ]
+ok "unseal file with an empty first line: refused, exit 1" [ "$RC" = 1 ]
 ok "unseal file with an empty first line: says why" out_has "$tmp/unseal-empty.log" "the first line (the passphrase) is empty"
 ok "unseal file with an empty first line: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 printf '\r\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"
