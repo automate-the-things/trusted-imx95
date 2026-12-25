@@ -15,7 +15,8 @@
 # and key_exchange's, which adds the measured time of the
 # okp-fixed-vectors-regen.sh --check it now runs, and ahab_hsm's and
 # ahab_policy's, which are their CI medians times the measured growth from their
-# ML-DSA and hybrid cases.
+# ML-DSA and hybrid cases, and xkms_board_tools_burnin_keys's, which is its CI
+# median times the measured growth from its unconfirmed-create cases.
 130 test/ahab_policy_test.sh spsdk
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
@@ -39,7 +40,7 @@
 25 test/boot_container_fixtures_test.sh
 41 test/xkms_board_tools_deploy_probe_test.sh
 57 test/xkms_board_tools_deploy_interrupt_test.sh
-140 test/xkms_board_tools_burnin_keys_test.sh
+176 test/xkms_board_tools_burnin_keys_test.sh
 12 test/platform_image_audit_test.sh
 16 test/platform_image_rootfs_audit_test.sh
 17 test/tfa_posture_check_test.sh
