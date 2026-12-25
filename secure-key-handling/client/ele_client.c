@@ -17,11 +17,9 @@ enum ele_commit ele_classify(uint32_t flags_sent, const struct ele_ack *ack)
 	return ELE_COMMITTED_UNPROTECTED;
 }
 
-/* An update succeeds only when every flag sent was acknowledged: a counter
- * warning (accepted, counter not advanced, so the prior blob can be replayed)
- * fails it, as does a missing strict acknowledgement, and a call that sent the
- * counter flag needs rollback-protected (counter acknowledged, split
- * configured). A strict-only send (a delete) needs the strict acknowledgement. */
+/* Generate only: it succeeds when both flags were sent and the state is
+ * rollback-protected, with no counter warning; a strict-only send fails. A
+ * delete has its own rule (ele_delete_key). */
 static bool ele_update_ok(uint32_t flags_sent, const struct ele_ack *ack, enum ele_commit st)
 {
 	if (st == ELE_NOT_COMMITTED || !ack || ack->counter_warning)

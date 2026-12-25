@@ -62,5 +62,3 @@ _Static_assert(sizeof(((op_pub_key_recovery_args_t *)0)->exp_out_key_size) == si
 _Static_assert(sizeof(((op_pub_key_recovery_args_t *)0)->key_identifier) == sizeof(uint32_t),
 	       "pub key identifier");
 _Static_assert(ELE_PUB_MAX <= UINT16_MAX, "pub size fits out_key_size");
-
-int ele_hsm_consts_ok;

@@ -1,15 +1,7 @@
 /* Command-line front end of the client over the HSM library backend.
  * PROVISIONAL. Built for aarch64 by scripts/ele-lib-build.sh; this repository
  * never runs it on a board. It prints the commit state of every update, and
- * never a key: a key is an id.
- *
- *   ele_client <store-id> <nonce-fd> gen <key-params>
- *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key;
- *       sign takes the key's parameter, which sets the scheme and the
- *       signature length (64 or 96 bytes)
- *   ele_client [--raw] <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>
- *       the signature on stdout: one line of lowercase hex, or --raw bytes
- *   ele_client <store-id> <nonce-fd> del <key-id>
+ * never a private key: a key is an id. usage() lists the commands and options.
  * The nonce is a credential: read from the descriptor, never from argv.
  */
 /* realpath (XSI): the output-path check in attest. */
@@ -633,9 +625,10 @@ int main(int argc, char **argv)
 	uint32_t id = 0;
 	int rc;
 
-	/* No core file and no ptrace may carry the credential; the one copy of
-	 * the nonce is locked in memory and erased as soon as the store is open
-	 * (ele_hsm_open) or on any failure. */
+	/* No core file and no ptrace may carry the credential. ele_hsm_open keeps
+	 * a pointer to the locked nonce and erases it only when the memory lock
+	 * fails; otherwise run_op erases it just before the fork, or
+	 * ele_hsm_close does when no operation ran. */
 	if (ele_harden_process() != 0) {
 		fprintf(stderr, "ele_client: cannot make the process non-dumpable\n");
 		return 2;

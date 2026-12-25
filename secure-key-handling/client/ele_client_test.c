@@ -96,8 +96,6 @@ static bool all_zero(const uint8_t *p, size_t n)
 	return true;
 }
 
-/* Data storage: a put is never rollback-protected; a null member, an
- * oversize put or get and any failure fail closed with the output zero. */
 static bool all_byte(const uint8_t *p, size_t n, uint8_t v)
 {
 	size_t i;
@@ -121,6 +119,8 @@ struct guarded_big {
 	uint8_t guard[16];
 };
 
+/* Data storage: a put is never rollback-protected; a null member, an
+ * oversize put or get and any failure fail closed with the output zero. */
 static void case_data(void)
 {
 	static uint8_t big[ELE_DATA_MAX + 1];
@@ -375,7 +375,7 @@ int main(void)
 	case_flags("neither", 0, true, true, false, true, ELE_NOT_COMMITTED, false);
 
 	/* Both sent, but the enclave acknowledges one, or warns. */
-	/* The diagnostic state is kept, but the call fails (case_state). */
+	/* The diagnostic state is kept, but the call fails (case_flags). */
 	case_flags("strict acked, counter not", both, true, false, false, true,
 		   ELE_COMMITTED_UNPROTECTED, false);
 	case_flags("counter acked, strict not", both, false, true, false, true,
