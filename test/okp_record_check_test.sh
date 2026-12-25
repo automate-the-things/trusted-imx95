@@ -144,6 +144,31 @@ mut "$work/nested-ok.json" "rec['payload_hashes'] = ['ab' * 32, 'cd' * 64]; rec[
 expect "well-formed nested evidence passes" "$work/nested-ok.json" 0 "ok"
 FLAG=--pre-close nested "null payload hash refused (pre-close)" ph-null-pc "rec['life_cycle_before'] = 'oem open'; rec['payload_hashes'] = [None]" "\$.payload_hashes[0]"
 FLAG=--pre-close nested "unknown lock state refused (pre-close)" lock-word-pc "rec['life_cycle_before'] = 'oem open'; rec['srk_lock_states']['ELE_OEM_SRKH0_LOCK'] = 'maybe'" "\$.srk_lock_states.<lock#0>"
+# The boot image digest is lowercase hex only, in both modes; the value is not printed.
+upper64=$(python3 -I -c 'print("AB" * 32)')
+mixed128=$(python3 -I -c 'print("aB" * 64)')
+for flag in "" --pre-close; do
+  m=${flag:-default}
+  pc=""
+  if [ -n "$flag" ]; then pc="rec['life_cycle_before'] = 'oem open'; "; fi
+  FLAG=$flag nested "uppercase boot image digest refused ($m)" "bid-upper$flag" "${pc}rec['boot_image_digest'] = 'AB' * 32" "\$.boot_image_digest"
+  FLAG=$flag expect "uppercase boot image digest message says lowercase hex, without the value ($m)" "$work/bid-upper$flag.json" 1 "\$.boot_image_digest: must be a lowercase hex string" "$upper64"
+  out=$(python3 -I "$chk" ${flag:+"$flag"} "$work/bid-upper$flag.json" 2>&1)
+  if [[ $out == *"\$.boot_image_digest"* && $out != *$'\n'* ]]; then ok "uppercase boot image digest gives one error line ($m)"
+  else bad "uppercase boot image digest does not give one error line ($m)"; fi
+  mut "$work/bid-mixed$flag.json" "${pc}rec['boot_image_digest'] = 'aB' * 64"
+  FLAG=$flag expect "mixed-case boot image digest of 128 characters refused ($m)" "$work/bid-mixed$flag.json" 1 "\$.boot_image_digest: must be a lowercase hex string" "$mixed128"
+  mut "$work/bid-lower$flag.json" "${pc}assert rec['boot_image_digest'] == rec['boot_image_digest'].lower()"
+  FLAG=$flag expect "lowercase boot image digest of the fixture passes ($m)" "$work/bid-lower$flag.json" 0 "ok"
+  mut "$work/bid-lower128$flag.json" "${pc}rec['boot_image_digest'] = 'ab' * 64"
+  FLAG=$flag expect "lowercase boot image digest of 128 characters passes ($m)" "$work/bid-lower128$flag.json" 0 "ok"
+done
+nested "short boot image digest refused" bid-short "rec['boot_image_digest'] = 'ab' * 20" "\$.boot_image_digest"
+# the SRK hashes and the public key hashes state no case: upper case passes
+mut "$work/srk-upper.json" "rec['soc_revision'] = 'A1'; rec['srk_hash'] = 'AB' * 32"
+expect "uppercase SRK hash passes" "$work/srk-upper.json" 0 "ok"
+mut "$work/pk-upper.json" "rec['public_keys'][0]['public_key_hash'] = 'AB' * 32"
+expect "uppercase public key hash passes" "$work/pk-upper.json" 0 "ok"
 mut "$work/pk-hash.json" "rec['public_keys'][0]['public_key_hash'] = '11' * 20"
 expect "wrong public key hash width refused" "$work/pk-hash.json" 1 "\$.public_keys[0].public_key_hash"
 mut "$work/ids.json" "rec['secure_object_ids'] = ['fake-object-1']"
