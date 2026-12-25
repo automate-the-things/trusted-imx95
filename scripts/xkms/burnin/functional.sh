@@ -19,8 +19,9 @@ directory too. An object whose creation the server did not confirm is left
 there. A last line names what is left or could not be deleted on the server.
 The clean-up ends within a minute, also when the server is dead. The board
 target is not needed. It does not start when the work directory already holds
-ca.key, s.key, c.key, exported.bin or refused.bin, or when the prefix is in use
-on the server.
+ca.key, s.key, c.key, exported.bin or refused.bin, which it would delete, or
+ca.crt, s.crt or c.crt, which it would replace, or when the prefix is in use on
+the server. The certificates stay there, so each run needs its own directory.
 
   --prefix <id>   key id prefix (default bi-func-<pid>), not in use on the server
 EOF
@@ -44,8 +45,8 @@ if [ "$BI_DRY" = 1 ]; then
 	bi_plan "keys: generate ecdsa P-256/P-384, ed25519, rsa-2048 and aes-256-gcm under $pfx-*"
 	bi_plan "keys: list, get, sign and verify (plus a wrong-data verify that must fail), encrypt and decrypt (plus a tampered tag that must fail), encrypt-asym, rotate, copy, export, delete"
 	bi_plan "certs: generate-ca, issue server and client, save, exists, get, list, delete"
-	bi_plan "read-only: algorithms, backends, status, version"
-	bi_plan "no board access; deletes everything it created"
+	bi_plan "read-only: algorithms, backends, status, ca bundle, ca crl"
+	bi_plan "no board access; deletes every key and certificate it made; an object whose creation the server did not confirm is left there"
 	exit 0
 fi
 
@@ -62,10 +63,17 @@ declare -A acked=() deleted=() # by the same names: the create, the delete had a
 keys=("$BI_WORK/ca.key" "$BI_WORK/s.key" "$BI_WORK/c.key"
 	"$BI_WORK/exported.bin" "$BI_WORK/refused.bin")
 rm_keys() { rm -f "${keys[@]}"; }
+# the certificates it writes there; they are kept, so they are not in keys
+certs=("$BI_WORK/ca.crt" "$BI_WORK/s.crt" "$BI_WORK/c.crt")
 # before the trap below: a file that is already there is the caller's
 for k in "${keys[@]}"; do
 	if [ -e "$k" ] || [ -L "$k" ]; then
 		bi_die "$k already exists, and this script would delete it: use another work directory or delete the file"
+	fi
+done
+for k in "${certs[@]}"; do
+	if [ -e "$k" ] || [ -L "$k" ]; then
+		bi_die "$k already exists, and this script would replace it: use another work directory or move the file"
 	fi
 done
 contains() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
@@ -165,7 +173,7 @@ gen() { made+=("key $1"); C key generate "$@" >/dev/null && acked["key $1"]=1; }
 save() { made+=("cert $1"); C cert save "$@" && acked["cert $1"]=1; }
 mine() { # mine <kind> <id>: the server confirmed that this run made it
 	[ -z "${acked["$1 $2"]:-}" ] || return 0
-	echo "the creation of $1 $2 was not confirmed, so it is not deleted"
+	echo "the creation of $1 $2 was not confirmed, so it is left as it is"
 	return 1
 }
 
@@ -213,7 +221,7 @@ t_rsa_asym() {
 	echo "$out"
 	return 1
 }
-t_rotate() { C key rotate "$pfx-aes"; }
+t_rotate() { mine key "$pfx-aes" && C key rotate "$pfx-aes"; }
 t_rotate_old_decrypts() { # a ciphertext made before a rotation still decrypts after it
 	gen "$pfx-rot" --key-type symmetric --algorithm aes-256-gcm --key-size 256 || return 1
 	local j ct n tag out

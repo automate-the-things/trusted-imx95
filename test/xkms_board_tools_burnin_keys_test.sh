@@ -116,6 +116,34 @@ ok "soak: throwaway keys were made" grep -q '^key generate bi-soak-.*-t[0-9]' "$
 ok "soak: no throwaway key is left on the server" no_throwaway
 ok "soak: a normal end kills no client" out_lacks "$tmp/soak.log" "killing its process group"
 
+ok "soak: the same PID before and after passes" grep -qxF "PASS xkmsd did not restart during the soak (pid $(cat "$R/run/pid") -> $(cat "$R/run/pid"))" "$tmp/soak.log"
+
+# PIDK <log> <before> <after>: a soak whose board gives these MainPIDs; the
+# client writes the second one when the soak makes its signature key.
+cat >"$tmp/pidctl" <<'EOF'
+#!/bin/bash
+case " $* " in *" key generate bi-soak-"*"-sig "*) printf '%s' "$PID_AFTER" >"$XKMS_FAKE_ROOT/run/pid" ;; esac
+exec xkmsctl "$@"
+EOF
+chmod +x "$tmp/pidctl"
+PIDK() {
+	printf '%s' "$2" >"$R/run/pid"
+	K "$1" XKMS_CTL="$tmp/pidctl" PID_AFTER="$3" soak.sh --seconds 1 --sample-secs 1 board.invalid
+	echo 100 >"$R/run/pid"
+}
+for p in "" 0; do
+	PIDK "$tmp/pid.log" "$p" "$p"
+	ok "soak, PID '$p' before and after: exit 1" [ "$RC" = 1 ]
+	ok "soak, PID '$p' before and after: the reading is named" out_has "$tmp/pid.log" "FAIL cannot read xkmsd's PID before the soak (MainPID '$p')"
+	ok "soak, PID '$p' before and after: no key is made" [ ! -s "$FAKE_CTL_KEYLOG" ]
+	PIDK "$tmp/pid.log" 100 "$p"
+	ok "soak, PID '$p' after: exit 1" [ "$RC" = 1 ]
+	ok "soak, PID '$p' after: the reading is named" out_has "$tmp/pid.log" "FAIL cannot read xkmsd's PID after the soak (MainPID '$p', before it 100)"
+done
+PIDK "$tmp/pid.log" 100 101
+ok "soak, a changed PID: exit 1" [ "$RC" = 1 ]
+ok "soak, a changed PID: the check fails" out_has "$tmp/pid.log" "FAIL xkmsd did not restart during the soak (pid 100 -> 101)"
+
 K "$tmp/dur.log" durability.sh --keys 2 board.invalid
 ok "durability: exit 0" [ "$RC" = 0 ]
 ok "durability: the CA keys were made" made A.ca.key B.ca.key C.ca.key
@@ -180,11 +208,14 @@ ok "functional, clean-up: no client gets more" cond '! grep -- " -k 5 " "$FAKE_S
 K "$tmp/f7.log" BI_CTL_TIMEOUT=9 functional.sh
 ok "functional, clean-up: a lower limit is kept" grep -q -- ' -k 5 9 .*cert delete' "$FAKE_SIG_DIR/timeouts"
 
-# a file of the caller with the name of a key: refused, and the file stays
-for f in ca.key s.key c.key exported.bin refused.bin; do
+# a file of the caller with the name of a key or a certificate: refused, and the
+# file stays
+for f in ca.key s.key c.key exported.bin refused.bin ca.crt s.crt c.crt; do
+	would=delete
+	[ "${f%.crt}" = "$f" ] || would=replace
 	K_FILE=$f K "$tmp/fo.log" functional.sh
 	ok "functional, the caller's $f: exit 2" [ "$RC" = 2 ]
-	ok "functional, the caller's $f: is named" out_has "$tmp/fo.log" "$w/$f already exists"
+	ok "functional, the caller's $f: is named" out_has "$tmp/fo.log" "$w/$f already exists, and this script would $would it"
 	ok "functional, the caller's $f: stays as it was" [ "$(cat "$w/$f")" = "the caller's own text" ]
 	# shellcheck disable=SC2016 # cond evaluates it
 	ok "functional, the caller's $f: no key is made" cond '[ ! -s "$FAKE_CTL_KEYLOG" ] && ! grep -q generate "$FAKE_CTL_LOG"'
@@ -388,6 +419,14 @@ for c in "key p256" "key copy" "key ed" "cert cert" "cert cert2"; do
 	"cert cert") ok "$n: the delete check says why" out_has "$tmp/fc.log" "FAIL cert delete: the creation of cert $id was not confirmed" ;;
 	esac
 done
+rotated() { grep -q " key rotate $1\$" "$FAKE_SIG_DIR/timeouts"; }
+FC "$tmp/fc.log" none
+ok "functional: its own key is rotated" rotated "$b-aes"
+FC "$tmp/fc.log" none OTHER="$b-aes"
+ok "functional, another client makes key $b-aes first: another key is rotated" rotated "$b-rot"
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, another client makes key $b-aes first: it is not rotated" cond '! rotated "$b-aes"'
+ok "functional, another client makes key $b-aes first: the check says why" out_has "$tmp/fc.log" "FAIL key rotate: the creation of key $b-aes was not confirmed"
 for c in "key rot" "cert cert2"; do
 	id=$b-${c#* } what="key $b-${c#* }"
 	[ "${c%% *}" = key ] || what="certificate $id"
@@ -407,6 +446,18 @@ ok "functional, the caller's .cleanup.out: exit 0" [ "$RC" = 0 ]
 ok "functional, the caller's .cleanup.out: stays as it was" [ "$(cat "$w/.cleanup.out")" = "the caller's own text" ]
 # shellcheck disable=SC2016 # cond evaluates it
 ok "functional, the caller's .cleanup.out: no other such file is left" cond '[ "$(ls -A "$w" | grep -c "^\.cleanup")" = 1 ]'
+# so does the output of each check, also when a signal ends one
+no_check_file() {
+	local f
+	for f in "$w"/.check.*; do [ ! -e "$f" ] || return 1; done
+}
+K_FILE=.last.out FC "$tmp/fc.log" none
+ok "functional, the caller's .last.out: exit 0" [ "$RC" = 0 ]
+ok "functional, the caller's .last.out: stays as it was" [ "$(cat "$w/.last.out")" = "the caller's own text" ]
+ok "functional: no output file of a check is left" no_check_file
+FC "$tmp/fc.log" none FAKE_SIG=INT:cert:issue
+ok "functional, INT inside a check: the signal was sent" fired INT:cert:issue
+ok "functional, INT inside a check: no output file is left" no_check_file
 mkdir -p "$tmp/nomk"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/nomk/mktemp"
 chmod +x "$tmp/nomk/mktemp"

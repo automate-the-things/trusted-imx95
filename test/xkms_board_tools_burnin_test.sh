@@ -18,6 +18,34 @@ LB "$tmp/l2.log" "$ackset; rm -f \"\$FAKE_KMS/bi-x-0\"; bi_verify_set s; bi_summ
 ok "acknowledged key missing: verify FAILs" [ "$RC" != 0 ]
 ok "acknowledged key missing: CRITICAL names it" out_has "$tmp/l2.log" "CRITICAL: acknowledged key bi-x-0 does not exist"
 
+# --- bi_check's output file and the refused writes ------------------------------
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+LB "$tmp/ck.log" 'echo "own text" >"$BI_WORK/.last.out"; say() { echo "to stdout"; echo "to stderr" >&2; return 1; }
+bi_check good true; bi_check bad say; cat "$BI_WORK/.last.out"; ls -A "$BI_WORK"; bi_summary t'
+ok "bi_check: a FAIL shows both outputs" out_has "$tmp/ck.log" "FAIL bad: to stdout to stderr"
+ok "bi_check: the caller's .last.out stays, and no other file is left" \
+	[ "$(tail -n 3 "$tmp/ck.log")" = "own text
+.last.out
+SUMMARY t: FAIL checks=2 failed=1 critical=0" ]
+mkdir -p "$tmp/nomk"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/nomk/mktemp"
+chmod +x "$tmp/nomk/mktemp"
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+PATH="$tmp/nomk:$PATH" LB "$tmp/ck.log" 'bi_check good touch "$BI_WORK/ran"; bi_summary t'
+ok "bi_check, no output file: FAIL says so" out_has "$tmp/ck.log" "FAIL good: not run, cannot make a file for its output in $tmp/bi"
+ok "bi_check, no output file: the command does not run" [ ! -e "$tmp/bi/ran" ]
+ok "bi_check, no output file: the summary counts it" out_has "$tmp/ck.log" "SUMMARY t: FAIL checks=1 failed=1 critical=0"
+for v in 0 1; do
+	LB "$tmp/rw.log" "BI_WRITE_FAIL_OK=$v; export FAKE_CTL_FAIL=generate; bi_write_set s 2 bi-x; bi_summary t"
+	want="SUMMARY t: PASS checks=0 failed=0 critical=0"
+	[ "$v" = 1 ] || want="SUMMARY t: FAIL checks=2 failed=2 critical=0"
+	ok "refused writes, BI_WRITE_FAIL_OK=$v: counted on the line before an unchanged SUMMARY" \
+		[ "$(tail -n 2 "$tmp/rw.log")" = "refused writes: 2
+$want" ]
+done
+LB "$tmp/rw.log" 'bi_write_set s 1 bi-x; bi_summary t'
+ok "no refused write: no such line" out_lacks "$tmp/rw.log" "refused writes"
+
 # --- bi_restart proves the restart happened ------------------------------------
 R=$tmp/boardR
 mkboard "$R"
