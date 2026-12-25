@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the variables set here are read by the files that source it
-# Sourced by the test/xkms_board_tools_*_test.sh files, the tests of
-# scripts/xkms/: the deploy script against a fake board (a temp root reached
+# Sourced by the test/xkms_board_tools_*_test.sh files and
+# test/xkms_burnin_record_test.sh, the tests of scripts/xkms/: the deploy script against a fake board (a temp root reached
 # through a stub ssh on PATH, with a fake systemctl, ss and xkmsd), the build
 # script, and the burn-in scripts and suite. No board, no network, no keys:
 # the data here is throwaway text made in a temp directory. Each file sources

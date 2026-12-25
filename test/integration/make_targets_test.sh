@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End to end through make, in a fixture copy of the repository: the build
 # stage, the CST guard as a build prerequisite would meet it, and make test
-# and make security refusing a tracked CST tree. Runs offline, as uid 10001
+# and make gosec refusing a tracked CST tree. Runs offline, as uid 10001
 # on a read-only root in the integration image (make integration-test).
 set -uo pipefail
 # shellcheck source=test/lib.sh
@@ -48,7 +48,7 @@ printf 'ARG ALPINE_IMAGE=alpine:3.0.0\nFROM ${ALPINE_IMAGE}\n' >"$drift/build/do
 run make -s -C "$drift" build
 check "make build: a Dockerfile base off the pin file fails" nonzero "lacks 'ARG ALPINE_IMAGE=alpine:"
 
-# A tracked extracted tree fails make test and the security gates.
+# A tracked extracted tree fails make test and make gosec.
 mkdir -p "$repo/third_party/cst-3.1.0/release/docs"
 : >"$repo/third_party/cst-3.1.0/release/docs/CST_UG.pdf"
 git -C "$repo" add -f third_party/cst-3.1.0
