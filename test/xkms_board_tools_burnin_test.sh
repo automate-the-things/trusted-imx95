@@ -136,6 +136,40 @@ KA 0
 ok "bi_key_absent, a key that is there: fails" [ "$RC" = 1 ]
 ok "bi_key_absent, a key that is there: says so" out_has "$tmp/ka.log" "key bi-x still exists"
 
+# --- bi_proc_sample prints two real numbers or fails ---------------------------
+P=$tmp/procview
+for p in 42 0 self ''; do # each has a full view, so only the MainPID decides
+	mkdir -p "$P/proc/$p/fd"
+	printf 'Name:\txkmsd\nVmRSS:\t   51200 kB\n' >"$P/proc/$p/status"
+	: >"$P/proc/$p/fd/0"
+	: >"$P/proc/$p/fd/1"
+done
+mkdir -p "$P/proc/43/fd" "$P/proc/44/fd" "$P/proc/45" "$P/proc/46/fd"
+echo 'Name: xkmsd' >"$P/proc/43/status"
+: >"$P/proc/43/fd/0"
+echo 'VmRSS: 51200 kB' >"$P/proc/44/status"
+echo 'VmRSS: 51200 kB' >"$P/proc/45/status"
+: >"$P/proc/46/fd/0"
+PS() { # PS <MainPID>: bi_proc_sample against the view of that process; set RC
+	LB "$tmp/ps.log" "BI_ROOT='$P'; bi_board() { systemctl() { echo '$1'; }; eval \"\$1\"; }; bi_proc_sample"
+}
+PS 42
+ok "bi_proc_sample, a full view: succeeds" [ "$RC" = 0 ]
+ok "bi_proc_sample, a full view: size and count" [ "$(cat "$tmp/ps.log")" = "51200 2" ]
+while IFS='|' read -r p what; do
+	PS "$p"
+	ok "bi_proc_sample, $what: fails" [ "$RC" = 1 ]
+	ok "bi_proc_sample, $what: prints nothing" [ ! -s "$tmp/ps.log" ]
+done <<'EOF'
+43|no VmRSS
+44|no descriptor
+45|no descriptor directory
+46|no status file
+|no MainPID
+0|MainPID 0
+self|a MainPID that is no number
+EOF
+
 # --- bi_restart proves the restart happened ------------------------------------
 R=$tmp/boardR
 mkboard "$R"
