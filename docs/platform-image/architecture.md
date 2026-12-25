@@ -4,8 +4,8 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `in progress`. A fact
-that no cited document gives is under [Missing](#missing). A choice that is not made yet is under
-[Open questions](#open-questions). To build, write and check an image, read the operator guide, [user.md](user.md);
+that no cited document gives is under [Missing](#missing). A rule marked "open" is a proposal that the owner has not
+decided and is not in force yet; the mark names its entry under [Open questions](#open-questions). To build, write and check an image, read the operator guide, [user.md](user.md);
 every command is in [cli.md](cli.md).
 
 ## Sources
@@ -49,8 +49,7 @@ The SPEC row names the board's default boot device and its alternatives, and the
 - A test image boots from a removable microSD or by serial download to RAM, for observation only. Neither route
   writes the eMMC boot partitions or any fuse.
 - Writing this image to the eMMC, its boot partitions or its user area, is scripted nowhere and waits on the owner
-  (production boot medium, eMMC user-area writes, `boot1` and the U-Boot environment:
-  [emmc-layout.md](emmc-layout.md#open-questions)). [Board rescue](../../scripts/board-rescue/README.md) does write
+  (open: [Writing the eMMC](#open-questions)). [Board rescue](../../scripts/board-rescue/README.md) does write
   the eMMC, but only to restore a stock backup.
 
 ## Component boundaries
@@ -67,8 +66,8 @@ The SPEC row names the board's default boot device and its alternatives, and the
 
 ## The build
 
-The image is built as [build.md](build.md) has it: every choice there is a provisional default pending the owner's
-answer on #14 ([Open questions](#open-questions), question 1), and the inputs are pinned in
+The image is built as [build.md](build.md) has it: every choice there is a provisional default
+(open: [Build system and build choices](#open-questions)), and the inputs are pinned in
 `platform-image/manifest.lock`, which this document does not restate. On a build host, both images, the production
 image and the debug image, have been built ([real-build-checks.md](real-build-checks.md); build.md, "Verified and not
 verified"), and the two builds of a `--repro` run are identical (build.md, "Reproducibility status"). The checkers'
@@ -94,8 +93,8 @@ is to provision, enroll and attest the device and its image; that is the row `de
   Boot-container authentication is not verification of the Linux image.
 - go-trusted-platform is to attest the image, in this order: the EdgeLock enclave's attestation, then endorse-01
   certifies the fTPM's endorsement key (EK), then enroll-01, then device-attest-01 in `tpm` format (docs/SPEC.md,
-  Features, `device-lifecycle`). None of it runs yet. What is still open is question 2 under
-  [Open questions](#open-questions).
+  Features, `device-lifecycle`). None of it runs yet. What is still open is under
+  [Enclave attestation](#open-questions).
 - Keys stay in the EdgeLock secure enclave's key store (docs/SPEC.md, Features, `secure-key-handling`); the image
   holds no key in the clear.
 
@@ -108,21 +107,21 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Debug and production images
 
 - The debug image (shells, debug tools, a package manager) is separate from the production image and never holds
-  production keys ([build.md](build.md#the-image-recipes)) (proposed, pending owner question 146). A debug image is
-  never shipped as a product image.
-- The production image is built from pinned inputs only, and its root file system is mounted read-only (proposed,
-  pending owner question 168).
+  production keys ([build.md](build.md#the-image-recipes)) (open:
+  [Separate debug image](#open-questions)). A debug image is never shipped as a product image.
+- The production image is built from pinned inputs only, and its root file system is mounted read-only (open:
+  [Production root file system](#open-questions)).
 
 ### Kernel and userspace hardening
 
 - Root, and any compromised service, must not be able to read kernel memory, load unsigned kernel code or replace the
   running kernel. The kernel is therefore built without `/dev/mem`, `/dev/port` and kexec
   ([build.md](build.md#kernel-hardening-fragment)), and a release also needs kernel lockdown enabled early in
-  confidentiality mode and module signatures enforced (proposed, pending owner questions 141 and 143). Lockdown and
-  enforced module signatures are not set yet: until they are, no release may claim that root cannot change the
-  running kernel.
+  confidentiality mode and module signatures enforced (open:
+  [Lockdown and module signatures](#open-questions)). Lockdown and enforced module signatures are not set yet: until
+  they are, no release may claim that root cannot change the running kernel.
 - The module signing key is held offline (in the HSM), never on a build host; the release's public certificate is a
-  pinned build input. A signing key generated per build is not used (proposed, pending owner question 142).
+  pinned build input. A signing key generated per build is not used (open: [Module signing key](#open-questions)).
 - xkmsd runs confined by its systemd sandbox, as an unprivileged user, with an empty capability set
   ([xkmsd.md](xkmsd.md#the-on-target-check)).
 
@@ -131,54 +130,55 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - The boot containers are signed in a separate step after the build, with keys held in the HSM, never on a build host
   ([build.md](build.md#build-system-choices)). A container built without the enclave firmware
   (imx-mkimage's `_no_ahabfw` targets) is for development only. Signing as a separate step is
-  proposed, pending owner question 134.
-- The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs (proposed, pending
-  owner question 43).
-- The product U-Boot verifies what it loads with AHAB container checks. Its stored U-Boot environment is open, owner
-  question 70 (see also 129); its U-Boot command prompt is open, owner question 71; the boot paths and commands it
-  keeps are open, owner question 72 (see also 169); all in [owner-questions.md](../owner-questions.md). Whatever is
-  chosen, a check that an environment variable can switch off is not trusted.
-- Proposed, pending owner question 70: a writable environment that can change the boot command is not a production
-  setting.
-- Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write
-  commands; `uuu` and fastboot are factory and development paths only.
-- The kernel authentication method is open, owner question 69. The candidate here signs the kernel image, device
-  tree and initramfs as a FIT configuration, not as single images. The dm-verity root hash for the root file system
-  comes from that signed configuration. Both are **unresolved** today (see [Trust boundaries](#trust-boundaries)).
+  open: [Signing step](#open-questions).
+- The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs (open:
+  [Cortex-M7 image](#open-questions)).
+- The product U-Boot verifies what it loads with AHAB container checks. Its stored U-Boot environment is open
+  ([U-Boot environment](#open-questions)); its U-Boot command prompt is open ([U-Boot prompt](#open-questions)); the
+  boot paths and commands it keeps are open ([U-Boot boot paths and commands](#open-questions)). Whatever is chosen,
+  a check that an environment variable can switch off is not trusted.
+- A writable environment that can change the boot command is not a production setting (open:
+  [U-Boot environment](#open-questions)).
+- The product U-Boot carries no fastboot, serial-download, fuse or storage-write commands (open:
+  [U-Boot boot paths and commands](#open-questions)); `uuu` and fastboot are factory and development paths only.
+- The kernel authentication method is open ([Kernel authentication](#open-questions)). The candidate here signs the
+  kernel image, device tree and initramfs as a FIT configuration, not as single images. The dm-verity root hash for the
+  root file system comes from that signed configuration. Both are **unresolved** today (see [Trust boundaries](#trust-boundaries)).
 - A board that boots while OEM open is not proof that its signatures are correct: an open part ignores every
   authentication error (IMX95RM §13.17). Verification of a signed image on an open board requires an empty enclave
   event log.
 - The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
-  values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
-  pending owner question 173).
+  values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (open:
+  [Enclave detector settings](#open-questions)).
 
 ### Updates and rollback
 
 - An update's signature is verified before anything is written to the device. The update signing key is held in the
-  HSM and is separate from the SRK keys (proposed, pending owner question 161).
+  HSM and is separate from the SRK keys (open: [Update signing key](#open-questions)).
 - One update signature covers the whole release as a single unit, so parts signed separately cannot be combined into a
   release that was never built.
 - An update never leaves the device without a bootable image: the previous good image stays bootable until the new one
   has booted and been marked good.
 - Downgrades are refused. AHAB's version check covers the boot containers only, so the kernel and root file system need
-  their own rollback rule. Proposed, pending owner question 163: a boot-time floor kept in rollback-resistant storage,
-  not only a check in the install step.
+  their own rollback rule. That rule is a boot-time floor kept in rollback-resistant storage, not only a check in the
+  install step (open: [Kernel and root file system rollback](#open-questions)).
 - The boot script and environment may only choose among images that have been verified; they never select an image
   that skipped verification.
 - The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
   fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) is part of that design, not
-  an assumed recovery path. Whether and how the boot container is updated in the field is open, owner question 159.
+  an assumed recovery path. Whether and how the boot container is updated in the field is open
+  ([Boot container field update](#open-questions)).
 
 ### Irreversible steps
 
 - Committing a version floor (`ahab_commit`) happens only after the new image has booted and been marked good, never
   at install time, and never automatically or from a script without the owner's explicit approval
-  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
-  owner questions 2 and 160).
+  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (open:
+  [Version floor commit](#open-questions)).
 - `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known. A
   container's fuse version must not be below the fused value, which has 16 monotonic bits; the manual does not say
-  which fuse word holds them (IMX95RM §13.5). Each step of the floor uses fuses that cannot be recovered (proposed,
-  pending owner questions 1, 6 and 172).
+  which fuse word holds them (IMX95RM §13.5). Each step of the floor uses fuses that cannot be recovered (open:
+  [Fuse version](#open-questions)).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in
   this row writes a fuse, the life-cycle state or an RPMB key ([emmc-layout.md](emmc-layout.md#board-steps)).
@@ -186,12 +186,12 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Build inputs and outputs
 
 - Every input is pinned by commit hash, not by tag, and checked against the lock before a build
-  ([build.md](build.md#what-is-in-the-tree)) (proposed, pending owner question 151). A prebuilt binary
+  ([build.md](build.md#what-is-in-the-tree)) (open: [Input pinning](#open-questions)). A prebuilt binary
   input that cannot be rebuilt is pinned by digest and listed in the SBOM.
 - The reproducibility check compares unsigned artefacts; a signature is checked on its own, since a signature need not
   be byte-identical across signings.
 - The image carries vendor firmware that may not be redistributed, so built images and build caches stay private.
-- Each released image's SBOM is kept with it and tied to the image digest (proposed, pending owner question 155).
+- Each released image's SBOM is kept with it and tied to the image digest (open: [SBOM and image digest](#open-questions)).
 
 ## What this row does not do
 
@@ -211,10 +211,10 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   ROM behaviour the design relies on is cited at IMX95RM §13.3 and IMX95RM §13.12.2. What the ROM enforces in each
   life-cycle state needs the Security Reference Manual.
 - **The image's partition layout** is put together, region by region and with its sources, in
-  [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval).
+  [emmc-layout.md](emmc-layout.md) (open: [Partition layout](#open-questions)).
 - **The update and rollback path** is given by no document in [references/](../references/README.md).
 - **Writing the image to the eMMC**, its boot partitions or its user area, is given by no document and scripted
-  nowhere: it waits on the owner's answers ([emmc-layout.md](emmc-layout.md#open-questions)). The RAM and microSD
+  nowhere: it waits on the owner's answers ([Writing the eMMC](#open-questions)). The RAM and microSD
   routes are in [board-boot.md](board-boot.md).
 - **A boot on a board**: the image has not yet booted by any route. The on-target check
   (`make platform-image-target-check`) and the console-log check (`make platform-image-bootlog-check`,
@@ -222,11 +222,73 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 ## Open questions
 
-These are the owner's; this document answers none of them.
+The owner has not decided these points; this document answers none of them. Each entry gives what is proposed and what
+the answer decides. An entry that says "built" describes what the tree does today, which is not an approval.
+[owner-questions.md](../owner-questions.md) holds the questions of every feature, with a recommendation where there is
+one ([platform image](../owner-questions.md#platform-image), [boot container](../owner-questions.md#boot-container)).
 
-1. How the platform image is built: the image build system (#14). The CompuLab Yocto image is reference only
-   (docs/SPEC.md, Release criteria).
-2. The enclave attestation: the root it chains to, how it binds the fTPM's EK, and its wire format (docs/SPEC.md,
-   Features, `device-lifecycle`).
+The build and the images:
 
-The provisional default build configuration is in [build.md](build.md).
+- **Build system and build choices.** Proposed: the provisional defaults of [build.md](build.md), which are built. The
+  answer decides how the platform image is built (#14). The CompuLab Yocto image is reference only (docs/SPEC.md,
+  Release criteria). [Plan 377](../plans/377.md#owner-questions) records the BSP release as confirmed, while the
+  `secure-world` row of docs/SPEC.md still calls it provisional.
+- **Separate debug image.** Proposed: the debug image is separate from the production image and never holds production
+  keys. Built: there are two image recipes. The answer decides whether a debug image exists beside the product image.
+- **Production root file system.** Proposed: the production image is built from pinned inputs only, and its root file
+  system is mounted read-only. Built: both; dm-verity is not. The answer decides how the integrity of the root file
+  system is protected.
+- **Input pinning.** Proposed: every input is pinned by commit hash and checked against the lock before a build. Built:
+  `platform-image/manifest.lock` and its check. The answer decides whether that stays the rule for every input.
+- **SBOM and image digest.** Proposed: the SBOM of each released image is kept with it and tied to the image digest.
+  The answer decides how an SBOM is bound to its image.
+
+Kernel hardening:
+
+- **Lockdown and module signatures.** Proposed: a release has kernel lockdown enabled early in confidentiality mode and
+  enforces module signatures. Neither is set yet. The answer decides the lockdown mode and whether an unsigned module
+  is refused.
+- **Module signing key.** Proposed: the key is held offline in the HSM, the public certificate is a pinned build input,
+  and no key is generated per build. The answer decides where the key is kept and who can sign a module.
+
+Boot chain:
+
+- **Signing step.** Proposed: the boot containers are signed in a separate step after the build. Built: the build signs
+  nothing. The answer decides whether signing stays outside the build.
+- **Cortex-M7 image.** Proposed: the image sits inside the signed boot container. Built:
+  `scripts/ahab/m7-container.yaml`. That AHAB verifies it as a signed container before it runs is in the
+  `boot-container` row of docs/SPEC.md and is not open. The answer decides whether it is in the boot container or
+  loaded later, and which agent loads it.
+- **U-Boot environment.** Proposed: a writable environment that can change the boot command is not a production setting.
+  The answer decides whether the product stores an environment, and which variables can be changed.
+- **U-Boot prompt.** No rule is proposed here. The answer decides whether the product U-Boot gives a command prompt.
+- **U-Boot boot paths and commands.** Proposed: no fastboot, serial-download, fuse or storage-write commands in the
+  product U-Boot. The answer decides which boot paths and commands it keeps.
+- **Kernel authentication.** Candidate: a signed FIT configuration that covers the kernel image, device tree and
+  initramfs and carries the dm-verity root hash. The answer decides how the kernel is verified before it starts.
+- **Enclave detector settings.** Proposed: the values are chosen together with the `hsm-self-defence` row and are never
+  left at a default by omission. The answer decides the values that are signed into the boot container.
+
+Updates and rollback:
+
+- **Update signing key.** Proposed: the key is held in the HSM and is separate from the SRK keys. The answer decides
+  which key signs an update and where it is kept.
+- **Kernel and root file system rollback.** Proposed: a boot-time floor kept in rollback-resistant storage. The answer
+  decides where the floor is kept and what checks it.
+- **Boot container field update.** Proposed: none until a field-update design is approved. The answer decides whether
+  and how the boot container is updated in the field.
+- **Version floor commit.** Proposed: the floor is committed only after the new image has booted and been marked good,
+  and never automatically. The answer decides when the floor is raised and by whom. No commit happens without the
+  owner's explicit approval, whatever the answer.
+- **Fuse version.** Proposed: `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its
+  capacity are known. The answer decides when the fuse version is first raised and what one step of it stands for.
+
+Storage and attestation:
+
+- **Partition layout.** Proposed: the layout of [emmc-layout.md](emmc-layout.md). Built: the image's `.wic` file follows
+  it. The answer decides the partitions of the product image.
+- **Writing the eMMC.** Nothing in this row writes the eMMC. The answers decide the production boot medium, whether the
+  image is written to the eMMC user area, and the use of `boot1` and of the U-Boot environment
+  ([emmc-layout.md](emmc-layout.md#open-questions)).
+- **Enclave attestation.** No design is proposed here. The answer decides the root the attestation chains to, how it
+  binds the fTPM's EK, and its wire format (docs/SPEC.md, Features, `device-lifecycle`).
