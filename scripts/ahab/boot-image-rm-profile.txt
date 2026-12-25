@@ -1,6 +1,6 @@
 # The profile scripts/ahab/rm-layout-check.py checks the test boot image of
 # scripts/ahab/boot-image.yaml against (docs/boot-container/boot-image.md, "Layout check").
-# The values are provisional defaults, not approved by the owner, until a board run or the
+# The values are provisional defaults, not approved by the owner. A board run or the
 # Security Reference Manual decides them.
 #
 # Where the image goes: the eMMC user area at 32 KB (IMX95RM),
@@ -16,8 +16,8 @@ page_size=512
 #   unconfirmed     the tool's or NXP's usual output, which departs from the IMX95RM facts
 #                   cited; a board run or the Security Reference Manual decides.
 #
-# The ELE firmware entry names core 0x6 (SPSDK's ele core); the manual lists the M33, A55
-# and M7 values only. A board run or the Security Reference Manual decides.
+# The ELE firmware entry names core 0x6 (SPSDK's ele core); the core values held
+# here are those of the M33, A55 and M7. A board run or the Security Reference Manual decides.
 deviation=ele-core-6 unconfirmed IMX95RM §13.5
 # The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
 # M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
