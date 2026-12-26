@@ -49,7 +49,7 @@ The test key sets take their curve from `AHAB_TEST_CURVE`, `secp256r1` or `secp3
 
 | Missing | What blocks it |
 |---|---|
-| An `ecc256` EK in the production image | A decision by the owner: the image is fixed to `rsa2048` |
-| ML-DSA where the enclave firmware offers it. No code reads the firmware's version or its algorithm list, so ML-DSA is refused on every firmware | A confirmed list of the firmware versions that offer it |
+| An `ecc256` EK in the production image | Nothing: the image check still takes `rsa2048` only, and slice 10 of [plan 764](../plans/764.md) makes it take the configured value |
+| ML-DSA where the enclave firmware offers it. No code reads the firmware's version or its algorithm list, so ML-DSA is refused on every firmware, for `gen`, `sign` and `pub` | A confirmed list of the firmware versions that offer it |
 | Key generation and signing through xkmsd, on any curve | go-xkms at the pinned tag has no enclave key-custody backend (`platform-image/recipes-security/xkmsd/files/xkmsd.yaml:10-12`), so xkmsd's key operations are unavailable. The shipped client also reports every persistent generate as failed until the counter split is shown on the board |
 | Board evidence: steps K1, K2 and K3 of [plan 764](../plans/764.md) | No run is recorded. K3 generates a persistent key, so it needs the owner's explicit approval and is not scripted. It runs only on a board the owner assigns whose counter split is already configured. Configuring the split is a fuse write, which is irreversible and is not a step of the plan |

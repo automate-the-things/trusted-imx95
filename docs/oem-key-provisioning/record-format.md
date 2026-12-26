@@ -76,7 +76,9 @@ Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-
 ## What the checker refuses
 
 > **Internal and test-only.** The checker is a test helper under `test/okp/`: nothing installs it,
-> no Makefile target runs it, no SPEC row names it, and it is not a command of this repository.
+> no Makefile target runs it, and it is not a command of this repository yet. The record it reads is a public
+> surface ([SPEC.md](../SPEC.md), row `public-surface-stability`), and the reader becomes a command
+> ([plan 759](../plans/759.md), slice 15).
 > `make test` runs it on the fixtures (test/okp_record_check_test.sh).
 
 The checker reads one record and touches no device. It prints one line: `ok` for a valid record, or that the file is
@@ -118,7 +120,7 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 
 ## Pre-close mode
 
-> **Internal and test-only; no public surface.** A second mode of the same test helper, used only by tests
+> **Internal and test-only.** A second mode of the same test helper, used only by tests
 > (`test/okp_pre_close_test.sh`, `test/okp_record_check_test.sh` and `test/public_surface_golden_test.sh`), reads
 > one JSON file and runs nothing against a device. It checks a
 > record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
@@ -130,4 +132,12 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 A third mode, `--fields`, prints the field names of the table, one per line, for the public-surface list and reads no
 record; `test/public_surface_golden_test.sh` uses it.
 
-There is no public target and no public invocation. Owner question (proposed, pending owner approval): whether the SPEC row should name this record.
+There is no public target and no public invocation of the checker yet.
+
+## A public surface
+
+The record is a public surface of this repository: the `public-surface-stability` row of [SPEC.md](../SPEC.md) names
+it, `public-surface/surfaces.lock` holds its version, and three golden records guard its fields
+([public-surface-stability](../public-surface-stability/README.md)). Its form is proposed: go-trusted-platform owns the
+final schema and the signature envelope. Until the version 1 release-candidate freeze the fields may change, with the
+list and the goldens in the same commit.
