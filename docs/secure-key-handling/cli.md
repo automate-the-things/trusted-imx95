@@ -114,7 +114,7 @@ are in [architecture.md](architecture.md#the-policy-check).
 |---|---|
 | 0 | Every record keeps the rules |
 | 1 | At least one record breaks a rule |
-| 2 | Usage error, unreadable file, invalid JSON, a member given twice, a line that is not an object, a flag list that is not a list of strings, or no record. A file that is not UTF-8 ends with exit 1 and a Python traceback |
+| 2 | Usage error, unreadable file, a file that is not UTF-8, invalid JSON, a member given twice, a line that is not an object, a flag list that is not a list of strings, or no record |
 
 Check the trace that the client examples below write:
 
