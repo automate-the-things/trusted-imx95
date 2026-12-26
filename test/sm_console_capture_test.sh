@@ -33,8 +33,7 @@ same_tree() {
 # once the capture has made it raw with echo off. A third argument names the log
 # of the first: when it holds the payload, the first is closed. "stop" on
 # standard input prints what the other ends received, and the line settings.
-# shellcheck disable=SC2016 # Python source, not shell
-PTY_HELPER='
+cat >"$T/ptys.py" <<'EOF'
 import os, select, sys, termios, time
 paths = sys.argv[1:3]
 close_log = sys.argv[3] if len(sys.argv) > 3 else ""
@@ -79,7 +78,7 @@ for i in (0, 1):
         flow = bool(t[0] & (termios.IXON | termios.IXOFF) or t[2] & termios.CRTSCTS)
         line += " baud=%s flow=%s" % (rate, flow)
     print(line, flush=True)
-'
+EOF
 
 # Every byte value is in the first payload: NUL, XON, XOFF, line ends, 0x80 to 0xff.
 python3 -I -c '
@@ -90,7 +89,7 @@ open(sys.argv[2], "wb").write(b"A55\x00\xff\x80\r\n\x11\x13" + bytes(range(255, 
 
 # ptys_open [log]: start the helper; SM and AP name the devices.
 ptys_open() {
-	coproc PTYS { exec python3 -I -c "$PTY_HELPER" "$T/sm.bin" "$T/ap.bin" "$@"; }
+	coproc PTYS { exec python3 -I "$T/ptys.py" "$T/sm.bin" "$T/ap.bin" "$@"; }
 	PTYS_JOB=$PTYS_PID
 	exec 7<&"${PTYS[0]}" 8>&"${PTYS[1]}"
 	SM=
@@ -271,8 +270,7 @@ for v in SM_CONSOLE_DEV SM_AP_CONSOLE_DEV; do
 	refuse "$v relative" "$v is not a plain path under /dev/" "$v=dev/null"
 	refuse "$v outside /dev/" "$v is not a plain path under /dev/" "$v=/tmp/null"
 	refuse "$v is /dev/ itself" "$v is not a plain path under /dev/" "$v=/dev/"
-	# shellcheck disable=SC2016 # the dollar sign is the value
-	for bad in '/dev/nu ll' '/dev/null;id' '/dev/$x' $'/dev/null\n' '/dev/n*' '/dev/é'; do
+	for bad in '/dev/nu ll' '/dev/null;id' "/dev/\$x" $'/dev/null\n' '/dev/n*' '/dev/é'; do
 		refuse "$v with a character outside the set ($(printf %q "$bad"))" "$v is not a plain path" "$v=$bad"
 	done
 	refuse "$v with a '..' part" "$v has a '..' part" "$v=/dev/pts/../tty"

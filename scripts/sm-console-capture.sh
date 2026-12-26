@@ -101,12 +101,8 @@ fi
 sm_pid=
 ap_pid=
 timer=
-# shellcheck disable=SC2317,SC2329 # run by the EXIT trap
-stop_all() {
-	local pid
-	for pid in $sm_pid $ap_pid $timer; do kill "$pid" 2>/dev/null; done
-}
-trap stop_all EXIT
+pid=
+trap 'for pid in $sm_pid $ap_pid $timer; do kill "$pid" 2>/dev/null; done' EXIT
 trap 'exit 1' HUP INT TERM
 
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
