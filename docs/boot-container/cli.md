@@ -329,6 +329,9 @@ scripts/ahab/hsm-sign-test.sh
 `scripts/ahab/spsdk-venv.sh` prints the path of a Python environment with the
 pinned SPSDK 3.15.0. It creates the environment with hash-checked installs when
 it is missing; an existing one is only checked. It takes no arguments.
+Callers take turns through the lock file `<environment>.lock` next to the
+environment, so a second caller waits for a build that runs. A build needs
+`flock`.
 
 | Variable | Type | Default |
 |---|---|---|
