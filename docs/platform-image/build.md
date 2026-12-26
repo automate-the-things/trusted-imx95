@@ -407,10 +407,10 @@ pool's `alloc-ranges` moved above it. What it reserves and why is in
   `scripts/platform-image-ram-bundle.py` copies the same file into the RAM bundle. The name keeps the prefix
   `imx95-19x19-frdm-pro` that `scripts/platform-image-repro-check.sh` compares.
 - With the case switch on (`TRUSTED_IMX95_CASE_SWITCH = "1"`, off by default), the kernel append adds
-  `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. It is still built against the BSP's
-  `imx95-19x19-frdm-pro.dtb`, not against the trusted tree, so it carries neither the reservation nor the CMA
-  change, and nothing selects it at boot. The device-tree gate checks every deployed `*.dtb`, so
-  `make platform-image` with the switch on is expected to fail; such a build has not been run.
+  `imx95-19x19-frdm-pro-case-switch.dtb` as a second blob. Its base is
+  `imx95-19x19-frdm-pro-trusted.dtb`, so it carries the reservation and the CMA change, and nothing selects it at
+  boot. The device-tree gate checks every deployed `*.dtb`, this one included, and passed on a
+  build with the switch on ([case-switch.md](../hsm-self-defence/case-switch.md#build-check)).
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
 `KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy

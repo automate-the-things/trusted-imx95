@@ -51,11 +51,14 @@ addtask trusted_dts after do_patch before do_configure
 # The overlay source is always named in SRC_URI: a local file, copied into the
 # work directory with the others, no network. Nothing reads it there unless
 # TRUSTED_IMX95_CASE_SWITCH = "1". Then do_case_switch_dts places it next to
-# the board device tree with the kernel's own overlay rule (a "<name>-dtbs :="
-# line in the freescale Makefile, applied with fdtoverlay at build time), and
-# imx95-19x19-frdm-pro-case-switch.dtb is built and deployed as a second
-# device tree. Unset, the default, the task is not added and KERNEL_DEVICETREE
-# is unchanged: nothing from the overlay is compiled, installed or deployed.
+# the board device trees with the kernel's own overlay rule (a "<name>-dtbs :="
+# line in the freescale Makefile, applied with fdtoverlay at build time). The
+# rule's base is this image's own board tree, imx95-19x19-frdm-pro-trusted.dtb
+# of do_trusted_dts above, so the result keeps the secure-window reservation
+# and the CMA change; imx95-19x19-frdm-pro-case-switch.dtb is built and
+# deployed as a second device tree. Unset, the default, the task is not added
+# and KERNEL_DEVICETREE is unchanged: nothing from the overlay is compiled,
+# installed or deployed.
 # Nothing selects the new file at boot: the board boots its own device tree
 # either way.
 TRUSTED_IMX95_CASE_SWITCH ??= ""
@@ -67,7 +70,7 @@ do_case_switch_dts() {
 	install -m 0644 ${UNPACKDIR}/imx95-frdm-pro-case-switch.dtso $dts/
 	if ! grep -q '^imx95-19x19-frdm-pro-case-switch-dtbs :=' $dts/Makefile; then
 		printf '%s\n' \
-			'imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo' \
+			'imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro-trusted.dtb imx95-frdm-pro-case-switch.dtbo' \
 			'dtb-$(CONFIG_ARCH_MXC) += imx95-19x19-frdm-pro-case-switch.dtb' >>$dts/Makefile
 	fi
 }
