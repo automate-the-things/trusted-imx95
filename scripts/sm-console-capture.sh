@@ -25,7 +25,7 @@
 set -uo pipefail
 export LC_ALL=C
 
-PROG=sm-console-capture
+PROG='sm-console-capture'
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 2
 
 die() {

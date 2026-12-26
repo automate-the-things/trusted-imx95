@@ -270,6 +270,7 @@ for v in SM_CONSOLE_DEV SM_AP_CONSOLE_DEV; do
 	refuse "$v relative" "$v is not a plain path under /dev/" "$v=dev/null"
 	refuse "$v outside /dev/" "$v is not a plain path under /dev/" "$v=/tmp/null"
 	refuse "$v is /dev/ itself" "$v is not a plain path under /dev/" "$v=/dev/"
+	# shellcheck disable=SC2016 # the dollar sign is the value
 	for bad in '/dev/nu ll' '/dev/null;id' '/dev/$x' $'/dev/null\n' '/dev/n*' '/dev/é'; do
 		refuse "$v with a character outside the set ($(printf %q "$bad"))" "$v is not a plain path" "$v=$bad"
 	done
