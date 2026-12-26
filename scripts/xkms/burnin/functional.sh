@@ -93,8 +93,9 @@ absent() {
 	rm -f "${f:?}"
 	case $rc in 124 | 137) return 2 ;; esac
 	if [ "$1" = cert ]; then
-		out=${said//"$2"/} # the name can hold any of the words below
 		[ "$rc" = 0 ] || return 1
+		! bi_other_name "$said" "$2" || return 1
+		out=${said//"$2"/} # the name can hold any of the words below
 		! contains "$out" "does not exist" || return 0
 		! contains "$out" "exists" || return 3
 		return 1
@@ -186,12 +187,28 @@ no_key() { # no_key <id>: the server says that the key does not exist
 	return 1
 }
 t_get_missing() { no_key "$pfx-nonexistent"; }
+# refused <key id> <command...>: the server refuses this call. No answer in
+# time or a text about the connection is no refusal. The output of an accepted
+# call is never printed: it can be a plaintext.
+refused() {
+	local id=$1 out rc
+	shift
+	out=$(C "$@" 2>&1)
+	rc=$?
+	case $rc in
+	0) echo "the call was accepted (exit 0)"; return 1 ;;
+	124 | 137) echo "no answer in time (exit $rc)"; return 1 ;;
+	esac
+	bi_no_answer "$rc" "${out//"$id"/}" || return 0
+	echo "${out:-no answer} (exit $rc)"
+	return 1
+}
 t_signverify() { # <key>
 	local j sig
 	j=$(C -o json key sign "$1" "payload-$1") || return 1
 	sig=$(bi_jget "$j" signature) && [ -n "$sig" ] || return 1
 	C key verify "$1" "payload-$1" "$sig" >/dev/null || return 1
-	! C key verify "$1" "other-payload" "$sig" >/dev/null 2>&1
+	refused "$1" key verify "$1" "other-payload" "$sig"
 }
 t_aes() {
 	local j ct n tag out
@@ -201,7 +218,7 @@ t_aes() {
 	# a tag with one byte changed must not decrypt
 	local bad=A${tag:1}
 	[ "$bad" != "$tag" ] || bad=B${tag:1}
-	! C key decrypt "$pfx-aes" "$ct" --nonce "$n" --tag "$bad" >/dev/null 2>&1
+	refused "$pfx-aes" key decrypt "$pfx-aes" "$ct" --nonce "$n" --tag "$bad"
 }
 t_rsa_asym() {
 	gen "$pfx-rsae" --key-algorithm rsa --key-size 2048 --key-type encryption || return 1
@@ -238,25 +255,32 @@ t_export() {
 	gen "$pfx-exp" --key-type symmetric --algorithm aes-256-gcm --key-size 256 --exportable || return 1
 	C key export "$pfx-exp" "$BI_WORK/exported.bin" && [ -s "$BI_WORK/exported.bin" ]
 }
-t_export_refused() {
-	local out rc
-	out=$(C key export "$pfx-p256" "$BI_WORK/refused.bin" 2>&1)
+export_refused() { # export_refused <key id> <text>...: refused with one of these texts
+	local id=$1 out rc t
+	shift
+	out=$(C key export "$id" "$BI_WORK/refused.bin" 2>&1)
 	rc=$?
 	if [ -e "$BI_WORK/refused.bin" ] || [ -L "$BI_WORK/refused.bin" ]; then
-		echo "the export left a file (exit $rc)"
+		echo "the export left a file (exit $rc): $id"
 		return 1
 	fi
 	case $rc in
-	0) echo "the export was accepted (exit 0)"; return 1 ;;
-	124 | 137) echo "${out:-no answer in time}"; return 1 ;;
+	0) echo "the export was accepted (exit 0): $id"; return 1 ;;
+	124 | 137) echo "${out:-no answer in time}: $id"; return 1 ;;
 	esac
 	# only the server's own refusals: xkmsctl puts "failed to export" before
 	# every error, a lost connection too
-	case ${out//"$pfx-p256"/} in
-	*"not exportable"* | *"export not allowed for asymmetric keys"*) return 0 ;;
-	esac
-	echo "${out:-no answer}"
+	for t; do
+		! contains "${out//"$id"/}" "$t" || return 0
+	done
+	echo "${out:-no answer}: $id"
 	return 1
+}
+# an asymmetric key is refused with or without the flag, so only the symmetric
+# key, made without --exportable, shows that the flag counts
+t_export_refused() {
+	export_refused "$pfx-p256" "not exportable" "export not allowed for asymmetric keys" &&
+		mine key "$pfx-aes" && export_refused "$pfx-aes" "not exportable"
 }
 t_delete() { mine key "$pfx-ed" && C key delete "$pfx-ed" >/dev/null && no_key "$pfx-ed" && deleted["key $pfx-ed"]=1; }
 
@@ -273,15 +297,20 @@ t_cert_get() {
 	o=$(C cert get "$pfx-cert") || return 1
 	[ "$(printf '%s' "$o" | bi_sha)" = "$(printf '%s' "$(cat "$BI_WORK/s.crt")" | bi_sha)" ]
 }
-t_cert_list() { local o; o=$(C cert list) && contains "$o" "$pfx-cert"; }
+t_cert_list() { local o; o=$(C cert list) && contains "${o//"$pfx-cert2"/}" "$pfx-cert"; }
 t_cert_delete() { local o; mine cert "$pfx-cert" && C cert delete "$pfx-cert" >/dev/null && o=$(C cert exists "$pfx-cert") && contains "$o" "does not exist" && deleted["cert $pfx-cert"]=1; }
 
-# optional server features: a server that says it is not configured is a SKIP, anything else must succeed
+# optional server features: a server that says it is not configured is a SKIP,
+# anything else must succeed. A failed TLS handshake can say "not supported" too.
 t_optional() {
-	local o
-	o=$("$@" 2>&1) && return 0
-	case $o in *"not configured"* | *"not enabled"* | *"not supported"*) echo "skipped: $o"; return 0 ;; esac
-	echo "$o"
+	local o rc
+	o=$("$@" 2>&1)
+	rc=$?
+	[ "$rc" != 0 ] || return 0
+	if ! bi_no_answer "$rc" "$o"; then
+		case $o in *"not configured"* | *"not enabled"* | *"not supported"*) echo "skipped: $o"; return 0 ;; esac
+	fi
+	echo "${o:-no answer} (exit $rc)"
 	return 1
 }
 

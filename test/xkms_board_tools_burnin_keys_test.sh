@@ -45,6 +45,7 @@ exec "${0%/*}/../hosttools/timeout" "$@"
 EOF
 chmod +x "$fakebin/timeout"
 
+own_text="the caller's own text"
 # K <log> [VAR=value...] <script> [args...]: a burn-in script with its
 # certificates, on a new server and work directory; set RC and ENDED (the time
 # in seconds). It leads its own process group, so a signal to the group never
@@ -58,7 +59,7 @@ K() {
 	newrun
 	rm -rf "$tmp/kms" "$w"
 	mkdir -p "$tmp/kms" "$w"
-	[ -z "${K_FILE:-}" ] || echo "${K_TEXT:-the caller's own text}" >"$w/$K_FILE"
+	[ -z "${K_FILE:-}" ] || echo "${K_TEXT:-$own_text}" >"$w/$K_FILE"
 	[ -z "${K_KEY:-}" ] || echo "older key" >"$tmp/kms/$K_KEY"
 	[ -z "${K_CERT:-}" ] || { mkdir "$tmp/kms/.certs" && echo "older certificate" >"$tmp/kms/.certs/$K_CERT"; }
 	set +e
@@ -333,19 +334,30 @@ ok "functional, no delete works: no private key is left" gone ca.key s.key c.key
 # NOCOPY=1: except the copy. OTHER=<name>: another client makes that object just
 # before its create, which is refused. CUT=<name>: the client is killed after the
 # create of that object, before its answer.
+# CLEAN=certother: the question about a certificate is answered for a longer name.
 # ODD=<call>:<answer> gives one call another answer, once: the get of the missing
-# key (missing), the get after the delete (delete) or the export that must be
-# refused (export).
+# key (missing), the get after the delete (delete), the export that must be
+# refused of the P-256 key (export) or the AES key (exportaes), the verify of
+# another payload (verify), the decrypt with a changed tag (tag), the list of the
+# certificates (certlist) or the status (status).
 cat >"$tmp/cleanctl" <<'EOF'
 #!/bin/bash
 d=$FAKE_SIG_DIR
 case "${ODD%%:*} $*" in
-"missing key get "*-nonexistent | "export key export "*"-p256 "*) odd=1 ;;
+"missing key get "*-nonexistent | "export key export "*"-p256 "* | "exportaes key export "*"-aes "* | \
+	"verify key verify "*"-p256 other-payload "* | "tag key decrypt "*"-aes "*" --tag A" | \
+	"certlist cert list" | "status status") odd=1 ;;
 "delete key get "*-ed) ! grep -qxF "key delete $3" "$FAKE_CTL_LOG" || odd=1 ;;
 esac
 if [ -n "${odd:-}" ] && (set -C; : >"$d/odd") 2>/dev/null; then
+	[ "${ODD#*:}" != second ] || { basename "$FAKE_KMS"/.certs/*-cert2; exit 0; }
 	case ${ODD#*:} in
 	hang) exec sleep 120 ;;
+	texthang) echo "error: $1: not supported"; exec sleep 120 ;;
+	exit255) exit 255 ;;
+	named) echo "error: $2 failed for key $3" ;;
+	tls) echo "error: remote error: tls: protocol version not supported" ;;
+	plain) echo "error: $1: not supported" ;;
 	conn) echo "error: failed to $2: dial tcp 192.0.2.1:8443: connect: connection refused" ;;
 	asym) echo "error: failed to export: export not allowed for asymmetric keys" ;;
 	missing) echo "error: failed to export: key $3 not found" ;;
@@ -373,6 +385,7 @@ if [ -n "$n" ] && [ "$n" = "${CUT:-}" ]; then
 fi
 case "$CLEAN $*" in
 "askhang key get "* | "certhang cert exists "*) exec sleep 120 ;;
+"certother cert exists "*) echo "certificate ${3}2 does not exist"; exit 0 ;;
 "certfail cert exists "*) echo "error: exists failed" >&2; exit 1 ;;
 esac
 case " $* " in
@@ -446,11 +459,13 @@ ok "functional, clean-up: reaches its summary" out_has "$tmp/fc.log" "SUMMARY fu
 one_fail() { # one_fail <log> <check> <text>: that is the only FAIL, and it was the odd call
 	[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 1 ] && [ "$(grep -c '^FAIL ' "$1")" = 1 ] && out_has "$1" "FAIL $2: $3"
 }
-for c in missing delete export; do
+for c in missing delete export exportaes verify tag; do
 	case $c in
 	missing) n="key get of a missing key fails" ;;
 	delete) n="key delete, then get fails" ;;
-	export) n="key export of a non-exportable key is refused" ;;
+	export | exportaes) n="key export of a non-exportable key is refused" ;;
+	verify) n="sign, verify and refuse a wrong payload: p256" ;;
+	tag) n="aes encrypt, decrypt and refuse a bad tag" ;;
 	esac
 	ok "functional, $n: the normal answer passes" grep -qxF "PASS $n" "$tmp/fc.log"
 	FC "$tmp/fo.log" none ODD=$c:hang BI_CTL_TIMEOUT=5
@@ -460,7 +475,35 @@ for c in missing delete export; do
 	[ "$c" != delete ] || ok "functional, a delete that is not proven: the clean-up asks again" \
 		[ "$(grep -cxF "key delete $b-ed" "$FAKE_CTL_LOG")" = 2 ]
 done
+for c in verify tag; do
+	n="sign, verify and refuse a wrong payload: p256"
+	[ "$c" = verify ] || n="aes encrypt, decrypt and refuse a bad tag"
+	FC "$tmp/fo.log" none ODD=$c:exit255
+	ok "functional, $n: exit 255 FAILs" one_fail "$tmp/fo.log" "$n" "no answer (exit 255)"
+	FC "$tmp/fo.log" none ODD=$c:accept
+	ok "functional, $n: an accepted call FAILs" one_fail "$tmp/fo.log" "$n" "the call was accepted (exit 0)"
+	ok "functional, $n: an accepted call: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
+	b=bi-func-tls-denied FC "$tmp/fo.log" none ODD=$c:named
+	# shellcheck disable=SC2016 # cond evaluates it
+	ok "functional, $n: a refusal with the key's name passes" cond '[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 0 ]'
+done
+n="cert list"
+FC "$tmp/fo.log" none ODD=certlist:second
+ok "functional, $n: only the second certificate FAILs" one_fail "$tmp/fo.log" "$n" ""
+n=status
+FC "$tmp/fo.log" none ODD=status:tls
+ok "functional, $n: a failed TLS handshake FAILs" one_fail "$tmp/fo.log" "$n" "error: remote error: tls"
+FC "$tmp/fo.log" none ODD=status:texthang BI_CTL_TIMEOUT=5
+ok "functional, $n: a timeout FAILs" one_fail "$tmp/fo.log" "$n" "error: status: not supported (exit 124)"
+FC "$tmp/fo.log" none ODD=status:plain
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, $n: a plain refusal is a skip" cond '[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 0 ]'
 n="key export of a non-exportable key is refused"
+FC "$tmp/fo.log" none ODD=exportaes:asym
+ok "functional, export of the AES key: the refusal for asymmetric keys FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to export: export not allowed"
+FC "$tmp/fo.log" none ODD=exportaes:accept
+ok "functional, export of the AES key: an accepted export FAILs" one_fail "$tmp/fo.log" "$n" "the export was accepted (exit 0): $b-aes"
+ok "functional, export of the AES key: an accepted export: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
 FC "$tmp/fo.log" none ODD=export:asym
 # shellcheck disable=SC2016 # cond evaluates it
 ok "functional, export: the refusal for asymmetric keys passes" cond '[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 0 ]'
@@ -519,7 +562,7 @@ ok "functional, objects of other prefixes: they are still there" [ -s "$tmp/kms/
 FC "$tmp/fc.log" none FAKE_CTL_FAIL=get
 ok "functional, the question about a key fails: exit 2, nothing made or deleted" made_none
 ok "functional, the question about a key fails: says so" out_has "$tmp/fc.log" "cannot tell if key $b-p256 is on the server"
-for c in askhang certfail certhang; do
+for c in askhang certfail certhang certother; do
 	FC "$tmp/fc.log" "$c" BI_CTL_TIMEOUT=5
 	ok "functional, $c: exit 2, nothing made or deleted" made_none
 	ok "functional, $c: says so" out_has "$tmp/fc.log" "cannot tell if "
