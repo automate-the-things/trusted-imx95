@@ -181,10 +181,10 @@ kill "$job"
 RC=0
 wait "$job" || RC=$?
 OUT=$(<"$T/cut.out")
-ptys_close
 check "a capture stopped by a signal: exit 1" 1
 expect "cut short: capture.txt has a start" grep -q '^start=' "$T/cut/capture.txt"
 expect "cut short: capture.txt has no end" no_end "$T/cut/capture.txt"
+# The pseudo-terminals are still open: closing them would end a reader too.
 readers=0
 left=0
 while read -r pid; do
@@ -196,6 +196,7 @@ while read -r pid; do
 	done
 	if kill -0 "$pid" 2>/dev/null; then left=$((left + 1)); fi
 done <"$T/cat.pids"
+ptys_close
 expect "cut short: two readers ran and none is left" [ "$readers/$left" = 2/0 ]
 same_tree "a capture cut short"
 
