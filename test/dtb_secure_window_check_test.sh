@@ -244,6 +244,24 @@ check "a covered window passes --require-coverage" 0 \
 dtb nomem
 run python3 "$CHK" --dtb "$D"
 check "no /memory node: --stage built warns" 0 "WARN coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check"
+run python3 "$CHK" --dtb "$D" --stage built
+check "no /memory node: an explicit --stage built passes with both WARN lines" 0 \
+	"WARN memory: / - no /memory node with a reg; the boot loader fills it in" \
+	"WARN coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check" "SUMMARY dtb-secure-window: PASS"
+run python3 "$CHK" --dtb "$D" --stage live
+check "no /memory node: --stage live fails" 1 \
+	"FAIL memory: / - no /memory range in the live tree" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check in the live tree" \
+	"SUMMARY dtb-secure-window: FAIL"
+python3 -I "$W" nomem "$TMP_ROOT/nomem-dir" --dir || fail "writer: nomem --dir"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/nomem-dir" --stage live
+check "no /memory node: --stage live fails a --dt-dir capture" 1 \
+	"FAIL memory: / -" "FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+# An empty directory has no root cells: malformed input. This case and the explicit --stage built case
+# above check results that do not depend on the live-stage rule for a tree without /memory.
+mkdir -p "$TMP_ROOT/empty-dir"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/empty-dir" --stage live
+check "an empty --dt-dir: --stage live fails" 2 "error: / has no #address-cells"
 run python3 "$CHK" --dtb "$D" --require-coverage
 check "no /memory node: --require-coverage fails" 1 \
 	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check, and --require-coverage" \
