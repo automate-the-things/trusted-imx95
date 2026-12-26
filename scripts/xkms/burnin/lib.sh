@@ -108,19 +108,38 @@ bi_ctl() {
 	env "${BI_CTL_ENV[@]}" timeout --foreground ${BI_CTL_KILL:+-k "$BI_CTL_KILL"} "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
 }
 
+# bi_key_answer <rc> <text> <id>: what the end of a `key get <id>` says. Status
+# 0: the server says the key does not exist, 3: the key exists, 2: no answer in
+# time, 1: anything else (connection, login, server, a client that did not run).
+bi_key_answer() {
+	local t=$2 re='(^|[^[:alnum:]_-])[Kk]ey {1,2}([Nn]ot [Ff]ound|does not exist)|(^|[^[:alnum:]_-])[Nn]o such key($|[^[:alnum:]_-])'
+	case $1 in
+	0) return 3 ;;
+	124 | 137) return 2 ;;
+	125 | 126 | 127 | 255) return 1 ;;
+	esac
+	# an id can hold any of the words below; its place keeps two spaces
+	[ -z "$3" ] || t=${t//"$3"/}
+	case $t in
+	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate* | *[Nn]o\ such\ key\ file*) return 1 ;;
+	esac
+	[[ $t =~ $re ]]
+}
+
 # bi_key_absent <id>: succeed only when xkmsctl answers that the key does not
 # exist. A key that is still there fails, and so does any other error
 # (connection, auth, server, timeout): that is no answer about the key, so the
 # error text is printed and the check fails closed.
 bi_key_absent() {
 	local out
-	if out=$(bi_ctl key get "$1" 2>&1); then
+	out=$(bi_ctl key get "$1" 2>&1)
+	bi_key_answer "$?" "$out" "$1"
+	case $? in
+	0) return 0 ;;
+	3)
 		echo "key $1 still exists"
 		return 1
-	fi
-	case $out in
-	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate*) ;;
-	*[Nn]ot\ [Ff]ound* | *"does not exist"* | *[Nn]o\ such\ key*) return 0 ;;
+		;;
 	esac
 	echo "no not-found answer for $1 (an error is not proof the key is gone): ${out:-no output}"
 	return 1
@@ -218,10 +237,11 @@ bi_need() { # bi_need ctl|board|work
 # file that is removed once it is open, so a signal inside the command leaves
 # none. Without that file the command does not run, and the check is a FAIL.
 bi_check() {
-	local name=$1 bi_f bi_w bi_r
+	local name=$1 bi_f bi_w="" bi_r
 	shift
 	BI_CHECKS=$((BI_CHECKS + 1))
 	if ! { bi_f=$(mktemp "${BI_WORK:-/tmp}/.check.XXXXXX") && [ -n "$bi_f" ] && exec {bi_w}>"$bi_f" && exec {bi_r}<"$bi_f"; } 2>/dev/null; then
+		[ -z "$bi_w" ] || exec {bi_w}>&-
 		[ -z "$bi_f" ] || rm -f "${bi_f:?}"
 		BI_FAILED=$((BI_FAILED + 1))
 		echo "FAIL $name: not run, cannot make a file for its output in ${BI_WORK:-/tmp}"
@@ -537,12 +557,13 @@ bi_verify_set() {
 			fi
 			;;
 		cert)
-			out=$(bi_ctl cert get "$id" 2>/dev/null) || out=""
-			if [ "$(printf '%s\n' "$out" | bi_sha)" != "$(cat "$b" | bi_sha)" ] &&
-				[ "$(printf '%s' "$out" | bi_sha)" != "$(printf '%s' "$(cat "$b")" | bi_sha)" ]; then
-				bi_crit "certificate $id lost or changed"
-				bad=$((bad + 1))
+			# the text, with or without its last newline, must have the hash
+			# that the ledger took when the certificate was saved
+			ok=0
+			if out=$(bi_ctl cert get "$id" 2>/dev/null) && [ -n "$out" ]; then
+				if [ "$(printf '%s\n' "$out" | bi_sha)" = "$a" ] || [ "$(printf '%s' "$out" | bi_sha)" = "$a" ]; then ok=1; fi
 			fi
+			[ "$ok" = 1 ] || { bi_crit "certificate $id lost or changed"; bad=$((bad + 1)); }
 			;;
 		esac
 	done <"$L"
@@ -559,7 +580,18 @@ bi_verify_set() {
 	fi
 }
 
-# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from the board.
+# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from
+# the board. Without both numbers, each above 0, it prints nothing and fails.
+# BusyBox ls prints the rest and fails when a descriptor closes during the
+# listing, so only an empty listing is refused, not the status of ls.
 bi_proc_sample() {
-	bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT); [ \"\$p\" != 0 ] && echo \"\$(awk '/^VmRSS/{print \$2}' /proc/\$p/status) \$(ls /proc/\$p/fd | wc -l)\"" 2>/dev/null
+	local out
+	out=$(bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT)
+case \$p in '' | 0* | *[!0-9]*) exit 1 ;; esac
+r=\$(awk '/^VmRSS:/{print \$2}' $BI_ROOT/proc/\$p/status)
+f=\$(ls $BI_ROOT/proc/\$p/fd)
+[ -n \"\$f\" ] || exit 1
+echo \"rss=\$r fds=\$(echo \"\$f\" | wc -l)\"" 2>/dev/null) || return 1
+	[[ $out =~ ^rss=([1-9][0-9]*)\ fds=\ *([1-9][0-9]*)$ ]] || return 1
+	echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
 }

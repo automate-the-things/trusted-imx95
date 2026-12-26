@@ -35,6 +35,17 @@ PATH="$tmp/nomk:$PATH" LB "$tmp/ck.log" 'bi_check good touch "$BI_WORK/ran"; bi_
 ok "bi_check, no output file: FAIL says so" out_has "$tmp/ck.log" "FAIL good: not run, cannot make a file for its output in $tmp/bi"
 ok "bi_check, no output file: the command does not run" [ ! -e "$tmp/bi/ran" ]
 ok "bi_check, no output file: the summary counts it" out_has "$tmp/ck.log" "SUMMARY t: FAIL checks=1 failed=1 critical=0"
+# a limit on the open files, from too low for either end of the output file to
+# enough for both: with one end only, that end must be closed again
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+LB "$tmp/ck.log" 'full=$(ulimit -Sn)
+nfd() { set -- /proc/$$/fd/*; echo $#; }
+nfd >/dev/null; a=$(nfd)
+for n in 10 11 12 13 14 15 16; do ulimit -Sn "$n"; bi_check "limit $n" true; ulimit -Sn "$full"; done
+b=$(nfd); echo "open files: $a, then $b"; [ "$a" = "$b" ]'
+ok "bi_check, a limit on open files: some checks do not run" out_has "$tmp/ck.log" ": not run, cannot make a file for its output"
+ok "bi_check, a limit on open files: others run" out_has "$tmp/ck.log" "PASS limit"
+ok "bi_check, a limit on open files: none stays open" [ "$RC" = 0 ]
 for v in 0 1; do
 	LB "$tmp/rw.log" "BI_WRITE_FAIL_OK=$v; export FAKE_CTL_FAIL=generate; bi_write_set s 2 bi-x; bi_summary t"
 	want="SUMMARY t: PASS checks=0 failed=0 critical=0"
@@ -45,6 +56,142 @@ $want" ]
 done
 LB "$tmp/rw.log" 'bi_write_set s 1 bi-x; bi_summary t'
 ok "no refused write: no such line" out_lacks "$tmp/rw.log" "refused writes"
+
+# --- the certificate of a write set ---------------------------------------------
+CS() { # CS <log> <code>: a set with its certificate, <code>, then the verify; set RC
+	# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+	LB "$1" 'BI_WRITE_CERT=1; bi_write_set s 1 bi-x; crt=$FAKE_KMS/.certs/bi-x-cert own=$BI_WORK/s.ca.crt
+'"$2"'
+bi_verify_set s; bi_summary t'
+}
+cert_lost() { [ "$RC" != 0 ] && out_has "$1" "CRITICAL: certificate bi-x-cert lost or changed" && out_has "$1" "critical=1"; }
+CS "$tmp/cs.log" :
+ok "certificate, unchanged: passes" [ "$RC" = 0 ]
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+{
+	CS "$tmp/cs.log" 'rm -f "${own:?}"'
+	ok "certificate, unchanged, no local file: passes" [ "$RC" = 0 ]
+	CS "$tmp/cs.log" 'rm -f "${crt:?}"'
+	ok "certificate, gone: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" 'rm -f "${crt:?}" "${own:?}"'
+	ok "certificate, gone with the local file: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" ': >"${crt:?}"; : >"${own:?}"'
+	ok "certificate, empty like the local file: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" 'echo other >"${crt:?}"'
+	ok "certificate, changed: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" 'echo other >"${crt:?}"; echo other >"${own:?}"'
+	ok "certificate, changed like the local file: CRITICAL" cert_lost "$tmp/cs.log"
+	CS "$tmp/cs.log" 'eval "real_$(declare -f bi_ctl)"
+bi_ctl() { real_bi_ctl "$@" && [ "$1 $2" != "cert get" ]; }
+[ "$(bi_ctl cert get bi-x-cert)" = "$(cat "$crt")" ] && echo "the text is right"'
+	ok "certificate, a get that prints it and fails: the text is right" out_has "$tmp/cs.log" "the text is right"
+	ok "certificate, a get that prints it and fails: CRITICAL" cert_lost "$tmp/cs.log"
+	# the set saves a certificate file that is there already
+	LB "$tmp/cs.log" 'BI_WRITE_CERT=1; printf "a certificate" >"$BI_WORK/s.ca.crt"; bi_write_set s 1 bi-x
+[ "$(wc -c <"$FAKE_KMS/.certs/bi-x-cert")" = 13 ] && echo "saved without a newline"; bi_verify_set s; bi_summary t'
+	ok "certificate, no last newline: saved so" out_has "$tmp/cs.log" "saved without a newline"
+	ok "certificate, no last newline: passes" [ "$RC" = 0 ]
+}
+
+# --- the answer of a key get ----------------------------------------------------
+# One case on each line: the status of the client, the expected status, the text.
+kid=bi-tls-denied-x
+cat >"$tmp/answers" <<EOF
+1|0|error: key $kid not found
+1|0|error: keystore: key not found
+1|0|error: backend: key not found: $kid
+1|0|Key Not Found
+1|0|key $kid does not exist
+1|0|error: no such key: $kid
+1|0|error: no such key
+1|0|no such key $kid
+1|1|error: no such keystore
+1|1|error: no such key file
+1|1|no such key-store
+0|3|{"id":"$kid"}
+0|3|key $kid not found
+124|2|
+124|2|key $kid not found
+137|2|key $kid not found
+125|1|key $kid not found
+126|1|key $kid not found
+127|1|key $kid not found
+255|1|key $kid not found
+1|1|
+1|1|404 page not found
+1|1|xkmsctl: command not found
+1|1|backend not found
+1|1|$kid: file not found
+1|1|key file not found
+1|1|the page does not exist
+1|1|monkey not found
+1|1|key ${kid}2 not found
+1|1|connect: key not found
+1|1|dial tcp: key not found
+1|1|refused: key not found
+1|1|timed out: key not found
+1|1|unauthorised: key not found
+1|1|permission denied: key not found
+1|1|TLS: key not found
+1|1|certificate: key not found
+EOF
+while IFS='|' read -r rc want text; do
+	# shellcheck disable=SC2016 # the code runs in the inner shell
+	ok "key answer, exit $rc, '$text': $want" [ "$(bash -c '. "$1"; bi_key_answer "$2" "$3" "$4"; echo $?' _ "$lib" "$rc" "$text" "$kid")" = "$want" ]
+done <"$tmp/answers"
+KA() { # KA <status>: bi_key_absent after a not-found text with that status; set RC
+	LB "$tmp/ka.log" "bi_ctl() { echo 'error: key not found'; return $1; }; bi_key_absent bi-x"
+}
+KA 1
+ok "bi_key_absent, not found: succeeds" [ "$RC" = 0 ]
+KA 124
+ok "bi_key_absent, a timeout after a not-found text: fails" [ "$RC" = 1 ]
+ok "bi_key_absent, a timeout after a not-found text: says so" out_has "$tmp/ka.log" "no not-found answer for bi-x"
+KA 0
+ok "bi_key_absent, a key that is there: fails" [ "$RC" = 1 ]
+ok "bi_key_absent, a key that is there: says so" out_has "$tmp/ka.log" "key bi-x still exists"
+
+# --- bi_proc_sample prints two real numbers or fails ---------------------------
+P=$tmp/procview
+for p in 42 0 self ''; do # each has a full view, so only the MainPID decides
+	mkdir -p "$P/proc/$p/fd"
+	printf 'Name:\txkmsd\nVmRSS:\t   51200 kB\n' >"$P/proc/$p/status"
+	: >"$P/proc/$p/fd/0"
+	: >"$P/proc/$p/fd/1"
+done
+mkdir -p "$P/proc/43/fd" "$P/proc/44/fd" "$P/proc/45" "$P/proc/46/fd"
+echo 'Name: xkmsd' >"$P/proc/43/status"
+: >"$P/proc/43/fd/0"
+echo 'VmRSS: 51200 kB' >"$P/proc/44/status"
+echo 'VmRSS: 51200 kB' >"$P/proc/45/status"
+: >"$P/proc/46/fd/0"
+PS() { # PS <MainPID> [<code>]: bi_proc_sample against the view of that process; set RC
+	LB "$tmp/ps.log" "BI_ROOT='$P'; ${2:-:}; bi_board() { systemctl() { echo '$1'; }; eval \"\$1\"; }; bi_proc_sample"
+}
+PS 42
+ok "bi_proc_sample, a full view: succeeds" [ "$RC" = 0 ]
+ok "bi_proc_sample, a full view: size and count" [ "$(cat "$tmp/ps.log")" = "51200 2" ]
+# shellcheck disable=SC2016 # the code runs in LB's shell
+lsfail='ls() { command ls "$@"; return 1; }'
+PS 42 "$lsfail"
+ok "bi_proc_sample, entries and an ls that fails: succeeds" [ "$RC" = 0 ]
+ok "bi_proc_sample, entries and an ls that fails: size and count" [ "$(cat "$tmp/ps.log")" = "51200 2" ]
+PS 44 "$lsfail"
+ok "bi_proc_sample, no entry and an ls that fails: fails" [ "$RC" = 1 ]
+ok "bi_proc_sample, no entry and an ls that fails: prints nothing" [ ! -s "$tmp/ps.log" ]
+while IFS='|' read -r p what; do
+	PS "$p"
+	ok "bi_proc_sample, $what: fails" [ "$RC" = 1 ]
+	ok "bi_proc_sample, $what: prints nothing" [ ! -s "$tmp/ps.log" ]
+done <<'EOF'
+43|no VmRSS
+44|no descriptor
+45|no descriptor directory
+46|no status file
+|no MainPID
+0|MainPID 0
+self|a MainPID that is no number
+EOF
 
 # --- bi_restart proves the restart happened ------------------------------------
 R=$tmp/boardR

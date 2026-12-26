@@ -126,6 +126,17 @@ case " $* " in *" key generate bi-soak-"*"-sig "*) printf '%s' "$PID_AFTER" >"$X
 exec xkmsctl "$@"
 EOF
 chmod +x "$tmp/pidctl"
+# what /proc shows of PID 100: good has a memory size and descriptors, norss no
+# memory size, nofds no descriptor, nodir no list of them
+for v in good norss nofds nodir; do
+	mkdir -p "$R/proc/view.$v/fd"
+	printf 'Name:\txkmsd\nVmRSS:\t   51200 kB\n' >"$R/proc/view.$v/status"
+	touch "$R/proc/view.$v/fd/0" "$R/proc/view.$v/fd/1"
+done
+printf 'Name:\txkmsd\n' >"$R/proc/view.norss/status"
+rm -f "$R/proc/view.nofds/fd/0" "$R/proc/view.nofds/fd/1"
+rm -rf "$R/proc/view.nodir/fd"
+ln -sfn view.good "$R/proc/100"
 PIDK() {
 	printf '%s' "$2" >"$R/run/pid"
 	K "$1" XKMS_CTL="$tmp/pidctl" PID_AFTER="$3" soak.sh --seconds 1 --sample-secs 1 board.invalid
@@ -143,6 +154,50 @@ done
 PIDK "$tmp/pid.log" 100 101
 ok "soak, a changed PID: exit 1" [ "$RC" = 1 ]
 ok "soak, a changed PID: the check fails" out_has "$tmp/pid.log" "FAIL xkmsd did not restart during the soak (pid 100 -> 101)"
+
+# SMP <log> <first> <later>: a soak whose first board sample has the one view of
+# PID 100, and every later one the other; "noanswer": the board does not answer.
+# It is run again for longer when a slow host gave it one sample.
+mkdir -p "$tmp/smp"
+cat >"$tmp/smp/ssh" <<'EOF'
+#!/bin/bash
+case $* in
+*VmRSS*)
+	v=$SMP_LATER
+	[ -e "$FAKE_SIG_DIR/sampled" ] || v=$SMP_FIRST
+	: >"$FAKE_SIG_DIR/sampled"
+	[ "$v" != noanswer ] || exit 255
+	ln -sfn "view.$v" "$XKMS_FAKE_ROOT/proc/100"
+	;;
+esac
+exec "${0%/*}/../fakebin/ssh" "$@"
+EOF
+chmod +x "$tmp/smp/ssh"
+SMP() {
+	local secs
+	for secs in 3 30 120; do
+		K "$1" PATH="$tmp/smp:$PATH" SMP_FIRST="$2" SMP_LATER="$3" soak.sh --seconds "$secs" --sample-secs 1 board.invalid
+		[ "$(wc -l <"$w/samples")" -lt 2 ] || break
+	done
+	ln -sfn view.good "$R/proc/100"
+}
+no_reading() { # no_reading <log> <which>: that one FAIL, and no growth check
+	[ "$RC" = 1 ] && [ "$(grep -c '^FAIL ' "$1")" = 1 ] && out_lacks "$1" " growth within " &&
+		out_has "$1" "FAIL no memory size and descriptor count in the $2 board sample"
+}
+SMP "$tmp/smp.log" good good
+ok "soak, two good samples: exit 0" [ "$RC" = 0 ]
+ok "soak, two good samples: the memory check passes" out_has "$tmp/smp.log" "PASS RSS growth within 20%"
+ok "soak, two good samples: the descriptor check passes" out_has "$tmp/smp.log" "PASS descriptor growth within 20"
+ok "soak, two good samples: both values are read" out_has "$tmp/smp.log" "daemon: RSS 51200 -> 51200 KiB, descriptors 2 -> 2 over"
+for v in norss nofds nodir noanswer; do
+	SMP "$tmp/smp.log" "$v" good
+	ok "soak, first sample $v: one FAIL names it" no_reading "$tmp/smp.log" first
+	SMP "$tmp/smp.log" good "$v"
+	ok "soak, last sample $v: one FAIL names it" no_reading "$tmp/smp.log" last
+done
+SMP "$tmp/smp.log" norss noanswer
+ok "soak, neither sample has a reading: one FAIL names both" no_reading "$tmp/smp.log" "first and the last"
 
 K "$tmp/dur.log" durability.sh --keys 2 board.invalid
 ok "durability: exit 0" [ "$RC" = 0 ]
@@ -253,9 +308,28 @@ ok "functional, no delete works: no private key is left" gone ca.key s.key c.key
 # NOCOPY=1: except the copy. OTHER=<name>: another client makes that object just
 # before its create, which is refused. CUT=<name>: the client is killed after the
 # create of that object, before its answer.
+# ODD=<call>:<answer> gives one call another answer, once: the get of the missing
+# key (missing), the get after the delete (delete) or the export that must be
+# refused (export).
 cat >"$tmp/cleanctl" <<'EOF'
 #!/bin/bash
 d=$FAKE_SIG_DIR
+case "${ODD%%:*} $*" in
+"missing key get "*-nonexistent | "export key export "*"-p256 "*) odd=1 ;;
+"delete key get "*-ed) ! grep -qxF "key delete $3" "$FAKE_CTL_LOG" || odd=1 ;;
+esac
+if [ -n "${odd:-}" ] && (set -C; : >"$d/odd") 2>/dev/null; then
+	case ${ODD#*:} in
+	hang) exec sleep 120 ;;
+	conn) echo "error: failed to $2: dial tcp 192.0.2.1:8443: connect: connection refused" ;;
+	asym) echo "error: failed to export: export not allowed for asymmetric keys" ;;
+	missing) echo "error: failed to export: key $3 not found" ;;
+	file) echo "key" >"$4"; echo "key text of the client"; echo "error: key $3 is not exportable" ;;
+	accept) echo "key text of the client" ;;
+	esac >&2
+	[ "${ODD#*:}" != accept ] || exit 0
+	exit 1
+fi
 case "$1 $2" in
 "key generate") n=$3 f=$FAKE_KMS/$3 ;;
 "key copy") n=$4 f=$FAKE_KMS/$4 ;;
@@ -342,6 +416,37 @@ ok "functional: asks for each of its 12 names before it makes them" asked_first
 ok "functional, clean-up: a normal run has no line" out_lacks "$tmp/fc.log" "clean-up:"
 ok "functional, clean-up: a normal run leaves no key" no_func_key
 ok "functional, clean-up: reaches its summary" out_has "$tmp/fc.log" "SUMMARY functional:"
+
+# a refusal must be the server's own answer
+one_fail() { # one_fail <log> <check> <text>: that is the only FAIL, and it was the odd call
+	[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 1 ] && [ "$(grep -c '^FAIL ' "$1")" = 1 ] && out_has "$1" "FAIL $2: $3"
+}
+for c in missing delete export; do
+	case $c in
+	missing) n="key get of a missing key fails" ;;
+	delete) n="key delete, then get fails" ;;
+	export) n="key export of a non-exportable key is refused" ;;
+	esac
+	ok "functional, $n: the normal answer passes" grep -qxF "PASS $n" "$tmp/fc.log"
+	FC "$tmp/fo.log" none ODD=$c:hang BI_CTL_TIMEOUT=5
+	ok "functional, $n: a timeout FAILs" one_fail "$tmp/fo.log" "$n" "no answer in time"
+	FC "$tmp/fo.log" none ODD=$c:conn
+	ok "functional, $n: a connection error FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to "
+	[ "$c" != delete ] || ok "functional, a delete that is not proven: the clean-up asks again" \
+		[ "$(grep -cxF "key delete $b-ed" "$FAKE_CTL_LOG")" = 2 ]
+done
+n="key export of a non-exportable key is refused"
+FC "$tmp/fo.log" none ODD=export:asym
+# shellcheck disable=SC2016 # cond evaluates it
+ok "functional, export: the refusal for asymmetric keys passes" cond '[ -e "$FAKE_SIG_DIR/odd" ] && [ "$RC" = 0 ]'
+FC "$tmp/fo.log" none ODD=export:missing
+ok "functional, export: a not-found answer FAILs" one_fail "$tmp/fo.log" "$n" "error: failed to export: key"
+FC "$tmp/fo.log" none ODD=export:file
+ok "functional, export: a refusal that leaves a file FAILs" one_fail "$tmp/fo.log" "$n" "the export left a file (exit 1)"
+ok "functional, export: a left file: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
+FC "$tmp/fo.log" none ODD=export:accept
+ok "functional, export: an accepted export FAILs" one_fail "$tmp/fo.log" "$n" "the export was accepted (exit 0)"
+ok "functional, export: an accepted export: no output of the client" out_lacks "$tmp/fo.log" "key text of the client"
 
 FC "$tmp/fc.log" fail
 ok "functional, every delete fails: each object left is named" clean_line "$tmp/fc.log" \
