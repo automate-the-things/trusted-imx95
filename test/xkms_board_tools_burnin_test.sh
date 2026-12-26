@@ -93,6 +93,37 @@ bi_ctl() { real_bi_ctl "$@" && [ "$1 $2" != "cert get" ]; }
 	ok "certificate, no last newline: passes" [ "$RC" = 0 ]
 }
 
+# --- the error limit of the soak ------------------------------------------------
+while IFS='|' read -r pct want; do
+	# shellcheck disable=SC2016 # the code runs in the inner shell
+	ok "bi_pct_x100 '$pct': ${want:-refused}" [ "$(bash -c '. "$1"; bi_pct_x100 "$2" || echo refused' _ "$lib" "$pct" 2>&1)" = "${want:-refused}" ]
+done <<'EOF'
+0.08|8
+0.09|9
+0.5|50
+0.50|50
+1|100
+08|800
+0|0
+0.005|
+0.125|
+abc|
+.5|
+1.|
+-1|
+|
+EOF
+while IFS='|' read -r errs calls limit want; do
+	# shellcheck disable=SC2016 # the code runs in the inner shell
+	ok "bi_rate_within, $errs of $calls at $limit: $want" \
+		[ "$(bash -c '. "$1"; if bi_rate_within "$2" "$3" "$(bi_pct_x100 "$4")"; then echo passes; else echo fails; fi' _ "$lib" "$errs" "$calls" "$limit" 2>&1)" = "$want" ]
+done <<'EOF'
+1|20000|0|fails
+0|20000|0|passes
+1|200|0.5|passes
+2|200|0.5|fails
+EOF
+
 # --- the answer of a key get ----------------------------------------------------
 # One case on each line: the status of the client, the expected status, the text.
 kid=bi-tls-denied-x

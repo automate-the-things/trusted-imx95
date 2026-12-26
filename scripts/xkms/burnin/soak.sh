@@ -32,7 +32,7 @@ on the server.
   --seconds <s>            duration in seconds, instead of --hours
   --workers <n>            parallel clients (default 4)
   --sample-secs <s>        board sampling interval (default 60)
-  --max-error-pct <p>      default 0.5
+  --max-error-pct <p>      default 0.5; at most two decimals
   --max-rss-growth-pct <p> default 20
   --max-fd-growth <n>      default 20
 EOF
@@ -53,7 +53,7 @@ while [ $# -gt 0 ]; do
 	--seconds) secs=${2:?}; shift 2 ;;
 	--workers) workers=${2:?}; shift 2 ;;
 	--sample-secs) sample=${2:?}; shift 2 ;;
-	--max-error-pct) maxerr=${2:?}; shift 2 ;;
+	--max-error-pct) maxerr=${2?}; shift 2 ;;
 	--max-rss-growth-pct) maxrss=${2:?}; shift 2 ;;
 	--max-fd-growth) maxfd=${2:?}; shift 2 ;;
 	*)
@@ -66,6 +66,7 @@ done
 for v in "$hours" "$workers" "$sample" "$maxrss" "$maxfd" "${secs:-0}"; do
 	case $v in '' | *[!0-9]*) bi_die "numeric option expected, got '$v'" ;; esac
 done
+maxerr_x100=$(bi_pct_x100 "$maxerr") || bi_die "--max-error-pct takes a number with at most two decimals, got '$maxerr'"
 [ -n "$secs" ] || secs=$((hours * 3600))
 
 if [ "$BI_DRY" = 1 ]; then
@@ -105,14 +106,14 @@ bi_ctl key generate "bi-soak-$stamp-aes" --key-type symmetric --algorithm aes-25
 
 now_ms() { local t=${EPOCHREALTIME/./}; echo $((t / 1000)); }
 
-# timed <worker> <op> <command...>: log "op ms rc"
+# timed <worker> <op> <command...>: log "op ms rc" in a file of this run
 timed() {
 	local w=$1 op=$2 t0 rc
 	shift 2
 	t0=$(now_ms)
 	"$@" >/dev/null 2>&1
 	rc=$?
-	echo "$op $(($(now_ms) - t0)) $rc" >>"$BI_WORK/lat.$w"
+	echo "$op $(($(now_ms) - t0)) $rc" >>"$BI_WORK/lat.$stamp.$w"
 	return "$rc"
 }
 
@@ -131,7 +132,7 @@ worker() {
 			[ -z "${sig:-}" ] || timed "$w" verify bi_ctl key verify "$sk" "soak-$w-$i" "$sig"
 			;;
 		1)
-			j=$(bi_ctl -o json key encrypt "$ak" "soak-$w-$i" 2>/dev/null) || { echo "encrypt 0 1" >>"$BI_WORK/lat.$w"; continue; }
+			j=$(bi_ctl -o json key encrypt "$ak" "soak-$w-$i" 2>/dev/null) || { echo "encrypt 0 1" >>"$BI_WORK/lat.$stamp.$w"; continue; }
 			ct=$(bi_jget "$j" ciphertext) n=$(bi_jget "$j" nonce) tag=$(bi_jget "$j" tag)
 			timed "$w" encrypt bi_ctl key encrypt "$ak" "soak-$w-$i"
 			timed "$w" decrypt bi_ctl key decrypt "$ak" "$ct" --nonce "$n" --tag "$tag"
@@ -189,7 +190,7 @@ fi
 total=0
 errs=0
 for op in sign verify encrypt decrypt get list generate delete; do
-	cat "$BI_WORK"/lat.* 2>/dev/null | while read -r o ms rc; do [ "$o" = "$op" ] && echo "$ms $rc"; done >"$BI_WORK/op.$op"
+	cat "$BI_WORK/lat.$stamp".* 2>/dev/null | while read -r o ms rc; do [ "$o" = "$op" ] && echo "$ms $rc"; done >"$BI_WORK/op.$op"
 	c=$(wc -l <"$BI_WORK/op.$op")
 	[ "$c" -gt 0 ] || continue
 	e=0
@@ -200,10 +201,8 @@ for op in sign verify encrypt decrypt get list generate delete; do
 	total=$((total + c))
 	errs=$((errs + e))
 done
-# errors in hundredths of a percent, to stay in integers
-maxerr_x100=$(printf '%s' "$maxerr" | { IFS=. read -r a b; echo $((a * 100 + ${b:-0} * 10 ** (2 - ${#b}))); } 2>/dev/null || echo 50)
 if [ "$total" -gt 0 ]; then
-	bi_check "error rate $errs/$total within ${maxerr}%" [ $((errs * 10000 / total)) -le "$maxerr_x100" ]
+	bi_check "error rate $errs/$total within ${maxerr}%" bi_rate_within "$errs" "$total" "$maxerr_x100"
 else
 	bi_fail "no calls were made"
 fi

@@ -294,6 +294,20 @@ bi_jget() {
 	printf '%s' "${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
 }
 
+# bi_pct_x100 <percent>: the hundredths of a percent, for whole-number
+# arithmetic. It fails on all but digits with at most two decimals.
+bi_pct_x100() {
+	local a b
+	[[ $1 =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || return 1
+	IFS=. read -r a b <<<"$1"
+	b=${b}00
+	echo $((10#$a * 100 + 10#${b:0:2}))
+}
+
+# bi_rate_within <errors> <calls> <limit>: the limit in hundredths of a percent.
+# Nothing is divided, so nothing is rounded.
+bi_rate_within() { [ $(($1 * 10000)) -le $(($3 * $2)) ]; }
+
 bi_sha() { sha256sum | cut -d' ' -f1; }
 
 # bi_plain_is <decrypt output> <plaintext>: true only when the output is

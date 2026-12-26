@@ -49,6 +49,7 @@ chmod +x "$fakebin/timeout"
 # certificates, on a new server and work directory; set RC and ENDED (the time
 # in seconds). It leads its own process group, so a signal to the group never
 # gets here. K_FILE is a file of the caller, put in the work directory first.
+# K_TEXT is its text, when a test needs one.
 # K_KEY and K_CERT are the names of a key and a certificate already on the server.
 K() {
 	local log=$1 vars=()
@@ -57,7 +58,7 @@ K() {
 	newrun
 	rm -rf "$tmp/kms" "$w"
 	mkdir -p "$tmp/kms" "$w"
-	[ -z "${K_FILE:-}" ] || echo "the caller's own text" >"$w/$K_FILE"
+	[ -z "${K_FILE:-}" ] || echo "${K_TEXT:-the caller's own text}" >"$w/$K_FILE"
 	[ -z "${K_KEY:-}" ] || echo "older key" >"$tmp/kms/$K_KEY"
 	[ -z "${K_CERT:-}" ] || { mkdir "$tmp/kms/.certs" && echo "older certificate" >"$tmp/kms/.certs/$K_CERT"; }
 	set +e
@@ -117,6 +118,30 @@ ok "soak: no throwaway key is left on the server" no_throwaway
 ok "soak: a normal end kills no client" out_lacks "$tmp/soak.log" "killing its process group"
 
 ok "soak: the same PID before and after passes" grep -qxF "PASS xkmsd did not restart during the soak (pid $(cat "$R/run/pid") -> $(cat "$R/run/pid"))" "$tmp/soak.log"
+
+# the error limit is read before the first call
+for p in abc "" 0.005; do
+	K "$tmp/pct.log" soak.sh --seconds 1 --max-error-pct "$p" board.invalid
+	ok "soak, --max-error-pct '$p': exit 2" [ "$RC" = 2 ]
+	ok "soak, --max-error-pct '$p': says why" out_has "$tmp/pct.log" "--max-error-pct takes a number with at most two decimals, got '$p'"
+	ok "soak, --max-error-pct '$p': no call is made" [ ! -s "$FAKE_CTL_LOG" ]
+done
+for p in 0.08 100; do
+	want=FAIL
+	[ "$p" != 100 ] || want=PASS
+	K "$tmp/pct.log" FAKE_CTL_FAIL=encrypt soak.sh --seconds 1 --sample-secs 1 --max-error-pct "$p" board.invalid
+	ok "soak, failed calls at $p%: $want" grep -q "^$want error rate [1-9][0-9]*/[1-9][0-9]* within $p%" "$tmp/pct.log"
+done
+
+# a work directory with the samples of an earlier run
+old=$(for ((i = 0; i < 2000; i++)); do echo "sign 1 1"; done)
+for secs in 3 30 120; do
+	K_FILE=lat.9 K_TEXT=$old K "$tmp/lat.log" soak.sh --seconds "$secs" --sample-secs 1 board.invalid
+	! soaked || break
+done
+ok "soak, samples of an earlier run: exit 0" [ "$RC" = 0 ]
+ok "soak, samples of an earlier run: they are not counted" grep -q '^op sign .* errors=0 ' "$tmp/lat.log"
+ok "soak, samples of an earlier run: they stay" [ "$(cat "$w/lat.9")" = "$old" ]
 
 # PIDK <log> <before> <after>: a soak whose board gives these MainPIDs; the
 # client writes the second one when the soak makes its signature key.
