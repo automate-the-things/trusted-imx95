@@ -175,8 +175,8 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
 
 `make platform-image` (`scripts/platform-image-build.sh`) publishes `u-boot.bin`, `u-boot-spl.bin` and
 `oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` and the five
-part lines in its `build-info.txt` ([platform-image build](../platform-image/build.md)). No platform build has
-been run with the joined `oei.bin` yet.
+part lines in its `build-info.txt` ([platform-image build](../platform-image/build.md)). A platform build
+has published the joined `oei.bin`; no boot image with it has been started on the board.
 
 ### The Cortex-M7 image
 

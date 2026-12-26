@@ -523,8 +523,9 @@ layout that imx-mkimage `b1f801d` gives it (`iMX95/soc.mak:236-260`):
 - `build-info.txt` records each part as `oei_part_<part>=<file name> <offset> <size> <sha256>`, for `oei`,
   `imem`, `dmem`, `imem_qb` and `dmem_qb`. The numbers are decimal, and the size of `oei` leaves its padding out.
 
-The training files are NXP's and are never committed. The check has run on test files only: no platform build
-has been run with this change yet.
+The training files are NXP's and are never committed. A full platform build has passed the check: its `oei.bin`
+has the same bytes as the OEI entry of its own `imx-boot.tagged`, apart from the zero padding after the entry's
+content. This image has not been started on the board.
 
 ## Reproducibility check (provisional)
 
