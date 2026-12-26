@@ -108,21 +108,39 @@ bi_ctl() {
 	env "${BI_CTL_ENV[@]}" timeout --foreground ${BI_CTL_KILL:+-k "$BI_CTL_KILL"} "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
 }
 
+# bi_no_answer <rc> <text>: succeed when the end of a failed call says nothing
+# about the thing asked for: no answer in time, a client that did not run, or a
+# text about the connection or the login. The caller removes its own names from
+# the text, as they can hold any of these words.
+bi_no_answer() {
+	case $1 in 124 | 125 | 126 | 127 | 137 | 255) return 0 ;; esac
+	case $2 in
+	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate* | *[Nn]o\ such\ key\ file*) return 0 ;;
+	esac
+	return 1
+}
+
+# bi_other_name <text> <id>: succeed when the text holds a longer name with <id> in it.
+bi_other_name() {
+	[ -n "$2" ] || return 1
+	case $1 in *[[:alnum:]_-]"$2"* | *"$2"[[:alnum:]_-]*) return 0 ;; esac
+	return 1
+}
+
 # bi_key_answer <rc> <text> <id>: what the end of a `key get <id>` says. Status
 # 0: the server says the key does not exist, 3: the key exists, 2: no answer in
-# time, 1: anything else (connection, login, server, a client that did not run).
+# time, 1: anything else (connection, login, server, a client that did not run,
+# an answer about a longer name).
 bi_key_answer() {
 	local t=$2 re='(^|[^[:alnum:]_-])[Kk]ey {1,2}([Nn]ot [Ff]ound|does not exist)|(^|[^[:alnum:]_-])[Nn]o such key($|[^[:alnum:]_-])'
 	case $1 in
 	0) return 3 ;;
 	124 | 137) return 2 ;;
-	125 | 126 | 127 | 255) return 1 ;;
 	esac
-	# an id can hold any of the words below; its place keeps two spaces
+	! bi_other_name "$t" "$3" || return 1
+	# the place of the id keeps two spaces
 	[ -z "$3" ] || t=${t//"$3"/}
-	case $t in
-	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate* | *[Nn]o\ such\ key\ file*) return 1 ;;
-	esac
+	! bi_no_answer "$1" "$t" || return 1
 	[[ $t =~ $re ]]
 }
 
@@ -293,6 +311,20 @@ bi_jget() {
 	[[ $1 =~ $re ]] || return 1
 	printf '%s' "${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
 }
+
+# bi_pct_x100 <percent>: the hundredths of a percent, for whole-number
+# arithmetic. It fails on all but digits with at most two decimals.
+bi_pct_x100() {
+	local a b
+	[[ $1 =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || return 1
+	IFS=. read -r a b <<<"$1"
+	b=${b}00
+	echo $((10#$a * 100 + 10#${b:0:2}))
+}
+
+# bi_rate_within <errors> <calls> <limit>: the limit in hundredths of a percent.
+# Nothing is divided, so nothing is rounded.
+bi_rate_within() { [ $(($1 * 10000)) -le $(($3 * $2)) ]; }
 
 bi_sha() { sha256sum | cut -d' ' -f1; }
 

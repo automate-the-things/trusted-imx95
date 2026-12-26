@@ -38,14 +38,24 @@ ok "bi_check, no output file: the summary counts it" out_has "$tmp/ck.log" "SUMM
 # a limit on the open files, from too low for either end of the output file to
 # enough for both: with one end only, that end must be closed again
 # shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
-LB "$tmp/ck.log" 'full=$(ulimit -Sn)
+fdcase='full=$(ulimit -Sn)
 nfd() { set -- /proc/$$/fd/*; echo $#; }
 nfd >/dev/null; a=$(nfd)
 for n in 10 11 12 13 14 15 16; do ulimit -Sn "$n"; bi_check "limit $n" true; ulimit -Sn "$full"; done
 b=$(nfd); echo "open files: $a, then $b"; [ "$a" = "$b" ]'
+LB "$tmp/ck.log" "$fdcase"
 ok "bi_check, a limit on open files: some checks do not run" out_has "$tmp/ck.log" ": not run, cannot make a file for its output"
 ok "bi_check, a limit on open files: others run" out_has "$tmp/ck.log" "PASS limit"
 ok "bi_check, a limit on open files: none stays open" [ "$RC" = 0 ]
+# a copy that does not close that one end must fail the check
+src=$(cat "$lib")
+# shellcheck disable=SC2016 # the text of lib.sh, not expanded here
+noclose=${src//'[ -z "$bi_w" ] || exec {bi_w}>&-'/:}
+ok "bi_check, mutant: the copy differs" [ "$noclose" != "$src" ]
+printf '%s\n' "$noclose" >"$tmp/noclose.sh"
+lib=$tmp/noclose.sh LB "$tmp/ck.log" "$fdcase"
+ok "bi_check, mutant: the open files were counted" out_has "$tmp/ck.log" "open files: "
+ok "bi_check, mutant: a file that stays open is found" [ "$RC" = 1 ]
 for v in 0 1; do
 	LB "$tmp/rw.log" "BI_WRITE_FAIL_OK=$v; export FAKE_CTL_FAIL=generate; bi_write_set s 2 bi-x; bi_summary t"
 	want="SUMMARY t: PASS checks=0 failed=0 critical=0"
@@ -93,6 +103,37 @@ bi_ctl() { real_bi_ctl "$@" && [ "$1 $2" != "cert get" ]; }
 	ok "certificate, no last newline: passes" [ "$RC" = 0 ]
 }
 
+# --- the error limit of the soak ------------------------------------------------
+while IFS='|' read -r pct want; do
+	# shellcheck disable=SC2016 # the code runs in the inner shell
+	ok "bi_pct_x100 '$pct': ${want:-refused}" [ "$(bash -c '. "$1"; bi_pct_x100 "$2" || echo refused' _ "$lib" "$pct" 2>&1)" = "${want:-refused}" ]
+done <<'EOF'
+0.08|8
+0.09|9
+0.5|50
+0.50|50
+1|100
+08|800
+0|0
+0.005|
+0.125|
+abc|
+.5|
+1.|
+-1|
+|
+EOF
+while IFS='|' read -r errs calls limit want; do
+	# shellcheck disable=SC2016 # the code runs in the inner shell
+	ok "bi_rate_within, $errs of $calls at $limit: $want" \
+		[ "$(bash -c '. "$1"; if bi_rate_within "$2" "$3" "$(bi_pct_x100 "$4")"; then echo passes; else echo fails; fi' _ "$lib" "$errs" "$calls" "$limit" 2>&1)" = "$want" ]
+done <<'EOF'
+1|20000|0|fails
+0|20000|0|passes
+1|200|0.5|passes
+2|200|0.5|fails
+EOF
+
 # --- the answer of a key get ----------------------------------------------------
 # One case on each line: the status of the client, the expected status, the text.
 kid=bi-tls-denied-x
@@ -126,6 +167,12 @@ cat >"$tmp/answers" <<EOF
 1|1|the page does not exist
 1|1|monkey not found
 1|1|key ${kid}2 not found
+1|1|error: no such key: ${kid}2
+1|1|key not found: ${kid}2
+1|1|key not found: ${kid}-2
+1|1|key not found: ${kid}_2
+1|1|key not found: x$kid
+1|0|key not found: "$kid".
 1|1|connect: key not found
 1|1|dial tcp: key not found
 1|1|refused: key not found
