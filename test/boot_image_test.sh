@@ -283,7 +283,16 @@ pi=$TMP_ROOT/pi
 mkdir -p "$pi"
 printf 'u-boot fixture bytes' >"$pi/u-boot.bin"
 printf 'spl fixture bytes' >"$pi/u-boot-spl.bin"
-printf 'oei fixture bytes' >"$pi/oei.bin"
+# The joined OEI: sizes that need padding after the plain OEI and at the end.
+parts=$TMP_ROOT/oei-parts
+mkdir "$parts"
+printf 'plain-oei-x' >"$parts/oei-m33-ddr.bin"
+printf 'imem-fixture1' >"$parts/fx_imem.bin"
+printf 'dmem-fixtu' >"$parts/fx_dmem.bin"
+printf 'imemqb-fi' >"$parts/fx_imem_qb.bin"
+printf 'dmemqb-fixture' >"$parts/fx_dmem_qb.bin"
+joined_oei "$pi/oei.bin" "$parts/oei-m33-ddr.bin" "$parts/fx_imem.bin" "$parts/fx_dmem.bin" \
+	"$parts/fx_imem_qb.bin" "$parts/fx_dmem_qb.bin" >"$TMP_ROOT/oei-lines"
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 uboot_pin=
 while IFS= read -r line || [ -n "$line" ]; do
@@ -296,6 +305,7 @@ done <"$LOCK"
 	done <"$ROOT/platform-image/manifest.lock"
 	echo "uboot_commit=$uboot_pin"
 	echo "platform_image_dirty=no"
+	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
 run "$SCRIPT" --collect "$TMP_ROOT/pi-in" --platform-image "$pi"
 check "platform-image: a build output whose revisions equal the locks is accepted" 0 "collected into"
@@ -331,6 +341,34 @@ pi_refused "a dirty build" "set_info platform_image_dirty yes" "platform_image_d
 pi_refused "a changed u-boot.bin byte" "printf 'X' | dd of=u-boot.bin bs=1 seek=1 conv=notrunc 2>/dev/null" "u-boot.bin: SHA-256"
 pi_refused "a SHA256SUMS with no oei.bin entry" "sha256sum u-boot.bin u-boot-spl.bin >SHA256SUMS" "no entry for oei.bin"
 pi_refused "a build output with no build-info.txt" "rm build-info.txt" "build-info.txt: missing"
+# The joined OEI: each case makes SHA256SUMS again, so only the part check can refuse it.
+resum() { sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS; }
+# put_byte <offset>: write an X over the byte of oei.bin at that offset.
+put_byte() { printf 'X' | dd of=oei.bin bs=1 seek="$1" conv=notrunc 2>/dev/null; }
+# drop_info <pattern>: remove the build-info.txt lines that start with it.
+drop_info() {
+	local line
+	while IFS= read -r line; do
+		case "$line" in "$1"*) ;; *) echo "$line" ;; esac
+	done <build-info.txt >build-info.new
+	mv build-info.new build-info.txt
+}
+zeros=$(printf '%064d' 0)
+pi_refused "a plain oei.bin" "cp '$parts/oei-m33-ddr.bin' oei.bin; resum" "the padding after the plain OEI is cut short: the file ends at 11"
+pi_refused "a plain oei.bin, padded" "{ cat '$parts/oei-m33-ddr.bin'; head -c 1 /dev/zero; } >oei.bin; resum" "the memory training firmware is missing"
+pi_refused "a build-info.txt with no part lines" "drop_info oei_part_" "no oei_part_oei line"
+pi_refused "a build-info.txt with no dmem_qb part line" "drop_info oei_part_dmem_qb=" "no oei_part_dmem_qb line"
+pi_refused "a part with another digest" "set_info oei_part_dmem 'fx_dmem.bin 33 10 $zeros'" "the dmem part has SHA-256"
+pi_refused "a changed training byte" "put_byte 52; resum" "the imem_qb part has SHA-256"
+pi_refused "a part line with a malformed offset" "set_info oei_part_imem 'fx_imem.bin 0x14 13 $zeros'" "oei_part_imem is 'fx_imem.bin 0x14 13"
+pi_refused "a part line with a malformed size" "set_info oei_part_imem 'fx_imem.bin 20 013 $zeros'" "oei_part_imem is 'fx_imem.bin 20 013"
+pi_refused "a part line with an upper-case digest" "set_info oei_part_imem 'fx_imem.bin 20 13 A${zeros#0}'" "oei_part_imem is 'fx_imem.bin 20 13 A"
+pi_refused "a part at another offset" "set_info oei_part_imem 'fx_imem.bin 24 13 $zeros'" "oei_part_imem is at offset 24, the layout puts it at 20"
+pi_refused "a first header with another size" "put_byte 12; resum" "the header at offset 12 gives imem 88 bytes"
+pi_refused "a second header with another size" "put_byte 47; resum" "the header at offset 43 gives dmem_qb 88 bytes"
+pi_refused "a byte in the padding of the plain OEI" "put_byte 11; resum" "the padding after the plain OEI is not zero"
+pi_refused "a byte in the last padding" "put_byte 79; resum" "the padding after the dmem_qb part is not zero"
+pi_refused "a trailing byte" "printf '\\0' >>oei.bin; resum" "1 bytes after the last part and its padding"
 run "$SCRIPT" --collect "$TMP_ROOT/pi3-in" --uboot "$pi/u-boot.bin"
 check "collect: --uboot outside a platform-image build output is refused" nonzero "come only from a platform-image build output"
 # make boot-image-inputs hands BI_PLATFORM_IMAGE to --platform-image, never --uboot

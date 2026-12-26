@@ -21,7 +21,7 @@ hosttools="gcc g++ make git python3 tar xz bzip2 patch perl unzip wget diffstat 
 tools=$tmp/tools
 stub=$tmp/stub
 mkdir -p "$tools" "$stub"
-for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln sh; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git date dd sha256sum ln sh head od tail wc; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 for t in $hosttools; do
@@ -162,8 +162,9 @@ case $1 in
 -e) # Every metadata query's target, in order, to $BB_LOG.meta.
 	[ -z "${BB_LOG:-}" ] || echo "${2:-}" >>"$BB_LOG.meta"
 	# u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
-	# prints none).
+	# prints none), and the machine's DDR_FIRMWARE_NAME (BB_DDR).
 	if [ "${2:-}" = u-boot-imx ]; then
+		printf 'DDR_FIRMWARE_NAME="%s"\n' "${BB_DDR-lpddr5_dmem_v1.bin lpddr5_dmem_qb_v1.bin lpddr5_imem_v1.bin lpddr5_imem_qb_v1.bin}"
 		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
 		exit 0
 	fi
@@ -291,10 +292,37 @@ done
 	# The boot container's U-Boot, SPL and OEI under the names imx-boot packs
 	# (imx-boot-tools/); BB_NOBOOT=imx-boot-tools/<name>: that one is not written.
 	mkdir -p "$d/imx-boot-tools"
-	for bf in "u-boot-$BB_MACHINE.bin-sd" "u-boot-spl.bin-$BB_MACHINE-sd" oei-m33-ddr.bin; do
-		[ "${BB_NOBOOT:-}" != "imx-boot-tools/$bf" ] || continue
+	for bf in "u-boot-$BB_MACHINE.bin-sd" "u-boot-spl.bin-$BB_MACHINE-sd"; do
 		echo "container-$bf" >"$d/imx-boot-tools/$bf"
 	done
+	# The plain OEI (11 bytes), the four training files (13, 10, 9 and 14) and
+	# the joined file, with 1 byte of padding after the OEI and 6 at the end.
+	# BB_OEI breaks the joined file; "altered <file>" changes a deployed part.
+	o=$d/imx-boot-tools
+	printf 'plain-oei-x' >"$o/oei-m33-ddr.bin"
+	printf 'imem-fixture1' >"$o/lpddr5_imem_v1.bin"
+	printf 'dmem-fixtu' >"$o/lpddr5_dmem_v1.bin"
+	printf 'imemqb-fi' >"$o/lpddr5_imem_qb_v1.bin"
+	printf 'dmemqb-fixture' >"$o/lpddr5_dmem_qb_v1.bin"
+	{
+		cat "$o/oei-m33-ddr.bin"
+		if [ "${BB_OEI:-}" = pad4 ]; then printf 'P'; else printf '\000'; fi
+		if [ "${BB_OEI:-}" = header1 ]; then printf '\016\000\000\000\012\000\000\000'; else printf '\015\000\000\000\012\000\000\000'; fi
+		cat "$o/lpddr5_imem_v1.bin" "$o/lpddr5_dmem_v1.bin"
+		if [ "${BB_OEI:-}" = header2 ]; then printf '\011\000\000\000\016\001\000\000'; else printf '\011\000\000\000\016\000\000\000'; fi
+		cat "$o/lpddr5_imem_qb_v1.bin" "$o/lpddr5_dmem_qb_v1.bin"
+		case ${BB_OEI:-} in
+		pad8) printf '\000\000\000\000\000P' ;;
+		short) printf '\000\000\000\000\000' ;;
+		*) printf '\000\000\000\000\000\000' ;;
+		esac
+		[ "${BB_OEI:-}" != trailing ] || printf '\000'
+	} >"$o/m33-oei-ddrfw.bin"
+	case ${BB_OEI:-} in
+	plain) cp "$o/oei-m33-ddr.bin" "$o/m33-oei-ddrfw.bin" ;;
+	"altered "*) printf 'X' | dd of="$o/${BB_OEI#altered }" bs=1 seek=2 conv=notrunc 2>/dev/null ;;
+	esac
+	case ${BB_NOBOOT:-} in imx-boot-tools/?*) rm "$d/${BB_NOBOOT:?}" ;; esac
 }
 EOF
 chmod +x "$stub/bitbake"
@@ -371,7 +399,7 @@ for s in "machine=$want" "distro=trusted-imx95" "SOURCE_DATE_EPOCH=1700000000" "
 done
 # The boot container's U-Boot, SPL and OEI: imx-boot's own copies, by content,
 # under the names scripts/boot-image-inputs.sh --platform-image reads.
-for c in "u-boot.bin:u-boot-$want.bin-sd" "u-boot-spl.bin:u-boot-spl.bin-$want-sd" oei.bin:oei-m33-ddr.bin; do
+for c in "u-boot.bin:u-boot-$want.bin-sd" "u-boot-spl.bin:u-boot-spl.bin-$want-sd" oei.bin:m33-oei-ddrfw.bin; do
 	f=${c%%:*}
 	expect "build: SHA256SUMS lists the boot container's $f" grep -q " $f\$" "$tmp/out/SHA256SUMS"
 	expect "build: $f holds the bytes of imx-boot-tools/${c#*:}" \
@@ -379,6 +407,18 @@ for c in "u-boot.bin:u-boot-$want.bin-sd" "u-boot-spl.bin:u-boot-spl.bin-$want-s
 done
 expect "build-info.txt records u-boot-imx's SRCREV as uboot_commit" \
 	grep -qx "uboot_commit=$(printf '%040d' 7)" "$tmp/out/build-info.txt"
+# One line for each part of the joined OEI: the file, its offset, size and digest.
+oei_line() { # <part> <file> <offset> <size> <bytes>
+	local sum
+	sum=$(printf '%s' "$5" | sha256sum)
+	grep -qx "oei_part_$1=$2 $3 $4 ${sum%% *}" "$tmp/out/build-info.txt"
+}
+expect "build-info.txt records the plain OEI" oei_line oei oei-m33-ddr.bin 0 11 plain-oei-x
+expect "build-info.txt records the imem part" oei_line imem lpddr5_imem_v1.bin 20 13 imem-fixture1
+expect "build-info.txt records the dmem part" oei_line dmem lpddr5_dmem_v1.bin 33 10 dmem-fixtu
+expect "build-info.txt records the imem_qb part" oei_line imem_qb lpddr5_imem_qb_v1.bin 51 9 imemqb-fi
+expect "build-info.txt records the dmem_qb part" oei_line dmem_qb lpddr5_dmem_qb_v1.bin 60 14 dmemqb-fixture
+expect "build-info.txt has five part lines" test "$(grep -c '^oei_part_' "$tmp/out/build-info.txt")" -eq 5
 
 # PI_DEBUG=1 adds the debug image.
 rm -rf "$tmp/d" "$tmp/out"
@@ -467,12 +507,39 @@ for bf in imx-boot.tagged Image; do
 	check "no $bf in the deploy directory: fails" nonzero "the deploy directory has no $bf"
 	expect "no $bf: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
 done
-for bf in "u-boot-$want.bin-sd" "u-boot-spl.bin-$want-sd" oei-m33-ddr.bin; do
+for bf in "u-boot-$want.bin-sd" "u-boot-spl.bin-$want-sd" m33-oei-ddrfw.bin oei-m33-ddr.bin lpddr5_dmem_qb_v1.bin; do
 	rm -rf "$tmp/d" "$tmp/out"
 	BB_NOBOOT=imx-boot-tools/$bf brun "$stub:$tools"
 	check "no imx-boot-tools/$bf in the deploy directory: fails" nonzero "the deploy directory has no imx-boot-tools/$bf"
 	expect "no imx-boot-tools/$bf: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
 done
+# A joined OEI that is not its parts in the layout fails, naming the part.
+oei_fails() { # <what> <BB_OEI> <message>
+	rm -rf "${tmp:?}/d" "${tmp:?}/out"
+	BB_OEI=$2 brun "$stub:$tools"
+	check "oei.bin, $1: fails" nonzero "$3"
+	expect "oei.bin, $1: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+}
+oei_fails "the plain file" plain "oei.bin: the padding after the plain OEI is cut short"
+oei_fails "a plain OEI altered" "altered oei-m33-ddr.bin" "oei.bin: the oei part at offset 0 differs from imx-boot-tools/oei-m33-ddr.bin"
+oei_fails "an imem file altered" "altered lpddr5_imem_v1.bin" "oei.bin: the imem part at offset 20 differs from imx-boot-tools/lpddr5_imem_v1.bin"
+oei_fails "a dmem_qb file altered" "altered lpddr5_dmem_qb_v1.bin" "oei.bin: the dmem_qb part at offset 60 differs"
+oei_fails "a first header with another imem size" header1 "oei.bin: the header at offset 12 gives imem 14 bytes, lpddr5_imem_v1.bin has 13"
+oei_fails "a second header with another dmem_qb size" header2 "oei.bin: the header at offset 43 gives dmem_qb 270 bytes, lpddr5_dmem_qb_v1.bin has 14"
+oei_fails "a byte in the padding of the plain OEI" pad4 "oei.bin: the padding after the plain OEI is not zero"
+oei_fails "a byte in the last padding" pad8 "oei.bin: the padding after the dmem_qb part is not zero"
+oei_fails "the last padding cut short" short "oei.bin: the padding after the dmem_qb part is cut short"
+oei_fails "a trailing byte" trailing "oei.bin: 1 bytes after the last part and its padding"
+# DDR_FIRMWARE_NAME names one file for each part, else nothing is built.
+ddr_fails() { # <what> <BB_DDR> <message>
+	rm -rf "${tmp:?}/d" "${tmp:?}/out"
+	BB_DDR=$2 brun "$stub:$tools"
+	check "DDR_FIRMWARE_NAME, $1: fails" nonzero "$3"
+	expect "DDR_FIRMWARE_NAME, $1: bitbake built nothing" test -z "$(bbtargets)"
+}
+ddr_fails "empty" "" "DDR_FIRMWARE_NAME is '', with no imem file"
+ddr_fails "no dmem_qb file" "a_imem.bin a_dmem.bin a_imem_qb.bin" "with no dmem_qb file"
+ddr_fails "two imem files" "a_imem.bin b_imem.bin a_dmem.bin a_imem_qb.bin a_dmem_qb.bin" "names more than one imem file (a_imem.bin, b_imem.bin)"
 # u-boot-imx's SRCREV becomes uboot_commit: none, or anything but 40 lower-case
 # hex digits, fails before bitbake builds and publishes nothing.
 rm -rf "$tmp/d" "$tmp/out"

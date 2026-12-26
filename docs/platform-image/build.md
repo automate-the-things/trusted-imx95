@@ -1,6 +1,6 @@
 # Platform image build configuration
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-26
 > Conflicts with this document are defects. Fix them here first.
 
 This page describes how the platform image is configured, built and checked. Every choice here is a provisional
@@ -433,7 +433,8 @@ writes), the kernel `Image` and the image's device tree
 `imx95-19x19-frdm-pro-trusted.dtb` ([Device tree](#device-tree)). It also publishes, by content, the
 boot container's own inputs, the copies `imx-boot` packs into `imx-boot.tagged` from the deploy directory's
 `imx-boot-tools/`: `u-boot.bin` (from `u-boot-<machine>.bin-sd`), `u-boot-spl.bin` (from
-`u-boot-spl.bin-<machine>-sd`) and `oei.bin` (from `oei-m33-ddr.bin`), the files
+`u-boot-spl.bin-<machine>-sd`) and `oei.bin` (from `m33-oei-ddrfw.bin`,
+[the joined OEI](#the-oei-and-its-memory-training-firmware)), the files
 `scripts/boot-image-inputs.sh --platform-image` reads ([boot image](../boot-container/boot-image.md)).
 A deploy directory that lacks any of these six files fails the build.
 `SHA256SUMS` lists them, so `make platform-image-verify` covers them and
@@ -460,7 +461,7 @@ with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
 `platform-image/` differs from it, untracked and ignored files included
 (`platform_image_dirty=yes`, with the sha256 of the status and diff; dirty inputs are recorded, not refused), the U-Boot
-revision (`uboot_commit`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
+revision (`uboot_commit`), the five parts of `oei.bin` (`oei_part_*`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
 a target without a real wic or rootfs image fails the build.
 
 Before it builds, the script checks what bitbake will use, not only the
@@ -497,6 +498,33 @@ build tree needs about 75 GB; `rm_work` is not enabled.
 The host-tool list in the script (gcc, g++, make, git, python3, tar, xz,
 bzip2, patch, perl, unzip, wget, diffstat, chrpath, gawk, cpio, file, socat,
 zstd, lz4c) is a working list, not Yocto's full required list.
+
+### The OEI and its memory training firmware
+
+`oei.bin` is the OEI joined with the four memory training files, the form `imx-boot` packs. NXP's recipe
+deploys only the separate files, so `platform-image/recipes-bsp/imx-mkimage/imx-boot_%.bbappend` deploys the
+joined one, `m33-oei-ddrfw.bin`, as well. Before it writes `SHA256SUMS`, the build checks `oei.bin` against the
+layout that imx-mkimage `b1f801d` gives it (`iMX95/soc.mak:236-260`):
+
+| Part | Content |
+|---|---|
+| `oei` | The plain OEI, `oei-m33-ddr.bin`, then zeros up to a multiple of 4 bytes |
+| header | The sizes of `imem` and `dmem`, two 32-bit little-endian numbers |
+| `imem`, `dmem` | The two training files |
+| header | The sizes of `imem_qb` and `dmem_qb`, in the same form |
+| `imem_qb`, `dmem_qb` | The two `qb` training files, then zeros up to a multiple of 8 bytes |
+
+- The names of the four files come from the machine's `DDR_FIRMWARE_NAME`, read before the build from
+  `bitbake -e u-boot-imx`. A value that does not name exactly one file for each part fails before bitbake
+  builds anything.
+- Each part must equal the file of its name in `imx-boot-tools/`. A missing file, a part or a header that
+  differs, padding that is not zero, or a byte after the end fails the build with the name of the part, and no
+  `SHA256SUMS` is written.
+- `build-info.txt` records each part as `oei_part_<part>=<file name> <offset> <size> <sha256>`, for `oei`,
+  `imem`, `dmem`, `imem_qb` and `dmem_qb`. The numbers are decimal, and the size of `oei` leaves its padding out.
+
+The training files are NXP's and are never committed. The check has run on test files only: no platform build
+has been run with this change yet.
 
 ## Reproducibility check (provisional)
 
