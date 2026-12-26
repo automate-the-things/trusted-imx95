@@ -5,7 +5,8 @@
 # by key-chain-test.sh for its key_import configuration (its key_exchange_req
 # is another one). Also sourced by srk-denylist-regen.sh and srk-hash-check.sh
 # for the configuration that holds an SRK table only.
-# Sets OKP_FAMILY and OKP_REVISION and defines okp_key_exchange_req_config(),
+# Sets OKP_FAMILY and OKP_REVISION for the messages, SRK_TABLE_FAMILY and
+# SRK_TABLE_REVISION for the SRK table, and defines okp_key_exchange_req_config(),
 # okp_key_import_config() and srk_table_config(), and the byte helpers u16()
 # and flip_byte() that the four message scripts read and tamper their messages
 # with; runs nothing. Test values only.
@@ -14,6 +15,9 @@
 OKP_FAMILY=mimx9596
 # shellcheck disable=SC2034
 OKP_REVISION=b0
+# The values of srk_table_config() alone.
+SRK_TABLE_FAMILY=mimx9596
+SRK_TABLE_REVISION=b0
 
 # u16 <file> <offset>: print the little-endian 16-bit value at <offset>.
 u16() {
@@ -115,8 +119,8 @@ EOF
 # srk-hash.py. All files are in the work directory.
 srk_table_config() {
 	cat <<EOF
-family: $OKP_FAMILY
-revision: $OKP_REVISION
+family: $SRK_TABLE_FAMILY
+revision: $SRK_TABLE_REVISION
 target_memory: standard
 output: unused.bin
 containers:

@@ -111,7 +111,8 @@ openssl pkey -in "$KEYS/peer.pem" -pubout -out "$KEYS/peer.pub"
 ```
 
 `scripts/ahab/okp-msg-config.sh` is sourced by the exercises and by `scripts/ahab/okp-fixed-vectors-regen.sh` and
-is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`), and defines the message configurations
+is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`) for the messages, and
+`SRK_TABLE_FAMILY` and `SRK_TABLE_REVISION` with the same values for the SRK table. It defines the message configurations
 they share and two byte helpers: `u16` prints a little-endian 16-bit value of a file, and `flip_byte` copies a file with
 one byte changed.
 

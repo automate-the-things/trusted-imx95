@@ -168,6 +168,47 @@ fuse_script_expect unreadable-known-script "scripts/ahab/hsm-sign-test.sh: canno
 rm -rf "$st"
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED (fuse-script rule)" >&2; exit 1; }
 
+# srk_table_text [<family> <revision>]: the srk_table_config text, with OKP_FAMILY
+# and OKP_REVISION set to the arguments after the file is sourced.
+srk_table_text() (
+	# shellcheck source=scripts/ahab/okp-msg-config.sh
+	. "$root/scripts/ahab/okp-msg-config.sh"
+	# shellcheck disable=SC2034 # srk_table_config must not read them
+	[ $# -eq 0 ] || { OKP_FAMILY=$1 OKP_REVISION=$2; }
+	srk_table_config srk0.pem pub
+)
+srk_table_want='family: mimx9596
+revision: b0
+target_memory: standard
+output: unused.bin
+containers:
+  - container:
+      srk_set: oem
+      used_srk_id: 0
+      srk_revoke_mask: '"'0x00'"'
+      fuse_version: 0
+      sw_version: 0
+      signer: type=file;file_path=srk0.pem
+      images: []
+      srk_table:
+        srk_array:
+          - srk0.pub
+          - srk1.pub
+          - srk2.pub
+          - srk3.pub'
+got=$(srk_table_text)
+if [ "$got" = "$srk_table_want" ]; then
+	ok "srk_table_config writes the expected text"
+else
+	bad "srk_table_config wrote: $got"
+fi
+got=$(srk_table_text other a1)
+if [ "$got" = "$srk_table_want" ]; then
+	ok "srk_table_config does not read OKP_FAMILY and OKP_REVISION"
+else
+	bad "srk_table_config with other OKP_FAMILY and OKP_REVISION wrote: $got"
+fi
+
 venv=$("$root/scripts/ahab/spsdk-venv.sh")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
