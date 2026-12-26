@@ -3,8 +3,9 @@
 > **Status: PROPOSED, pending owner approval; no step has been run on the board** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762) · Last verified: 2026-12-24
 
 **Not run, and not ready to run.** No step has been run on the board, and the steps are pending owner approval.
-Three questions of the [plan](../plans/762.md) are open and hold the run back: where the capture that the row's
-acceptance needs is stored (Q1), which key signs the quote (Q2) and where the board holds the EK certificate (Q3).
+One question of the [plan](../plans/762.md) is open and holds the run back: where the capture that the row's
+acceptance needs is stored (Q1). The key that signs the quote is the attestation key that go-xkms's enroll-01
+certifies, and the board holds the EK certificate in the TPM, at the NV index for EK certificates.
 
 The steps that take one capture of the evidence of every attestation-manifest layer on the reference board, and a
 second capture under another nonce ([plan](../plans/762.md), "Board steps"). An operator runs them by hand; CI runs
@@ -27,8 +28,8 @@ identifiers and the fuse words.
   log. By the pinned sources no stage does ([measured-boot.md](../ftpm/measured-boot.md)); no board run has confirmed
   that. The collector refuses a missing event log, so it writes no capture until the boot stages of the
   `measured-boot-chain` row (#761) measure.
-- The operator supplies the quoting key and the EK certificate as arguments. Which key and which file they are waits
-  for Q2 and Q3.
+- The operator supplies the quoting key and the EK certificate as arguments. The key is the enrolled
+  attestation key; the file is a copy of the certificate that go-xkms's endorse-01 stored in the TPM.
 
 ## Steps
 
@@ -54,9 +55,9 @@ ELE_ATTEST_CMD="<tmpfs>/ele_client attest" COLLECT_EVIDENCE_CMD="<tmpfs>/collect
 
 - `<version>`, `<handle>` and `<template>` are as step D3 of
   [device-lifecycle board validation](../device-lifecycle/board-validation.md#steps) takes them.
-- `<key>` is a key that exists; the collector creates none. Which key it is, is open: Q2.
+- `<key>` is a key that exists; the collector creates none. It is the attestation key that enroll-01 certified, named by its persistent handle.
 - `<selection>` is the registers that the `measured-boot-chain` row allots.
-- `<file>` is the EK certificate in DER. Where the board holds it, is open: Q3.
+- `<file>` is the EK certificate in DER. The operator reads it from the TPM's NV index first: `0x01C00002` for an RSA 2048 EK.
 
 The collector checks every argument before it runs a command. It then takes the enclave attestation and the EK, then
 the quote over the nonce and the public area of its key, and only then copies the event log, the IMA list and the

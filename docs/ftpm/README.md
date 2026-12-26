@@ -158,8 +158,9 @@ The file states the build selection, nothing more. It observes nothing at run ti
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
 3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock
-   enclave attestation. What it checks before it signs, and where it stores the certificate, are go-xkms's; go-xkms was
-   not read here.
+   enclave attestation. What it checks before it signs is go-xkms's. go-xkms stores the certificate in the TPM, at the
+   NV index the TCG EK Credential Profile gives the EK's type (`0x01C00002` for the RSA 2048 EK), and reads it back
+   from there at enroll-01. That write goes to the fTPM's NV store, as the EK's own does.
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
    EK, and the issued certificate no longer matches it. A full-image flash is the only way this repository provides to

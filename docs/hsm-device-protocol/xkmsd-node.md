@@ -32,7 +32,7 @@ The enclave HSM API caller is the A55 Linux user space. OP-TEE and the M7 do not
 - the transports: the board's two 1 GbE ports now, and the 10 GbE card on the Slim-SAS connector, which is not in the kit and whose documentation is missing (SPEC row `hsm-device-protocol`);
 - the hardening of the node (threat model TH15, TH17, TH23).
 
-**How xkmsd is consumed (proposed, pending owner approval):** as a tagged go-xkms release only. No copied code, no `replace` directive, no branch pin. The recipe [xkmsd_git.bb](../../platform-image/recipes-security/xkmsd/xkmsd_git.bb) pins a tag, with the commit it peels to. A new go-xkms release changes the tag, `SRCREV`, `PV` and the surface list (`public-surface/surfaces.lock`) in one commit; check B6 of `make hdp-boundary-check` fails when the list and the recipe differ. The board can also run an xkmsd built from a go-xkms commit, outside the image ([xkms-board](../xkms-board/README.md)); the rule here is for the image recipe.
+**How xkmsd is consumed:** as a tagged go-xkms release only. No copied code, no `replace` directive, no branch pin. The recipe [xkmsd_git.bb](../../platform-image/recipes-security/xkmsd/xkmsd_git.bb) pins a tag, with the commit it peels to. A new go-xkms release changes the tag, `SRCREV`, `PV` and the surface list (`public-surface/surfaces.lock`) in one commit; check B6 of `make hdp-boundary-check` fails when the list and the recipe differ. The board can also run an xkmsd built from a go-xkms commit, outside the image ([xkms-board](../xkms-board/README.md)); the rule here is for the image recipe.
 
 ## 3. Requirements
 

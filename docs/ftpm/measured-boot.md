@@ -80,9 +80,11 @@ that measures. No stage logs it.
 **Finding:** the defconfig has no TPM, TEE, `MEASURED_BOOT` or hash-log option;
 SPL loads BL31, OP-TEE and U-Boot and records nothing about them.
 
-**Closing it:** SPL would need a measuring loader that writes an event log and
-a `tpm_event_log` node into the device tree it hands OP-TEE. U-Boot has no
-such SPL feature for this container format: port work in the vendor tree.
+**Closing it:** SPL needs a measuring loader that writes an event log, and the
+log's place has to reach OP-TEE through BL31 (below). U-Boot has no such SPL
+feature for this container format: a patch on the pinned U-Boot. SPL is the first
+measuring stage of the `measured-boot-chain` row
+([plan 761](../plans/761.md), slice 7).
 
 ## TF-A BL31
 
@@ -97,10 +99,13 @@ jump to fixed addresses, and `:82-84` zero the device-tree overlay area at
 `services/spd/opteed/opteed_main.c:228-232` hands over as OP-TEE's DT. No event
 log is placed there.
 
-**Closing it:** either port a BL2 with measured boot (the imx8m pattern) so it
-measures BL31, OP-TEE and U-Boot and writes the log and its node; or put the
-same measurement into SPL (above). Both are port work on vendor code and an
-owner decision on boot-chain changes.
+**Closing it:** the measurement is SPL's (above), so no BL2 is ported; it would be
+TF-A code of this repository's own, which [SPEC.md](../SPEC.md#boundaries)
+excludes. BL31 has to pass the log's place on to OP-TEE instead of an empty
+overlay, which needs a small patch on TF-A; without one, OP-TEE takes the log at a
+build-time address (`CFG_TPM_LOG_BASE_ADDR`) only when it is built with
+`CFG_DT=n`, which nobody has tried here. Whether this repository patches TF-A is
+open ([plan 761](../plans/761.md#open-questions), Q3).
 
 ## OP-TEE OS and early TAs
 

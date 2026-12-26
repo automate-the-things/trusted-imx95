@@ -880,7 +880,9 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      hybrid ECDSA and ML-DSA pair once silicon and firmware support are
      confirmed; (c) ML-DSA only. Recommendation: (b). Source:
      `docs/secure-key-handling/algorithm-support-survey.md` §8 item 2.
-     Status: open.
+     Status: answered, (b): a hybrid pair is the default, with the ML-DSA key
+     in the enclave where its firmware offers ML-DSA
+     ([plan 764](plans/764.md#open-questions), Q7).
 176. **Is the SoC revision B0 or later?** Options: (a) the owner reads it
      from the board documentation or boot log; (b) it is read later from a
      boot log of a board the owner has booted. Recommendation: (a). Source:
@@ -890,7 +892,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      firmware 2.0.7 with the matching current library; (b) firmware 2.0.6
      with the older library, which lacks ML-DSA. Recommendation: (a). Source:
      `docs/secure-key-handling/algorithm-support-survey.md` §8 item 4.
-     Status: open.
+     Status: answered, (a): the pinned pair
+     ([plan 764](plans/764.md#open-questions), Q4).
 178. **ML-KEM on the device?** Options: (a) ML-KEM in go-xkms on the A55,
      its private key sealed by an enclave key (which breaks the SPEC row's
      rule that keys never leave the enclave in the clear); (b) no key

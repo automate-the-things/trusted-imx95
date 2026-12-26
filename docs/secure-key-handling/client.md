@@ -369,8 +369,8 @@ The library's header paths in the sysroot and the package of its storage daemon 
 **untested**.
 
 The key-store blobs belong in a directory of their own on `xkms-state`, readable only by the account the library's
-storage daemon runs as. Which account that is stays open; `xkmsd` is proposed. No image starts the daemon until it is
-named.
+storage daemon runs as. That account is `xkmsd`, the only account that may open the enclave's device node. The daemon is
+a unit of its own. No image starts it until the directory and the unit exist.
 
 ## What is left open
 

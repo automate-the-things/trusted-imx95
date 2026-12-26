@@ -55,8 +55,9 @@ B3 refuses:
 - a JSON file that cannot be parsed, because its content cannot be judged
 - any `.go` file, a `go.mod`, and a `cmd/xkmsd` directory
 
-**B5 is a notice.** Its rule is proposed and waits for the owner's approval. A breach prints a line that starts
-`NOTICE B5` and does not change the exit code.
+**B5 is a notice today.** Its rule stands: the image takes xkmsd from a tagged go-xkms release only. The check does not
+enforce it yet ([plan 759](../plans/759.md), slice 14). A breach prints a line that starts `NOTICE B5` and does not
+change the exit code.
 
 ### Output
 
