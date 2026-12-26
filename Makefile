@@ -76,7 +76,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 .PHONY: public-surface-check help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
 	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
-	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
+	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager sm-console-capture integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
@@ -277,6 +277,14 @@ integration-test-system-manager-config: ## The system-manager-config row end to 
 
 sm-toolchain-check: ## In the devcontainer image: build the System Manager with the pinned Arm toolchain, then run its real arm-none-eabi-gcc --version (needs Docker and network)
 	@$(MAKE) docker-run CMD='scripts/sm-toolchain-check.sh'
+
+# The SM_CONSOLE_* and SM_AP_CONSOLE_* variables reach the script through the environment, never expanded into its
+# shell source.
+export SM_CONSOLE_DEV SM_AP_CONSOLE_DEV SM_CONSOLE_BAUD SM_AP_CONSOLE_BAUD SM_CONSOLE_SECONDS SM_CONSOLE_STEP SM_CONSOLE_ROUTE SM_CONSOLE_CAPTURE
+
+sm-console-capture: ## Record the board's System Manager and Cortex-A55 serial consoles for a bounded time (SM_CONSOLE_DEV=, SM_AP_CONSOLE_DEV=, SM_CONSOLE_SECONDS=1..3600, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media, SM_CONSOLE_CAPTURE=<new dir>; SM_CONSOLE_BAUD=, SM_AP_CONSOLE_BAUD= optional); only receives, sends no byte to a console; an operator command, not in CI
+	@[ -n "$$SM_CONSOLE_DEV" ] && [ -n "$$SM_AP_CONSOLE_DEV" ] && [ -n "$$SM_CONSOLE_SECONDS" ] && [ -n "$$SM_CONSOLE_STEP" ] && [ -n "$$SM_CONSOLE_ROUTE" ] && [ -n "$$SM_CONSOLE_CAPTURE" ] || { echo "sm-console-capture: set SM_CONSOLE_DEV=<device>, SM_AP_CONSOLE_DEV=<device>, SM_CONSOLE_SECONDS=<1..3600>, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media and SM_CONSOLE_CAPTURE=<new dir>"; exit 2; }
+	@scripts/sm-console-capture.sh
 
 ## --- The Cortex-A secure world (docs/secure-world/build.md) ---
 
