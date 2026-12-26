@@ -233,7 +233,7 @@ event() { # event WANT...: the next events are WANT, in this order
 	done
 }
 pair() { # pair NAME GATE FIRST-STATUS FIRST-RC INSTALLS: two callers, the first held at GATE
-	local n f lines=0 locks=0
+	local n f build_installs=0 closure_installs=0
 	case_dir="$work/pair-$1"
 	venv="$case_dir/venv"
 	log="$case_dir/log"
@@ -261,9 +261,9 @@ pair() { # pair NAME GATE FIRST-STATUS FIRST-RC INSTALLS: two callers, the first
 			[ "$(cat "$case_dir/$n.out")" = "$(realpath -m "$venv")" ] || why="$why $n printed: $(cat "$case_dir/$n.out")"
 		done
 		while IFS= read -r f; do
-			case "$f" in */build-requirements.txt) lines=$((lines + 1)) ;; */requirements.txt) locks=$((locks + 1)) ;; esac
+			case "$f" in */build-requirements.txt) build_installs=$((build_installs + 1)) ;; */requirements.txt) closure_installs=$((closure_installs + 1)) ;; esac
 		done <"$log"
-		[ "$lines $locks" = "$5 $5" ] || why="$why installs: $lines and $locks, want $5 of each lock file"
+		[ "$build_installs $closure_installs" = "$5 $5" ] || why="$why installs: $build_installs and $closure_installs, want $5 of each lock file"
 		[ -x "$venv/bin/nxpimage" ] || why="$why no venv is left"
 		[ -f "$venv.lock" ] || why="$why the lock file is gone"
 	}
