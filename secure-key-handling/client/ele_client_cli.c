@@ -1,7 +1,15 @@
 /* Command-line front end of the client over the HSM library backend.
  * PROVISIONAL. Built for aarch64 by scripts/ele-lib-build.sh; this repository
  * never runs it on a board. It prints the commit state of every update, and
- * never a private key: a key is an id. usage() lists the commands and options.
+ * never a private key: a key is an id. The commands (usage() has the arguments):
+ *   gen, sign, del    generate a key, sign a message, delete a key
+ *   put, get          store a data object, print it
+ *   pub               print the public key of a key
+ *   attest            print the attestation response, or write it to two files
+ * The options, before the command:
+ *   --split-confirmed the counter split is confirmed (gen, sign, del)
+ *   --raw             bytes in place of hex (sign, get, pub, attest)
+ *   --trace-fd <fd>   one JSON line for the run to that descriptor (any command)
  * The nonce is a credential: read from the descriptor, never from argv.
  */
 /* realpath (XSI): the output-path check in attest. */
@@ -24,9 +32,9 @@
 #include "ele_secure.h"
 #include "ele_trace.h"
 
-/* The fixed reason for a refused generate or delete; how to count the
- * acknowledgement is a question open with the owner. The rule itself is in
- * docs/secure-key-handling/client.md, "Fail-closed rule". */
+/* The fixed reason for a refused generate or delete. The rule is in
+ * docs/secure-key-handling/client.md, "Fail-closed rule". Which evidence of
+ * the acknowledgement can count later is open: Q1 of docs/plans/380.md. */
 #define CTR_REASON "the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)"
 
 static int usage(void)

@@ -642,6 +642,8 @@ os.execvp(sys.argv[1], sys.argv[1:])
 	# The fail-closed rule (docs/secure-key-handling/client.md): over the shipped backend plus the
 	# fake returning HSM_NO_ERROR, gen and del exit 1, stdout is empty, and
 	# stderr names the key, "NOT rollback-protected" and the fixed reason.
+	# Which evidence of the acknowledgement can count later is open: Q1 of
+	# docs/plans/380.md.
 	ctr_reason='the pinned library cannot prove the monotonic-counter acknowledgement (fail closed)'
 	for op in "gen ecdsa-p256" "del 7"; do
 		rc=0
