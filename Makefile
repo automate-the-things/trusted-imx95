@@ -343,7 +343,7 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
 
-platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; the node is initialised and unsealed first, every netface.sh phase runs, and a step that fails fails the run, never SKIP (needs network, Go, gcc, libusb headers, openssl, ss, ip, setpriv, python3 and user namespaces; not in integration-test-platform-image)
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; the node is initialised and unsealed first, every netface.sh phase runs, and a step that fails fails the run (needs network, Go, gcc, libusb headers, openssl, ss, ip, setpriv, python3 and user namespaces; not in integration-test-platform-image)
 	@scripts/platform-image-xkmsd-netface.sh
 
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
@@ -639,7 +639,7 @@ endif
 endif
 export HDP_TREE
 
-hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): the row's facts, no wire protocol or xkmsd here, go-xkms #1521 named, xkmsd from a tagged release only
+hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): the row's facts, no wire protocol or xkmsd here, go-xkms #1521 or go-xkms#1573 named, xkmsd from a tagged release only, and the surface list holds the go-xkms release and commit the recipe pins (B6)
 	@python3 scripts/hdp-boundary-check.py "$$HDP_TREE"
 
 integration-test-hsm-device-protocol: ## Integration test of the hsm-device-protocol row: make hdp-boundary-check end to end on the repository and on a tree that breaks the row

@@ -209,6 +209,32 @@ case_run stall STUB_NF=stall XKMSD_NETFACE_ANSWER_TIMEOUT=2
 check "a daemon that keeps its PID but never answers: exits non-zero" nonzero "daemon-not-answering"
 clean stall
 
+# help_skip_ok <Makefile> <script>: the help line of the target names SKIP only
+# if a line of the script that is not a comment holds it.
+help_skip_ok() {
+	local l help=''
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in "platform-image-xkmsd-netface:"*"## "*) help=$l ;; esac
+	done <"$1"
+	if [ -z "$help" ]; then
+		echo "no help line"
+		return 1
+	fi
+	case $help in *SKIP*) ;; *) return 0 ;; esac
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l#"${l%%[![:space:]]*}"}
+		case $l in "#"*) ;; *SKIP*) return 0 ;; esac
+	done <"$2"
+	echo "the help line names SKIP, the script prints none"
+	return 1
+}
+run help_skip_ok "$ROOT/Makefile" "$sut"
+check "the help line of the target names SKIP only if the script prints it" 0
+help=$(<"$ROOT/Makefile")
+printf '%s\n' "${help/"fails the run (needs network"/"fails the run, never SKIP (needs network"}" >"$TMP_ROOT/skip.mk"
+run help_skip_ok "$TMP_ROOT/skip.mk" "$sut"
+check "negative: a help line that says never SKIP is noticed" 1 "the help line names SKIP"
+
 # The listener-posture section of docs/platform-image/xkmsd.md (plan 24 S4,
 # deviation (d)). netface_doc_ok <file> prints what the section lacks and fails.
 netface_doc_ok() {
