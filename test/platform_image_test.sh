@@ -840,6 +840,17 @@ sed -i 's/ -u -d @[$](SOURCE_DATE_EPOCH)//' "$nt/bsp/imx-system-manager/files/00
 neg "a patch that leaves a plain date call is caught" fw_date_pinned "$nt/bsp/imx-system-manager" 'imx-system-manager_%.bbappend'
 rm -rf "$nt/bsp"
 
+# imx-boot deploys the OEI joined with its memory training firmware (#376).
+oei_joined_deployed() { # bbappend
+	[ -f "$1" ] || return 1
+	# shellcheck disable=SC2016 # BitBake variables, matched as text
+	[ "$(sed -n '/^do_deploy:append() {$/,/^}$/p' "$1" |
+		grep -Fxc '    install -m 0644 ${BOOT_STAGING}/m33-oei-ddrfw.bin ${DEPLOYDIR}/${BOOT_TOOLS}')" -eq 1 ]
+}
+expect "imx-boot deploys m33-oei-ddrfw.bin (bbappend)" oei_joined_deployed "$bsp/imx-mkimage/imx-boot_%.bbappend"
+sed '/m33-oei-ddrfw/d' "$bsp/imx-mkimage/imx-boot_%.bbappend" >"$nt/imx-boot.noinstall"
+neg "an imx-boot bbappend without the install line is caught" oei_joined_deployed "$nt/imx-boot.noinstall"
+
 # OE-core's patch-status QA fails do_patch on any layer patch without an Upstream-Status
 # line; a real build stopped in imx-system-manager do_patch on the four carried
 # system-manager patches (#204).

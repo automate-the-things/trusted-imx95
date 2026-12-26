@@ -25,8 +25,12 @@
 #       each listed with its digest in D/SHA256SUMS, and D/build-info.txt
 #       recording machine, manifest_commit and every layer_<name>_commit equal
 #       to platform-image/manifest.lock, uboot_commit equal to the uboot_commit
-#       of the lock here, and platform_image_dirty=no. Anything else is
-#       refused. Without D the three are STAND-INs; --uboot is refused.
+#       of the lock here, and platform_image_dirty=no. oei.bin must be the OEI
+#       joined with its memory training firmware: build-info.txt has one line
+#       for each part (oei_part_oei, _imem, _dmem, _imem_qb and _dmem_qb, each
+#       "<file name> <offset> <size> <sha256>"), and oei.bin holds those parts
+#       in that layout and nothing else. Anything else is refused. Without D
+#       the three are STAND-INs; --uboot is refused.
 #   --m7 F: trusted-firmware's Cortex-M7 image (docs/SPEC.md); refused unless
 #       its SHA-256 is an m7_sha256 line of the lock. Without it, a STAND-IN.
 #   --ele F: the ELE firmware container, unpacked from the installer --fetch
@@ -287,11 +291,77 @@ read_kv() {
 	done <"$2"
 }
 
+# oei_bytes <file> <offset> <size>: that range of the file.
+oei_bytes() { tail -c "+$(($2 + 1))" "$1" | { head -c "$3"; cat >/dev/null; }; }
+# oei_hex <file> <offset> <size>: that range as hex digits, without spaces.
+oei_hex() {
+	local h
+	h=$(oei_bytes "$@" | od -An -v -tx1)
+	printf '%s' "${h//[[:space:]]/}"
+}
+# oei_padding <file> <total> <from> <align> <what>: zeros from <from> to the
+# next multiple of <align>, which oei_next is set to.
+oei_padding() {
+	local hex
+	oei_next=$((($3 + $4 - 1) / $4 * $4))
+	[ "$oei_next" -le "$2" ] || die "$1: the padding after $5 is cut short: the file ends at $2"
+	hex=$(oei_hex "$1" "$3" $((oei_next - $3)))
+	[ -z "${hex//0/}" ] || die "$1: the padding after $5 is not zero"
+}
+# check_oei_parts <oei.bin> <build-info.txt> <array of its lines>: the file is
+# the five recorded parts in the layout scripts/platform-image-build.sh checks
+# (check_oei): the plain OEI, zeros to 4 bytes; two little-endian 32-bit sizes,
+# imem, dmem; two sizes, imem_qb, dmem_qb; zeros to 8 bytes.
+check_oei_parts() {
+	local joined=$1 info=$2 parts="oei imem dmem imem_qb dmem_qb" part pair total at=0 hex got
+	local -n lines=$3
+	local -A off=() size=() sum=()
+	for part in $parts; do
+		[ -n "${lines[oei_part_$part]+x}" ] ||
+			die "$info: no oei_part_$part line; oei.bin is not recorded as the OEI joined with its memory training firmware; rebuild with make platform-image"
+		[[ ${lines[oei_part_$part]} =~ ^[A-Za-z0-9._+-]+\ (0|[1-9][0-9]{0,9})\ ([1-9][0-9]{0,9})\ ([0-9a-f]{64})$ ]] ||
+			die "$info: oei_part_$part is '${lines[oei_part_$part]}', not '<file name> <offset> <size> <sha256>'"
+		off[$part]=${BASH_REMATCH[1]}
+		size[$part]=${BASH_REMATCH[2]}
+		sum[$part]=${BASH_REMATCH[3]}
+	done
+	total=$(($(wc -c <"$joined")))
+	for part in $parts; do
+		case $part in imem*)
+			pair=dmem${part#imem}
+			[ $((at + 8)) -le "$total" ] ||
+				die "$joined: no header of the $part and $pair sizes at offset $at: the file ends at $total; the memory training firmware is missing"
+			hex=$(oei_hex "$joined" "$at" 8)
+			got=$((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
+			[ "$got" -eq "${size[$part]}" ] ||
+				die "$joined: the header at offset $at gives $part $got bytes, $info records ${size[$part]}"
+			got=$((16#${hex:14:2}${hex:12:2}${hex:10:2}${hex:8:2}))
+			[ "$got" -eq "${size[$pair]}" ] ||
+				die "$joined: the header at offset $at gives $pair $got bytes, $info records ${size[$pair]}"
+			at=$((at + 8))
+			;;
+		esac
+		[ "${off[$part]}" -eq "$at" ] || die "$info: oei_part_$part is at offset ${off[$part]}, the layout puts it at $at"
+		[ $((at + size[$part])) -le "$total" ] || die "$joined: the $part part is cut short: the file ends at $total"
+		got=$(oei_bytes "$joined" "$at" "${size[$part]}" | sha256sum)
+		got=${got%% *}
+		[ "$got" = "${sum[$part]}" ] || die "$joined: the $part part has SHA-256 $got, $info records ${sum[$part]}"
+		at=$((at + size[$part]))
+		case $part in
+		oei) oei_padding "$joined" "$total" "$at" 4 "the plain OEI" ;;
+		dmem_qb) oei_padding "$joined" "$total" "$at" 8 "the $part part" ;;
+		*) continue ;;
+		esac
+		at=$oei_next
+	done
+	[ "$at" -eq "$total" ] || die "$joined: $((total - at)) bytes after the last part and its padding"
+}
+
 # check_pi_build: U-Boot, SPL and OEI from the platform-image build output
 # $pidir, refused unless the source revisions that build recorded in
 # build-info.txt are the ones platform-image/manifest.lock pins (and the
-# U-Boot commit the one this lock pins), the build was clean, and each file
-# matches the build's SHA256SUMS.
+# U-Boot commit the one this lock pins), the build was clean, each file
+# matches the build's SHA256SUMS, and oei.bin is the recorded parts.
 check_pi_build() {
 	local d=$pidir pl=$root/platform-image/manifest.lock sums info k f want got
 	local -A bi=() pm=()
@@ -327,6 +397,7 @@ check_pi_build() {
 		got=$(sha "$d/$f")
 		[ "$got" = "$want" ] || die "$d/$f: SHA-256 $got differs from $sums ($want)"
 	done
+	check_oei_parts "$d/oei.bin" "$info" bi
 	given[uboot]=$d/u-boot.bin
 	given[spl]=$d/u-boot-spl.bin
 	given[oei]=$d/oei.bin
