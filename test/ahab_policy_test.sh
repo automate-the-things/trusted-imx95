@@ -32,6 +32,13 @@ printf '#!/usr/bin/env bash\n[ $# -eq 2 ] && set -- "$@" "${PC_MANIFEST:-%s}"\ne
 chmod +x "$TMP_ROOT/pc"
 POLICY="$TMP_ROOT/pc"
 
+# policy_read runs in a subshell of run, so the case prints its status and policy_err.
+# shellcheck disable=SC2016 # expanded by the inner bash
+run bash -c 'set -euo pipefail; . "$1"; rc=0; policy_read "$2" || rc=$?; echo "status=$rc err=[$policy_err]"' _ \
+	"$ROOT/scripts/ahab/policy-num.sh" "$TMP_ROOT/no-such-policy"
+check "policy_read refuses a policy file it cannot open and names it" 0 \
+	"status=1 err=[the policy file cannot be read: $TMP_ROOT/no-such-policy]"
+
 run env AHAB_OUT_DIR="$out" "$SIGN"
 check "the test container builds through sign-test.sh" 0 "verify: OK" "SRK table hash (test PKI only):"
 bin="$out/container.bin"
