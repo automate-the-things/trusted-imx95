@@ -148,7 +148,7 @@ printf 'do_install[noexec] = "1"\n' >>"$T/$GBE"
 refuses "a recipe that installs nothing and has no named artifact" "$GBE: sets do_install[noexec]"
 for f in "$FTPM" "$IMAGES/trusted-imx95-image.bb" "$IMAGES/trusted-imx95-image-debug.bb"; do
 	fresh
-	mv "${T:?}/${f:?}" "${T:?}/${f%/*}/renamed.bb" </dev/null
+	mv -f "${T:?}/${f:?}" "${T:?}/${f%/*}/renamed.bb"
 	refuses "a named recipe that is renamed: ${f##*/}" "$f: named in licence-inventory.py, but there is no such recipe"
 done
 fresh
