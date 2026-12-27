@@ -71,8 +71,8 @@ command-line tool also reaches (`tools/se_tools.c:419`). Both are run by hand.
 
 ## 3. The scanner's output
 
-The table is the output of the example above on the inputs of section 1. The exit status is 0, and 1 with
-`--strict`, because of the UNKNOWN findings.
+The table is the output of the example in [cli.md](cli.md#ele-commit-scanpy) on the inputs of section 1. The exit
+status is 0, and 1 with `--strict`, because of the UNKNOWN findings.
 
 | Finding | Name | File:line | Function or variable chain |
 |---|---|---|---|
@@ -176,7 +176,7 @@ every lookup reached UNKNOWN.
 In C sources a name outside a function is DEFINE only as a prototype or
 definition (the name followed by `(`), as an argument of a `U_BOOT_CMD` or
 `U_BOOT_SUBCMD` registration, or as the name a declaration declares
-(`extern const u8 ELE_COMMIT_REQ;`). Any other file-scope use, such as an
+(`extern const u8 ELE_COMMIT_REQ;`) or a `#define` defines. Inside the value of another macro it is UNKNOWN. Any other file-scope use, such as an
 alias `static const unsigned req = ELE_COMMIT_REQ;` or a string holding the
 command, is UNKNOWN: the code that reads it is not followed. A function name used without a call (a function
 pointer's initialiser or assignment, `&name`, an argument), at file scope or
