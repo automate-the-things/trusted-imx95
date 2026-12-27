@@ -1,6 +1,6 @@
 # DMA posture: the SMMUv3 in front of the PCIe, Ethernet and USB masters
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/dma-posture-check.py` answers one question offline: does the SoC's Arm SMMUv3 still sit between
@@ -38,7 +38,7 @@ config line it cannot parse, or a command line with an unterminated double quote
 |---|---|---|
 | `dt-smmu` | FAIL when no node is compatible with `arm,smmu-v3`, or when one is disabled (`status` other than `okay`/`ok` on it or a parent) | the SMMUv3 is probed |
 | `dt-master` | each enabled node of the master classes (below) carries an `iommus` or `iommu-map` whose phandle resolves to an enabled `arm,smmu-v3`; FAIL on neither property, a phandle to a disabled SMMU, to a node that is not an SMMUv3 or to no node (`iommu-map`), and on an `iommu-map` entry of length 0 | the master's stream IDs are translated |
-| `dt-master` (platform device) | a master that is not under a PCI bus node (an ancestor with `device_type = "pci"`), such as a USB controller, passes only by its own `iommus`; an `iommu-map` on it, or on a non-PCI ancestor, FAILS, since the kernel reads `iommu-map` only for PCI (and fsl-mc) devices | the device's stream ID is translated |
+| `dt-master` (platform device) | a master that is not under a PCI bus node (an ancestor with `device_type = "pci"`), such as a USB controller, passes only by its own `iommus`; without one it FAILS, also when it or a non-PCI ancestor has an `iommu-map`, since the kernel reads `iommu-map` only for PCI (and fsl-mc) devices | the device's stream ID is translated |
 | `dt-master` (PCI host) | a PCIe host controller or NETC bus passes only by an `iommu-map` that meets the row above; `iommus` alone on a host bridge FAILS, since it routes none of the requester IDs of the functions behind it (an `iommus` it also carries must still go to an enabled SMMUv3). The map must also cover, after `iommu-map-mask`, the requester IDs the board puts behind the host: for a PCIe host controller its root port (device 0 function 0 on the first bus of `bus-range`, default 0-0xff) and function 0 of the device on the root port's link (device 0 on the next bus); for any host, each enabled function the tree lists under it (a child with a unit address) outside the master classes. One in no entry FAILS; a listed function without `reg` FAILS; a malformed `bus-range` exits 2. An INFO line names the requester IDs the map covers | the root port, the endpoint's function 0 and every listed function are translated. Which other functions the board enumerates (more functions of a multi-function card, devices behind a switch) is not known offline: one at a requester ID outside the INFO line's list is not translated |
 | `dt-master` (PCI function) | an ENETC function under a PCI host is always checked through that host, and its own `iommus` does not count: its requester ID (from `reg`, with the host's `iommu-map-mask`) lies in one of the host's `iommu-map` entries, and that entry goes to an enabled SMMUv3 | the function's own requester ID is translated |
 | `dt-master` INFO | a master with `dma-ranges`, or a `memory-region` that is a `restricted-dma-pool`; a disabled master, which is not checked | |
@@ -99,7 +99,7 @@ on the host ([board-check.md](board-check.md#the-capture-read-only)).
 string as the boot loader passed it.
 
 A flattened `.dtb` (FDT version 17) is read with `--dtb FILE` in place of `--dt-dir`, through the FDT parser of
-`scripts/dtb-secure-window-check.py`. A blob carries `/chosen/bootargs` only when the device tree source sets it;
+`scripts/dtb-secure-window-check.py`. A built blob carries `/chosen/bootargs` only when the device tree source sets it;
 without it, and without `--cmdline`, the command line is not checked.
 
 ```sh
@@ -148,8 +148,9 @@ stream `0xd` at 3266) are outside the master classes.
   `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device
   tree has no SMMU translation for any master: the checker FAILs `dt-smmu` and every master on it. The
   image does not build it: `platform-image/conf/distro/trusted-imx95.conf` sets `KERNEL_DEVICETREE` to
-  `freescale/imx95-19x19-frdm-pro-trusted.dtb` alone, which replaces this machine list and with it
-  `-root` and every other variant. A boot loader that still loads a BSP blob is caught by the live checks
+  `freescale/imx95-19x19-frdm-pro-trusted.dtb` and takes the BSP's ten blobs, `-root` among them, out by name with
+  `KERNEL_DEVICETREE:remove`; the assignment alone does not drop them
+  ([build.md](../platform-image/build.md#device-tree)). A boot loader that still loads a BSP blob is caught by the live checks
   ([board-check.md](board-check.md)), not by the build.
 - No other `imx95*` overlay in the directory sets `smmu`, `iommu-map` or `iommus`, except
   `imx95-19x19-evk-pcie1-ep.dtso`, which only EVK device trees use (`Makefile:1023-1024`).
@@ -254,7 +255,7 @@ The verdict below is computed from the lines recorded in 4.1 and in
 | the resolved `.config` | PASS |
 
 Every blob fails, so the gate on these inputs ends in `SUMMARY platform-image-dt: FAIL` with exit 1; no recorded
-input is one a checker cannot load. The image builds and deploys one other blob,
+input is one a checker cannot load. By default the image builds and deploys one other blob,
 `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`, which has the window reservation and the
 CMA `alloc-ranges` above the window. Its one `dt-master` finding, `rcec@1,0` in no `iommu-map` entry, is the one entry of
 `platform-image/dt-open-findings.txt`. It stays a named open finding until a capture shows whether the collector issues
