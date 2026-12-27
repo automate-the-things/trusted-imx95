@@ -140,6 +140,43 @@ refuses "a LICENSE that is a variable" "$GBE: LICENSE is not an SPDX expression"
 fresh
 printf 'LICENSE:%s = "MIT"\n' "\${PN}" >>"$T/$GBE"
 refuses "a second LICENSE" "$GBE: LICENSE is set more than once"
+# second_licence <name> <line>: a second LICENSE in this form is refused, the first line stays.
+second_licence() {
+	fresh
+	printf '%s\n' "$2" >>"${T:?}/${GBE:?}"
+	refuses "$1" "$GBE: LICENSE is set more than once"
+}
+second_licence "a second LICENSE that is indented" '  LICENSE = "MIT"'
+second_licence "a second LICENSE that is exported" 'export LICENSE = "MIT"'
+second_licence "a second LICENSE over two lines" $'LICENSE = \\\n    "MIT"'
+second_licence "a second LICENSE after a function" $'do_x() {\n    true \\\n}\nLICENSE = "MIT"'
+second_licence "a second LICENSE after a python def" $'def x(d):\n    return 1\nLICENSE = "MIT"'
+second_licence "a second LICENSE that appends" 'LICENSE .= " AND MIT"'
+for line in '  LICENSE = "MIT"' 'export LICENSE = "MIT"' $'LICENSE = \\\n    "MIT"'; do
+	fresh
+	swap "$GBE" 'LICENSE = "AGPL-3.0-only"' "$line"
+	run python3 "$SCRIPT" "$T"
+	LIST=$OUT
+	has_line "the only LICENSE is read: ${line%%\"*}" "gbe-network$TAB-${TAB}MIT$TAB" "$TAB$GBE${TAB}Linux image"
+done
+# unclear_licence <name> <line>: this line beside the one LICENSE is refused, and it is named.
+unclear_licence() {
+	fresh
+	printf '%s\n' "$2" >>"${T:?}/${GBE:?}"
+	refuses "$1" "$GBE: LICENSE cannot be read because of the line: $2"
+}
+unclear_licence "a variable whose name is a variable" "\${NAME} = \"MIT\""
+unclear_licence "an unset LICENSE" "unset LICENSE"
+fresh
+swap "$GBE" 'LICENSE = "AGPL-3.0-only"' 'LICENSE ?= "AGPL-3.0-only"'
+refuses "a LICENSE that is only a default" "$GBE: LICENSE cannot be read because of the line: LICENSE ?="
+fresh
+swap "$GBE" 'LICENSE = "AGPL-3.0-only"' "LICENSE:\${PN} = \"AGPL-3.0-only\""
+refuses "a LICENSE of one package alone" "$GBE: LICENSE cannot be read because of the line: LICENSE:"
+fresh
+printf 'do_x() {\n    LICENSE = "MIT"\n}\nLICENSE[doc] = "MIT"\n' >>"$T/$GBE"
+run python3 "$SCRIPT" "$T"
+check "a function body and a flag set no LICENSE" 0 "gbe-network$TAB-${TAB}AGPL-3.0-only$TAB"
 fresh
 swap "$XKMSD" 'LICENSE = "AGPL-3.0-only"' 'LICENSE = "MIT"'
 refuses "an xkmsd LICENSE that differs from its row" "$XKMSD: LICENSE is MIT, but the row $XKMSD:SRCREV says AGPL-3.0-only"
