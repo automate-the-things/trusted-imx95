@@ -1,6 +1,6 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The design is **provisional** while the go-xkms and trusted-firmware `hsm-self-defence` rows,
@@ -118,6 +118,8 @@ A55-self-reported and stay at Rung 1.
 
 - Rung 1: **Log only.** Write the observation to the kernel log and the audit log, with the
    input name from the table. This is local to the A55, so a compromised A55 may drop it.
+   The detector built here ([a55-detector.md](a55-detector.md)) writes to neither log: it writes a record file,
+   `/run/hsd-a55/record`, and one summary line on stderr. No image installs it by default.
 - Rung 2: **Report to the M7 or to go-xkms over an existing channel.** The channel is **not
    decided** (see [Open questions](#open-questions)). The report is a hint; the M7 decides what to do with it.
 - Rung 3: **LM reset of the A55, by the M7.** The A55 only reports; it never requests the reset.

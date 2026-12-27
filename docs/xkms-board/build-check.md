@@ -1,6 +1,6 @@
 # xkms-board: checking a built xkmsd against its manifest
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page belongs to row `xkms-board` of [docs/SPEC.md](../SPEC.md).

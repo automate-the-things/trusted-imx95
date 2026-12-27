@@ -189,6 +189,7 @@
 50 test/xkms_burnin_tls_test.sh
 3 test/xkms_upgrade_test.sh
 2 test/optee_cve_check_test.sh
+1 test/optee_dt_diff_test.sh
 23 test/xkms_board_scope_test.sh
 1 test/ftpm_nv_select_test.sh
 1 test/nxpele_ro_test.sh

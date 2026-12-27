@@ -52,6 +52,12 @@ EXTRA_OEMAKE += "CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n"
 # here, so the boot container's tee.bin and the image's OP-TEE take one set.
 TRUSTED_IMX95_OPTEE_HARDENING = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
 EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_HARDENING}"
+# The measured-boot event log at a build-time address, off or on, set here only.
+# On builds OP-TEE without device-tree support; off adds no flag.
+TRUSTED_IMX95_OPTEE_EVENT_LOG = "off"
+TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[off] = ""
+TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on] = "CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000"
+EXTRA_OEMAKE += "${@bb.fatal('TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not %s' % d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) if d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) is None else d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG'))}"
 # The production gate: the conf.mk OP-TEE generated in ${B}, after its platform
 # and upstream defaults, must show each of these and each word of the NV
 # selection's TRUSTED_IMX95_OPTEE_NV_CONF, or the build stops. A pin or

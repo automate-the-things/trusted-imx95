@@ -1,6 +1,6 @@
 # References
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 > Scope: the vendor documents this repository cites, their revisions and where to get them.
 
 This page is the reader's guide to the vendor documents the design rests on. A design, ADR, issue or PR about the
@@ -30,7 +30,7 @@ CompuLab's, outside this repository.
 |---|---|---|
 | UM12527, FRDM-IMX95-PRO Board User Manual, Rev. 1.0 | all hardware rows | FRDM-IMX95-PRO board page, NXP account |
 | IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products, Rev. 8 | system-manager-config, secure-world, hsm-self-defence | i.MX 95 product page |
-| IMX95RM, i.MX 95 Applications Processor Reference Manual | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence, platform-image, secure-key-handling | held: IMX95RM Rev. 7, 9 November 2026; i.MX 95 product page, NXP account |
+| IMX95RM, i.MX 95 Applications Processor Reference Manual | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence, platform-image, secure-key-handling, pq-ahab | held: IMX95RM Rev. 7, 9 November 2026; i.MX 95 product page, NXP account |
 | UG10210, i.MX 95 Hardware Design Guide, Rev. 2.0 | none; the [threat model](../threat-model.md) cites it | i.MX 95 product page, NXP account |
 | AN14579, Secure Debug on ELE-AP based i.MX SoCs, Rev. 1.0 | secure-world, hsm-self-defence | NXP website, NXP account |
 | FRDM-IMX95-PRO design files (schematic, netlist, BOM), board revision B1 | hsm-self-defence | FRDM-IMX95-PRO board page, NXP account |
@@ -45,8 +45,9 @@ CompuLab's, outside this repository.
 | AN12973, SE051 configurations, latest | secure-key-handling | https://www.nxp.com/products/SE051 |
 | AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x, both latest | secure-key-handling, device-lifecycle | https://www.nxp.com/products/SE051, NXP secure download service |
 
-No page cites UG10163, UG10164, AN12973,
-AN13030, AN13254 or the HSM Code-Signing Journey yet; the table names the rows they are for. Which documents need an
+No page cites AN12973, AN13030, AN13254 or the HSM Code-Signing Journey yet; the table names the rows they are for.
+The [secure-world architecture](../secure-world/architecture.md) names UG10163 and UG10164 only as the source of facts
+it still misses. Which documents need an
 NXP account, and which ones NXP gives only on request, was not confirmed for the date above.
 The two links to UG10163 and UG10164 were not confirmed either: they gave "not found" to an automated request.
 
@@ -58,7 +59,7 @@ only in the documentation, or not yet.
 | Document | Files |
 |---|---|
 | UM12527 | [hdp-boundary-check.py](../../scripts/hdp-boundary-check.py) |
-| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh) and the container files beside it |
+| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh), [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py) and the container files beside them |
 | RM00284 | [the enclave client](../../secure-key-handling/client/ele_client.h), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
 | AN14861 | [okp-policy-check.py](../../scripts/okp-policy-check.py) |
 | AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py) |

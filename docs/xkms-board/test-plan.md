@@ -1,6 +1,6 @@
 # Test plan: `xkms-board`
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What is tested, where, and what no test covers. "CI" is the coverage job, which runs every `test/*_test.sh`.
@@ -35,7 +35,7 @@ The scope test is a text scan of the executable files under `scripts/xkms/` and 
 
 ## On a build host
 
-The image build does not build the binary. It is built on a host:
+The deploy installs a binary built on a host. The platform image builds its own `xkmsd` with its recipe:
 
 | What | How | In CI |
 |---|---|---|
