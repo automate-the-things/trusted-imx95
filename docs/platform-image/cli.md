@@ -73,13 +73,13 @@ Builds `trusted-imx95-image` from the pinned layers and publishes the output. `b
 the build fetches it. Needs the host tools, network and hours. The build also runs
 [`platform-image-dt-check`](#platform-image-dt-check) and publishes nothing when that fails.
 
-Script: `scripts/platform-image-build.sh [--check|--dry-run] [--repro] [DIR]`. Exit codes: 0, and 1 for every error.
-There is no `-h`. With `make`, pass the options in `ARGS`.
+Script: `scripts/platform-image-build.sh [--check|--dry-run] [--repro] [DIR]`. Exit codes: 0; 1; or
+bitbake's own code when bitbake fails. There is no `-h`. With `make`, pass the options in `ARGS`.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--check`, `--dry-run` | off | Name every missing host tool. Fetch and build nothing |
-| `--repro` | off | Build twice in separate directories, and publish only when the outputs match |
+| `--repro` | off | Build twice, in `<DIR>.repro-a` and `<DIR>.repro-b`, and publish only when the outputs match. **Both directories are emptied first.** Outputs that differ stay in `<output directory>.repro-a` and `.repro-b` |
 | `DIR` | `$PLATFORM_IMAGE_DIR`, else `<cache>/trusted-imx95/platform-image` | The build directory; outside the checkout, with no `..` |
 
 ```sh
@@ -135,16 +135,17 @@ BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} TRUSTED_IMX95_DE
 | `<image>*.manifest`, `.spdx.json` | The package list and the SBOM |
 | `Image`, `imx95-19x19-frdm-pro-trusted.dtb` | The kernel and the device tree |
 | `imx-boot.tagged` | The unsigned boot image |
-| `u-boot.bin`, `u-boot-spl.bin`, `oei.bin` | Inputs of the separate boot container build |
+| `u-boot.bin`, `u-boot-spl.bin`, `oei.bin` | Inputs of the separate boot container build. `oei.bin` holds the OEI and its memory training firmware |
 | `SHA256SUMS` | The hash of every artefact |
-| `build-info.txt` | `key=value` lines: machine, distro, targets, source commits, build time and the dirty mark |
+| `build-info.txt` | `key=value` lines: machine, distro, targets, source commits, build time, the dirty mark and the parts of `oei.bin` |
 
 `make boot-image-inputs` and the signing step take this directory as `BI_PLATFORM_IMAGE`
 ([boot-image.md](../boot-container/boot-image.md)).
 
 ### `platform-image-fetch`
 
-Checks out every layer that `platform-image/manifest.lock` pins. Fails when a commit differs. Needs network.
+Checks out every layer that `platform-image/manifest.lock` pins. Fails when a commit differs or a
+layer has local edits or extra files. Needs network.
 
 Script: `scripts/platform-image-fetch.sh [LOCK [DIR]]`. Exit codes: 0, 1.
 
@@ -160,14 +161,14 @@ make platform-image-fetch
 ### `platform-image-parse`
 
 Fetches the layers, writes the build configuration and lets bitbake parse it. Checks the machine, distro, init
-system, image features and firmware TPM selection. Builds nothing. Needs the host tools and network.
+system, image features, firmware TPM storage and endorsement key. Builds nothing. Needs the host tools and network.
 
-Script: `scripts/platform-image-parse.sh [DIR]`. Exit codes: 0, 1.
+Script: `scripts/platform-image-parse.sh [DIR]`. Exit codes: 0; 1; or bitbake's own code when bitbake fails.
 
 | Input | Type | Default | Meaning |
 |---|---|---|---|
 | `DIR` | directory | as for `platform-image-fetch` | The build directory |
-| `PLATFORM_IMAGE_PARSE_FORCE` | 0 or 1 | `0` | `1` overwrites a configuration file that differs from its template |
+| `PLATFORM_IMAGE_PARSE_FORCE` | 0 or 1 | `0` | `1` overwrites a configuration file that differs from its template. **Edits in it are lost** |
 | `TRUSTED_IMX95_FTPM_NV` | `reefs`, `rpmb` | `reefs` | With `rpmb` the debug image is skipped |
 | `BB_NUMBER_THREADS`, `PARALLEL_MAKE` | number, `-j` option | set from the CPU count | Parallel work |
 
@@ -202,7 +203,8 @@ make platform-image-kernel-config
 ### `platform-image-kernel-resolve`
 
 Resolves the kernel configuration fragments with the kernel's own tools, without bitbake. Prints `kept` or `dropped`
-for each symbol, and fails on any drop. Needs an x86_64 Linux host, network, a compiler, `flex` and `bison`.
+for each symbol, and fails on any drop. Needs network, `git`, `make`, `tar`, `gcc`, `flex` and `bison`. Without
+`--toolchain` it also needs an x86_64 Linux host and `curl`.
 
 Script: `scripts/platform-image-kernel-resolve.sh [options]`. Exit codes: 0, 1. The target passes no options.
 
@@ -252,7 +254,7 @@ make platform-image-verify OUT=.platform-image/out
 ### `platform-image-audit`
 
 Runs the verify, then for each image the root file system audit and the partition layout check, then the SBOM check.
-It goes on after a failure.
+It goes on after a failure. It has no option to accept a build with local changes: such a build fails the verify.
 
 Script: `scripts/platform-image-audit.sh OUT`.
 
@@ -327,10 +329,11 @@ Script: `scripts/platform-image-write-sd.sh --out DIR --device DEV [--image NAME
 It refuses, before it writes anything:
 
 - an image that does not match `SHA256SUMS`, or does not fit;
+- an image name that is a path or not an uncompressed `.wic`;
 - a partition, or a path that is not a block device;
 - an eMMC, an eMMC boot partition or an RPMB device;
 - a disk the kernel does not report as removable, unless it is an SD card;
-- a disk that is read-only, mounted, used as swap or busy.
+- a disk that is read-only, mounted, used as swap, held by a stacked device such as LVM or dm-crypt, or busy.
 
 Exit codes: 0 written and read back; 1 refused or a mismatch; 2 a usage error, which includes `-h` and more than one
 candidate image. Last line: `SUMMARY platform-image-write-sd: PASS|FAIL`.
@@ -402,8 +405,8 @@ options in `ARGS`.
 | `PI_TARGET_SSH_OPTS` | ssh options, split on spaces | empty | For example `-i <key file>` |
 | `PI_TARGET_PERSIST_FILE` | file | `<cache>/trusted-imx95/platform-image-target-check.persist` | The host's record of `--persist write` |
 | `--bounded-restart` | flag | off | Check that a failing xkmsd stops at its start limit |
-| `--persist write` | flag | off | Write a marker on the state partition. Reboot, then run `--persist verify` |
-| `--persist verify` | flag | off | Check that the marker is still there, and remove it |
+| `--persist write` | flag | off | Write a marker on the state partition and one in `/tmp`. Reboot, then run `--persist verify`. Refused while an earlier write is not verified |
+| `--persist verify` | flag | off | Check that the board was rebooted, that the state marker is still there and that the `/tmp` marker is gone. Remove the markers |
 
 Last line: `SUMMARY platform-image-target-check: PASS|FAIL`.
 
