@@ -318,7 +318,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
     proxy provider against a go-xkms service; (d) CST's HSM back end.
     Recommendation: (a) if go-xkms offers PKCS#11, else (b). Source:
     `docs/boot-container/signing-tool-options.md` §Questions for the owner,
-    item 3. Status: open.
+    item 3. Status: answered, (a), for both
+    signatures of a hybrid set ([plan 763](plans/763.md), slice 9).
 65. **How is the signing tool version pinned and upgraded?** Options: (a)
     exact pins with hashes, upgraded by a reviewed change that re-signs and
     re-parses a reference image; (b) a compatible-release range.
