@@ -47,9 +47,10 @@ SPSDK must hash the data the same way first.
 
 - The board acceptance needs both SRK hashes in the fuses. A fuse write is permanent: it needs the owner's approval,
   and no script or step of this repository makes it.
-- Signing with real keys needs a go-xkms release that signs with an ML-DSA key through an SPSDK signature provider.
-- Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, how the signer reaches
-  go-xkms, and what counts as a refusal by the enclave ([plan 763](../plans/763.md#open-questions)).
+- Signing with real keys goes through go-xkms's PKCS#11 module, for both signatures. It needs a go-xkms release whose
+  module signs with an ML-DSA key.
+- Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, and what counts as a refusal
+  by the enclave ([plan 763](../plans/763.md#open-questions)).
 - Not confirmed on a board: the place of the second signature, how the post-quantum SRK hash is computed, and the fuse
   words that hold it. The layout check takes the second signature to start where the first ends, as the pinned SPSDK
   3.15.0 writes it, and the hash to be the SHA-512 of the whole second table (IMX95RM §13.6.1.1, §13.6.1.3). The

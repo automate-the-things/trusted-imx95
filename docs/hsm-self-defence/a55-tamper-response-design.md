@@ -90,6 +90,12 @@ write, so that an unprivileged A55 process cannot inject a record. For an adapte
 on that path. In the board's SM configuration the M7's SCMI channels carry a CRC-32 check and the
 AP channels carry none.
 
+Meaning: the record is the board's notice and causes quarantine only. It never locks the key store beyond the A55's
+reset and never has a key deleted. Only the M7's signed request to go-xkms (its row `ele-cross-domain-lock`) does either.
+
+The M7 sends `TAMPER_ASSERTED` and `SHUTDOWN_IMMINENT` (trusted-firmware `docs/plans/50.md`, slices 1 and 5). It sends
+neither zeroisation code: in a wipe the A55 is off before a key is deleted. The parser accepts them all the same.
+
 ### Event codes
 
 | Code | Name | Meaning | Sent by |
