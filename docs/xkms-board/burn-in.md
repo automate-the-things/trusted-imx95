@@ -1,6 +1,6 @@
 # xkmsd burn-in and data-loss tests
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Scripts in `scripts/xkms/burnin/`. Every option, default and exit code is in
@@ -30,7 +30,8 @@ armed)` and exits 0.
 Test keys have ids `bi-*` and stay on the server, except those the tests delete:
 the keys of `functional.sh`, the throwaway keys of `soak.sh` and the shared ids
 of `concurrency.sh`. An interrupted `soak.sh` can leave a throwaway key on the
-server. The work directory holds ledgers (ids, hashes, ciphertexts, signatures)
+server, and `functional.sh` names in a last `clean-up:` line what it left or
+could not delete there. The work directory holds ledgers (ids, hashes, ciphertexts, signatures)
 and test certificates. The scripts also make **private test keys** there, and
 remove them. A `kill -9`, a power cut or an interruption while a key is being
 made can leave one. Keep the directory private and delete it after the run. It
@@ -79,7 +80,7 @@ count as unknown, never lost.
 
 | Script | Proves | Fails when |
 | --- | --- | --- |
-| `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, export, rotate, delete, certificates). An optional feature the daemon does not offer (algorithms, backend list, status, CA bundle, CRL) and an RSA decryption its padding policy refuses are skipped and counted as PASS | an operation errors, or one that must be refused is accepted (a signature over another payload, a changed AES tag, export of a non-exportable key, `key get` of a missing or deleted key). The export is asked for an asymmetric and for a symmetric key, both made without the flag; for the symmetric one only `not exportable` is a refusal. For the export and the `key get` only the server's own refusal counts: a timeout, a lost connection or another error fails, and so does a refused export that leaves a file. A timeout, a lost connection or a login error also fails the signature, the tag and the optional-feature checks. The left file is found only with an `xkmsctl` that runs on this host: `board-ctl.sh` removes its board directory after a failed command and downloads nothing |
+| `functional.sh` | these `xkmsctl` key and certificate operations work against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, export, rotate, delete, certificates). An optional feature the daemon does not offer (algorithms, backend list, status, CA bundle, CRL) and an RSA decryption its padding policy refuses are skipped and counted as PASS | an operation errors, or one that must be refused is accepted (a signature over another payload, a changed AES tag, export of a non-exportable key, `key get` of a missing or deleted key). The export is asked for an asymmetric and for a symmetric key, both made without the flag; for the symmetric one only `not exportable` is a refusal. For the export and the `key get` only the server's own refusal counts: a timeout, a lost connection or another error fails, and so does a refused export that leaves a file. A timeout, a lost connection or a login error also fails the signature, the tag and the optional-feature checks. The left file is found only with an `xkmsctl` that runs on this host: `board-ctl.sh` removes its board directory after a failed command and downloads nothing |
 | `soak.sh` | a steady mixed load for hours: latency p50/p95/p99, error rate, daemon RSS and descriptor growth | error rate over `--max-error-pct` (at most two decimals; any other value is a usage error), RSS growth over `--max-rss-growth-pct`, descriptor growth over `--max-fd-growth`, a daemon restart, a lost key, a refused write of the key set, no calls made, an xkmsd that does not answer or whose PID cannot be read (before the start, the soak then does not begin), fewer than two board samples, or a first or last sample without a memory size or a descriptor count (a sample that could not be taken is one) |
 | `durability.sh` | acknowledged writes survive a graceful restart and two `kill -9` | any ledger entry lost or changed (CRITICAL), a refused write, or a restart that is not proven or does not recover |
 | `powerloss.sh` | acknowledged writes survive `echo b > /proc/sysrq-trigger` (no sync). Off unless `--hard-reboot`. Does not test the eMMC's own write cache | any acknowledged write lost (CRITICAL), no write acknowledged, or a board or xkmsd that does not come back |
@@ -127,7 +128,9 @@ a `SKIP`.
 <--soak-hours>` (default 1); with `--destructive` it then runs `diskfull.sh`
 and, last, `powerloss.sh --hard-reboot`. Each gets the common options, the
 unseal file included, and its own work directory `<work>/<script>`; its output
-is kept in `<work>/<script>.log`. The suite stops after the first script that
+is kept in `<work>/<script>.log`. Give each run a new work directory:
+`functional.sh` does not start (exit 2) when the certificates of an earlier run
+are in its directory. The suite stops after the first script that
 prints a CRITICAL line and carries on after a plain FAIL. It prints
 `SUMMARY suite: PASS|FAIL|CRITICAL` and exits 0 only on PASS. `--dry-run`
 prints the plan and contacts nothing. The suite does not run `netface.sh` or
@@ -209,10 +212,14 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 ## Status
 
-The scripts' `--help` and `--dry-run` are tested. The unseal after each restart, `suite.sh` and its record are tested against a
-fake board that re-seals on every start (`test/xkms_board_tools_unseal_test.sh`).
+The scripts' `--help` and `--dry-run` are tested
+(`test/xkms_board_tools_burnin_test.sh`). The unseal after each restart is tested
+against a fake board that re-seals on every start
+(`test/xkms_board_tools_unseal_test.sh`), `suite.sh` and its record with stub
+scripts (`test/xkms_board_tools_suite_test.sh`), and `record-check.sh` on
+made-up records (`test/xkms_burnin_record_test.sh`).
 The removal of the private test keys and an interrupted `functional.sh`,
-`soak.sh` or `suite.sh` are tested against the same kind of fake board
+`soak.sh` or `suite.sh` are tested against that fake board too
 (`test/xkms_board_tools_burnin_keys_test.sh`).
 `functional.sh` has run against a local embedded keystore. `netface.sh` is
 tested against a local fake xkmsd (`test/xkms_burnin_netface_test.sh`) and
