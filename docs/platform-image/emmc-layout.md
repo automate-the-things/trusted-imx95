@@ -1,6 +1,6 @@
 # Platform image: eMMC layout
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 
 Layout status: proposed, pending owner approval. The layout is part of the image build system (#14).
 

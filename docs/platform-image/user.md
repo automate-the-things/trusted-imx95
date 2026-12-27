@@ -1,6 +1,6 @@
 # Platform image: operator guide
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide takes you from a fresh checkout to an image on a microSD card and a checked boot log. The board is the
@@ -121,7 +121,7 @@ make platform-image-write-sd OUT=.platform-image/out PI_SD_DEVICE=/dev/<disk>
 ```
 
 The command checks the image against `SHA256SUMS`, writes it and reads it back. It refuses an eMMC, a mounted disk
-and any disk that is not removable. The last line must be `SUMMARY platform-image-write-sd: PASS`. After a `FAIL`
+and any other disk that is neither removable nor an SD card. The last line must be `SUMMARY platform-image-write-sd: PASS`. After a `FAIL`
 during the write, do not boot the card.
 
 This command does not repeat the checks of step 4. It checks only the hashes.
