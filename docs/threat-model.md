@@ -27,8 +27,8 @@ SPEC row that states it, together with the section that row cites. The vendor do
 | P3 | NXP Secure Provisioning SDK (SPSDK) | Pinned by version and hash in `scripts/ahab/requirements.txt`; the link shows the repository head | https://github.com/nxp-mcuxpresso/spsdk | AHAB container signing and enclave provisioning (P2) |
 | P4 | MCUXpresso SDK documentation | "latest", version not pinned (**unconfirmed**) | https://mcuxpresso.nxp.com/mcuxsdk/latest/introduction/README.html | The M7 and M33 boot flow (P2) |
 
-The NXP documents that SPEC cites (UM12527, RM00284, AN14471, AN14861, the CST 3.1.0 guides) are accessed under
-NXP's click-through terms (P2). Whether each one is also publicly downloadable without a login was not checked:
+The NXP documents that SPEC cites (UM12527, IMX95RM, RM00284, AN14471, AN14861, the CST 3.1.0 guides) come from NXP,
+some only with an account or after its terms are accepted (P2). Whether each one is also publicly downloadable without a login was not checked:
 **unconfirmed**.
 
 ## Assets
