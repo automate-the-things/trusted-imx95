@@ -1,6 +1,6 @@
 # xkmsd on the board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
