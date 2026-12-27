@@ -147,7 +147,8 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - No test private key is ever committed; test keys are generated per run and deleted with the run's work directory
   ([signing-pipeline.md](signing-pipeline.md#how-to-run)) (proposed, not decided). Every export runs without fuse scripts, and one found
   afterwards fails the run; the ones the parser writes are deleted unread. No fuse script is ever run (proposed, not decided).
-- Test keys and their files carry a test-only marker in their names. A test-only SRK hash is never a value for a
+- Test keys and their files carry a test-only marker in their names: **not implemented yet**, the scripts name the
+  files `srk0` to `srk3`, with `vnd` or `pqc-srk` for the other test sets. A test-only SRK hash is never a value for a
   device's fuses.
 - The build recomputes the SRK table hash from the image it signed. A production build fails if that hash is on the
   deny-list of known test and example SRK hashes, or if it differs from the recorded production hash; a test build
