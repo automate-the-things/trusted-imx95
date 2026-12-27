@@ -142,23 +142,24 @@ follow `TRUSTED_IMX95_CASE_SWITCH`, which defaults off (`??= ""`) and which no i
 recipe or configuration file in the layer sets.
 
 With `TRUSTED_IMX95_CASE_SWITCH = "1"`, the task `do_case_switch_dts` (after
-`do_patch`, before `do_configure`) places the overlay next to the board device tree
+`do_patch`, before `do_configure`) places the overlay next to the board device trees
 in the kernel's `arch/arm64/boot/dts/freescale/` directory and adds the kernel's own
 overlay rule
-(`imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo`,
+(`imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro-trusted.dtb imx95-frdm-pro-case-switch.dtbo`,
 applied with `fdtoverlay` at build time, the base built with symbols), and
 `freescale/imx95-19x19-frdm-pro-case-switch.dtb` is added to `KERNEL_DEVICETREE`. The
 result is a second device tree, deployed next to the image's own
 `imx95-19x19-frdm-pro-trusted.dtb`.
 
-The overlay is applied to the stock NXP board device tree, not to the trusted one. So the
-second device tree lacks the memory reservations that the trusted one adds: the secure
-window is not reserved and the CMA pool may overlap it
-([dma-posture.md](../secure-world/dma-posture.md)).
+The overlay is applied to the trusted device tree, the image's own. So the second device
+tree carries what the trusted one adds to the NXP board device tree: the `no-map`
+reservation over the secure window, and the CMA pool's `alloc-ranges` above it
+([linux-reservations.md](../secure-world/linux-reservations.md)). The overlay changes
+neither.
 
-Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged:
-nothing from the overlay is compiled, installed or deployed, and the copy in the
-work directory is read by nothing.
+Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged. In a
+build directory that was never built with the switch on, nothing from the overlay is
+compiled, installed or deployed, and the copy in the work directory is read by nothing.
 
 Nothing selects the second file at boot: the board keeps booting its own device tree.
 Booting the second one is a manual, reversible choice of device tree at the boot
@@ -166,13 +167,20 @@ loader, made for the board check below.
 
 On a build host (the build is not run in CI):
 
-1. Put `TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` of the build directory
-   (`build/conf/` under `PLATFORM_IMAGE_DIR`). `scripts/platform-image-build.sh` does
-   not pass the variable through the environment and refuses configuration it did not
-   write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
+1. Set `PLATFORM_IMAGE_DIR` to a fresh directory of its own, used only for builds with the
+   switch on. The task does not replace an overlay rule that is already in a directory's kernel
+   source, so do not reuse one that was built with the switch on from another revision of the
+   append. Put `TRUSTED_IMX95_CASE_SWITCH = "1"` in `build/conf/auto.conf` under it.
+   `scripts/platform-image-build.sh` does not pass the variable through the environment and
+   refuses configuration it did not write unless `ALLOW_DIRTY=1`, which records the build as
+   `platform_image_dirty=yes`.
 2. `ALLOW_DIRTY=1 make platform-image`.
-3. Expect the build to stop at the device-tree gate (see [Build check](#build-check)).
-4. Remove `conf/auto.conf` before the next release build.
+3. The build runs the device-tree gate before it publishes (see [Build check](#build-check)).
+   `make platform-image-dt-check DEPLOY=<deploy directory>` runs the gate again on its own. Give it
+   BitBake's deploy directory: the published output does not hold the second device tree.
+4. Never build a release in that directory, not even with `conf/auto.conf` removed. With the
+   switch on, `imx95-19x19-frdm-pro-trusted.dtb` also carries the symbols node (`__symbols__`),
+   and the overlay rule stays in that directory's kernel source.
 
 ### Build check
 
@@ -180,18 +188,34 @@ On a build host (the build is not run in CI):
 directory before it publishes anything. A finding ends the build with nothing published, and
 nothing skips the gate.
 
-**Switch on.** The second device tree has the stock board device tree's findings, because the
-overlay changes no memory reservation: the secure window is not reserved and the CMA pool can
-overlap it. So the build is expected to stop at the gate and publish no image. This follows
-from reading the scripts and the device-tree sources; it was not checked by a build. The switch
-cannot give a releasable image until the overlay is applied to the trusted device tree.
+**Switch on.** A build of the production image (`make platform-image`, no `PI_DEBUG`) from commit
+`41c542f0` with the switch on passed the gate and published. The build's own gate run and
+`make platform-image-dt-check` on the same deploy directory both ended
+`SUMMARY platform-image-dt: PASS (6 dtb, 12 checker runs, 0 failed, 0 unreadable)`. The six are
+the two device trees, `imx95-19x19-frdm-pro-trusted.dtb` and
+`imx95-19x19-frdm-pro-case-switch.dtb`, each under its own name and its two link names.
+
+For the second device tree:
+
+- The secure window passes: `PASS reservation` on `/reserved-memory/sm-secure@8a000000`,
+  `PASS coverage` on `0x8A000000-0x8DFFFFFF`, and `PASS pool` on `/reserved-memory/linux,cma`
+  at `0x8E000000-0xFEFFFFFF`.
+- `rcec@1,0` is reported as `INFO open`, not as a FAIL, as on the trusted device tree: it is a
+  named open finding ([dma-posture.md](../secure-world/dma-posture.md)).
+- Decompiled with `dtc`, it differs from the trusted device tree only in the overlay's pin
+  group, the GPIO2 pin control properties and the GPIO2 line names, where bit 24 is `case-open`.
+- It is in the deploy directory only. It is not in the published output and not in the image's
+  boot partition, so booting it means copying it to the boot medium by hand.
+
+The build is recorded as `platform_image_dirty=yes`, because the switch is set in
+`conf/auto.conf`. It is not a release build.
 
 **Switch off.** `KERNEL_DEVICETREE` holds `imx95-19x19-frdm-pro-trusted.dtb` only, and no
 case-switch device tree is built or deployed.
 
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
-`SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
-other file in the layer naming the overlay or the variable),
+`SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, exactly one overlay rule
+and its `dtb-` line in the task, no other file in the layer naming the overlay or the variable),
 and compiles the overlay alone with `dtc`. The toolchain image installs `dtc` and sets
 `REQUIRE_DTC=1`, so there the compile is required: a missing `dtc` fails the test, and
 so does an overlay `dtc` cannot compile (the test also shows `dtc` refusing a copy
@@ -214,8 +238,8 @@ the overlay:
 
 ## What is not done
 
-- The second device tree is not expected to pass the image gate ([Build check](#build-check)),
-  and no board has booted it. The default build neither builds nor selects it: the overlay
+- The second device tree passes the image gate ([Build check](#build-check)),
+  but no board has booted it. The default build neither builds nor selects it: the overlay
   source is in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. An
   overlay needs the base device tree's symbols to resolve `&scmi_iomuxc` and `&gpio2`, so it
   is applied at build time onto a base built with symbols.

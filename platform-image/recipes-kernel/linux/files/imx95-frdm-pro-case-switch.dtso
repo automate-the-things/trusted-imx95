@@ -3,8 +3,9 @@
  * The case-open switch of the FRDM-IMX95-PRO (issue #307, part of #26 and
  * #283; docs/hsm-self-defence/case-switch.md).
  *
- * Source only: this file is not in any SRC_URI, and nothing builds or applies
- * it. Applying it is a later slice.
+ * Built only with TRUSTED_IMX95_CASE_SWITCH = "1" (linux-imx_%.bbappend), and
+ * applied at build time onto the image's own device tree,
+ * imx95-19x19-frdm-pro-trusted.dtb.
  *
  * Written against the board device tree imx95-19x19-frdm-pro.dts of
  * nxp-imx/linux-imx at tag lf-6.18.37-2.1.0 (platform-image/manifest.lock),
