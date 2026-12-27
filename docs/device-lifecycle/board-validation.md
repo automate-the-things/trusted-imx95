@@ -91,12 +91,10 @@ EK of the bundle. A passing capture is no evidence that go-xkms accepts the bund
 enclave call and `tpm2_readpublic`, has the stand-in control plane's `endorse` accept each passing bundle, and checks
 failing captures for each of the five checks. These rules have no failing capture:
 
-- `bundle`: another key set at the top level or in `ftpm_ek`; an attestation object or `ftpm_ek` that is not a JSON
-  object; an integer `version` other than 1 (the capture has `true`); a signed region that is not base64url, and
-  base64url that is not canonical; an empty signed region; a bundle that is not UTF-8.
-- `d3-args.txt`, read by `bundle` and `ek`: not UTF-8, a repeated key, a missing key.
-- `nonce`: more than one line in `d3-nonce.hex`; a bundle object without an attestation object; a `verifier_nonce`
-  or signed region that is not base64url.
-- `ek`: a bundle object without an `ftpm_ek` object; an `ftpm_ek.public` that is not base64url; a template in
-  `d3-args.txt` that the collector does not take.
-- `fuses-unchanged`: a reading that is not ASCII, and one that is present but not a regular file.
+- `bundle`: a signature or signed region that is not canonical, a signed region that is not base64url, an empty
+  signed region; a bundle that is not UTF-8.
+- `d3-args.txt`, read by `bundle` and `ek`: not UTF-8.
+- `nonce`: a missing `d3-nonce.hex`; a `verifier_nonce` that is not base64url; a signed region that is not canonical
+  unpadded base64url.
+- `ek`: a missing `d3-ek.tss`; an `ftpm_ek.public` that is not canonical unpadded base64url.
+- `fuses-unchanged`: a reading that is present but not a regular file.
