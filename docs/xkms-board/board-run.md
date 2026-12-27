@@ -1,6 +1,6 @@
 # The xkmsd board run
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The host and board steps of row 382's plan (`docs/plans/382.md`, "Host and

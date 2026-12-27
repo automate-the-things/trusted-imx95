@@ -1,6 +1,6 @@
 # Run xkmsd on the board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide is for the operator who builds, installs and maintains xkmsd, the
@@ -40,7 +40,8 @@ comes with a new image; see
 
 Build host:
 
-- bash, git and network access to the go-xkms repository;
+- bash, git and network access to the go-xkms repository and to the Go module
+  proxy and checksum database (`proxy.golang.org`, `sum.golang.org`);
 - the Go release named by `go_pin` in `scripts/xkms/xkmsd-build.sh`; the build
   refuses any other;
 - ssh key login to the board as root. The scripts never ask for a password.
