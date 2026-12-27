@@ -64,7 +64,7 @@ same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothin
 | Argument | Verdict | Why |
 |---|---|---|
 | `iommu.passthrough=1` (`on`, `y`, any value the kernel reads as true) | FAIL | the default domain becomes passthrough |
-| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU. The pinned kernel reads `iommu=` on x86 only, so on this SoC the argument sets nothing; the check still refuses a command line that asks for it |
+| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU. The pinned kernel reads `iommu=` on x86 (`arch/x86/kernel/pci-dma.c:170`) and powerpc (`arch/powerpc/kernel/prom_init.c:803`), and neither `arch/arm64` nor `drivers/iommu` reads it, so on this SoC the argument sets nothing; the check still refuses a command line that asks for it |
 | `iommu.strict=0` (any false value) | FAIL | lazy invalidation: a device keeps reaching unmapped pages until the next flush |
 | `arm-smmu-v3.disable_bypass=0`, `arm_smmu_v3.disable_bypass=0` (any false value, either spelling) | FAIL | it asks the driver to let unconfigured stream IDs bypass translation. The SMMUv3 driver of the pinned kernel has no such parameter, so it sets nothing there; the check still refuses it |
 | any other argument naming `iommu`, `smmu`, `swiotlb` or `dma` | INFO | |
@@ -148,9 +148,10 @@ stream `0xd` at 3266) are outside the master classes.
   `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device
   tree has no SMMU translation for any master: the checker FAILs `dt-smmu` and every master on it. The
   image does not build it: `platform-image/conf/distro/trusted-imx95.conf` sets `KERNEL_DEVICETREE` to
-  `freescale/imx95-19x19-frdm-pro-trusted.dtb` alone, which replaces this machine list and with it
-  `-root` and every other variant. A boot loader that still loads a BSP blob is caught by the live checks
-  ([board-check.md](board-check.md)), not by the build.
+  `freescale/imx95-19x19-frdm-pro-trusted.dtb`, and its `KERNEL_DEVICETREE:remove` line drops `-root` and the other
+  device trees of this machine list. The assignment alone does not drop them, because the machine file adds them with
+  an `:append` ([build.md](../platform-image/build.md#device-tree)). A boot loader that
+  still loads a BSP blob is caught by the live checks ([board-check.md](board-check.md)), not by the build.
 - No other `imx95*` overlay in the directory sets `smmu`, `iommu-map` or `iommus`, except
   `imx95-19x19-evk-pcie1-ep.dtso`, which only EVK device trees use (`Makefile:1023-1024`).
 
@@ -160,8 +161,9 @@ stream `0xd` at 3266) are outside the master classes.
 `CONFIG_IOMMU_DEFAULT_PASSTHROUGH`, `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY` or
 `CONFIG_DMA_RESTRICTED_POOL`, so the kernel's defaults apply (translated, strict on arm64).
 
-**Kernel arguments from meta-imx.** The machine file, `meta-imx-bsp/conf/machine/include/imx95-evk.inc`
-which it requires, `meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-bsp/u-boot/` add no
+**Kernel arguments from the BSP layers.** The machine file, `conf/machine/include/imx95-evk.inc` of meta-freescale
+(at `layer_meta_freescale_commit` of `platform-image/manifest.lock`), which it requires, and in meta-imx
+`meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-bsp/u-boot/` add no
 kernel argument (no `APPEND`, `bootargs` or IOMMU setting). The command line then comes from U-Boot's
 board environment: in uboot-imx at the commit `boot-container/inputs.lock` pins, `mmcargs` and `netargs` of
 `board/nxp/imx95_frdm/imx95_frdm.env:81` and `:105` set `bootargs`, and the file names no IOMMU argument. A saved
