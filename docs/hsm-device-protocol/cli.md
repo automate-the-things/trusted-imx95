@@ -1,6 +1,6 @@
 # hsm-device-protocol: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 go-xkms defines the device protocol; this repository only builds and runs its server. The questions still open are
@@ -11,7 +11,7 @@ tracked in go-xkms#1573. The commands below check that the repository stays on i
 |---|---|---|
 | [`make hdp-boundary-check`](#make-hdp-boundary-check) | host | Check that a tree keeps the boundary |
 | [`hdp-boundary-check.py`](#hdp-boundary-checkpy) | host | The script behind that target |
-| [`make integration-test-hsm-device-protocol`](#make-integration-test-hsm-device-protocol) | host | Test the target on a good tree and on a broken one |
+| [`make integration-test-hsm-device-protocol`](#make-integration-test-hsm-device-protocol) | host | Test the target on a good tree and on broken ones |
 
 ## make hdp-boundary-check
 
@@ -45,7 +45,7 @@ build downloaded can fail the check, and a link to a directory ends the run with
 | B2 | the [references list](../references/README.md) has UM12527, and its missing documents name the 10 GbE expansion card documentation and this row | Restore the entry |
 | B3 | the tree holds no wire protocol and no server source, as listed below | Move the file to go-xkms |
 | B4 | every `.md` file under `docs/hsm-device-protocol/` names go-xkms#1573 or go-xkms #1521 | Name it on the page |
-| B5 | every xkmsd recipe fetches go-xkms at a release tag: a literal `tag=`, no `branch=`, and no `AUTOREV` in `SRCREV` | Nothing; see below |
+| B5 | every xkmsd recipe fetches go-xkms at a release tag: a literal `tag=`, no `branch=`, and no `AUTOREV` in `SRCREV`. A fetch entry that cannot be resolved fails. A tree with no xkmsd recipe passes, and the line says so | Name the release tag in the recipe |
 | B6 | `public-surface/surfaces.lock` names the same release tag and commit as the recipe, in `hdp_device_side_release` and `hdp_device_side_commit`; both are `none` when no recipe has a tag. No key is there twice | Update the lock file ([guards](../public-surface-stability/README.md#guards)) |
 
 B3 refuses:
@@ -55,24 +55,20 @@ B3 refuses:
 - a JSON file that cannot be parsed, because its content cannot be judged
 - any `.go` file, a `go.mod`, and a `cmd/xkmsd` directory
 
-**B5 is a notice today.** Its rule stands: the image takes xkmsd from a tagged go-xkms release only. The check does not
-enforce it yet ([plan 759](../plans/759.md), slice 14). A breach prints a line that starts `NOTICE B5` and does not
-change the exit code.
-
 ### Output
 
-One line for each rule, `ok <title>` or `FAIL <title>`, in the order B1, B2, B3, B4, B6, B5. Each fault follows as an
-indented `- <fault>` line. The last line starts `hdp-boundary-check: OK` when the enforced rules hold. Otherwise it gives
-the number of enforced rules that fail.
+One line for each rule, `ok <title>` or `FAIL <title>`, in the order B1 to B6. Each fault follows as an
+indented `- <fault>` line. The last line starts `hdp-boundary-check: OK` when all six rules hold. Otherwise it gives the
+number of rules that fail.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Every enforced rule holds |
-| 1 | One or more enforced rules fail |
+| 0 | Every rule holds |
+| 1 | One or more rules fail |
 | 2 | Usage, a tree that cannot be read, or a link to a directory in the tree |
 
 ## make integration-test-hsm-device-protocol
 
-It runs `make hdp-boundary-check` on this repository, which must pass, and on a small tree with a protocol schema, which
-must fail. It also checks that `HDP_TREE` is used as a path and never run as a command. It takes no variable and writes only
+It runs `make hdp-boundary-check` on this repository, which must pass, and on two small trees, which must fail: one with a
+protocol schema and one whose recipe fetches go-xkms without a tag. It also checks that `HDP_TREE` is used as a path and never run as a command. It takes no variable and writes only
 temporary files. It exits 0 when all cases pass; `make` returns 2 otherwise.

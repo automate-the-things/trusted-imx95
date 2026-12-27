@@ -38,8 +38,6 @@ OTHER_ARTIFACTS = {"platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb":
 # The recipe that is listed through its pin, and the key of that pin.
 PINNED_RECIPE = pin_licences.XKMSD
 PINNED_KEY = f"{PINNED_RECIPE}:SRCREV"
-# Any assignment to LICENSE, also one for a single package or with an operator such as :append.
-LICENSE = re.compile(r"LICENSE(?::[^\s=]+)?\s*(?:\?\?|[?:+.])?=\s*(.*?)\s*")
 # BitBake skips the task for any value of the flag that is not empty.
 NO_INSTALL = re.compile(r"do_install\[noexec\]\s*(?:\?\?|[?:+.])?=")
 QUOTED = re.compile(r"\"([^\"]*)\"|'([^']*)'")
@@ -88,9 +86,13 @@ def pin_entries(root):
 
 def recipe_licence(lines):
     """The licence that the lines of a recipe state, and what is wrong with it."""
-    values = [match[1] for line in lines if (match := LICENSE.fullmatch(line))]
-    if len(values) != 1:
-        return "", "LICENSE is set more than once" if values else "no LICENSE line"
+    values, unclear = pin_licences.recipe_values(lines, "LICENSE")
+    if len(values) > 1:
+        return "", "LICENSE is set more than once"
+    if unclear:
+        return "", f"LICENSE cannot be read because of the line: {unclear}"
+    if not values:
+        return "", "no LICENSE line"
     quoted = QUOTED.fullmatch(values[0])
     licence = (quoted[1] or quoted[2] or "").strip() if quoted else ""
     if not pin_licences.EXPRESSION.fullmatch(licence):

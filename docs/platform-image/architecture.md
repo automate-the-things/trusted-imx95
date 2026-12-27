@@ -1,6 +1,6 @@
 # platform-image — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page gives the design of the SPEC row [`platform-image`](../SPEC.md#features), whose status is `in progress`. A fact
@@ -153,6 +153,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 ### Updates and rollback
 
+These rules are not met yet: the image has no update path ([Missing](#missing)).
+
 - An update's signature is verified before anything is written to the device. The device first checks the release
   statement, which is hybrid by default, and then the updater, RAUC, checks its bundle. The update signing key is held
   in go-xkms's hardware, signs updates only, and is separate from the SRK keys. An update is signed and not encrypted;
@@ -178,7 +180,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Irreversible steps
 
 - Committing a version floor (`ahab_commit`) happens only after the new image has booted and been marked good, never
-  at install time, and never automatically or from a script without the owner's explicit approval
+  at install time, never automatically and never from a script, and each commit needs the owner's explicit approval
   ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (open:
   [Version floor commit](#open-questions)).
 - `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known. A

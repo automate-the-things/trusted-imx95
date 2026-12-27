@@ -1,0 +1,17 @@
+# The licences that a dependency may have. make licence-check reads this file; docs/sbom/README.md describes it.
+#
+# allow <identifier>
+#   One SPDX licence or exception identifier, with one space before it. It is compared as exact text.
+#
+# except<TAB><dependency><TAB><licence expression><TAB><scope><TAB><where linked><TAB><approval><TAB><reason>
+#   One dependency whose licence is not allowed above. One tab separates the fields, and no field is empty.
+#   The dependency and the expression are columns 1 and 3 of make licence-inventory. The approval is the owner's.
+#   Each exception needs the owner's approval before it is added.
+
+allow MIT
+allow BSD-2-Clause
+allow BSD-3-Clause
+allow Apache-2.0
+allow ISC
+# MPL-2.0 is for file-level use: the licensed files stay separate and under their own licence.
+allow MPL-2.0

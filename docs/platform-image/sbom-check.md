@@ -57,8 +57,11 @@ between the two records, not a checker fault.
 Which licences the device may ship (for example GPL-3.0 code on a device whose
 boot chain is locked) is an open question for the owner, for the
 platform-image row of the specification's [Features](../SPEC.md#features)
-table. The check never FAILs on a licence identifier; it lists the facts that
-answer needs.
+table. [`docs/licence-allowlist`](../licence-allowlist) now holds the allowed
+identifiers, and [`make licence-check`](../sbom/README.md#the-check) compares
+them with the licences of the dependencies. An exception still needs the owner.
+The check on this page never FAILs on a licence identifier; it lists the facts
+that answer needs.
 
 ## OE-core graph shape
 
