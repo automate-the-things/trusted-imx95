@@ -1,11 +1,15 @@
-/* Minimal key-store client over the enclave HSM API: key generate, sign,
- * delete (docs/secure-key-handling/client.md). The caller is the Linux A55
- * side (the owner's decision).
+/* Minimal key-store client over the enclave HSM API
+ * (docs/secure-key-handling/client.md). The caller is the Linux A55 side (the
+ * owner's decision). The operations:
+ *   - generate a key, sign with it, delete it;
+ *   - store a data object, retrieve it;
+ *   - read the public key of a key.
  *
  * The client reaches the library through an ops table, so the policy below runs
- * on the host against a stub. Binding the table to the library's real calls is
- * left open (client.md, "What is left open"). No key material crosses this
- * interface: a key is a numeric id, and sign returns a signature only.
+ * on the host against a stub. ele_hsm_backend.c binds the table to the
+ * library's real calls. No key material crosses this interface: a key is a
+ * numeric id, sign returns a signature only, and the public key read returns
+ * the public coordinates X and Y only. A data object is data, never a key.
  */
 #ifndef ELE_CLIENT_H
 #define ELE_CLIENT_H
