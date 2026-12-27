@@ -369,6 +369,43 @@ pi_refused "a second header with another size" "put_byte 47; resum" "the header 
 pi_refused "a byte in the padding of the plain OEI" "put_byte 11; resum" "the padding after the plain OEI is not zero"
 pi_refused "a byte in the last padding" "put_byte 79; resum" "the padding after the dmem_qb part is not zero"
 pi_refused "a trailing byte" "printf '\\0' >>oei.bin; resum" "1 bytes after the last part and its padding"
+# A range of oei.bin that cannot be read. A tail first on PATH fails, or gives
+# only READ_KEEP bytes, for the range at READ_AT; an od first on PATH gives its
+# digits and fails.
+readbin=$TMP_ROOT/readbin
+mkdir -p "$readbin"
+cat >"$readbin/tail" <<'SH'
+#!/bin/bash
+if [ "${2:-}" = "+$((READ_AT + 1))" ]; then
+	case "$READ_CASE" in
+	fail) exit 1 ;;
+	short) "$REAL_TAIL" "$@" | { head -c "$READ_KEEP"; cat >/dev/null; }; exit 0 ;;
+	esac
+fi
+exec "$REAL_TAIL" "$@"
+SH
+cat >"$readbin/od" <<'SH'
+#!/bin/bash
+"$REAL_OD" "$@" || exit 1
+[ "$READ_CASE" != od ]
+SH
+chmod +x "$readbin/tail" "$readbin/od"
+# read_refused <what> <READ_CASE> <READ_AT> <READ_KEEP> <message>
+read_refused() {
+	rm -rf "${TMP_ROOT:?}/read-in"
+	run env READ_CASE="$2" READ_AT="$3" READ_KEEP="$4" REAL_TAIL="$(command -v tail)" REAL_OD="$(command -v od)" \
+		PATH="$readbin:$PATH" "$SCRIPT" --collect "$TMP_ROOT/read-in" --platform-image "$pi"
+	check "platform-image: $1 is refused" nonzero "$pi/oei.bin: $5"
+	expect "platform-image: $1 leaves no inputs.txt" [ ! -e "$TMP_ROOT/read-in/inputs.txt" ]
+}
+read_refused "a failed read of the padding of the plain OEI" fail 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a failed read of the first header" fail 12 0 "the header at offset 12 could not be read"
+read_refused "a failed read of the last padding" fail 74 0 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an empty read of the padding of the plain OEI" short 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a short read of the first header" short 12 4 "the header at offset 12 could not be read"
+read_refused "a short read of the second header" short 43 7 "the header at offset 43 could not be read"
+read_refused "a short read of the last padding" short 74 3 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an od that fails after its digits" od 0 0 "the padding after the plain OEI at offset 11 could not be read"
 run "$SCRIPT" --collect "$TMP_ROOT/pi3-in" --uboot "$pi/u-boot.bin"
 check "collect: --uboot outside a platform-image build output is refused" nonzero "come only from a platform-image build output"
 # make boot-image-inputs hands BI_PLATFORM_IMAGE to --platform-image, never --uboot
@@ -506,6 +543,19 @@ swap_collect "$TMP_ROOT/swap-ok" none
 check "collect: ELE and M7 copies equal to their pins are collected" 0 "collected into"
 expect "collect: inputs.txt lists the pinned ELE and M7 copies as real" \
 	[ "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'ele.bin real')" -eq 1 -a "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'm7_image.bin real')" -eq 1 ]
+
+# The files of a platform-image build output, against its SHA256SUMS.
+for spec in "u-boot.bin u-boot.bin" "u-boot-spl.bin spl.bin" "oei.bin oei.bin"; do
+	read -r f nm <<<"$spec"
+	rm -rf "${TMP_ROOT:?}/swap-pi"
+	cp -R "$pi" "$TMP_ROOT/swap-pi"
+	run env SWAP_NAME="$nm" REAL_CP="$(command -v cp)" PATH="$swapbin:$PATH" "$SCRIPT" \
+		--collect "$TMP_ROOT/swap-pi-$nm" --platform-image "$TMP_ROOT/swap-pi"
+	check "collect: a $f copy that differs from the checked source is refused" nonzero \
+		"$TMP_ROOT/swap-pi/$f: SHA-256" "of the copy differs from $TMP_ROOT/swap-pi/SHA256SUMS"
+	left=$(ls -A "$TMP_ROOT/swap-pi-$nm" 2>/dev/null || true)
+	expect "collect: a refused $f copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
 
 # --- a copy that fails removes what the collection wrote ---
 # A cp first on PATH writes part of $FAIL_NAME and exits 1 (a full disk, an
