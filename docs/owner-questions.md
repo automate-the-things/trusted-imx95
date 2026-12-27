@@ -1481,7 +1481,9 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      (b) the System Manager; (c) nobody in production. Recommendation: (b)
      or (c) for production builds, (a) for development builds. Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 6.
-     Status: open.
+     The System Manager or nobody in production; a development build may leave
+     them with Linux ([SPEC.md](SPEC.md), `debug-port-pin-ownership` row).
+     Status: answered.
 290. **Does Linux keep its enclave and V2X access?** Options: (a) keep; (b)
      move to the M7 or secure world, once no non-secure boot stage is shown
      to need it. Decided together with question 189. Source:

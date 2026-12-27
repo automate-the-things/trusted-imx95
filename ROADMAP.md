@@ -43,6 +43,8 @@ None.
 
 ## Later
 
+- **boot-container-verification** — the second container verified before any of it runs, held by a build check and a board check — issue #900 — open
+- **debug-port-pin-ownership** — the debug-port pins kept with the System Manager or unowned in production, held by a build check — issue #901 — open
 - **pq-ahab** — hybrid SRK signing of AHAB containers — issue #763 — blocked: the PQC SRK hash fuse, deferred to the v1 release candidate
 - **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` — issue #885 — open
 
