@@ -62,9 +62,9 @@ FUSE_FORM = "word <n>: 0x<8 hex digits>"
 BYPASS = "No TPM chip found, activating TPM-bypass!"
 KERNEL_IMA_TPM = re.compile(r"\b(?:ima|tpm)", re.IGNORECASE)
 # PID 1's line after it wrote the policy (systemd src/core/ima-setup.c). PID 1
-# does this before journald runs, so the line is in the kernel log. The pinned
-# systemd source could not be read where this check was written, so the text is
-# unconfirmed: a dmesg without it makes the check UNKNOWN, not FAIL.
+# does this before journald runs, so the line is in the kernel log. The text is that
+# of systemd v259.5 src/core/ima-setup.c:86, not seen on a board: a dmesg
+# without it makes the check UNKNOWN, not FAIL.
 POLICY_PATH = "/etc/ima/ima-policy"
 POLICY_LOADED = "loaded the IMA custom policy " + POLICY_PATH
 # One hook, two names: a policy may say FILE_MMAP, the kernel reads it back as
@@ -221,7 +221,7 @@ def check_policy(capture, extra):
         raise Failed(f"{len(got)} rules read back, not the {len(want)} rules of ima-policy in order")
     if not any(POLICY_LOADED in line for line in read_text(capture, "dmesg")):
         raise Unknown(f"policy as ima-policy, but dmesg has no '{POLICY_LOADED}' "
-                      "(the line's text is unconfirmed)")
+                      "(the line's text has not been seen on a board)")
     return f"{len(want)} rules as ima-policy; dmesg: '{POLICY_LOADED}'"
 
 
