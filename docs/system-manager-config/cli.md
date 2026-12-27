@@ -3,8 +3,8 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-This page lists every command that builds or checks NXP's System Manager (SM) configuration: arguments, flags,
-environment variables, defaults, output and exit codes. What the build does step by step, and why, is in
+This page lists every command that builds or checks NXP's System Manager (SM) configuration, and the command that
+records the board's two serial consoles: arguments, flags, environment variables, defaults, output and exit codes. What the build does step by step, and why, is in
 [build.md](build.md). Run every command from the repository root. No command here writes to a board or signs an image.
 
 | Command | Purpose | Network |
@@ -12,6 +12,7 @@ environment variables, defaults, output and exit codes. What the build does step
 | [`make system-manager`](#make-system-manager) | Build the image twice and run every gate | yes |
 | [`make sm-toolchain-check`](#make-sm-toolchain-check) | The same build in the devcontainer image, plus toolchain checks | yes |
 | [`make integration-test-system-manager-config`](#make-integration-test-system-manager-config) | Test the row end to end on a fake source tree | no |
+| [`make sm-console-capture`](#make-sm-console-capture) | Record the board's two serial consoles; receives only | no |
 | [`scripts/sm-build.sh`](#scriptssm-buildsh) | The script behind `make system-manager` | yes, except `--check` |
 | [`scripts/sm-toolchain-check.sh`](#scriptssm-toolchain-checksh) | The script behind `make sm-toolchain-check` | yes |
 | [`scripts/sm-grants-check.sh`](#scriptssm-grants-checksh) | Compare an agent's grants with its allowlist; check the secure window | no |
@@ -22,6 +23,7 @@ environment variables, defaults, output and exit codes. What the build does step
 | [`scripts/sm-scmi-check.sh`](#scriptssm-scmi-checksh) | Compare the M7's SCMI permissions with the manifest | no |
 | [`scripts/sm-monitor-check.py`](#scriptssm-monitor-checkpy) | Prove which monitor mode a build carries | no |
 | [`scripts/sm-recipe-pins-check.py`](#scriptssm-recipe-pins-checkpy) | Compare the image recipe with the lock | no |
+| [`scripts/sm-console-capture.sh`](#scriptssm-console-capturesh) | The script behind `make sm-console-capture` | no |
 
 `make` exits 2 when a recipe fails, whatever code the script returned. The codes below are the scripts' own.
 
@@ -43,6 +45,11 @@ Runs `scripts/sm-toolchain-check.sh` in the devcontainer image through `make doc
 ### `make integration-test-system-manager-config`
 
 Runs `test/integration/system_manager_config_test.sh`, offline. It takes no variables of its own.
+
+### `make sm-console-capture`
+
+Runs `scripts/sm-console-capture.sh`. It takes the variables of that script, and stops with a usage line when a
+required one is not set. It is an operator command: CI does not run it.
 
 ## The build
 
@@ -274,4 +281,45 @@ the check cannot parse.
 
 ```sh
 scripts/sm-recipe-pins-check.py --tree-only --strict-delta
+```
+
+## Record of the serial consoles
+
+### `scripts/sm-console-capture.sh`
+
+Takes no arguments. It records what the board prints on the System Manager's and the Cortex-A55's serial consoles, both
+over the same time. Run it on the host the two serial devices are attached to. It only receives: it turns the host's
+echo and flow control off before it reads, and sends no byte to a console. This capture has not been run on the board.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SM_CONSOLE_DEV` | none, required | The serial device of the System Manager console: a character device under `/dev/`, named with letters, digits and `._/:-`, without a `..` part |
+| `SM_AP_CONSOLE_DEV` | none, required | The serial device of the Cortex-A55 console, in the same form. It must be another device |
+| `SM_CONSOLE_BAUD` | `115200` | Line rate of the System Manager console, a decimal number |
+| `SM_AP_CONSOLE_BAUD` | `115200` | Line rate of the Cortex-A55 console, a decimal number |
+| `SM_CONSOLE_SECONDS` | none, required | How long to record: a whole number from 1 to 3600 |
+| `SM_CONSOLE_STEP` | none, required | The label of the run: `b1`, `b2`, `b4-wdog`, `b4-lockup` or `b6` |
+| `SM_CONSOLE_ROUTE` | none, required | How you load the container: `ram` (serial download) or `media` (removable microSD). It is your statement; the script cannot see it |
+| `SM_CONSOLE_CAPTURE` | none, required | Output directory: new, or existing and empty, and outside this repository |
+
+Files written to `SM_CONSOLE_CAPTURE`:
+
+| Name | Content |
+|---|---|
+| `sm-console.log`, `ap-console.log` | The bytes received from each console, unchanged |
+| `capture.txt` | `step=`, `route=`, `sm=`, `ap=`, `sm_baud=`, `ap_baud=`, `seconds=`, `start=`, `sm_status=`, `ap_status=` and `end=`. The times are in UTC. `end=` is the last line: a capture that was cut short has none |
+
+| Status | Meaning |
+|---|---|
+| `ok` | The console was read until the time was over. An empty log can be `ok` |
+| `stty-failed` | The line settings could not be set or read back. The console was not read |
+| `echo-on` | The settings read back did not show echo and flow control off. The console was not read |
+| `reader-ended` | The reader stopped before the time was over |
+
+Exit codes: 0 when both consoles are `ok`; 1 when a console has another status or the capture was cut short; 2 when an
+input is refused, before anything is written or a device is opened.
+
+```sh
+SM_CONSOLE_DEV=/dev/ttyUSB0 SM_AP_CONSOLE_DEV=/dev/ttyUSB1 SM_CONSOLE_SECONDS=120 \
+  SM_CONSOLE_STEP=b1 SM_CONSOLE_ROUTE=ram SM_CONSOLE_CAPTURE=/tmp/sm-b1 make sm-console-capture
 ```
