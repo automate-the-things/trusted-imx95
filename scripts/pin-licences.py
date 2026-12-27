@@ -2,7 +2,8 @@
 """scripts/pin-licences.py: every pinned dependency has one reviewed licence row.
 
 Reads the pins from the lock files, the requirements files, the tool pins, the
-Dockerfile and the workflows, and joins them with sbom/pin-licences.txt.
+Dockerfile, the workflows, the xkmsd recipe and the build host script, and joins
+them with sbom/pin-licences.txt.
 Offline, standard library only. docs/sbom/README.md.
 
 Usage: pin-licences.py --check | --list [<tree root>]
@@ -19,6 +20,8 @@ TOOL_PINS = "scripts/tool-pins.sh"
 WORKFLOWS = ".github/workflows"
 MANIFEST = "platform-image/manifest.lock"
 REQUIREMENTS = ("scripts/ahab/requirements.txt", "scripts/ahab/build-requirements.txt")
+XKMSD = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
+HOSTTOOLS = "scripts/platform-image-hosttools.sh"
 
 FIELDS = ("key", "component", "value", "licence", "path", "scope", "artifact")
 SCOPES = ("shipped", "build", "test", "environment")
@@ -79,13 +82,29 @@ PARTS = {
 REPEATABLE = {"m7_sha256", "ele_container_sha256"}
 OPTIONAL = {"m7_sha256"}
 
+# NAMED: for each file that is no list of pins, its pins with the assignments that make up the value.
+NAMED = {
+    XKMSD: {
+        "SRCREV": ("XKMS_TAG", "SRCREV"),
+        "XKMS_GO_VERSION": ("XKMS_GO_VERSION", "SRC_URI[go.sha256sum]"),
+    },
+    HOSTTOOLS: {"version": ("version", "sha256")},
+}
+# The assignments whose value must be a digest or a commit.
+HEX_VALUE = {
+    "SRCREV": re.compile(r"[0-9a-f]{40}"),
+    "SRC_URI[go.sha256sum]": re.compile(r"[0-9a-f]{64}"),
+    "sha256": re.compile(r"[0-9a-f]{64}"),
+}
+SHELL_DEFAULT = re.compile(r"\$\{\w+:-([^{}]*)\}")
+
 # Tool pins that are no pin here: the base images are read from the Dockerfile,
 # the snapshot is a date and the last two are lists of tool names.
 TOOL_NO_PIN = {"ALPINE_VERSION", "SW_PYTHON_VERSION", "SW_DEBIAN_SNAPSHOT", "PINNED_TOOLS", "SOURCE_TOOLS"}
 TOOL_SUFFIX = re.compile(r"(.+)_(REPO|URL|SHA256|HOLD|DIGEST|COMMIT|SUM)")
 LAYER_SUFFIX = re.compile(r"(layer_.+)_(repo|path|ref)")
 ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
-WHEEL = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^@\s]+)@sha256:[0-9a-f]{64}")
+WHEEL = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^@\s]+)@sha256:([0-9a-f]{64})")
 REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)(?:\s*;[^\\]*)?\s*\\?")
 HASH_LINE = re.compile(r"\s+--hash=sha256:[0-9a-f]{64}\s*\\?")
 USES = re.compile(r"\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(?:#.*)?")
@@ -185,7 +204,7 @@ def read_wheels(pins, source, values):
     for value in values:
         match = WHEEL.fullmatch(value)
         if match:
-            pins.add(source, f"PYWHEEL {match[1].lower()}", match[2])
+            pins.add(source, f"PYWHEEL {match[1].lower()}", f"{match[2]} {match[3]}")
         else:
             pins.error(source, "PYWHEEL", f"not <name>==<version>@sha256:<digest>: {value}")
 
@@ -266,11 +285,38 @@ def read_actions(pins):
                 pins.error(source, action, f"pinned at {ref}, and at {seen[action][0]} in {seen[action][1]}")
 
 
+def read_named(pins, source):
+    """The pins of a file that is no list of pins: only the assignments NAMED gives are read."""
+    lines = pins.lines(source)
+    if not lines:
+        return
+    found = {}
+    for name in dict.fromkeys(name for names in NAMED[source].values() for name in names):
+        assign = re.compile(re.escape(name) + r"(?::[\w:-]+)?\s*(?:\?\?|[?:+.])?=\s*(.*?)\s*")
+        values = [match[1] for _, line in lines if (match := assign.fullmatch(line))]
+        if len(values) != 1:
+            pins.error(source, name, "set twice" if values else "the assignment is missing")
+            continue
+        value = values[0].strip("'\"")
+        default = SHELL_DEFAULT.fullmatch(value)
+        value = default[1] if default else value
+        if name in HEX_VALUE and not HEX_VALUE[name].fullmatch(value):
+            pins.error(source, name, f"not a full lower-case digest or commit: {value!r}")
+        elif not value or re.search(r"[\s$]", value):
+            pins.error(source, name, f"not a plain value: {value!r}")
+        else:
+            found[name] = value
+    for key, names in NAMED[source].items():
+        if all(name in found for name in names):
+            pins.add(source, key, " ".join(found[name] for name in names))
+
+
 def read_pins(root):
     """Every pin of the tree: a Pins object with {"<source file>:<key>": value} and the errors."""
     pins = Pins(root)
     readers = [(source, lambda s=source: read_lock(pins, s)) for source in LOCKS]
     readers += [(source, lambda s=source: read_requirements(pins, s)) for source in REQUIREMENTS]
+    readers += [(source, lambda s=source: read_named(pins, s)) for source in NAMED]
     readers += [
         (TOOL_PINS, lambda: read_tools(pins)),
         (DOCKERFILE, lambda: read_images(pins)),
