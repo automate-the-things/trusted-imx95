@@ -247,8 +247,10 @@ Still open:
   ([the run](../platform-image/real-build-checks.md#reproducibility-check)). On directories that hold the debug image
   too, the recorded runs matched the TA and `tee.bin` and stopped at the wic and rootfs steps; the check has been
   corrected since, and no run of it on a real debug build is recorded.
-- The device tree `imx95-19x19-frdm-pro-trusted.dtb`: the recorded runs name the board's `imx95-19x19-frdm-pro.dtb`, not
-  this one.
+- The device tree `imx95-19x19-frdm-pro-trusted.dtb`: the recorded comparisons of two builds name the board's
+  `imx95-19x19-frdm-pro.dtb`, not this one. A build that deployed this one is recorded
+  ([dma-posture.md](../secure-world/dma-posture.md#the-gate-on-a-real-deploy-directory)), but no comparison of two such
+  builds is.
 - The image under `rpmb`: the runs above used `reefs`; no Yocto build built the image with `rpmb` (the
   secure world, [above](#the-rpmb-selection-built), and the [`trusted-imx95-tee-nv`
   package](#the-nv-protection-level-in-the-package) were built with it; the Yocto parse took it,
