@@ -1,6 +1,6 @@
 # hsm-self-defence
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This repository builds two parts of the feature: the Cortex-A55 tamper detector and the measurement-only IMA log. The
