@@ -125,6 +125,17 @@ holds() {
 }
 last_is_end() { [[ $(tail -n 1 "$1") =~ ^end=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }
 no_end() { ! grep -q '^end=' "$1"; }
+# runs <pid>: the process exists and has not ended. An ended process that its
+# parent has not reaped keeps its PID, in state Z or X.
+runs() {
+	local stat
+	if ! stat=$(cat "/proc/$1/stat" 2>/dev/null); then
+		kill -0 "$1" 2>/dev/null
+		return
+	fi
+	stat=${stat##*)}
+	[[ $stat != " "[ZX]" "* ]]
+}
 
 # --- the bytes are recorded and none is sent ----------------------------------
 
@@ -189,11 +200,11 @@ left=0
 while read -r pid; do
 	readers=$((readers + 1))
 	tries=0
-	while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 100 ]; do
+	while runs "$pid" && [ "$tries" -lt 100 ]; do
 		sleep 0.05
 		tries=$((tries + 1))
 	done
-	if kill -0 "$pid" 2>/dev/null; then left=$((left + 1)); fi
+	if runs "$pid"; then left=$((left + 1)); fi
 done <"$T/cat.pids"
 ptys_close
 expect "cut short: two readers ran and none is left" [ "$readers/$left" = 2/0 ]
