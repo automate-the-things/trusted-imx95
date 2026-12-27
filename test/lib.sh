@@ -72,6 +72,39 @@ fixture_repo() {
 	git -C "$1" add -A
 }
 
+# joined_oei <out> <oei> <imem> <dmem> <imem_qb> <dmem_qb>: joins the five files
+# into <out> as an OEI with its memory training firmware, and prints the five
+# oei_part_ lines of build-info.txt.
+joined_oei() {
+	local out=$1 part f n v at=0 i
+	local -a sizes=()
+	shift
+	for f in "$@"; do sizes+=($(($(wc -c <"$f")))); done
+	: >"${out:?}"
+	i=0
+	for part in oei imem dmem imem_qb dmem_qb; do
+		case $part in imem*)
+			for n in "${sizes[i]}" "${sizes[i + 1]}"; do
+				printf -v v '\\%03o\\%03o\\%03o\\%03o' $((n & 255)) $((n >> 8 & 255)) $((n >> 16 & 255)) $((n >> 24 & 255))
+				printf '%b' "${v//\\/\\0}" >>"${out:?}"
+			done
+			at=$((at + 8))
+			;;
+		esac
+		f=$1
+		shift
+		cat "$f" >>"${out:?}"
+		v=$(sha256sum <"$f")
+		echo "oei_part_$part=${f##*/} $at ${sizes[i]} ${v%% *}"
+		at=$((at + sizes[i]))
+		n=0
+		case $part in oei) n=$((-at & 3)) ;; dmem_qb) n=$((-at & 7)) ;; esac
+		head -c "$n" /dev/zero >>"${out:?}"
+		at=$((at + n))
+		i=$((i + 1))
+	done
+}
+
 # finish: the suite's verdict.
 finish() {
 	if [ "$FAILS" -ne 0 ]; then
