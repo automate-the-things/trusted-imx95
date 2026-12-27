@@ -117,9 +117,9 @@ initrd is three stages, with one event each. IMA records in its own list, not in
 | First boot loader (U-Boot SPL) | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow, and no earlier stage in this tree measures it | loads BL31, OP-TEE and U-Boot proper and measures none of them ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
 | Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | not measured |
 | Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | not measured, forwarding off |
-| Firmware TPM trusted application | OP-TEE | its digest; the TA replays the handed log into its registers at start | replay off |
+| Firmware TPM trusted application | its loader, inside the OP-TEE image | named, with the reason: an early application, whose bytes are part of the measured `tee.bin`; it replays the handed log into its registers at start | replay off |
 | Boot loader (U-Boot proper) | its loader | its digest | not measured |
-| Kernel, command line, initrd | the boot loader | one event each, extended into the firmware TPM and appended to the log the kernel reads | no log; the boot loader has no firmware TPM driver, and reaching the TPM from it needs the TPM's storage outside the REE file system |
+| Kernel, command line, initrd | the boot loader, on a board whose firmware TPM storage is in replay-protected memory | one event each, extended into the firmware TPM and appended to the log the kernel reads; on any other board the three are stated as not measured | no log; the boot loader has no firmware TPM driver, and reaching the TPM from it needs the TPM's storage outside the REE file system |
 | User space (IMA) | the kernel | the IMA list, extended into the firmware TPM once the TPM is present when IMA starts | TPM-bypass: the list is a log checked against the built image ([ima.md](../hsm-self-defence/ima.md)) |
 
 The first OEM container, which holds the System Manager, the Cortex-M7 image and U-Boot SPL, also holds the OEI
@@ -138,12 +138,13 @@ the board records and does not appraise.
 
 A boot of the reference board captured as a test fixture (event log, quote and
 registers) replays its log to the quoted registers with one event for each stage
-of the stage table, and the same capture with one event altered fails the check.
-No stage of this acceptance needs the firmware TPM's storage in replay-protected
-memory: the boot loader's measurements reach the registers through the handed-on
-log that the firmware TPM replays.
+of the stage table that the board measures, states the kernel, its command line
+and the initrd as not measured where the board's firmware TPM storage is not in
+replay-protected memory, and the same capture with one event altered fails the
+check.
 
 Blocked on the decision to program the replay-protected storage key, deferred to
 the v1 release candidate: with the firmware TPM's storage in replay-protected
 memory, a boot stage extends the firmware TPM directly, and a rolled-back copy of
-the TPM's storage is refused at boot.
+the TPM's storage is refused at boot. It is shown on the first board provisioned
+at the station, with one event for every stage of the table.

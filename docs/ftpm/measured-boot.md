@@ -84,7 +84,7 @@ SPL loads BL31, OP-TEE and U-Boot and records nothing about them.
 log's place has to reach OP-TEE through BL31 (below). U-Boot has no such SPL
 feature for this container format: a patch on the pinned U-Boot. SPL is the first
 measuring stage of the `measured-boot-chain` row
-([plan 761](../plans/761.md), slice 7).
+([plan 761](../plans/761.md), slice 8).
 
 ## TF-A BL31
 
@@ -101,11 +101,10 @@ log is placed there.
 
 **Closing it:** the measurement is SPL's (above), so no BL2 is ported; it would be
 TF-A code of this repository's own, which [SPEC.md](../SPEC.md#boundaries)
-excludes. BL31 has to pass the log's place on to OP-TEE instead of an empty
-overlay, which needs a small patch on TF-A; without one, OP-TEE takes the log at a
-build-time address (`CFG_TPM_LOG_BASE_ADDR`) only when it is built with
-`CFG_DT=n`, which nobody has tried here. Whether this repository patches TF-A is
-open ([plan 761](../plans/761.md#open-questions), Q3).
+excludes. BL31 passes an empty overlay on, and this repository patches neither
+TF-A nor OP-TEE. OP-TEE takes the log at a build-time address
+(`CFG_TPM_LOG_BASE_ADDR`) when it is built with `CFG_DT=n`; slice 7 of
+[plan 761](../plans/761.md) proves that setting on this platform first.
 
 ## OP-TEE OS and early TAs
 
@@ -123,10 +122,9 @@ extends no PCR and logs neither itself nor its early TAs. Its attestation PTA
 `core/arch/arm/plat-imx/conf.mk:745`) hashes a TA or the OP-TEE image only when
 a caller asks, and the result does not go to the fTPM.
 
-**Closing it:** `CFG_CORE_TPM_EVENT_LOG=y` in the OP-TEE flags, useful only once
-a stage before it (SPL or a BL2) writes the log and the node, with the address
-property OP-TEE reads. A measurement of
-OP-TEE itself has to come from that earlier stage.
+**Closing it:** `CFG_CORE_TPM_EVENT_LOG=y` with the build-time address above, useful
+only once SPL writes the log there. A measurement of OP-TEE itself comes from SPL,
+and covers its early TAs, whose bytes are inside `tee.bin`.
 
 ## fTPM TA
 
@@ -141,7 +139,8 @@ therefore not tried again by that instance. Off, as here, every PCR starts at
 its reset value.
 
 **Closing it:** set `CFG_TA_MEASURED_BOOT=y` after OP-TEE forwards a log; on
-its own it replays nothing.
+its own it replays nothing. The TA has no event of its own: it is named as covered
+by OP-TEE's measurement.
 
 ## U-Boot proper
 
@@ -163,7 +162,9 @@ build the driver either.
 `TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
 the `microsoft,ftpm` node, and the NV on RPMB (the `rpmb` selection),
 which needs the RPMB key programmed: a permanent hardware change that needs
-explicit owner approval. Under `reefs` this gap cannot close.
+explicit owner approval. Under `reefs` this gap cannot close, and the kernel, its
+command line and the initramfs are stated as not measured ([plan 761](../plans/761.md),
+slices 11 and 12).
 
 ## Linux kernel and initramfs
 
@@ -196,10 +197,10 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | Boot ROM, enclave | No log; **unconfirmed (board)** | Vendor question | Vendor |
 | System Manager | No | A later stage logs it; vendor work | Vendor |
 | Cortex-M7 image | No | As SM, or drop M7 (`flash_a55`) | Yes |
-| U-Boot SPL | No | Measuring loader + event log + DT node; port work | Yes |
-| TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | BL2 port or SPL measurement | Yes |
+| U-Boot SPL | No | Measuring loader + event log at a build-time address; a patch on U-Boot | No: decided, plan 761 Q1 |
+| TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL measurement; no patch on TF-A | No: decided, plan 761 Q3 |
 | OP-TEE OS, early TAs | No; forwarding off | `CFG_CORE_TPM_EVENT_LOG=y` after a producer exists | No: off until a stage writes a log |
-| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` after the above | No: off until a stage writes a log |
+| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` after the above; named, covered by OP-TEE's measurement | No: off until a stage writes a log |
 | U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
