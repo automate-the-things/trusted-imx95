@@ -1,6 +1,6 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95; the message contract and the A55 reaction are a design note, **proposed, pending owner approval** · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95; the message contract and the A55 reaction are a design note, **proposed, pending owner approval** · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The message contract takes effect with the owner's approval, and the A55 parser implements it as
