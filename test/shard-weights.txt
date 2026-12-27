@@ -173,6 +173,7 @@
 3 test/skh_capture_check_test.sh
 1 test/skh_policy_check_test.sh
 1 test/sm_cites_test.sh
+9 test/sm_console_capture_test.sh
 3 test/sm_fault_posture_check_test.sh
 3 test/sm_monitor_check_test.sh
 1 test/spec_roadmap_check_test.sh
