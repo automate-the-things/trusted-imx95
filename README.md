@@ -49,7 +49,12 @@ Some commands do change things you own:
 
 - `make platform-image-write-sd` overwrites the removable medium you name.
 - The deploy and burn-in scripts of [xkms-board](docs/xkms-board/README.md) change the board you name.
-- The [board rescue](scripts/board-rescue/README.md) script rewrites the board's eMMC.
+- The [board rescue](scripts/board-rescue/README.md) script stops xkmsd and reboots the board in every mode. A restore
+  rewrites the board's eMMC.
+- `make platform-image-xkmsd-target-check` stops and starts xkmsd on the board you name, and mounts its state partition
+  read-only for a moment. `make platform-image-target-check` runs that check when the image enables xkmsd. Its options
+  `--bounded-restart` and `--persist` start xkmsd and write test files. See the
+  [command reference](docs/platform-image/cli.md).
 
 Read the linked guide before you run a command that takes a device or an SSH destination.
 
