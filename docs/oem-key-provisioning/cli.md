@@ -45,7 +45,8 @@ directly when the code matters.
 | `TMPDIR` | the system's temporary directory | Where the scripts make their work directory. It must be outside the clone. The work directory is removed on exit. |
 
 Every command that uses SPSDK calls `scripts/ahab/spsdk-venv.sh` first, except the Python helpers, which are run with
-that environment's `python`. The first call installs SPSDK and needs the network and `python3 -m pip`.
+that environment's `python`. The first call installs SPSDK and needs the network,
+`python3 -m pip` and the flock utility.
 
 ## Exercises on test keys
 
@@ -111,8 +112,8 @@ openssl pkey -in "$KEYS/peer.pem" -pubout -out "$KEYS/peer.pub"
 "$PY" -I scripts/ahab/enclave-double.py <enclave.pem> <msg.bin> <oem.pub> <blob.bin> <key.sha256>
 ```
 
-`scripts/ahab/okp-msg-config.sh` is sourced by the exercises and by `scripts/ahab/okp-fixed-vectors-regen.sh` and
-is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`) for the messages, and
+`scripts/ahab/okp-msg-config.sh` is sourced by the exercises, `scripts/ahab/okp-fixed-vectors-regen.sh`,
+`scripts/ahab/srk-denylist-regen.sh` and `scripts/ahab/srk-hash-check.sh`, and is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`) for the messages, and
 `SRK_TABLE_FAMILY` and `SRK_TABLE_REVISION` with the same values for the SRK table. It defines the message configurations
 they share and two byte helpers: `u16` prints a little-endian 16-bit value of a file, and `flip_byte` copies a file with
 one byte changed.
