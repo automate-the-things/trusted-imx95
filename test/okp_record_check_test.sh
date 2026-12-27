@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tests the test-only helper test/okp/record-check.py on fixture records (proposed format).
+# Tests scripts/okp-record-check.py and make okp-record-check on fixture records (proposed format).
 # Reads files only: no device, no network. Fake values are built here from fragments, so the
 # repository holds no key-shaped string.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-chk="$here/test/okp/record-check.py"
+chk="$here/scripts/okp-record-check.py"
 valid="$here/test/fixtures/okp-record/valid.json"
 doc="$here/docs/oem-key-provisioning/record-format.md"
 work=$(mktemp -d)
@@ -41,6 +41,8 @@ fields=(device_uid board_serial soc_revision srk_hash_algorithm srk_hash srk_loc
 # usage and the valid record
 h=$(python3 -I "$chk" -h)
 if [[ $h == *usage* ]]; then ok "-h prints usage"; else bad "-h prints usage"; fi
+if [[ $h == *"does not check the station's signature"*"no proof of who wrote the record"* ]]; then ok "-h says that a pass proves no writer"
+else bad "-h does not say that the signature is unchecked"; fi
 expect "valid fixture passes" "$valid" 0 "ok"
 
 # slice 1: one failing fixture per required field, and type errors
@@ -208,6 +210,27 @@ else bad "--fields output differs from the FIELDS names"; fi
 python3 -I "$chk" --fields extra >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 2 ]]; then ok "--fields with an extra argument is a usage error"
 else bad "--fields with an extra argument exits $rc, not 2"; fi
+
+# make okp-record-check: the path reaches the script as one argument, whatever it holds
+mk() { # mk NAME RC WANT [VAR=VALUE...]: run the target; a refused record is exit 2 of make
+  local name=$1 want_rc=$2 want=$3 out got
+  shift 3
+  out=$(env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u OKP_RECORD make -s --no-print-directory -C "$here" okp-record-check "$@" 2>&1)
+  got=$?
+  if [ "$got" != "$want_rc" ]; then bad "$name: rc=$got want $want_rc: $out"; return; fi
+  if [[ $out != *"$want"* ]]; then bad "$name: output lacks '$want': $out"; return; fi
+  ok "$name"
+}
+mk "make: a good record passes" 0 "$valid: ok" OKP_RECORD="$valid"
+mk "make: a bad record fails and names the field" 2 "\$.device_uid: required field is missing" \
+  OKP_RECORD="$work/missing-device_uid.json"
+mk "make: no path is a usage error" 2 "okp-record-check: set OKP_RECORD=<file.json>"
+mk "make: an empty path is a usage error" 2 "okp-record-check: set OKP_RECORD=<file.json>" OKP_RECORD=
+odd="$work/a b\`touch injected\`;c.json"
+cp "$valid" "$odd"
+mk "make: a path with a space, a ; and a command substitution is one argument" 0 "$odd: ok" OKP_RECORD="$odd"
+if [ -e "$here/injected" ]; then bad "make: the command in the path ran"; rm -f "${here:?}/injected"
+else ok "make: the command in the path did not run"; fi
 
 # the doc says what it is
 d=$(<"$doc")

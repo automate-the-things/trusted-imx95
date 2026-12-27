@@ -125,7 +125,7 @@ the list in one commit.
 `test/fixtures/golden/station-record/v1/` holds three synthetic records:
 `after-a1`, `after-b0` and `before-a1`. Their hashes are patterned and of
 the width the silicon revision gives; they hold no key and no signature made with
-one. The record checker (`test/okp/record-check.py`) accepts each (`--pre-close`
+one. The record checker (`scripts/okp-record-check.py`) accepts each (`--pre-close`
 for the last), and every top-level key of each is in the output of its
 `--fields` mode.
 
