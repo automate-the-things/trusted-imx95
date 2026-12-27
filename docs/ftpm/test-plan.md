@@ -4,8 +4,8 @@
 > Conflicts with this document are defects. Fix them here first.
 
 What is tested, where, and what no test covers. "Coverage" is the CI jobs that share out every
-`test/*_test.sh` (`make coverage`); "integration" is the CI job that runs `test/integration/*_test.sh`. No step writes a fuse, programs the RPMB key,
-changes the life cycle or writes the board's eMMC.
+`test/*_test.sh` (`make coverage`); "integration" is the CI job that runs `test/integration/*_test.sh`. No step writes a
+fuse, programs the RPMB key, changes the life cycle or writes the board's eMMC.
 
 ## On the host and in CI
 
@@ -71,8 +71,8 @@ The capture holds the device's EK and fuse words. It is never committed.
 | `nv-protection` | Does the image state the NV level that `FTPM_NV` expects (`reefs` when unset)? It is the image's own statement, not an appraised result |
 | `measured-boot-level` | Does the image state the measured boot level that `FTPM_MEASURED_BOOT` expects (`off` when unset)? Not printed when `off` is expected and the capture has no `measured-boot-level.txt` |
 
-Any other missing input is UNKNOWN, not a pass. `scripts/ftpm-capture-check.py` exits 0 only when every check passes, 1 on any
-FAIL or UNKNOWN, and 2 on wrong usage.
+Any other missing input is UNKNOWN, not a pass. `scripts/ftpm-capture-check.py` exits 0 only when every check passes,
+1 on any FAIL or UNKNOWN, and 2 on wrong usage.
 
 ## Not covered by a test
 
