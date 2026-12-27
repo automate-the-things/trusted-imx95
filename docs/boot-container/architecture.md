@@ -28,9 +28,11 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 - The board's serial downloader mode and debug UARTs are described in UM12527 §2.3 and §2.19.
 - The boot ROM loads the container set and has the enclave verify it as IMX95RM §13.5 and §13.12.3
   describe: V1, then O1, whose images follow the order of SPSDK's `mimx9596` boot target (OEI, System Manager,
-  Cortex-M7 image, SPL); SPL then loads and authenticates O2, the Cortex-A55 set
-  ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). The
-  test image's deviations from that layout that are not yet confirmed are named in
+  Cortex-M7 image, SPL); SPL then loads O2, the Cortex-A55 set, and is to have the enclave authenticate it
+  ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). SPL does so only
+  when U-Boot is built with `CONFIG_AHAB_BOOT`, which no file of this repository sets
+  ([ele-commit-path.md](ele-commit-path.md)): the `boot-container-verification` row of [SPEC.md](../SPEC.md) adds
+  it and is planned. The test image's deviations from that layout that are not yet confirmed are named in
   [boot-image.md](boot-image.md#known-deviations-of-the-test-image) (see [Missing](#missing)).
 - The enclave's event log and life cycle, as U-Boot's `ahab_status` prints them, are decoded on the host by
   `scripts/ele-event-decode.py` ([ele-events.md](ele-events.md)); an unknown code is reported raw.
@@ -49,8 +51,8 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
     the OEM key. In CI it is a labelled stand-in signed by a throwaway vendor test key set, so that the OEM anchor
     can never accept it.
   - O1: an OEM container holding OEI, the System Manager, the Cortex-M7 image and SPL; the set the boot ROM loads.
-  - O2: an OEM container holding `bl31.bin` (TF-A), `tee.bin` (OP-TEE) and U-Boot; the set SPL loads and
-    authenticates after O1.
+  - O2: an OEM container holding `bl31.bin` (TF-A), `tee.bin` (OP-TEE) and U-Boot; the set SPL loads
+    after O1. SPL does not authenticate it yet ([Boot flow](#boot-flow)).
 - Which fuse words hold the rollback floor and the key hashes is taken from the i.MX 95 Security Reference
   Manual (see [Missing](#missing)).
 
