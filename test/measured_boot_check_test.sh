@@ -106,6 +106,10 @@ good_registers
 verdicts "the only event of PCR 7 removed: log-replay FAIL" "FAIL log-replay" "sha256 PCR 7: not at reset, and no event"
 capture register-altered "${EVENTS[@]}" --extend 4:unlogged
 verdicts "one PCR altered: log-replay FAIL" "FAIL log-replay" "sha256 PCR 4: the replay does not give"
+for pcr in 11 12 13 14 15 16; do
+	capture "register-unlogged-$pcr" "${EVENTS[@]}" --extend "$pcr:unlogged"
+	verdicts "PCR $pcr extended and not in the log: log-replay FAIL" "FAIL log-replay" "sha256 PCR $pcr: not at reset, and no event"
+done
 capture second-bank --alg sha256 --alg sha384 "${EVENTS[@]}"
 patch_log 117 "0000"
 verdicts "a digest altered in the second bank only: log-replay FAIL" "FAIL log-replay" "sha384 PCR 0:"
@@ -324,6 +328,9 @@ expect "a stage whose data was compared is not named" test "${OUT/stage-5/}" = "
 capture stage-hash-differs --alg sha256 --alg sha384 "${EVENTS[@]}" --event 8:6:stage-e --data 5:stage-f
 verdicts "data that is not what its digest hashes: FAIL" "FAIL stage-events" \
 	"stage stage-5: the sha256 digest of event 5 is not the hash of its data" "the sha384 digest of event 5"
+capture stage-action-differs "${EVENTS[@]}" --event 8:5:stage-e --data 5:stage-f
+verdicts "data of another type that is not what its digest hashes: FAIL" "FAIL stage-events" \
+	"stage stage-5: the sha256 digest of event 5 is not the hash of its data"
 capture stage-no-hash --alg sha256 --alg 0x00ff:32 "${EVENTS[@]}" --event 8:6:stage-e
 verdicts "a bank with no hash to compare with: UNKNOWN" "UNKNOWN log-replay, UNKNOWN stage-events" \
 	"no algorithm 0x00ff hash to compare event 5's data with"
@@ -364,11 +371,11 @@ rm "$D/stages.txt"
 verdicts "a missing list: UNKNOWN" "UNKNOWN stage-events" "stages.txt is missing"
 run "${CHECK[@]}" "$GOOD"
 check "the repository's list is the default and stays UNKNOWN until the chain is built" 1 "PASS log-replay:" \
-	"UNKNOWN stage-events: stages.txt does not say yet which event measures: bl31, op-tee, ftpm-ta, u-boot, kernel, command-line, initrd"
+	"UNKNOWN stage-events: stages.txt does not say yet which event measures: ftpm-ta, kernel, command-line, initrd"
 
 # --- gaps: the repository's list, the stage sections and the stage table.
 run "${CHECK[@]}" gaps
-check "gaps: the repository's list and its two pages agree" 0 "PASS gaps: the 12 stages of stages.txt"
+check "gaps: the repository's list and its two pages agree" 0 "PASS gaps: the 13 stages of stages.txt"
 PAGE=docs/ftpm/measured-boot.md
 DESIGN=docs/measured-boot-chain/README.md
 LIST=measured-boot/stages.txt
