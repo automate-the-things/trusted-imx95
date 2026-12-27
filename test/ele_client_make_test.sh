@@ -87,7 +87,8 @@ if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1; then
 		check "$f test object (-DELE_TEST) has the hooks, so the check sees them" has_hooks "$tmp/test-${f%.c}.o"
 	done
 else
-	echo "note: no cc or nm: the test-hook symbol check is skipped"
+	echo "FAIL no cc or nm: the test-hook symbol check cannot run"
+	fails=1
 fi
 
 # Header-free, so it runs in CI (`make test`) without the vendor source: the
@@ -198,7 +199,7 @@ EOF
 		check "control: an object with $c is caught by the check" test_refs "$tmp/$c.o"
 	done
 	for f in ele_hsm_fake.c ele_hsm_cli_double.c ele_stub.c; do
-		cc "${hcflags[@]}" -c -o "$tmp/tonly.o" "$cdir/$f" >"$tmp/tonly.log" 2>&1
+		cc "${hcflags[@]}" -c -o "$tmp/tonly.o" "$cdir/testdata/$f" >"$tmp/tonly.log" 2>&1
 		check "$f does not compile without -DELE_TEST" test $? -ne 0
 		check "$f names the test-only error" grep -q "test-only: $f must never be built into a production object" "$tmp/tonly.log"
 	done

@@ -548,7 +548,12 @@ ok "the initramfs ships bin/rescue-handle" has "$(<"$root/scripts/board-rescue/b
 # --- restore.sh -------------------------------------------------------------
 # A zstd that only copies: the fake dumps are plain bytes.
 # shellcheck disable=SC2016 # the fake's own variables
-printf '#!/bin/sh\nfor a; do f=$a; done\nexec cat "$f"\n' >"$tmp/fakebin/zstd"
+# With FAKE_ZSTD_LATER set, mmcblk0's dump reads well once (restore.sh's dump
+# check) and as that file from then on: a dump damaged after the check.
+printf '%s\n' '#!/bin/sh' 'for a; do f=$a; done' \
+	'case ${FAKE_ZSTD_LATER:+$f} in' \
+	'*/mmcblk0.img.zst) if [ -e "$FAKE_TMP/zstd.read" ]; then f=$FAKE_ZSTD_LATER; else : >"$FAKE_TMP/zstd.read"; fi ;;' \
+	'esac' 'exec cat "$f"' >"$tmp/fakebin/zstd"
 # A stub ssh: records the remote command and answers like a board. The
 # session-key script runs for real, with the board's /tmp mapped to
 # FAKE_TMP; the key it appends to the initramfs is then read back out of the
@@ -803,7 +808,7 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.life=21600 rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
@@ -1157,14 +1162,13 @@ ok "each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$
 ok "boot partitions are read-only again" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
 ok "the output carries no key material" lacks "$OUT" "BEGIN"
 
-# a corrupted dump is caught
+# a dump corrupted after restore.sh's own check is caught by the read-back
+# (board_rescue_limits_test.sh has the check itself)
 reset_devs
-cp "$tmp/bk/mmcblk0.img.zst" "$tmp/good0"
-cp "$bad" "$tmp/bk/mmcblk0.img.zst"
-run_restore board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
+rm -f "$FAKE_TMP/zstd.read"
+FAKE_ZSTD_LATER=$bad run_restore board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
 ok "a corrupted dump fails the restore" test "$RC" -ne 0
 ok "the failure says MISMATCH" has "$OUT" "MISMATCH"
-cp "$tmp/good0" "$tmp/bk/mmcblk0.img.zst"
 ok "the failure keeps the session key for a retry" test "$(<"$skey")" = "$(<"$bkey")"
 ok "the session key file is mode 0600" test "$(stat -c %a "$skey")" = 600
 k=$(<"$bkey")
@@ -1429,7 +1433,7 @@ rehearsal_listener_needs_token() {
 }
 rehearsal_listener_needs_token
 
-# owner decision 1876: board-rescue refuses when it cannot read its command
+# board-rescue refuses when it cannot read its command
 # line and never defaults to the eMMC-writing mode from an unreadable input.
 # Proved by exit statuses: for each unreadable command line, select_mode
 # (init --select-mode) exits 3 and names no emmc mode, and the mode it gives,
@@ -1559,14 +1563,16 @@ rehearsal_unreadable_cmdline_refuses
 
 # A rehearsal reboots like an eMMC system: only the test switch
 # (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
-# device directory. A rehearsal listener without the switch, with a reboot
-# stub first on PATH, must run "reboot -f" after its OK.
+# device directory. A rehearsal listener without the switch, with stubs of
+# reboot and sync first on PATH, must run "reboot -f" after its OK. The sync
+# stub does nothing, so the check does not wait for the host's disk.
 rehearsal_reboots() {
 	local out p pid
 	mkdir -p "$tmp/rbbin"
 	# shellcheck disable=SC2016 # the stub's own $*
 	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
-	chmod +x "$tmp/rbbin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$tmp/rbbin/sync"
+	chmod +x "$tmp/rbbin/reboot" "$tmp/rbbin/sync"
 	rm -f "$tmp/rbport" "$tmp/reboot.called"
 	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
 		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
@@ -2074,15 +2080,15 @@ wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
 ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
 ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
-# The board runs init under busybox ash: the same failed open there, when the
-# host has busybox (the CI devcontainer does).
+# The board runs init under busybox ash: the same failed open there. A host
+# without busybox fails; the image make test runs in is Alpine, which has it.
 if command -v busybox >/dev/null 2>&1 && busybox sh -c : 2>/dev/null; then
 	wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog" WD_SH="busybox sh"
 	ok "wdog: busybox ash: a device that cannot be opened gives status 1 (got $WD_RC)" test "$WD_RC" -eq 1
 	ok "wdog: busybox ash: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
 	ok "wdog: busybox ash: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
 else
-	echo "skip wdog: busybox ash: no busybox on this host"
+	fail "wdog: busybox ash" "busybox (with its sh applet) is required and is not on PATH"
 fi
 wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
 ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1

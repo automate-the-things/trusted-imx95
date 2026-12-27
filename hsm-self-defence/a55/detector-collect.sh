@@ -57,8 +57,9 @@ rc=0
 drop() {
 	if [ -n "$tmp" ]; then rm -f "$tmp"; fi
 	tmp=
-	rm -f "$outdir/$1"
-	echo "detector-collect: $1 not collected ($2); old snapshot removed" >&2
+	old="old snapshot removed"
+	rm -f "$outdir/$1" || old="old snapshot not removed"
+	echo "detector-collect: $1 not collected ($2); $old" >&2
 	rc=1
 }
 

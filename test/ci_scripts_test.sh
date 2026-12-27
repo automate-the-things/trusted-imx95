@@ -340,23 +340,32 @@ for b in shellcheck-v9.9.9/shellcheck trivy; do printf '#!/bin/sh\n' >"$src/$b";
 fpins="$TMP_ROOT/fetch-pins.sh"
 : >"$fpins"
 printf 'SHELLCHECK_VERSION=9.9.9\n' >>"$fpins"
-for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck TRIVY:trivy; do
-	name=${t%%:*} path=${t#*:}
-	tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
-	url="https://downloads.example/$name.tgz"
-	cp "$TMP_ROOT/$name.tgz" "$STUB_DIR/$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')"
-	sum=$(sha256sum "$TMP_ROOT/$name.tgz")
-	printf '%s_URL=%s\n%s_SHA256=%s\n' "$name" "$url" "$name" "${sum%% *}" >>"$fpins"
-done
+name=SHELLCHECK path=shellcheck-v9.9.9/shellcheck
+tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
+url="https://downloads.example/$name.tgz"
+cp "$TMP_ROOT/$name.tgz" "$STUB_DIR/$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')"
+sum=$(sha256sum "$TMP_ROOT/$name.tgz")
+printf '%s_URL=%s\n%s_SHA256=%s\n' "$name" "$url" "$name" "${sum%% *}" >>"$fpins"
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin"
 check "fetch-tools: every pinned archive is checked and installed" 0
-for b in shellcheck trivy; do
-	[ -x "$TMP_ROOT/bin/$b" ] || fail "fetch-tools: $b installed"
+expect "fetch-tools: shellcheck installed" [ -x "$TMP_ROOT/bin/shellcheck" ]
+# trivy is built from source (go-tools-build.sh): no release archive is fetched.
+expect "fetch-tools: no trivy release binary" [ ! -e "$TMP_ROOT/bin/trivy" ]
+
+# A tool without its URL or its SHA-256 is refused before anything is installed.
+fpins_text=$(<"$fpins")
+for v in SHELLCHECK_URL SHELLCHECK_SHA256; do
+	printf '%s\n' "${fpins_text/"$v="/"X_$v="}" >"$TMP_ROOT/fetch-pins.$v"
+	run env -u "$v" PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$TMP_ROOT/fetch-pins.$v" "$TMP_ROOT/bin.$v"
+	check "fetch-tools: a pin file without $v fails naming the pin" 1 \
+		"SHELLCHECK_URL or SHELLCHECK_SHA256 missing from $TMP_ROOT/fetch-pins.$v"
+	expect "fetch-tools: a pin file without $v installs nothing" [ ! -e "$TMP_ROOT/bin.$v/shellcheck" ]
 done
 
-printf 'TRIVY_SHA256=%064d\n' 0 >>"$fpins"
+printf 'SHELLCHECK_SHA256=%064d\n' 0 >>"$fpins"
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin2"
-check "fetch-tools: a digest mismatch fails naming the tool" 1 "TRIVY: SHA-256 mismatch"
+check "fetch-tools: a digest mismatch fails naming the tool" 1 "SHELLCHECK: SHA-256 mismatch"
+expect "fetch-tools: a digest mismatch installs nothing" [ ! -e "$TMP_ROOT/bin2/shellcheck" ]
 
 # --- scripts/image-tag.sh --------------------------------------------------
 
@@ -529,12 +538,49 @@ if [[ "$OUT" == *admin@* || "$OUT" == *"10.20."* || "$OUT" == *gitbox* || "$OUT"
 else
 	pass "docs-check: a finding prints the rule, not the matched text"
 fi
+# --files: the host, IP and path rules on the files named, and no link rule.
+b="$mk2/docs/sub/b.md"
+clean="$mk2/clean.txt"
+printf 'A [broken link](none.md) and 192.0.2.10.\n' >"$clean"
+run python3 "$ROOT/scripts/docs-check.py" --files "$clean"
+check "docs-check --files: a file that breaks no host, IP or path rule passes" 0
+expect "docs-check --files: a pass prints nothing" test -z "$OUT"
+run python3 "$ROOT/scripts/docs-check.py" --files "$clean" "$b"
+check "docs-check --files: each finding has its file, line and rule" 1 \
+	"$b:1: a URL names an internal (single-label) host" "$b:1: an internal host name" \
+	"$b:3: an IP address" "$b:4: a /home path"
+expect "docs-check --files: the four findings and no other" test "$(grep -c '' <<<"$OUT")" = 4
+run python3 "$ROOT/scripts/docs-check.py" --files
+check "docs-check --files: no file is a usage error" 2 "usage:"
+run python3 "$ROOT/scripts/docs-check.py" --files "$mk2/none.md" "$b"
+check "docs-check --files: a missing file exits 2, and the next file is still read" 2 "$mk2/none.md: cannot read" "$b:4: a /home path"
+printf '\377\n' >"$clean"
+run python3 "$ROOT/scripts/docs-check.py" --files "$b" "$clean"
+check "docs-check --files: a file that is not UTF-8 exits 2" 2 "$clean: cannot read: not UTF-8"
+rm "$clean"
 rm -rf "$mk2/docs/sub"
+# The agent guides are checked where the tree has them; the runs above have none.
+{
+	printf '# Guide\n\nSee [gone](docs/none.md) at %s.\n' "10.20.$((15 * 2)).40"
+	printf 'Accepted, %s 12.\n\nAccepted by %s\n%s 12.\n' "owner ""decision" "owner" "decision"
+} >"$mk2/AGENTS.md"
+cp "$mk2/AGENTS.md" "$mk2/CLAUDE.md"
+run python3 "$ROOT/scripts/docs-check.py" "$mk2"
+check "docs-check: a broken link and an IP in an agent guide fail" 1 \
+	"AGENTS.md:3: link target does not exist" "AGENTS.md:3: an IP address" \
+	"CLAUDE.md:3: link target does not exist" "CLAUDE.md:3: an IP address"
+run python3 "$ROOT/scripts/doc-hygiene-check.py" "$mk2"
+check "doc-hygiene-check: a process phrase in an agent guide fails, on one line or split over two" 1 \
+	"AGENTS.md:4: process wording: owner decision number" "AGENTS.md:6: process wording: owner decision number" \
+	"CLAUDE.md:4: process wording: owner decision number" "doc-hygiene-check: FAIL, 6 finding(s)"
+rm "$mk2/AGENTS.md" "$mk2/CLAUDE.md"
+run python3 "$ROOT/scripts/doc-hygiene-check.py" "$mk2"
+check "doc-hygiene-check: a tree without the agent guides passes" 0 "doc-hygiene-check: OK"
 rm "$mk2/ROADMAP.md"
 run python3 "$ROOT/scripts/docs-check.py" "$mk2"
 check "docs-check: a missing ROADMAP.md fails" 1 "ROADMAP.md: missing"
 run python3 "$ROOT/scripts/docs-check.py" "$ROOT"
-check "docs-check: this repository's docs/, ROADMAP.md and README.md pass" 0 "docs-check: OK"
+check "docs-check: this repository's docs/, ROADMAP.md, README.md and agent guides pass" 0 "docs-check: OK"
 expect "make lint runs docs-check (so ci.yml's make lint enforces it)" \
 	grep -qE '^lint:.* docs-check( |$)' "$ROOT/Makefile"
 
@@ -2297,7 +2343,8 @@ rstub=$TMP_ROOT/relstub
 mkdir -p "$rstub"
 cat >"$rstub/curl" <<'EOF'
 #!/usr/bin/env bash
-# Writes $REL_JSON to -o, prints $REL_CODE for -w, logs the URL and headers.
+# Writes a line of $REL_JSON to -o, prints a word of $REL_CODE for -w, logs the
+# URL and headers. Each read takes the next line and word; the last one stays.
 out= url=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -2312,17 +2359,26 @@ done
 case $url in
 */contents/*) printf '%s' "${REL_BASE_CODE:-200}"; exit 0 ;;
 esac
-[ -z "$out" ] || printf '%s' "$REL_JSON" >"$out"
-printf '%s' "${REL_CODE:-200}"
+n=$(grep -c '^url .*/commits/' "$REL_LOG")
+mapfile -t js <<<"$REL_JSON"
+read -r -a cs <<<"${REL_CODE:-200}"
+[ "$n" -le "${#js[@]}" ] && j=${js[n - 1]} || j=${js[${#js[@]} - 1]}
+[ "$n" -le "${#cs[@]}" ] && c=${cs[n - 1]} || c=${cs[${#cs[@]} - 1]}
+[ -z "$out" ] || printf '%s' "$j" >"$out"
+printf '%s' "$c"
 EOF
-chmod +x "$rstub/curl"
+# The poll's sleep, logged and not slept.
+# shellcheck disable=SC2016 # the stub's own expansions
+printf '#!/usr/bin/env bash\nprintf "sleep %%s\\n" "$*" >>"$REL_LOG"\n' >"$rstub/sleep"
+chmod +x "$rstub/curl" "$rstub/sleep"
 H=0123456789abcdef0123456789abcdef01234567
 B=fedcba9876543210fedcba9876543210fedcba98
-relgate() { # relgate <event> <json> [code] [server]
+relgate() { # relgate <event> <json, a line per read> [code, a word per read] [server]
 	: >"$TMP_ROOT/relgate.log"
 	env PATH="$rstub:$PATH" REL_JSON="$2" REL_CODE="${3:-200}" REL_BASE_CODE="${relbase:-200}" REL_LOG="$TMP_ROOT/relgate.log" EVENT="$1" \
 		SERVER="${4:-https://forge.example}" HEAD_SHA="$H" BASE_SHA="$B" REPO_API=https://forge.example/api/v1/repos/o/r \
 		GH_API=https://api.github.example/repos/o/r JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" \
+		REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
 		bash "$TMP_ROOT/relgate.sh"
 }
 st() { printf '{"id":%s,"context":"Releasability / Releasability (%s)","status":"%s"}' "$1" "$2" "$3"; }
@@ -2336,7 +2392,7 @@ if [[ "$OUT" == *tok-not-printed* ]]; then fail "ci.yml releasability: the token
 run relgate pull_request "[$(st 5 pull_request success)]"
 check "ci.yml releasability: a status from a pull_request run does not count" 1 "(pull_request_target): 'none'"
 run relgate pull_request "[$(st 5 pull_request_target success),$(st 9 pull_request_target pending)]"
-check "ci.yml releasability: the newest status decides (a re-run in progress fails)" 1 "'pending'"
+check "ci.yml releasability: the newest status decides (a re-run still in progress at the deadline fails)" 1 "'pending' on ${H:0:12} after the 30s deadline"
 run relgate pull_request "[$(st 9 pull_request_target failure),$(st 5 pull_request_target success)]"
 check "ci.yml releasability: a failed scan fails, whatever the order" 1 "'failure'"
 run relgate push "[$(st 3 push success)]"
@@ -2347,6 +2403,53 @@ run relgate pull_request "[]" 404
 check "ci.yml releasability: an unreadable API fails closed" 1 "cannot be read"
 run relgate push '{"check_runs":[{"id":2,"name":"Releasability","status":"completed","conclusion":"success"}]}' 200 https://github.com
 check "ci.yml releasability: the github.com mirror reads the check run" 0 "OK   Releasability: success"
+# A scan that has not ended is read again up to the deadline; any other state
+# decides at once.
+relpolls() { # relpolls <reads> <sleeps>: the last relgate's, each sleep the 10s interval
+	[ "$(grep -c '^url .*/commits/' "$TMP_ROOT/relgate.log") $(grep -c '^sleep ' "$TMP_ROOT/relgate.log") $(grep -cx 'sleep 10' "$TMP_ROOT/relgate.log")" = "$1 $2 $2" ]
+}
+cr() { printf '{"check_runs":[{"id":7,"name":"Releasability","status":"%s","conclusion":%s}]}' "$1" "$2"; } # cr <status> <conclusion>
+crnone='{"check_runs":[]}'
+for ev in push pull_request; do
+	run relgate "$ev" "$(cr queued null)"$'\n'"$(cr completed '"success"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a queued scan that then succeeds passes" 0 \
+		"Releasability: 'queued' on ${H:0:12}; waiting up to 30s (every 10s)" "OK   Releasability: success on ${H:0:12}"
+	expect "ci.yml releasability: $ev: it stops polling once the scan succeeds" relpolls 2 1
+	run relgate "$ev" "$(cr queued null)"$'\n'"$(cr completed '"failure"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a queued scan that then fails fails" 1 "FAIL Releasability: 'failure' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: it stops polling once the scan fails" relpolls 2 1
+	run relgate "$ev" "$crnone"$'\n'"$(cr completed '"success"')" 200 https://github.com
+	check "ci.yml releasability: $ev: no scan yet, then a success passes" 0 "OK   Releasability: success on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a scan not yet found is waited for" relpolls 2 1
+	for state in queued in_progress waiting requested pending; do
+		run relgate "$ev" "$(cr "$state" null)" 200 https://github.com
+		check "ci.yml releasability: $ev: a scan still $state at the deadline fails and is named" 1 \
+			"FAIL Releasability: '$state' on ${H:0:12} after the 30s deadline"
+		expect "ci.yml releasability: $ev: a scan still $state is read 4 times over 30s" relpolls 4 3
+	done
+	run relgate "$ev" "$crnone"$'\n'"$(cr queued null)"$'\n'"$(cr in_progress null)" 200 https://github.com
+	check "ci.yml releasability: $ev: the deadline names the last state read" 1 "'in_progress' on ${H:0:12} after the 30s deadline"
+	run relgate "$ev" 'not json' 200 https://github.com
+	check "ci.yml releasability: $ev: a reply that does not parse fails" 1 "FAIL Releasability: 'unreadable' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a reply that does not parse is not waited for" relpolls 1 0
+	run relgate "$ev" "$crnone" 500 https://github.com
+	check "ci.yml releasability: $ev: a reply other than 200 fails" 1 "FAIL the check runs of ${H:0:12} cannot be read"
+	expect "ci.yml releasability: $ev: a reply other than 200 is not waited for" relpolls 1 0
+	run relgate "$ev" "$(cr queued null)" "200 500" https://github.com
+	check "ci.yml releasability: $ev: a reply other than 200 while waiting fails" 1 "FAIL the check runs of ${H:0:12} cannot be read"
+	expect "ci.yml releasability: $ev: a reply other than 200 ends the wait" relpolls 2 1
+	run relgate "$ev" "$(cr completed '"cancelled"')" 200 https://github.com
+	check "ci.yml releasability: $ev: a cancelled scan fails" 1 "FAIL Releasability: 'cancelled' on ${H:0:12}"
+	expect "ci.yml releasability: $ev: a cancelled scan is not waited for" relpolls 1 0
+	relpoll=0 run relgate "$ev" "$(cr queued null)" 200 https://github.com
+	check "ci.yml releasability: $ev: a poll interval of 0 fails" 1 "FAIL REL_POLL_SECONDS must be at least 1"
+	relwait=10m run relgate "$ev" "$(cr queued null)" 200 https://github.com
+	check "ci.yml releasability: $ev: a deadline not in whole seconds fails" 1 "must be whole seconds"
+done
+run relgate pull_request "[$(st 5 pull_request_target pending)]"$'\n'"[$(st 6 pull_request_target success)]"
+check "ci.yml releasability: a pending commit status that then succeeds passes" 0 \
+	"OK   Releasability / Releasability (pull_request_target): success on ${H:0:12}"
+expect "ci.yml releasability: a pending commit status is waited for" relpolls 2 1
 # The requirement follows the base commit's releasability.yml (Codex finding
 # on #19): a base without it is the bootstrap and passes with a notice; a base
 # with it needs the status, whatever the pull request's head holds.

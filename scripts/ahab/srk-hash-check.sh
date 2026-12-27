@@ -7,6 +7,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
 SRK_COUNT=4
 
 refuse() {
@@ -62,27 +64,7 @@ done
 "$venv/bin/nxpcrypto" key generate -k "$curve" -o "$work/signer.pem" >/dev/null 2>"$work/keygen.log" ||
 	{ tail -n 3 "$work/keygen.log" >&2; refuse "nxpcrypto key generate failed"; }
 
-cat >"$work/srk.yaml" <<EOF
-family: mimx9596
-revision: b0
-target_memory: standard
-output: unused.bin
-containers:
-  - container:
-      srk_set: oem
-      used_srk_id: 0
-      srk_revoke_mask: '0x00'
-      fuse_version: 0
-      sw_version: 0
-      signer: type=file;file_path=signer.pem
-      images: []
-      srk_table:
-        srk_array:
-          - srk0.pem
-          - srk1.pem
-          - srk2.pem
-          - srk3.pem
-EOF
+srk_table_config signer.pem pem >"$work/srk.yaml"
 
 got=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" srk.yaml 2>"$work/hash.log") ||
 	{ tail -n 3 "$work/hash.log" >&2; refuse "SPSDK could not load the SRK set"; }

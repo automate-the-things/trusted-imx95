@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of the firmware TPM image configuration (SPEC row ftpm,
-# approved; issue #378; provisional defaults): the revision pins match
+# approved; issue #378): the revision pins match
 # docs/secure-world/build.md, the NV storage follows TRUSTED_IMX95_FTPM_NV (REE FS
 # by default, RPMB only under rpmb), and the debug image
 # installs tpm2-tools by name; the production image gets it through the EK package.
@@ -84,6 +84,19 @@ expect "no floating revision (no AUTOREV)" none AUTOREV "$ftpm_bb"
 expect "optee-os: early TAs on" ncstr "$os_app" 'CFG_EARLY_TA=y'
 expect "optee-os: EARLY_TA_PATHS names the fTPM TA UUID" nc "$os_app" 'EARLY_TA_PATHS=.*\$\{FTPM_TA_UUID\}'
 expect "the fTPM TA UUID is the one the secure-world doc gives" ncstr "$os_app" 'FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"'
+# ta_uuid FILE: the value of FTPM_TA_UUID in the recipe FILE; fails without one.
+ta_uuid() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in 'FTPM_TA_UUID = "'?*\") l=${l#*\"}; printf '%s\n' "${l%\"}"; return 0 ;; esac
+	done <"$1"
+	return 1
+}
+same_ta_uuid() {
+	local a b
+	a=$(ta_uuid "$ftpm_bb") && b=$(ta_uuid "$os_app") && [ "$a" = "$b" ]
+}
+expect "optee-ftpm and optee-os name the same fTPM TA UUID" same_ta_uuid
 expect "optee-os: the PKCS#11 TA is an in-tree early TA (as secure-world-build.sh)" ncstr "$os_app" 'CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee'
 
 # tee-supplicant and the persistent NV (SPEC row ftpm, #378).
@@ -309,7 +322,7 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 }
 reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
-gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
+gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n"
 # shellcheck disable=SC2086
 {
 	mkconf ok $reefs_conf $gate_ok
@@ -318,8 +331,8 @@ gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_
 	mkconf reefs-rpmb-integrity ${reefs_conf/INTEGRITY_RPMB=n/INTEGRITY_RPMB=y} $gate_ok
 	mkconf rpmb-insecure ${rpmb_conf/CFG_INSECURE=n/CFG_INSECURE=y} $gate_ok
 	mkconf rpmb-late $rpmb_conf $gate_ok CFG_INSECURE=y
-	mkconf tests $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
-	mkconf unset $reefs_conf CFG_ENABLE_EMBEDDED_TESTS=n
+	mkconf tests $reefs_conf CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y
+	mkconf unset $reefs_conf CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n
 }
 mkdir -p "$ck/none"
 conf_ok() { conf_check "$1" >/dev/null; }
@@ -442,13 +455,24 @@ expect "the production image takes tpm2-tools only through the EK package" no_to
 ek_rec=$ROOT/platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb
 expect "the EK package needs tpm2-tools" nc "$ek_rec" '^RDEPENDS:\$\{PN\} = "tpm2-tools"$'
 
+# no_private FILE: docs-check.py's shared host, IP and path rules, and no /home/ inside a longer path.
+no_private() {
+	python3 "$ROOT/scripts/docs-check.py" --files "$1" || return 1
+	! grep -HnE '[^[:space:]]/home/' "$1"
+}
+for l in "see /home/someone/notes" "see src/home/notes"; do
+	{ cat "$doc"; printf '%s\n' "$l"; } >"$TMP_ROOT/private.md"
+	run no_private "$TMP_ROOT/private.md"
+	check "negative: a page with '$l' is refused" 1 "private.md:$(grep -c '' "$TMP_ROOT/private.md"):"
+done
+
 # The documentation: exists, marks its defaults provisional, no internal detail.
 expect "docs/ftpm/build.md exists" test -s "$doc"
 expect "docs/ftpm/build.md says provisional" has "$doc" 'rovisional'
 expect "docs/ftpm/build.md links to the fTPM design" has "$doc" 'README.md'
 expect "docs/ftpm/README.md points to build.md" has "$ROOT/docs/ftpm/README.md" '(build.md)'
 expect "docs/platform-image/build.md points to docs/ftpm/build.md" has "$ROOT/docs/platform-image/build.md" 'ftpm/build.md'
-expect "docs/ftpm/build.md names no /home path" none '/home/' "$doc"
+expect "docs/ftpm/build.md names no /home path" no_private "$doc"
 expect "docs/ftpm/build.md names the NV selector" has "$doc" "$sel"
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
@@ -462,10 +486,10 @@ expect "docs/ftpm/build.md says the Yocto parse took rpmb and no Yocto build use
 pdoc=$ROOT/docs/ftpm/rpmb-parse.md
 pscript=$ROOT/scripts/platform-image-parse.sh
 expect "docs/ftpm/rpmb-parse.md exists" test -s "$pdoc"
-expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '**Status: PROPOSED**'
+expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '> **Status: PROPOSED**'
 expect "docs/ftpm/rpmb-parse.md names the NV selector" has "$pdoc" "$sel"
 expect "docs/ftpm/rpmb-parse.md links build.md" has "$pdoc" '(build.md)'
-expect "docs/ftpm/rpmb-parse.md names no /home path" none '/home/' "$pdoc"
+expect "docs/ftpm/rpmb-parse.md names no /home path" no_private "$pdoc"
 expect "docs/ftpm/rpmb-parse.md records the Yocto parse with rpmb" has "$pdoc" 'TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse'
 expect "docs/ftpm/rpmb-parse.md quotes the parse's OK line" has "$pdoc" 'platform-image-parse: OK'
 expect "docs/ftpm/rpmb-parse.md quotes the parse's rpmb protection level line" has "$pdoc" "platform-image-parse: fTPM NV protection level 'ftpm-nv-level: RPMB' (optee-ftpm)"
@@ -489,11 +513,11 @@ expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/d
 # linked from the README and build.md, with no local path in it.
 mbdoc=$ROOT/docs/ftpm/measured-boot.md
 expect "docs/ftpm/measured-boot.md exists" test -s "$mbdoc"
-expect "docs/ftpm/measured-boot.md says PROPOSED" has "$mbdoc" '**Status: PROPOSED**'
+expect "docs/ftpm/measured-boot.md says PROPOSED" has "$mbdoc" '> **Status: PROPOSED**'
 expect "docs/ftpm/measured-boot.md marks board-only items" has "$mbdoc" '**unconfirmed (board)**'
 expect "docs/ftpm/README.md links measured-boot.md" has "$ROOT/docs/ftpm/README.md" '(measured-boot.md#'
 expect "docs/ftpm/build.md links measured-boot.md" has "$doc" '(measured-boot.md)'
-expect "docs/ftpm/measured-boot.md names no /home path" none '/home/' "$mbdoc"
+expect "docs/ftpm/measured-boot.md names no /home path" no_private "$mbdoc"
 
 # IMA measurement policy (issue #284, docs/hsm-self-defence/ima.md): shipped in
 # the image, loaded by systemd, its three measure rules present, no appraise

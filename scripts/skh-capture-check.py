@@ -245,6 +245,8 @@ def read_rule(rule):
         text = rule.read_text(encoding="utf-8")
     except OSError as err:
         raise Unknown(f"access rule {rule}: {err.strerror or err}") from err
+    except UnicodeDecodeError as err:
+        raise Unknown(f"access rule {rule}: not UTF-8 text") from err
     found = None
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):

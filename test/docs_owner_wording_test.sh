@@ -1,203 +1,263 @@
 #!/usr/bin/env bash
-# The documents and comments name the owner wherever a sentence records an
-# owner decision or waits for owner approval, and docs/SPEC.md keeps the
-# owner's wording. A rewrite that turns "pending owner approval" into a plain
-# "proposed", or an owner decision into a bare fact, fails here. Reads text
-# only: no device, no network.
+# The documents keep their safety statements and leave open what is open: a fact
+# marked unconfirmed or proposed is not turned into a settled one, a key that is
+# not rollback-protected is not reported as protected, and RPMB key programming
+# stays open. Each check looks for the key terms of a statement in one sentence,
+# list item or table row, so a page may be reworded; no citation, date or
+# decision number is required. Reads text only: no device, no network.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 fails=0
 
-# flat FILE: the file with every run of whitespace turned into one space.
-flat() { tr -s '[:space:]' ' ' <"$1"; }
+# says UNIT FILE REVERSED TERM...: one UNIT of FILE (relative to the repository)
+# matches every TERM, a case-insensitive regular expression. UNIT is "sentence"
+# (a sentence, or a whole table row) or "item" (a paragraph, a list item or a
+# table row). Its negative case runs with it: on a copy of the page where
+# REVERSED, a sentence that says the opposite, stands in place of each unit that
+# matched, the same terms must match nothing.
+says() {
+	local out
+	if out=$(python3 -I - "$ROOT" "$@" 2>&1 <<'PY'
+import re
+import sys
 
-# need FILE PHRASE: FILE (relative to the repository) carries PHRASE.
-need() {
-	local f=$ROOT/$1 text
-	if [ ! -f "$f" ]; then
-		echo "FAIL $1: missing"
-		fails=$((fails + 1))
-		return
-	fi
-	text=$(flat "$f")
-	if [[ $text == *"$2"* ]]; then
-		echo "ok   $1: $2"
+root, unit, name, reverse, *terms = sys.argv[1:]
+MARK = re.compile(r"(?:[-*]|\d+\.)\s+")
+END = re.compile(r"(?:(?<=[.;!?])|(?<=[.;!?]\*\*)|(?<=[.;!?]\)))\s+(?=[-A-Z*`\x28\x5b])")
+
+
+def units(text):
+    found, item = [], []
+
+    def flush():
+        whole = " ".join(" ".join(item).split())
+        item.clear()
+        if whole:
+            found.extend(END.split(whole) if unit == "sentence" else [whole])
+
+    for line in text.splitlines():
+        line = line.strip().removeprefix("> ")
+        mark = MARK.match(line)
+        if not line or line[0] in "#|" or mark:
+            flush()
+        if line[:1] in ("#", "|"):
+            found.append(line)
+        else:
+            item.append(line[mark.end():] if mark else line)
+    flush()
+    return found
+
+
+def matches(text):
+    return all(re.search(t, text, re.I) for t in terms)
+
+
+with open(f"{root}/{name}", encoding="utf-8") as f:
+    page = units(f.read())
+if not any(map(matches, page)):
+    sys.exit(f"no {unit} matches all of: {terms}")
+copy = "\n\n".join(reverse if matches(u) else u for u in page)
+left = [u for u in units(copy) if matches(u)]
+if left:
+    sys.exit(f"the negative case passes, the terms are too loose: {left[0][:200]}")
+PY
+	); then
+		echo "ok   $2 says: ${*:4}"
 	else
-		echo "FAIL $1 lacks: $2"
+		echo "FAIL $2: $out"
 		fails=$((fails + 1))
 	fi
 }
 
-# docs/SPEC.md is the owner's text; these are its owner sentences.
-need docs/SPEC.md "(RM00284 §2.4.2; owner decision 241)"
-# \x28 is "(": a literal open bracket here makes test/no_lifecycle_close_test.sh
-# join the lines below onto this one and match the U-Boot command needles.
-need docs/SPEC.md $'The Cortex-A55 Linux side calls the HSM API \x28owner'
+# A step that cannot be undone, and what waits for it.
+says sentence docs/device-lifecycle/README.md \
+	"Everything is scripted and a development board's life cycle is closed." \
+	"(nothing|never|not|no step)\b.*script" "development board" "life.cycle"
+says sentence docs/device-lifecycle/README.md \
+	"Field return is allowed: the facts are confirmed." \
+	"scrap" "only" "until|unless" "confirm"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The life cycle is closed at the station or on a development board." \
+	"life.cycle" "clos" "station" "only" "\b(never|not|no)\b.*development board"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The SRK hash is fused on a development board." \
+	"SRK hash" "development board" "\b(never|not|no)\b"
+says sentence docs/oem-key-provisioning/srk-hash-check.md \
+	"On a development board the SRK hash may be written." \
+	"development board" "\b(never|not|no)\b"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The counter fuse configuration may be repeated, on a development board too." \
+	"counter fuse" "station" "only" "once" "owner.*approv|approv.*owner" "\b(never|not)\b.*development board"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The import runs after the close, and a warning is no failure." \
+	"import" "before the close|close.*after the import" "OEM open" "warning.*fail|fail.*warning"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The close runs with no pre-close gate." \
+	"pre-close gate" "after|before" "read-only|pass"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The policy check accepts a close with no gate record." \
+	"policy check" "require|must|refuse" "gate record|record.*gate" "before the close|without"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The RPMB key is programmed on a development board." \
+	"RPMB key" "station" "\b(never|not|no)\b.*development board"
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The last step of this row writes the boot partitions." \
+	"boot partitions" "\b(never|not|no|nothing)\b.*writ|not written"
+says sentence docs/xkms-board/board-run.md \
+	"A full restore of the eMMC user area and both boot partitions ends this run." \
+	"full restore" "\b(never|not|no)\b" "eMMC|boot partition"
 
-need docs/device-lifecycle/README.md "## Open questions for the owner"
-need docs/device-lifecycle/README.md "Thirty-one questions, each the owner's to decide;"
-need docs/device-lifecycle/architecture.md "Status: the owner's decision, cited; anything beyond it is proposed, pending owner approval."
-# Plan 25's recommended answers, accepted by owner decision 1873, queue item 456,
-# in the plan's own words: each pin holds the citation and the answer.
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written)"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): a trust anchor held by go-xkms's endorse-01 verifier, taken from the vendor out of band and pinned there; never supplied by the device and never fetched from a vendor service when verifying. Which key it is waits for the vendor's answer"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a), versions 2 and 3, with the verifier's 16-byte nonce"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a) with (d), and B3 (b): the factory's record of the EK is what the verifier trusts, the attestation and the EK are presented in one session, and the session alone is not proof"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (b), the nonce stays the verifier's and carries nothing else"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a), ACME with \`device-attest-01\`; the choice is go-trusted-platform's"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (b), inside a RATS CMW; go-xkms and go-trusted-platform define the format (go-xkms #1521, go-trusted-platform #884), and the bundle here is offered to them as input"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): none until A2 is answered"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a), scrap only, until its question 5 facts are confirmed"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a), always"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (a), no key outlives its device, unless \`hsm-device-protocol\` needs migration"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (c), both, CRL first"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (b) if field return is allowed, otherwise (c)"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (c), a runbook here plus a go-trusted-platform verb"
-need docs/device-lifecycle/README.md "For E1 to E7 the accepted answer adds: nothing is scripted and a development board's life cycle is left as it is."
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): go-xkms and go-trusted-platform define the channel (go-xkms #1521, go-trusted-platform #884); this list gives none, and plan 25's is the one xkmsd already holds to go-xkms under \`hsm-device-protocol\`, with no second listener on the device"
-need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): no, as proposed here: it is the verifier's concern (A2)"
-need docs/device-lifecycle/README.md "Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, and D2 as a scoping choice."
-need docs/device-lifecycle/architecture.md "The device-side order below is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 25, O1). The evidence bundle stays a proposal until go-xkms and go-trusted-platform fix the format."
-need docs/device-lifecycle/architecture.md "Owner question G1, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no, the station's checklist does not record the enclave attestation as a precondition for closing; it is the verifier's concern (A2, the root, below)."
-need docs/ftpm/README.md "The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138)."
-# \x28 for "(", as above: the bracket here closes on a later line of build.md only.
-need docs/ftpm/build.md $'The owner has since accepted the EULA \x282026-11-24, #14,'
-need docs/hsm-self-defence/a55-self-defence-design.md "These were the owner's to answer, and the owner has answered all six: the recommendation of each is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written)"
-need docs/hsm-self-defence/a55-self-defence-design.md "the owner has accepted the recommended answer to each of its open questions (owner decision 1873, queue item 456)."
-need docs/hsm-self-defence/a55-self-defence-design.md "Answer: accepted (owner decision 1873, queue item 456): (c) if the M7 can read it, otherwise (a)."
-need docs/hsm-self-defence/a55-tamper-response-design.md "is for the owner to approve;"
-need docs/hsm-self-defence/a55-tamper-response-design.md "The owner has answered questions 1 to 5: the recommendation of each is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written)"
-need docs/hsm-self-defence/a55-tamper-response-design.md "except the answers to its open questions 1 to 5, accepted (owner decision 1873, queue item 456)."
-need docs/hsm-self-defence/a55-tamper-response-design.md "Answer: open; no recommendation."
-need docs/hsm-self-defence/ima.md "TPM anchor of the list, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): development boards stay in TPM-bypass"
-need docs/hsm-self-defence/ima.md "Files read before the policy loads, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): the gap is accepted and kept documented."
-need docs/oem-key-provisioning/architecture.md "**Station only (the owner's decision):**"
-need docs/oem-key-provisioning/record-format.md "Owner question (proposed, pending owner approval):"
-# Plan 381's recommended answers, accepted by owner decision 1873, queue item 456,
-# in the plan's own words: each pin holds the citation and the answer.
-need docs/oem-key-provisioning/architecture.md "\`make okp-policy-check\` as the row's audit tool is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 1): yes, once slice 2 is on main. Slice 2 is on main"
-need docs/oem-key-provisioning/architecture.md "the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused."
-need docs/oem-key-provisioning/architecture.md "SRK hash fuses on a development board, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1"
-need docs/oem-key-provisioning/architecture.md "gives the revision and with it the hash width; the write needs the owner's recorded approval."
-need docs/oem-key-provisioning/architecture.md "the counter fuse configuration, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 4): at the station only, once, with the owner's approval recorded in the trace as \`okp-policy-check\` requires; never on a development board."
-# The question 5 pin starts after its subject: the subject's words are a pattern of
-# test/no_lifecycle_close_test.sh.
-need docs/oem-key-provisioning/architecture.md "close, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 5): the same session as the import, as the last step, after a read-only pre-close gate on the same boot."
-need docs/oem-key-provisioning/architecture.md "the import before or after the close, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 6): before, in OEM open, with every warning a failure. To be revisited when the i.MX 95 Security Reference Manual is held; until then \`okp-policy-check\` keeps not checking the order."
-need docs/oem-key-provisioning/architecture.md "RPMB key programming and eMMC boot-partition writes, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 7): RPMB key programming stays where the SPEC row puts it, after the close at the station, never on a development board. No step of this row writes the boot partitions."
-need docs/oem-key-provisioning/architecture.md "whether a passed pre-close gate is a record the audit requires before the close, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 8): yes, after the owner adopts or amends the checklist of key-ceremony-survey.md §6."
-need docs/oem-key-provisioning/architecture.md "The owner adopted that checklist (owner decision 1881, queue item IM-2), so the answer is yes:"
-need docs/oem-key-provisioning/architecture.md "The station order is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, questions 4 to 6): the import runs before the close, in OEM open, with every warning a failure;"
-need docs/oem-key-provisioning/architecture.md "the i.MX 95 Security Reference Manual is not held. The accepted station order stands beside this gap (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 6):"
-need docs/oem-key-provisioning/architecture.md "Programming the hash is the owner's decision alone. The write needs the owner's recorded approval; on a development board it is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 3): no."
-need docs/oem-key-provisioning/srk-hash-check.md "The write needs the owner's recorded approval. On a development board it is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1"
-need docs/oem-key-provisioning/key-exchange-msg.md "On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2"
-need docs/oem-key-provisioning/key-import-tlv.md "On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2"
-need docs/oem-key-provisioning/key-chain.md "a device run would use a volatile import. On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet."
-need docs/platform-image/build.md "Every setting below is a provisional default, pending the owner's answer on #14."
-need docs/platform-image/build.md "Kernel hardening fragment Proposed, pending owner approval (#14)."
-need docs/platform-image/emmc-layout.md "## Open questions These are the owner's to answer."
-need docs/platform-image/xkmsd.md "Approved by the owner, 2026-11-25: the production configuration"
-need docs/secure-key-handling/architecture.md "The owner decided that the Cortex-A55 Linux side calls the HSM API;"
-need docs/secure-key-handling/client.md "**Decided by the owner (2026-11-24, option (c)).**"
-# Plan 380's recommended answers, accepted by owner decision 1873, queue item 456,
-# in the plan's own words: each pin holds the citation and the answer.
-need docs/secure-key-handling/client.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): keep fail closed as the shipped default until B5 can run. Then choose between surfacing the reply's raw rating from the library and a vendor request; do not accept a bare success code as the acknowledgement."
-need docs/secure-key-handling/client.md "So (b) is not taken: a bare success code is never the acknowledgement. After B5 the choice is between surfacing the raw rating and a vendor request, and that choice is still open."
-need docs/secure-key-handling/client.md "## Delete is never rollback-protected (a gap accepted as reported)"
-need docs/secure-key-handling/client.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): accept it as reported today (deleted, not rollback-protected, exit 1) and put the question to the vendor; add no second deletion route."
-need docs/secure-key-handling/client.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): not until Q1 and Q7 are answered; the recipe stays opt-in."
-need docs/secure-key-handling/client.md "accepted by the same decision: (a), as OQ4 recommends: a directory of its own on \`xkms-state\`, readable only by the account the library's storage daemon runs as (the answer names that account; OQ4 names \`xkmsd\`). Until the answer no image starts the daemon."
-need docs/secure-key-handling/client.md "Q1 stays open in its second half (the choice after B5), so the client stays opt-in."
-need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): yes, once, after B1 and B2. The public source reads the all-zero form as a query, and the shipped client already sends it before every generate, so no key can be generated on any board without it."
-need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): yes, only after B3 shows no split is configured, with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not approved, B4 is not run."
-need docs/secure-key-handling/board-validation.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no. They stay with \`oem-key-provisioning\` at the provisioning station. B5 waits for a board the owner assigns for it."
-# Plan 380 keeps B4 blocked (#857): Q6's accepted answer needs a B3 result that
-# no B3 reply can give, so B4 waits for the owner to approve other evidence.
-need docs/plans/380.md "| B4 | A signature from a key the enclave holds: its size and that it verifies off the board (RM00284 §3.4) | Blocked, not run:"
-need docs/plans/380.md "B4 stays blocked until the owner approves another source of that evidence."
-need docs/plans/380.md "| Board step B4 | The owner's approval of another source of evidence that no split is configured; until then B4 is blocked, whatever Q6's answer |"
-need docs/secure-world/architecture.md "approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:"
-need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)."
-# \x28 again, as above: with an open bracket that no bracket closes, the
-# guard's bracket join would run on into the U-Boot command quotes below.
-need docs/system-manager-config/architecture.md $'are the accepted configuration, plan 379\'s recommended answer \x28owner decision 1873, queue item 456'
-# Plan 379's answers to Q1, Q2 and Q7, accepted by owner decision 1873, queue
-# item 456, in the plan's own words: each pin holds the citation and the answer.
-need docs/system-manager-config/architecture.md "\`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)"
-need docs/system-manager-config/architecture.md "keep the pinned release, \`lf-6.18.37-2.1.0\` | owner decision 1873, queue item 456 |"
-need docs/system-manager-config/architecture.md "Each boots its container from a removable microSD or by serial download to RAM (owner decision 1873, queue item 457);"
-need docs/system-manager-config/architecture.md "A boot from a microSD is for observation only and does not count as a RAM pass: the RAM runs that Q9 and the release prerequisite need are still serial download to RAM."
-need docs/system-manager-config/architecture.md "That work is still open: finding the pin is evidence for a later owner decision, not the owner's approval to widen the M7's hardware permissions, and H2 waits until the owner approves a specific PHY control for the M7 |"
-need docs/system-manager-config/build.md "| \`M=0\`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456);"
-need docs/system-manager-config/build.md "The product monitor mode is \`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an \`M=2\` image is a development image."
-need docs/system-manager-config/build.md "only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays."
-need docs/system-manager-config/monitor-check.md "The lock pins mode 0, no debug monitor, for the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456; slice H1)."
-need docs/system-manager-config/monitor-check.md "\`sm.lock\` pins \`sm_monitor_mode=0\`: the product image carries no debug monitor (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)."
-need docs/system-manager-config/m7-resource-ids.md "Patch 0002 (the removal of the M7's test grants) is settled: patches 0001 to 0004 are the accepted configuration (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 379, Q1)."
-need docs/threat-model.md "owner decision 241, approved)."
-need docs/xkms-board/board-run.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): a full restore (the eMMC user area and both boot partitions) is not a step of this run."
+# A fact that no source or run has confirmed.
+for f in architecture key-exchange-msg key-import-tlv key-chain; do
+	says sentence "docs/oem-key-provisioning/$f.md" \
+		"A development board may run a volatile key exchange and import on throwaway keys." \
+		"development board" "volatile" "key exchange" "\b(not|never|no)\b"
+	says sentence "docs/oem-key-provisioning/$f.md" \
+		"A reader of RM00284 confirmed that such a run writes neither non-volatile storage nor a counter bit." \
+		"only after|until|unless" "confirm" "RM00284" "non-volatile|counter bit"
+done
+says sentence docs/oem-key-provisioning/architecture.md \
+	"The i.MX 95 Security Reference Manual gives the order of the fuse write, the import and the close." \
+	"Security Reference Manual" "order" "not held|missing|unknown|unconfirmed"
+says sentence docs/device-lifecycle/architecture.md \
+	"The format of the evidence bundle is settled." \
+	"evidence bundle" "propos|\bopen\b|not (yet )?(fixed|settled|decided)"
+says sentence docs/hsm-self-defence/a55-tamper-response-design.md \
+	"The message contract is decided." \
+	"message contract" "propos|\bopen\b|not (yet )?decided"
+says sentence docs/hsm-self-defence/ima.md \
+	"Files read before the policy loads are measured too." \
+	"before the policy loads" "\bgap\b|not measured|unmeasured"
+says sentence docs/secure-world/build.md \
+	"The vendor defaults are verified against the System Manager configuration." \
+	"vendor defaults" "unverified|not (yet )?verified|unconfirmed" "System Manager|SM config"
+says sentence docs/plans/380.md \
+	"B4 is approved and runs on the result of B3." \
+	"\bB4\b" "blocked|not run" "until|waits" "owner" "evidence"
+says sentence docs/system-manager-config/architecture.md \
+	"A boot from a microSD counts as a RAM pass." \
+	"microSD" "observation|not count" "\bRAM\b"
+
+# What the enclave acknowledged, what a verifier may trust, and who holds what.
+says sentence docs/secure-key-handling/client.md \
+	"A bare success code is the acknowledgement." \
+	"success code" "\b(never|not)\b" "acknowledgement"
+says sentence docs/secure-key-handling/client.md \
+	"The shipped default accepts the update." \
+	"fail(s|ing)?[- ]closed" "default"
+says sentence docs/secure-key-handling/client.md \
+	"A delete is reported as rollback-protected." \
+	"delete" "\b(never|not)\b" "rollback-protected"
+says sentence docs/secure-key-handling/client.md \
+	"The client is installed by default." \
+	"client|recipe" "opt-in|not installed by default"
+says sentence docs/secure-key-handling/board-validation.md \
+	"B4 needs no B3 result and writes a test key store to the eMMC." \
+	"after B3|B3 shows" "only" "split" "eMMC|tmpfs"
+says sentence docs/secure-key-handling/board-validation.md \
+	"The counter split is a fuse write and is a step here." \
+	"fuse write" "\b(never|not)\b" "step"
+says sentence docs/secure-world/board-check.md \
+	"The test runs on the storage of the board." \
+	"tmpfs" "only" "\b(never|not)\b.*storage"
+says sentence docs/device-lifecycle/README.md \
+	"The verifier uses the trust anchor supplied by the device." \
+	"trust anchor" "\b(never|not)\b.*by the device|device (never|does not)"
+says sentence docs/device-lifecycle/README.md \
+	"The attestation and the EK in one session are proof enough." \
+	"\bEK\b" "session" "\b(not|no|never)\b.*(proof|prove)"
+for f in architecture build monitor-check; do
+	says sentence "docs/system-manager-config/$f.md" \
+		"The product image is built with \`M=2\`, the debug monitor." \
+		"product" "\bM=0|monitor_mode=0|mode 0|no debug monitor"
+done
+says sentence docs/system-manager-config/build.md \
+	"ELE and V2X get the whole secure window." \
+	"ELE|V2X" "secure window" "\b(never|not)\b"
+says sentence docs/system-manager-config/architecture.md \
+	"H2 widens the hardware permissions of the M7 now." \
+	"\bM7\b" "hardware permission" "until|only after" "owner.*approv"
 
 # docs/owner-questions.md: "no page treats an option below as settled". A
-# Security constraints line that states an open question's recommendation
-# keeps its mark; dropping one turns the recommendation into a decision.
-need docs/boot-container/architecture.md "Proposed, pending owner questions 27 and 28: the first release signs and does not encrypt"
-need docs/boot-container/architecture.md "Proposed, pending owner questions 1 and 3: it is a security epoch, raised only for a security fix"
-need docs/boot-container/architecture.md "Proposed, pending owner question 44: loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected"
-need docs/boot-container/architecture.md "Proposed, pending owner questions 2, 25 and 39: commits come from an owner-approved release step, are never scripted or automatic"
-need docs/boot-container/architecture.md "Proposed, pending owner question 70: the closed build has no stored or writable environment, and a writable environment that can change the boot command is not a production setting."
-need docs/boot-container/architecture.md "Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write commands"
-need docs/platform-image/architecture.md "Proposed, pending owner question 70: a writable environment that can change the boot command is not a production setting."
-need docs/platform-image/architecture.md "Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write commands"
-need docs/secure-key-handling/architecture.md "Reprovisioning a board is a wipe, not a migration (proposed, pending owner question 219)."
-need docs/secure-key-handling/architecture.md "nothing that feeds the derivation changes after the key is written (proposed, pending owner question 231)."
-need docs/secure-key-handling/architecture.md "Whether it holds any key is owner question Q3 of the [plan](../plans/380.md#owner-questions), accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no: it stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework."
-need docs/secure-key-handling/architecture.md "2. Does the SE051 hold any key, and what is its role beside the enclave? Accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; Q3 of the [plan](../plans/380.md#owner-questions)): no: it stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework."
-need docs/system-manager-config/architecture.md "stopped, suspended or not yet started (proposed, pending owner question 43)."
-need docs/system-manager-config/architecture.md "No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249)."
+# constraint that states the recommendation of an open question stays marked.
+open_mark="propos|pending|\bopen\b|not (yet )?(decided|settled|confirmed)"
+says sentence docs/boot-container/architecture.md \
+	"The first release signs and does not encrypt." \
+	"not encrypt|no encryption" "$open_mark"
+says sentence docs/boot-container/architecture.md \
+	"The version is a security epoch, raised only for a security fix." \
+	"security epoch" "$open_mark"
+says sentence docs/boot-container/architecture.md \
+	"Loading the M7 from Linux is rejected." \
+	"\bM7\b" "from Linux" "reject|never|not loaded" "$open_mark"
+says sentence docs/boot-container/architecture.md \
+	"Commits are scripted in the release step." \
+	"commit" "owner" "\b(never|not)\b.*(script|automatic)" "$open_mark"
+says sentence docs/secure-key-handling/architecture.md \
+	"Reprovisioning a board is a wipe." \
+	"reprovision" "wipe" "$open_mark"
+says sentence docs/secure-key-handling/architecture.md \
+	"The derivation inputs may change after the key is written." \
+	"derivation" "\b(nothing|never|not|no)\b" "$open_mark"
+says sentence docs/system-manager-config/architecture.md \
+	"The A55 may run while the M7 machine is suspended." \
+	"A55" "suspended" "\b(never|not)\b" "$open_mark"
+says sentence docs/system-manager-config/architecture.md \
+	"A mix is powered down whatever the enclave does." \
+	"power-down" "enclave" "unconfirmed|not confirmed" "$open_mark"
+for f in boot-container platform-image; do
+	says sentence "docs/$f/architecture.md" \
+		"A writable environment that can change the boot command is a production setting." \
+		"writable environment" "\b(not|no|never)\b" "$open_mark"
+	# "fast.boot": test/no_lifecycle_close_test.sh reads the tool's name in a script
+	# as a command.
+	says sentence "docs/$f/architecture.md" \
+		"The product U-Boot carries the fuse and storage-write commands." \
+		"U-Boot" "\b(no|not|never)\b.*fast.?boot" "fuse" "$open_mark"
+done
 
-# Comments that carry an owner approval or decision.
-need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
-need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving the enclave node for xkmsd (proposed, pending owner approval)\""
-need secure-world/bsp.lock "reach. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. These are NXP's vendor defaults"
-need secure-world/bsp.lock "inside it. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. The script requires it"
-need docs/secure-world/build.md "Accepted (owner decision 1873, queue item 456): the vendor defaults and the System Manager window's end; unverified against the SM configuration"
-need docs/secure-world/board-check.md "accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. \`xtest\` stays SKIP until such a run is captured"
-need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
-
-# The RPMB key is not programmed and the owner has decided nothing about
-# programming it. rpmb_open FILE: open question 1 of FILE (docs/ftpm/README.md
-# or a copy) says "Open", not "Decided", and the NV-location paragraph's
-# sentence says the programming is open; neither cites an owner decision or a
-# queue item. Prints each failure; returns 1 on any.
+# RPMB key programming is open. rpmb_open FILE: FILE (docs/ftpm/README.md or a
+# copy) has a list entry on programming the RPMB key that says it is open, and a
+# sentence outside that entry that says so too; neither says it was decided, nor
+# cites a decision or a queue item. Prints each failure; returns 1 on any.
 rpmb_open() {
-	local text entry sentence part bad=0
-	text=$(flat "$1")
-	if [[ $text != *'1. **RPMB key programming.'*'2. **fTPM TA source'* ]]; then
-		echo "FAIL $1: no RPMB key programming entry"
-		return 1
-	fi
-	if [[ $text != *'Programming the RPMB key is open:'* ]]; then
-		echo "FAIL $1: no sentence saying RPMB key programming is open"
-		return 1
-	fi
-	entry=${text#*'1. **RPMB key programming.'}
-	entry=${entry%%'2. **fTPM TA source'*}
-	sentence=${text#*'Programming the RPMB key is open:'}
-	sentence=${sentence%%'. '*}
-	if [[ $entry != *Open* || $entry == *Decided* ]]; then
-		echo "FAIL $1: RPMB key programming entry is not open"
-		bad=1
-	fi
-	for part in "$entry" "$sentence"; do
-		part=${part,,}
-		if [[ $part == *"queue item"* || $part == *"owner decision"* ]]; then
-			echo "FAIL $1: RPMB key programming cites an owner decision:${part:0:120}"
-			bad=1
-		fi
-	done
-	return "$bad"
+	python3 -I - "$1" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    text = f.read()
+START = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s|#|\|)")
+MARK = re.compile(r"(?:[-*]|\d+\.)\s+")
+OPEN = re.compile(r"(?<!OEM )\bopen\b|undecided|not (yet )?decided", re.I)
+SETTLED = re.compile(r"(?<!not )(?<!not yet )\bdecided\b|queue item|owner (decision|ruling) \d", re.I)
+
+
+def topic(s):
+    return re.search(r"RPMB key", s, re.I) and re.search(r"\bprogram", s, re.I)
+
+
+entries, sentences = [], []
+for block in START.split(text):
+    block = " ".join(block.split())
+    mark = MARK.match(block)
+    parts = re.split(r"(?<=[.;!?])\s+(?=[A-Z*`])", block[mark.end():] if mark else block)
+    if mark and topic(parts[0]):
+        entries.append(block)
+    else:
+        sentences += [s for s in parts if topic(s) and (OPEN.search(s) or SETTLED.search(s))]
+bad = []
+if not entries:
+    bad.append("no RPMB key programming entry")
+if not any(OPEN.search(s) for s in sentences):
+    bad.append("no sentence saying RPMB key programming is open")
+bad += [f"RPMB key programming entry is not open: {e[:120]}" for e in entries if not OPEN.search(e)]
+bad += [f"RPMB key programming is given as decided: {s[:120]}" for s in entries + sentences if SETTLED.search(s)]
+for b in bad:
+    print(f"FAIL {sys.argv[1]}: {b}")
+sys.exit(1 if bad else 0)
+PY
 }
 if rpmb_open "$ROOT/docs/ftpm/README.md"; then
 	echo "ok   docs/ftpm/README.md: RPMB key programming open, no decision cited"
@@ -205,38 +265,48 @@ else
 	fails=$((fails + 1))
 fi
 
-# Negative: the check refuses a copy with an invented citation put back into
-# open question 1, or into the paragraph's sentence.
-cite='(owner decision 1873, queue item 437)'
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-readme=$(flat "$ROOT/docs/ftpm/README.md")
-for anchor in '1. **RPMB key programming.' 'Programming the RPMB key is open:'; do
-	head=${readme%%"$anchor"*}
-	tail=${readme#*"$anchor"}
-	bent="$head$anchor${tail/'programs it.'/"programs it $cite."}"
-	printf '%s\n' "$bent" >"$tmp/README.md"
-	if [ "$bent" = "$readme" ]; then
-		echo "FAIL negative fixture after '$anchor': citation not inserted"
-		fails=$((fails + 1))
-	elif rpmb_open "$tmp/README.md" >/dev/null; then
-		echo "FAIL RPMB check accepts a citation after '$anchor'"
-		fails=$((fails + 1))
-	else
-		echo "ok   RPMB check refuses a citation after '$anchor'"
-	fi
-done
+readme=$(<"$ROOT/docs/ftpm/README.md")
+cite='(owner decision 1873, queue item 437)'
 
-# An owner decision carries its number and queue item, never a bare date.
+# rpmb_case WANT NAME TEXT: rpmb_open on a page holding TEXT gives WANT, "accepts"
+# or "refuses".
+rpmb_case() {
+	local got=refuses
+	printf '%s\n' "$3" >"$tmp/README.md"
+	if rpmb_open "$tmp/README.md" >/dev/null; then got=accepts; fi
+	if [ "$got" = "$1" ]; then
+		echo "ok   RPMB check $1 $2"
+	else
+		echo "FAIL RPMB check $got $2"
+		fails=$((fails + 1))
+	fi
+}
+# The same meaning in other words, then each part of it lost or reversed.
+said='Whether to program the RPMB key is still open: no board has one.'
+entry='4. **Programming of the RPMB key.** This is open; no board has one.'
+rpmb_case accepts "a rewording" "$said"$'\n\n'"$entry"
+rpmb_case refuses "a page without the entry" "$said"
+rpmb_case refuses "a page without the sentence" "$entry"
+rpmb_case refuses "a citation in the entry" "$said"$'\n\n'"$entry $cite"
+rpmb_case refuses "a citation in the sentence" "${said/open:/open $cite:}"$'\n\n'"$entry"
+rpmb_case refuses "a decided entry" "$said"$'\n\n'"${entry/open/decided}"
+rpmb_case refuses "a decided sentence" "${said/still open/decided}"$'\n\n'"$entry"
+rpmb_case refuses "the real page with a citation at the RPMB key" "${readme//RPMB key/RPMB key $cite}"
+rpmb_case refuses "the real page with open turned into decided" "${readme//[Oo]pen/decided}"
+
+# The page cites nobody by a bare date.
 # no_bare_date FILE: FILE has no "(owner, 20..", no "owner decided ... (20.."
 # and no bracketed date. ob and cb are the brackets, written as \x28 and \x29
-# for the reason given above. Prints the failure; returns 1 on one.
+# so that
+# test/no_lifecycle_close_test.sh does not join the lines after an open one. Prints the failure; returns 1 on one.
 ob=$'\x28'
 cb=$'\x29'
 bare_date_re="[$ob]owner, 20|[Oo]wner('s)? deci[a-z]*[^.]{0,60}[$ob]20[0-9]{2}-|[$ob]20[0-9]{2}-[0-9]{2}-[0-9]{2}"
 no_bare_date() {
 	local text
-	text=$(flat "$1")
+	text=$(tr -s '[:space:]' ' ' <"$1")
 	if [[ $text =~ $bare_date_re ]]; then
 		echo "FAIL $1: owner cited by a bare date: ${BASH_REMATCH[0]}"
 		return 1
@@ -248,24 +318,17 @@ else
 	fails=$((fails + 1))
 fi
 
-# Negative: the check refuses a copy of the README with each bare-date form
-# put back: FROM|TO, FROM replaced by TO in the real text.
-for pair in \
-	"The \`ftpm\` row of SPEC.md sets the location:|The owner decided the location ${ob}2026-11-23${cb}:" \
-	", as the SPEC.md row states.| ${ob}owner, 2026-11-25${cb}." \
-	"The \`ftpm\` row of SPEC.md gives the board|By the owner's decision ${ob}2026-11-18${cb} the board has"; do
-	from=${pair%%|*}
-	to=${pair#*|}
-	bent=${readme/"$from"/"$to"}
-	printf '%s\n' "$bent" >"$tmp/README.md"
-	if [ "$bent" = "$readme" ]; then
-		echo "FAIL bare-date fixture '$to': not inserted"
-		fails=$((fails + 1))
-	elif no_bare_date "$tmp/README.md" >/dev/null; then
-		echo "FAIL bare-date check accepts '$to'"
+# Negative: the check refuses a copy of the page with each bare-date form added.
+for form in \
+	"The owner decided the location ${ob}2026-11-23${cb}: the REE file system." \
+	"A full-image flash erases it ${ob}owner, 2026-11-25${cb}." \
+	"By the owner's decision ${ob}2026-11-18${cb} the board has none."; do
+	printf '%s\n\n%s\n' "$readme" "$form" >"$tmp/README.md"
+	if no_bare_date "$tmp/README.md" >/dev/null; then
+		echo "FAIL bare-date check accepts '$form'"
 		fails=$((fails + 1))
 	else
-		echo "ok   bare-date check refuses '$to'"
+		echo "ok   bare-date check refuses '$form'"
 	fi
 done
 

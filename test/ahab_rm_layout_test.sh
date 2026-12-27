@@ -12,7 +12,9 @@ mkdir -p "$FX"
 # gen <name> <mutation>: writes $FX/<name>.bin and $FX/<name>.srk (the SHA-512 of its SRK
 # table, the value srk-hash.py prints for a real image). The clean fixture is one OEM
 # container (SRK set OEM) with an M33, an M7 (in the M33-view ITCM) and an A55 executable,
-# its signature block parts on 8-byte boundaries.
+# its signature block parts on 8-byte boundaries. A mutation of HYBRID gives the OEM
+# containers the tables and signatures named there; $FX/<name>.psrk is then the SHA-512 of
+# the second table.
 gen() {
 	python3 -I - "$FX/$1" "$2" <<'PY'
 import hashlib
@@ -43,17 +45,74 @@ def srk_parts(seed=b"fake srk"):
     return arr, table
 
 
-def container(start, entries, srk_set=2, flags_extra=0, seed=b"fake srk"):
+# The hybrid shapes: the four records of each SRK table, and the signatures, one letter
+# each: E ECDSA P-384, e ECDSA P-256, M ML-DSA-65, N ML-DSA-87, x a parameter set no
+# ML-DSA record has, s an ML-DSA-65 signature one byte short.
+RECORDS = {"E": (0x27, 2, 48, 48), "e": (0x27, 1, 32, 32), "M": (0xD2, 9, 1952, 0), "N": (0xD2, 10, 2592, 0),
+           "x": (0xD2, 8, 1952, 0)}
+SIGS = {"E": 96, "M": 3309, "N": 4627, "s": 3308}
+HYBRID = {
+    "hy": ("EEEE MMMM", "EM"),
+    "hy-87": ("EEEE NNNN", "EN"),
+    "hy-hash": ("EEEE MMMM", "EM"),
+    "hy-ec-in-1": ("EEEE MMME", "EM"),
+    "hy-pq-in-0": ("EEEM MMMM", "EM"),
+    "hy-swap": ("MMMM EEEE", "ME"),
+    "hy-two-ec": ("EEEE EEEE", "EE"),
+    "hy-p256": ("EEEe MMMM", "EM"),
+    "hy-params": ("EEEE MMMN", "EM"),
+    "hy-param-x": ("EEEE xxxx", "EM"),
+    "hy-three": ("EEEE MMMM MMMM", "EM"),
+    "hy-one-sig": ("EEEE MMMM", "E"),
+    "hy-short-sig": ("EEEE MMMM", "Es"),
+    "hy-pq-only": ("MMMM", "M"),
+    "vo-hy": ("EEEE MMMM", "EM"),
+    "vo-hy-o1": ("EEEE MMMM", "EM"),
+}
+# vo-v2: the vendor container has two tables of neither OEM shape, the OEM ones have one.
+VENDOR_TWO = ("EEEE MNEe", "EM")
+
+
+def hybrid_parts(shape, seed):
+    """(SRK table array, its tables, the signature part) of a shape."""
+    tables, body = [], b""
+    for t, letters in enumerate(shape[0].split()):
+        recs = b""
+        for i, x in enumerate(letters):
+            alg, param, l0, l1 = RECORDS[x]
+            recs += bytes([0xE1, 0x4C, 0x00, alg, 0x01, param, 0x00, 0x00]) + struct.pack("<HH", l0, l1)
+            recs += hashlib.sha512(seed + b" %d %d" % (t, i)).digest()
+        table = bytes([0xD7]) + struct.pack("<H", 4 + len(recs)) + bytes([0x43]) + recs
+        key = b"K" * sum(RECORDS[letters[0]][2:])
+        tables.append(table)
+        body += table + bytes([0x00]) + struct.pack("<H", 8 + len(key)) + bytes([0x5D, 0, 0, 0, 0]) + key
+    body = bytes([len(tables), 0, 0, 0]) + body
+    arr = bytes([0x00]) + struct.pack("<H", 4 + len(body)) + bytes([0x5A]) + body
+    sig = b""
+    for x in shape[1]:
+        sig += bytes([0x00]) + struct.pack("<H", 8 + SIGS[x]) + bytes([0xD8, 0, 0, 0, 0]) + b"S" * SIGS[x]
+    return arr, tables, sig
+
+
+def container(start, entries, srk_set=2, flags_extra=0, seed=b"fake srk", shape=None):
     """entries: (abs payload offset, payload, load, entry, flags); returns the header bytes."""
     n = len(entries)
     sigoff = 0x10 + 128 * n
-    arr, table = srk_parts(seed)
+    if shape:
+        arr, tabs, hybrid_sig = hybrid_parts(shape, seed)
+        table = tabs[0]
+        if srk_set == 2:
+            pqc_tables.extend(tabs[1:2])
+    else:
+        arr, table = srk_parts(seed)
     sig_at = 0x10 + len(arr)
     if mut == "sig-align":
         sig_at += 2
     elif mut != "sig-align-4":
         sig_at = (sig_at + 7) & ~7
     sig = bytes([0x00, 0x68, 0x00, 0xD8, 0, 0, 0, 0]) + hashlib.sha384(b"fake sig").digest() * 2
+    if shape:
+        sig = hybrid_sig
     # a55-big: the second container's signature block ends in 16 KB of zero padding,
     # so that header is over 16 KB and every other rule still holds.
     pad = 0x4000 if mut == "a55-big" and start == SLOT else 0
@@ -118,6 +177,7 @@ nslots = len(specs)
 img = bytearray(SLOT * nslots + (0x8000 if mut == "a55-big" else 0))
 pos = len(img)
 tables = []
+pqc_tables = []
 for k, spec in enumerate(specs):
     ents = []
     for tag, load, entry, fl in spec:
@@ -134,11 +194,21 @@ for k, spec in enumerate(specs):
     if mut.startswith("vo") and k == 0:
         srk_set = 2 if mut == "vo-ele-oem" else 1
         seed = b"fake srk" if mut in ("vo-ele-oem", "vo-same") else VENDOR
-    hdr, table = container(SLOT * k, ents, srk_set, seed=seed)
+    shape = HYBRID.get(mut) if srk_set == 2 else None
+    if mut == "vo-hy-o1" and k == 2:
+        shape = ("EEEE", "E")  # the first table alone, so the OEM anchor still matches
+    if mut == "vo-v2" and k == 0:
+        shape = VENDOR_TWO
+        vendor_table = hybrid_parts(shape, seed)[1][0]
+    hdr, table = container(SLOT * k, ents, srk_set, seed=seed, shape=shape)
     img[SLOT * k:SLOT * k + len(hdr)] = hdr
     tables.append(table)
 open(out + ".bin", "wb").write(img)
-open(out + ".nsrk", "w").write(hashlib.sha512(srk_parts(VENDOR)[1]).hexdigest() + "\n")
+vendor_table = vendor_table if mut == "vo-v2" else srk_parts(VENDOR)[1]
+open(out + ".nsrk", "w").write(hashlib.sha512(vendor_table).hexdigest() + "\n")
+if mut in HYBRID:
+    pqc = b"another second table" if mut == "hy-hash" or not pqc_tables else pqc_tables[0]
+    open(out + ".psrk", "w").write(hashlib.sha512(pqc).hexdigest() + "\n")
 want = hashlib.sha512(tables[1] if mut.startswith("vo") else tables[0]).hexdigest()
 if mut == "srk-hash":
     want = hashlib.sha512(b"another table").hexdigest()
@@ -306,6 +376,70 @@ print("deviations: " + " ".join(sorted(names)) + ";")
 PY
 check "profile: boot-image-rm-profile.txt lists neither retired deviation" 0 \
 	"deviations: ele-core-6 m7-load-m7-view sig-align-4;"
+
+# --- hybrid: an OEM container with an ECDSA P-384 and an ML-DSA SRK table (docs/plans/763.md slice 4) ---
+# rmch <fixture> [option...]: the checker with the fixture's OEM and second-table hashes.
+rmch() {
+	local f=$1
+	shift
+	run python3 -I "$CHK" "$FX/$f.bin" --profile "$P0" --srk-hash "$(<"$FX/$f.srk")" --pqc-srk-hash "$(<"$FX/$f.psrk")" "$@"
+}
+for f in hy hy-87; do
+	gen "$f" "$f"
+	rmch "$f"
+	check "hybrid: $f passes with its second-table hash" 0 "ok srk-hash c0/-" "ok pqc-srk-hash c0/-" \
+		"ok srk-table-count c0/-" "ok srk-table-mixed c0/-" "ok srk-table-order c0/-" "ok srk-table-alg c0/-" \
+		"ok srk-table-curve c0/-" "ok srk-table-param c0/-" "ok signature-length c0/-" \
+		"rm-layout: OK, containers 1, known deviations: none"
+	if [[ "$OUT" == *FAIL* ]]; then fail "hybrid: $f has no FAIL line" "$OUT"; else pass "hybrid: $f has no FAIL line"; fi
+done
+# Each mutant breaks one rule and nothing else.
+while IFS='|' read -r mut rule why; do
+	gen "m-$mut" "$mut"
+	rmch "m-$mut"
+	check "hybrid mutant $mut fails on $rule alone" 1 "FAIL $rule c0/-: $why" "rm-layout: FAIL (1)"
+done <<'EOF'
+hy-hash|pqc-srk-hash|SHA-512 of the second SRK table is
+hy-ec-in-1|srk-table-mixed|table 1 mixes
+hy-pq-in-0|srk-table-mixed|table 0 mixes
+hy-two-ec|srk-table-alg|table 1 of two holds ecdsa
+hy-p256|srk-table-curve|table 0 of two
+hy-params|srk-table-param|table 1 has the parameter sets [9, 9, 9, 10]
+hy-param-x|srk-table-param|table 1 has the parameter sets [8, 8, 8, 8]
+hy-three|srk-table-count|3 SRK tables
+hy-one-sig|signature-length|two SRK tables, but the signature part holds one signature (104 bytes)
+hy-short-sig|signature-length|second signature length 3316, want 3317 (ML-DSA-65)
+EOF
+gen m-hy-swap hy-swap
+rmch m-hy-swap
+check "hybrid: an ML-DSA table before the ECDSA one fails on srk-table-order" 1 "FAIL srk-table-order c0/-" "rm-layout: FAIL"
+gen m-hy-pq-only hy-pq-only
+rmc m-hy-pq-only "$P0"
+check "hybrid: a single ML-DSA table fails on srk-table-order alone" 1 "FAIL srk-table-order c0/-" "rm-layout: FAIL (1)"
+rmc hy "$P0"
+check "hybrid: two tables without --pqc-srk-hash fail" 1 \
+	"FAIL pqc-srk-hash c0/-: two SRK tables, no --pqc-srk-hash" "rm-layout: FAIL (1)"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --pqc-srk-hash "$(<"$FX/hy.psrk")"
+check "hybrid: one table with --pqc-srk-hash fails" 1 \
+	"FAIL pqc-srk-hash c0/-: one SRK table, but --pqc-srk-hash names a second" "rm-layout: FAIL (1)"
+run python3 -I "$CHK" "$FX/hy.bin" --profile "$P0" --srk-hash "$(<"$FX/hy.srk")" --pqc-srk-hash 00
+check "hybrid: a --pqc-srk-hash that is not a SHA-512 is refused" 1 "FAIL pqc-srk-hash -: --pqc-srk-hash is not"
+run python3 -I "$CHK" "$FX/hy.bin" --profile "$P0" --srk-hash "$(<"$FX/hy.srk")" --pqc-srk-hash "$(<"$FX/hy.srk")"
+check "hybrid: the first table's hash given for the second is refused" 1 "FAIL pqc-srk-hash -: --pqc-srk-hash equals another anchor"
+# The vendor container is held to neither shape: one table beside hybrid OEM containers, or
+# two tables of another shape beside classical ones.
+gen vo-hy vo-hy
+rmch vo-hy --nxp-srk-hash "$(<"$FX/vo-hy.nsrk")"
+check "hybrid: a one-table vendor container beside hybrid O1 and O2 passes" 0 "ok pqc-srk-hash c1/-" "ok pqc-srk-hash c2/-" \
+	"rm-layout: OK, containers 3"
+if [[ "$OUT" == *"pqc-srk-hash c0/"* ]]; then fail "hybrid: the vendor container is not held to --pqc-srk-hash" "$OUT"; else pass "hybrid: the vendor container is not held to --pqc-srk-hash"; fi
+gen vo-v2 vo-v2
+rmcv vo-v2 "$P0"
+check "hybrid: a two-table vendor container of another shape passes" 0 "ok srk-hash c0/-" "rm-layout: OK, containers 3"
+if [[ "$OUT" == *srk-table-mixed* ]]; then fail "hybrid: the vendor container is not held to the table shapes" "$OUT"; else pass "hybrid: the vendor container is not held to the table shapes"; fi
+gen m-vo-hy-o1 vo-hy-o1
+rmch m-vo-hy-o1 --nxp-srk-hash "$(<"$FX/m-vo-hy-o1.nsrk")"
+check "hybrid: a one-table O2 beside a hybrid O1 fails" 1 "FAIL pqc-srk-hash c2/-: one SRK table" "rm-layout: FAIL (1)"
 
 # --- --reference: the unsigned container the Yocto build assembled ---
 # The clean fixture is its own matching reference; the reference with its last

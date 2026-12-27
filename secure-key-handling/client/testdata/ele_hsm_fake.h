@@ -19,8 +19,9 @@ struct ele_fake {
 	uint32_t calls;
 	uint32_t session_err, ks_err;	/* nonzero: open_session / open_key_store fail with it */
 	/* The counter-split read (hsm_dev_mono_counter): mode 0 configured, 1 no
-	 * ELE HSM words, 2 the read fails (else ELE_FAKE_SPLIT); its calls, and
-	 * the calls that carried any nonzero argument (must stay 0). */
+	 * ELE HSM words, 2 the read fails, 3 ELE HSM words with a warning rating
+	 * (0 defers to ELE_FAKE_SPLIT when set); its calls, and the calls that
+	 * carried any nonzero argument (must stay 0). */
 	uint32_t split_mode, mc_calls, mc_nonzero;
 	/* hsm_dev_attest: mode 0 answers like a version-3 device (a 272-byte
 	 * information buffer ending in the challenge, a 96-byte signature),

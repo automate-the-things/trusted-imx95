@@ -155,7 +155,7 @@ static void test_truncation(void)
 	CHECK(tamper_event_parse(NULL, 0, NULL) == TAMPER_SHORT, "NULL buffer");
 }
 
-/* One byte changed at every offset of every valid vector (two patterns): the
+/* One byte changed at every offset of every valid vector (three patterns): the
  * CRC covers bytes 0 to 23 and is itself bytes 24 to 27, so no byte is free:
  * the status is defined and is never ok. */
 static void test_flips(void)

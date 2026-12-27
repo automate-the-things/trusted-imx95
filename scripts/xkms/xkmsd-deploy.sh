@@ -3,8 +3,10 @@
 # Deploy an xkmsd build to the board with a backup, a health check and an
 # automatic rollback.
 #
-#   scripts/xkms/xkmsd-deploy.sh [--dry-run] <ssh target> <build dir>
+#   scripts/xkms/xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build dir>
 #   scripts/xkms/xkmsd-deploy.sh --rollback <stamp> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> [--dry-run] <ssh target>
+#   scripts/xkms/xkmsd-deploy.sh --barrier-status [--dry-run] <ssh target>
 #
 # Runs from a host that can ssh to the board as root. The board-side steps
 # are the r_* functions below: they are sent over ssh on stdin, so nothing
@@ -12,7 +14,8 @@
 # no configuration, key or unseal material is ever read out or printed.
 #
 # Environment (all optional):
-#   XKMS_SSH_OPTS     extra ssh options (default: BatchMode, ConnectTimeout=10)
+#   XKMS_SSH_OPTS     ssh options, in place of the default ones
+#                     (-o BatchMode=yes -o ConnectTimeout=10)
 #   XKMS_KEEP         backups to keep (default 5)
 #   XKMS_HEALTH_WAIT  seconds to wait for the unit and its listener (30)
 #   XKMS_SETTLE       seconds the unit must stay up after the check (3)
@@ -20,6 +23,7 @@
 #   XKMS_PORT         TCP port of the daemon's HTTPS REST listener (default
 #                     8443; never the gRPC one, 9443); the board needs one of
 #                     ss, netstat or /proc/net/tcp{,6}
+#   XKMS_UI_HOST      host the probes use instead of the listener's own address
 #   XKMS_STAMP        backup name (default: the UTC time now); tests set it
 #   XKMS_FAKE_ROOT    prefix for every board path; tests only, empty on a board
 set -uo pipefail
@@ -62,9 +66,18 @@ Install build/xkms/<commit>/xkmsd on the board:
      without it is reported with /ui/ checked through the bootstrap pin.
      With neither file
      nothing is sent and the deploy rolls back
-  6. on any failure restore the backup, restart, and exit nonzero
-The newest 5 backups are kept. xkmsd has no config validate mode: the config
-is checked by the start itself, and a bad one fails step 5.
+  6. a failure or an interruption (Ctrl-C, a lost terminal, a TERM signal)
+     from the install on restores the backup and restarts xkmsd; an earlier
+     one installs nothing, and starts xkmsd again if it was stopped. The
+     step running on the board ends first, which can take a while. Once step
+     5 has passed, an interruption changes nothing: the deploy finishes
+Exit status: 0 done, 1 a failure, 2 usage; after an interruption 129 (HUP),
+130 (INT, Ctrl-C) or 143 (TERM), whether or not the restore worked: read the
+last lines. KILL, a lost network or a power cut cannot be caught: the board
+stays as it was at that moment, and --rollback <stamp> is then the way back.
+The newest XKMS_KEEP backups are kept, 5 by default. xkmsd has no config
+validate mode: the config is checked by the start itself, and a bad one fails
+step 5.
 
   --unseal-file <f>   a local file (mode 600, yours) whose first line is the
                       barrier passphrase (the SO PIN); curl on the board sends
@@ -77,14 +90,20 @@ is checked by the start itself, and a bad one fails step 5.
                       on an answer, 1 on none; sends nothing else
   --dry-run           print the plan; contact nothing
 
-XKMS_UI_HOST overrides the address the probes use when the daemon listens on
-a wildcard address.
+XKMS_UI_HOST replaces the address the probes use, whatever address the daemon
+listens on. An address literal of a family the listener does not accept (IPv6
+for an IPv4-only listener, or the reverse) is refused, and that check fails.
 EOF
 }
 
 die() {
 	echo "xkmsd-deploy: $*" >&2
 	exit 1
+}
+
+usage_err() {
+	echo "xkmsd-deploy: $1 (see --help)" >&2
+	exit 2
 }
 
 # ---------------------------------------------------------------------------
@@ -284,12 +303,14 @@ r_install() {
 
 r_start() { systemctl start "$UNIT" || { echo "board: systemctl start $UNIT failed"; return 1; }; }
 
-r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
-	local p=$1 line t la st ino f hp
+r_sockaddr() { # r_sockaddr <pid>: local address of pid's first LISTEN socket (on port $PORT when set), from ss, then netstat
+	local p=$1 line a
 	if type ss >/dev/null 2>&1; then
 		while read -r line; do
 			[[ $line == *"pid=$p,"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(ss -ltnp 2>/dev/null)
 	fi
@@ -297,9 +318,17 @@ r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT
 		while read -r line; do
 			[[ $line == *" $p/"* ]] || continue
 			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			echo "$a"
 			return 0
 		done < <(netstat -ltnp 2>/dev/null)
 	fi
+	return 1
+}
+
+r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT when set)
+	local p=$1 t la st ino hp
+	r_sockaddr "$p" >/dev/null && return 0
 	hp=""
 	[ -z "${PORT:-}" ] || hp=$(printf '%04X' "$PORT")
 	for t in tcp tcp6; do
@@ -354,7 +383,8 @@ r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against CURL
 		done
 		set -- "${uargs[@]}"
 	fi
-	curl -s --cacert "$ca" "${pin[@]}" "$@"
+	# xkmsd is probed by its own address: a proxy in the environment is never used
+	curl -s --noproxy '*' --cacert "$ca" "${pin[@]}" "$@"
 }
 
 r_bootname() { # r_bootname <cert>: the host name the cert proves (first SAN DNS name, else the subject CN); 1 when it has none
@@ -415,25 +445,10 @@ r_health() { # r_health [<go-xkms commit>]
 }
 
 r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
-	local p line a="" la st hx port h ino t fam=""
+	local p a="" la st hx port h ino t fam=""
 	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
 	[ "${p:-0}" != 0 ] || return 1
-	if type ss >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *"pid=$p,"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(ss -ltnp 2>/dev/null)
-	fi
-	if [ -z "$a" ] && type netstat >/dev/null 2>&1; then
-		while read -r line; do
-			[[ $line == *" $p/"* ]] || continue
-			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
-			read -r _ _ _ a _ <<<"$line"
-			break
-		done < <(netstat -ltnp 2>/dev/null)
-	fi
+	a=$(r_sockaddr "$p") || a=""
 	for t in tcp tcp6; do
 		[ -z "$a" ] && [ -r "$R/proc/net/$t" ] || continue
 		while read -r _ la _ st _ _ _ _ _ ino _; do
@@ -768,25 +783,25 @@ while [ $# -gt 0 ]; do
 	--unseal-only) only=unseal ;;
 	--barrier-status) only=status ;;
 	--unseal-file)
-		[ $# -ge 2 ] || die "--unseal-file needs a file"
+		[ $# -ge 2 ] && [ -n "$2" ] || usage_err "--unseal-file needs a file"
 		unseal_file=$2
 		shift
 		;;
 	--rollback)
-		[ $# -ge 2 ] || die "--rollback needs a stamp"
+		[ $# -ge 2 ] && [ -n "$2" ] || usage_err "--rollback needs a stamp"
 		rollback=$2
 		shift
 		;;
-	-*) die "unknown option $1" ;;
+	-*) usage_err "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
 	shift
 done
 
 if [ -n "$only" ]; then
-	[ -z "$rollback" ] || die "--unseal-only and --barrier-status refuse --rollback"
-	[ "$only" = status ] || [ -n "$unseal_file" ] || die "--unseal-only needs --unseal-file"
-	[ ${#pos[@]} -eq 1 ] || die "--unseal-only and --barrier-status take the ssh target only, no build dir"
+	[ -z "$rollback" ] || usage_err "--unseal-only and --barrier-status refuse --rollback"
+	[ "$only" = status ] || [ -n "$unseal_file" ] || usage_err "--unseal-only needs --unseal-file"
+	[ ${#pos[@]} -eq 1 ] || usage_err "--unseal-only and --barrier-status take the ssh target only, no build dir"
 elif [ -n "$rollback" ]; then
 	[ ${#pos[@]} -eq 1 ] || { usage >&2; exit 2; }
 else
@@ -794,15 +809,15 @@ else
 	builddir=${pos[1]}
 fi
 target=${pos[0]}
-case $target in -* | *[[:space:]]*) die "bad ssh target" ;; esac
+case $target in -* | *[[:space:]]*) usage_err "bad ssh target" ;; esac
 
 stamp=${XKMS_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 case $stamp in
 [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
-*) die "stamp must look like 20261124T120000Z" ;;
+*) usage_err "stamp must look like 20261124T120000Z" ;;
 esac
 [ -z "$rollback" ] || stamp=$rollback
-case $rollback in "" | [0-9]*T*Z) ;; *) die "bad stamp" ;; esac
+case $rollback in "" | [0-9]*T*Z) ;; *) usage_err "bad stamp" ;; esac
 
 keep=${XKMS_KEEP:-5}
 wait_s=${XKMS_HEALTH_WAIT:-30}
@@ -810,9 +825,13 @@ settle=${XKMS_SETTLE:-3}
 minkb=${XKMS_MIN_FREE_KB:-51200}
 fake=${XKMS_FAKE_ROOT:-}
 for v in "$keep" "$wait_s" "$settle" "$minkb"; do
-	case $v in '' | *[!0-9]*) die "numeric option expected, got '$v'" ;; esac
+	case $v in '' | *[!0-9]*) usage_err "numeric option expected, got '$v'" ;; esac
 done
-case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) die "bad XKMS_UI_HOST" ;; esac
+port=${XKMS_PORT:-8443}
+# the form and the length first: a long number would overflow the comparison
+case $port in 0* | *[!0-9]* | ??????*) usage_err "XKMS_PORT must be a port, 1 to 65535" ;; esac
+[ "$port" -le 65535 ] || usage_err "XKMS_PORT must be a port, 1 to 65535"
+case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) usage_err "bad XKMS_UI_HOST" ;; esac
 
 # The unseal file holds the barrier passphrase: a regular file of the
 # caller's, mode 600. It is read here and sent only on the ssh session's stdin.
@@ -847,7 +866,7 @@ if [ "$dry" = 1 ]; then
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
-		echo "plan: REST listener: port ${XKMS_PORT:-8443} (XKMS_PORT), never the gRPC one"
+		echo "plan: REST listener: port $port (XKMS_PORT), never the gRPC one"
 		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem (freshly initialised data gains it at the first unseal); with neither file nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
@@ -857,21 +876,50 @@ fi
 # shellcheck disable=SC2206 # word splitting of the option string is intended
 ssh_opts=(${XKMS_SSH_OPTS:--o BatchMode=yes -o ConnectTimeout=10})
 
-# board <action> [arg...]: run r_<action> on the board with the shared header.
+# board <action> [arg...]: run r_<action> on the board. With shield=1 the whole
+# pipeline ignores INT, TERM and HUP: Ctrl-C reaches every process of the
+# group, and a step cut off here could still be running on the board while the
+# trap acts. bash runs the trap when the step has ended. The keepalive ends a
+# step whose connection is dead; ssh keeps the first value it is given, so the
+# user's own options win.
+shield=0
+keepalive=()
 board() {
+	if [ "$shield" = 0 ]; then
+		board_send "$@"
+		return
+	fi
+	keepalive=(-o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+	(
+		trap '' INT TERM HUP
+		board_send "$@"
+	)
+}
+
+# board_held <action> [arg...]: board, its output printed only once the step
+# has ended, so a closed output cannot stop the step half-way.
+board_held() {
+	local out rc=0
+	out=$(board "$@" 2>&1) || rc=$?
+	[ -z "$out" ] || printf '%s\n' "$out"
+	return "$rc"
+}
+
+# board_send <action> [arg...]: send r_<action> and the shared header over ssh.
+board_send() {
 	local action=$1 args=""
 	shift
 	[ $# -eq 0 ] || args=$(printf '%q ' "$@")
 	{
-		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-8443}" "${XKMS_UI_HOST:-}"
+		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "$port" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
+			r_sockaddr r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
 		# r_unseal reads its request body as the line after its own command
 		case $action in unseal | unseal_only) unseal_body ;; esac
-	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
+	} | ssh "${ssh_opts[@]}" "${keepalive[@]}" "$target" "bash -s"
 }
 
 # unseal_body: the first line of the unseal file (the passphrase), on stdout
@@ -892,9 +940,12 @@ esac
 
 if [ -n "$rollback" ]; then
 	echo "xkmsd-deploy: rolling back to $stamp"
-	board restore "$stamp" || die "rollback to $stamp failed; the backup is in /var/backups/xkms/$stamp"
+	# a restore, once begun, is finished: nothing interrupts it
+	trap '' INT TERM HUP PIPE
+	shield=1
+	board_held restore "$stamp" || die "rollback to $stamp failed; the backup is in /var/backups/xkms/$stamp"
 	want=$(board backup_commit "$stamp")
-	board health "$want" || die "rolled back to $stamp but the health check failed"
+	board_held health "$want" || die "rolled back to $stamp but the health check failed"
 	echo "xkmsd-deploy: rolled back to $stamp, healthy"
 	exit 0
 fi
@@ -916,29 +967,71 @@ echo "xkmsd-deploy: go-xkms $commit, xkmsd sha256 $have_sha"
 
 board preflight "$kib" || die "preflight failed"
 
-if ! ssh "${ssh_opts[@]}" "$target" "umask 077; cat > '$fake/usr/local/bin/.xkmsd.new'" <"$builddir/xkmsd"; then
-	board unstage
-	die "upload failed"
-fi
-board stage "$have_sha" "$commit" || die "staging failed; the board still runs the old binary"
+# not_installed: undo a deploy that stopped before the install. The backup may
+# be missing or incomplete, so it is never restored from here.
+not_installed() {
+	shield=1
+	board unstage >/dev/null 2>&1 || echo "xkmsd-deploy: could not remove the staged binary /usr/local/bin/.xkmsd.new" >&2
+	[ "$phase" = backup ] || return 0
+	board start >/dev/null 2>&1 ||
+		echo "xkmsd-deploy: START FAILED: xkmsd may be stopped; the old binary and data are in place; backup $stamp, if it was made, is in /var/backups/xkms/$stamp" >&2
+}
 
-# From here the daemon is stopped: every failure restores.
+# rollback_now <why> [<exit status>]: restore the backup and exit. Nothing
+# interrupts it, and a closed output does not stop it.
 rollback_now() {
+	trap '' INT TERM HUP PIPE
 	echo "xkmsd-deploy: FAILED: $1; restoring backup $stamp" >&2
 	board unstage >/dev/null 2>&1 || echo "xkmsd-deploy: could not remove the staged binary; restoring anyway" >&2
-	if board restore "$stamp"; then
-		board health "$(board backup_commit "$stamp")" || echo "xkmsd-deploy: restored, but the old build is unhealthy too" >&2
+	if board_held restore "$stamp"; then
+		board_held health "$(board backup_commit "$stamp")" || echo "xkmsd-deploy: restored, but the old build is unhealthy too" >&2
 		echo "xkmsd-deploy: restored the previous state from $stamp" >&2
 	else
 		echo "xkmsd-deploy: RESTORE FAILED: the backup is in /var/backups/xkms/$stamp; do not delete it" >&2
 	fi
-	exit 1
+	exit "${2:-1}"
 }
 
+# on_signal <name> <exit status>: what an interruption undoes depends on how
+# far the deploy got.
+on_signal() {
+	trap '' INT TERM HUP PIPE
+	case $phase in
+	upload)
+		echo "xkmsd-deploy: interrupted by $1 before backup $stamp; the old xkmsd was never stopped" >&2
+		not_installed
+		;;
+	backup)
+		echo "xkmsd-deploy: interrupted by $1 during backup $stamp; nothing was installed; starting the old xkmsd" >&2
+		not_installed
+		;;
+	*) rollback_now "interrupted by $1" "$2" ;;
+	esac
+	exit "$2"
+}
+
+phase=upload
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+
+# The upload is not shielded: Ctrl-C ends it at once.
+if ! ssh "${ssh_opts[@]}" "$target" "umask 077; cat > '$fake/usr/local/bin/.xkmsd.new'" <"$builddir/xkmsd"; then
+	not_installed
+	die "upload failed"
+fi
+shield=1
+board stage "$have_sha" "$commit" || die "staging failed; the board still runs the old binary"
+
+# From here the daemon may be stopped. With `| tee log`, Ctrl-C kills tee
+# first: a closed output must not end this script before it has cleaned up.
+phase=backup
+trap '' PIPE
 board backup "$stamp" || {
-	board start >/dev/null 2>&1
+	not_installed
 	die "backup failed; nothing was installed"
 }
+phase=install
 board install || rollback_now "install failed"
 board start || rollback_now "start failed"
 board health "$commit" || rollback_now "health check failed"
@@ -951,5 +1044,8 @@ if [ -n "$unseal_file" ]; then
 	unsealed=1
 fi
 board probe "$unsealed" || rollback_now "health check failed"
+# The new build is good: a signal from here on does not undo it.
+trap '' INT TERM HUP
 board prune
-echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp"
+# a closed output does not make a good deploy a failed one
+echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp" || true

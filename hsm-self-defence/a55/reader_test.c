@@ -287,8 +287,6 @@ static void test_absent(void)
 	}
 }
 
-/* A file that cannot be opened or read is a fault, never absent: the read
- * returns -1 and the record marks the input's fields unreadable. */
 /* The mode-000 checks: c's watchdog input names a file of mode 000 that the
  * caller is refused (EACCES); the reader must report it unreadable. */
 static void mode000_checks(const struct hsd_reader_config *c)
@@ -362,6 +360,8 @@ static void test_mode000_as_nobody(void)
 	      "the mode-000 case as uid 65534 passed");
 }
 
+/* A file that cannot be opened or read is a fault, never absent: the read
+ * returns -1 and the record marks the input's fields unreadable. */
 static void test_unreadable(void)
 {
 	struct hsd_reader_config c = tree_cfg();

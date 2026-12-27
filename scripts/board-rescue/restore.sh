@@ -57,8 +57,15 @@
 #
 # Environment: RESTORE_SSH_OPTS (default BatchMode, ConnectTimeout=10),
 # RESCUE_PORT (7777), RESTORE_WAIT (seconds to wait for the rescue port and for
-# ssh after the reboot, 240), RESTORE_IO_TIMEOUT (seconds per hash or write
-# command, 7200).
+# ssh after the reboot, 240), RESTORE_IO_TIMEOUT (seconds to wait for the reply
+# to a hash or write command, up to 86400; default the restore's estimate, at
+# least 7200; a value below the estimate is refused). The rescue system drops a
+# connection after the same estimate, at least 21600 s (rescue.life).
+#
+# Before the first ssh call each dump is decompressed and its byte count and
+# SHA-256 are compared with the manifest, the three side by side; a dump that
+# differs stops the restore with nothing written. --verify-only reads no dump
+# and skips this.
 # Prints paths, sizes, hashes, step names, the restore's time estimate, the
 # board's watchdog driver name and timeout, and ERR text from the board
 # verbatim (the board's refusals); reads nothing from the board but its size,
@@ -165,7 +172,12 @@ port=${RESCUE_PORT:-7777}
 # The rescue system's chunk size (RESCUE_CHUNK in init): part of the protocol.
 rescue_chunk=1048576
 wait_s=${RESTORE_WAIT:-240}
-io_s=${RESTORE_IO_TIMEOUT:-7200}
+# The reply limit and the connection lifetime: with no value given each is the
+# restore's estimate (est_secs), at least these.
+IO_MIN=7200
+LIFE_MIN=21600
+io_s=${RESTORE_IO_TIMEOUT:-}
+[ -z "$io_s" ] || bounded RESTORE_IO_TIMEOUT "$io_s" 1 86400
 # shellcheck disable=SC2206 # word splitting of the option list is the point
 ssh_opts=(${RESTORE_SSH_OPTS:--o BatchMode=yes -o ConnectTimeout=10})
 
@@ -217,8 +229,21 @@ elif [ "$deadline" -lt "$est_secs" ]; then
 	deadline=$est_secs
 fi
 [ "$deadline" -le 86400 ] || die "the restore's estimate of $est_secs s ($est_bytes bytes) exceeds the watchdog's 86400 s deadline bound"
+# One command may be nearly the whole restore (the write and read-back of
+# mmcblk0), so the wait for its reply (io_s) and the lifetime the rescue system
+# gives its connection (rescue.life, init's LIFE_* bounds) each cover the
+# estimate: a shorter one would cut the write partway.
+if [ -z "$io_s" ]; then
+	io_s=$IO_MIN
+	[ "$io_s" -ge "$est_secs" ] || io_s=$est_secs
+fi
+[ "$io_s" -ge "$est_secs" ] || die "RESTORE_IO_TIMEOUT $io_s is below the restore's estimate of $est_secs s ($est_bytes bytes): the reply limit would cut the restore partway through the write"
+life=$LIFE_MIN
+[ "$life" -ge "$est_secs" ] || life=$est_secs
+echo "restore: reply limit $io_s s per command"
 if [ "$nokexec" -eq 0 ]; then
 	echo "restore: estimate $est_secs s for $est_bytes bytes; rescue.deadline $deadline s"
+	echo "restore: connection lifetime rescue.life $life s"
 else
 	echo "restore: estimate $est_secs s for $est_bytes bytes; --no-kexec: the rescue system's rescue.deadline was set at its kexec and counts from its start, so this retry has only what is left of it (--deadline does not change it)"
 fi
@@ -237,6 +262,56 @@ else
 	[ "$marked" -eq 0 ] || die "the manifest is a rehearsal's (rehearsal-only line, mk-rehearsal-backup.sh): it restores nothing to an eMMC; use --rehearse"
 	tok=""
 	want_mode=emmc
+fi
+
+# --- dump check -------------------------------------------------------------
+# dump_sum <dev>: decompresses the dump once and prints one line, "<dev>
+# <bytes> <sha256>", or "<dev> failed" when zstd or a reader failed.
+dump_sum() {
+	local out a b n="" h=""
+	# The bytes go to sha256sum on stdin and to wc on fd 3; both results
+	# come out on fd 4, in either order (sha256sum's line ends in "-").
+	out=$({ { zstd -dc -- "$backup/${m_file[$1]}" | tee /dev/fd/3 | sha256sum >&4; } 3>&1 | wc -c; } 4>&1) || { echo "$1 failed"; return; }
+	while read -r a b; do
+		if [ "$b" = - ]; then h=$a; else n=$a; fi
+	done <<<"$out"
+	echo "$1 $n $h"
+}
+
+# check_dumps: every dump against its manifest line, side by side, so the step
+# takes as long as the largest dump. The board's read-back finds a damaged dump
+# too, but only once the eMMC holds it.
+check_dumps() {
+	local d n h f sums bad=0
+	local -A got_n=() got_h=()
+	sums=$(
+		for d in "${devs[@]}"; do dump_sum "$d" & done
+		wait
+	)
+	while read -r d n h; do
+		[ -z "$d" ] || got_n[$d]=$n got_h[$d]=$h
+	done <<<"$sums"
+	for d in "${devs[@]}"; do
+		f=$backup/${m_file[$d]} n=${got_n[$d]:-failed} h=${got_h[$d]:-}
+		if [ "$n" = failed ]; then
+			echo "restore: dump $f cannot be decompressed" >&2
+		elif [ "$n" != "${m_bytes[$d]}" ]; then
+			echo "restore: dump $f holds $n bytes, the manifest says ${m_bytes[$d]}" >&2
+		elif [ "$h" != "${m_sha[$d]}" ]; then
+			echo "restore: dump $f has SHA-256 $h, the manifest says ${m_sha[$d]}" >&2
+		else
+			echo "restore: dump $d matches the manifest"
+			continue
+		fi
+		bad=1
+	done
+	[ "$bad" -eq 0 ] || die "the backup is damaged: nothing was written by this run"
+}
+
+# --verify-only compares the board with the manifest and never opens a dump.
+if [ "$verify_only" -eq 0 ]; then
+	step "check dumps"
+	check_dumps
 fi
 
 # --- rescue protocol --------------------------------------------------------
@@ -783,9 +858,10 @@ EOS
 	echo "restore: session key kept in $keyfile (mode 0600)"
 
 	step kexec-load
-	append="console=ttyLP0,115200 rescue.ip=$ip rescue.port=$port"
+	append="console=ttyLP0,115200 rescue.ip=$ip rescue.port=$port rescue.life=$life"
 	[ -z "$gw" ] || append="$append rescue.gw=$gw"
-	[ -z "$ifc" ] || append="$append rescue.if=$ifc"
+	# The interface whose drivers the modules step carried.
+	append="$append rescue.if=$mod_if"
 	[ "$rehearse" -eq 0 ] || append="$append rescue.rehearse=$r_user,$r_boot"
 	append="$append rescue.netwait=$netwait rescue.deadline=$deadline rescue.idle=$idle"
 	board "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='$append'" || die "kexec -l failed"

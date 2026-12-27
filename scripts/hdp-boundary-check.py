@@ -4,7 +4,7 @@
 The hsm-device-protocol row of docs/SPEC.md as a fail-closed check of a
 repository tree. The row is the device side of go-xkms's hsm-device-protocol:
 go-xkms defines the wire protocol and implements xkmsd, and this repository
-never does (SPEC Boundaries; owner rulings 1243 and 1244, #24). The check
+never does (SPEC Boundaries, the owner's decision; #24). The check
 decides whether a tree keeps that boundary and states the row's facts; it
 talks to no board and to no xkmsd.
 
@@ -14,24 +14,32 @@ Checks, each one line of output:
   defines the protocol, the two 1 GbE ports and the 10 GbE card on the
   Slim-SAS connector (UM12527 section 1.2 Table 1, section 2.18), the card is
   not in the kit and its documentation is missing, go-xkms #1521 owns the open
-  questions, and the HSM is an xkmsd node (rulings 1243 and 1244).
+  questions, and the HSM is an xkmsd node.
 - B2 missing: docs/references/README.md lists UM12527 and lists the 10 GbE
   expansion card documentation as missing, for the hsm-device-protocol row.
 - B3 no-protocol: no file in the tree defines a wire protocol (protocol schema
   files: .proto, .thrift, .capnp, .fbs, .avsc, .asn1, OpenAPI or AsyncAPI
   documents) or implements xkmsd (Go sources, go.mod, a cmd/xkmsd directory).
 - B4 owner: every document under docs/hsm-device-protocol/ names go-xkms
-  #1521, the issue where go-xkms owns the protocol.
+  #1521, the issue where go-xkms owns the protocol. B1 and B4 take go-xkms#1573,
+  the open issue for the same work, in its place.
 - B5 release: every image recipe of xkmsd or go-xkms fetches a tagged go-xkms
   release (a `tag=` in the go-xkms entry of SRC_URI, comments and other
   variables not counted, no `branch=`, no AUTOREV), as
   docs/hsm-device-protocol/xkmsd-node.md section 2 proposes. With no recipe
   the check holds and says the recipe is missing. The policy is proposed and
   pending owner approval: a B5 violation prints a NOTICE and does not fail
-  the run; B1 to B4 fail closed.
+  the run.
+- B6 version: public-surface/surfaces.lock exists, names no key twice, and its
+  hdp_device_side_release and hdp_device_side_commit are the go-xkms tag and
+  the SRCREV that every image recipe of xkmsd or go-xkms pins. Both are `none`
+  when there is no recipe, or when a recipe names no tag or no SRCREV.
 
-Exit status: 0 when every check holds, 1 when one does not, 2 when the tree
-cannot be read.
+B1 to B4 and B6 fail the run; B5 does not.
+
+Exit status: 0 when B1 to B4 and B6 hold, 1 when one of them does not, 2 when
+the tree cannot be read or a document, recipe or list the check reads is not
+UTF-8 text (a YAML or JSON file that is not UTF-8 text is a B3 fault).
 """
 
 import json
@@ -78,9 +86,24 @@ ROW_SENTENCES = (
 SENTENCE_END = re.compile(r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+|\n|<br\s*/?>")
 
 
+# The open go-xkms issue for the same work counts as go-xkms #1521.
+SUCCESSOR = re.compile(r"go-xkms ?#1573\b")
+
+
+def owner_issue(text):
+    return SUCCESSOR.sub("go-xkms #1521", text)
+
+
+class NotText(OSError):
+    """A file that is not UTF-8 text: the tree cannot be read (exit 2)."""
+
+
 def read(path):
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except UnicodeDecodeError as err:
+        raise NotText(f"{path}: not UTF-8 text") from err
 
 
 def spec_row(text, name):
@@ -96,7 +119,7 @@ def b1_row(tree):
     row = spec_row(read(os.path.join(tree, "docs", "SPEC.md")), "hsm-device-protocol")
     if row is None or len(row) < 3:
         return ["docs/SPEC.md has no hsm-device-protocol row"]
-    requirements = row[2]
+    requirements = owner_issue(row[2])
     faults = [f"the row does not state {what} ({needle!r})" for what, needle in ROW_FACTS if needle not in requirements]
     sentences = SENTENCE_END.split(requirements)
     for what, needle, statement in ROW_SENTENCES:
@@ -178,7 +201,7 @@ def declares_protocol(path, lower):
     otherwise. An unparsable JSON file is a fault, never skipped."""
     try:
         text = read(path)
-    except UnicodeDecodeError:
+    except NotText:
         return "is not UTF-8 text and cannot be inspected"
     if lower.endswith(".json"):
         try:
@@ -223,9 +246,9 @@ def b4_owner(tree):
         return ["docs/hsm-device-protocol/ holds no document"]
     faults = []
     for path in docs:
-        if "go-xkms #1521" not in read(path):
+        if "go-xkms #1521" not in owner_issue(read(path)):
             rel = os.path.relpath(path, tree).replace(os.sep, "/")
-            faults.append(f"{rel} does not name go-xkms #1521")
+            faults.append(f"{rel} does not name go-xkms #1521 (or go-xkms#1573)")
     return faults
 
 

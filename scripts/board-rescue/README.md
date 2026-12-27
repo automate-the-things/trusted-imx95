@@ -1,16 +1,27 @@
 # Board rescue: restore the stock eMMC image from RAM
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 When the U-Boot console is not reachable, the board's running Linux can kexec
 its own kernel (`/boot/Image`) with a rescue initramfs. The rescue system runs
 from RAM, takes the image over the network and writes the eMMC. Scope: the
-`xkms-board` row of [SPEC.md](../../docs/SPEC.md#features), proposed.
+`xkms-board` row of [SPEC.md](../../docs/SPEC.md#features), in progress.
+Every option and exit code is in
+[the command reference](../../docs/xkms-board/cli.md#rescue).
+
+**A restore overwrites the whole eMMC, both boot partitions included.** It
+erases everything written since the backup, and an interrupted boot-partition
+write can leave a board that does not start from its eMMC. It needs the owner's
+approval. `--verify-only` and `--rehearse` write nothing to the eMMC. Every mode
+stops xkmsd and reboots the board.
 
 | Step | Command |
 | --- | --- |
 | Build | `scripts/board-rescue/build-initramfs.sh` gives `build/board-rescue/rescue.cpio.gz` |
 | Verify the board against a backup | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --verify-only` |
-| Restore | `scripts/board-rescue/restore.sh <ssh target> <backup dir>` |
-| Retry from the rescue system | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
+| Restore, only with the owner's approval | `scripts/board-rescue/restore.sh <ssh target> <backup dir>` |
+| Retry from the rescue system, only with the owner's approval | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
 | Rehearse in RAM | `scripts/board-rescue/mk-rehearsal-backup.sh <dir>`, then `scripts/board-rescue/restore.sh <ssh target> <dir> --rehearse` |
 
 The board's target and addresses are always arguments.
@@ -30,8 +41,16 @@ The script refuses a busybox that is not a static aarch64 ELF.
 the raw bytes>`, for `mmcblk0`, `mmcblk0boot0` and `mmcblk0boot1`; `<file>` is
 the zstd dump, relative to the directory. `--manifest` names another file.
 The size of `mmcblk0` in the manifest must equal the board's (not checked in a
-rehearsal). A line `rehearsal-only` marks a rehearsal's manifest (see
-Rehearsal).
+rehearsal or with `--no-kexec`). A line `rehearsal-only` marks a rehearsal's
+manifest (see Rehearsal).
+
+Before it contacts the board, `restore.sh` decompresses the three dumps and
+compares the size and SHA-256 of each with the manifest. It prints `restore:
+dump <dev> matches the manifest` for each good one. If any dump does not match
+or cannot be decompressed, it names the file and exits 1, and nothing is
+written by that run. The check also runs with `--rehearse` and `--no-kexec`.
+`--verify-only` skips it, because it reads only the manifest's digests; the
+dump files must still exist.
 
 ## Rescue protocol
 
@@ -86,6 +105,12 @@ completes; the attacker cannot make the board write a byte the key holder
 did not send, or make `restore.sh` report a write or a digest the board did
 not.
 
+A connection must send its `auth` line within 30 s, and an authenticated one is
+dropped after `rescue.life` seconds (600 to 86400, default 21600), so one client
+cannot hold the only listener. `restore.sh` puts its estimate of the restore (at
+least 21600; see Hardware watchdog) in `rescue.life` and prints the value. A
+`--no-kexec` retry keeps the value set at the kexec.
+
 The device is one of `mmcblk0`, `mmcblk0boot0`, `mmcblk0boot1`;
 anything else is refused.
 
@@ -95,6 +120,10 @@ anything else is refused.
 | `write <dev> <bytes> <sha256>`, then that many bytes in authenticated chunks after the auth line | `OK`, or `MISMATCH <sha256 read back>` after the last chunk and a re-read, or `ERR write aborted: ...` at the first bad chunk |
 | `reboot` | `OK`, then sync and `reboot -f` |
 | `mode` | `emmc`, or `rehearsal` (see Rehearsal) |
+
+Any command may instead answer `ERR <why>`: a refused device, a byte count that
+is bad or larger than the device, wrong arguments, an unknown command, or a hash,
+unlock or read-back that failed.
 
 In a rehearsal every `hash` and `write` line ends in the token `rehearsal`
 (`hash <dev> <bytes> rehearsal`, `write <dev> <bytes> <sha256> rehearsal`).
@@ -107,8 +136,10 @@ authenticated reply is the mode it expects.
 
 The boot partitions are unlocked (`force_ro` 0) for the write and locked again
 after. The kernel command line carries `rescue.ip=<addr/prefix>`,
-`rescue.gw=`, `rescue.if=` (default eth0) and `rescue.port=`; without
-`rescue.ip` the init runs `udhcpc`. When the init cannot read its command line
+`rescue.gw=`, `rescue.if=`, `rescue.port=` and `rescue.life=`; without
+`rescue.ip` the init runs `udhcpc`, and without `rescue.if` it uses `eth0`.
+`restore.sh` always sends `rescue.if`: the `--if` value, else the interface of
+the board's default route, else `eth0`. When the init cannot read its command line
 (see Rehearsal) it still brings the network up with these defaults (`eth0`,
 `udhcpc`, port 7777), so a client gets a reply: every command on that
 connection is refused (`ERR auth refused` without a valid MAC, `ERR refused:
@@ -129,15 +160,16 @@ watchdog).
 Between the upload and the session key, `restore.sh` runs a `modules` step
 over the same ssh session. The kexec boots the board's own kernel, so the
 modules of the running system are the ones that match it. The board walks
-the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
-`eth0`) up to `/sys/devices`, and the same for every supplier of each device
+the interface's `device` and `phydev` links in sysfs (the one it sends as
+`rescue.if`) up to `/sys/devices`, and the same for every supplier of each device
 on the way (the supplier end of its `supplier:*` device links: clock, reset,
 PHY and power-domain providers such as the NETC block control), and takes
 each driver that is a loaded module. An interface without a `phydev` link
 (no PHY attached on the running system) is refused.
 
 Then each driver of [`net-drivers.txt`](net-drivers.txt) (one line per
-Kconfig symbol and its module name; the symbols are those of the xkmsd node
+Kconfig symbol and its module name, or `-` for a symbol that is not a network
+driver, which this step skips; the symbols are those of the xkmsd node
 section of `platform-image/kernel-required.txt`, and
 `test/board_rescue_test.sh` fails when the two differ) must be in the
 running kernel: `=y` in its config (`/proc/config.gz`, else
@@ -167,8 +199,8 @@ never ends) cannot keep the board from its own system, the init arms the
 board's hardware watchdog before it loads modules or waits for the network:
 it starts `init --wdog-feed`, which opens `/dev/watchdog` once and writes a
 byte other than `V` every quarter of the timeout in
-`/sys/class/watchdog/watchdog0/timeout` (at least once a second, and once a
-second when the timeout cannot be read). It never writes `V` and never closes
+`/sys/class/watchdog/watchdog0/timeout` (never more often than once a second,
+and once a second when the timeout cannot be read). It never writes `V` and never closes
 the device on purpose, so the watchdog stays armed for as long as the rescue
 system runs. The busybox `watchdog` applet is not used: it disarms the
 watchdog when it is stopped.
@@ -202,12 +234,19 @@ only what is left of the deadline set at the kexec, and says so. The init reads 
 value as it does `rescue.netwait` (a malformed, out-of-range or missing value
 means the default, logged); `restore.sh` refuses any other value before any
 ssh and puts both on the kexec's command line.
+
+`restore.sh` also limits its own wait for the reply to one command, such as a
+write or a hash. The limit is the same estimate, at least 7200 s, and it is
+printed. `RESTORE_IO_TIMEOUT` (1 to 86400) sets another limit; a value below the
+estimate is refused before any ssh.
+
 A watchdog driver name with anything but letters, digits and `_.,:+-` is
 refused, so it is never matched as a pattern. Time is read from
 `/proc/uptime`.
 
-When `/dev/watchdog` cannot be opened, the init logs `NOT ARMED` on the
-console and the rescue system still runs, bounded only by the network wait
+When `/dev/watchdog` cannot be opened, or the clock cannot be read, the init
+logs `NOT ARMED` on the console and the rescue system still runs, bounded only by
+the network wait
 and the connection deadlines: the check never strands the board itself. To
 keep that from happening unseen, `restore.sh` runs a `watchdog` step after
 the preflight and refuses the kexec unless the running system has
@@ -220,9 +259,11 @@ what is missing (no `watchdog0`, no driver, a loadable module) and changes
 nothing on the board. The watchdog stays software-enabled: the rescue sets
 no lock that would keep it from being stopped.
 
-What the System Manager does when an A55 watchdog expires is still open
-(see the hsm-self-defence row's A55 self-defence design, `a55-self-defence-design.md`
-in that row's docs folder); the rescue does not change its configuration. The kernel's
+This repository's System Manager configuration resets the A55 partition when an
+A55 watchdog (`WDOG3` or `WDOG4`) expires; see
+[the fault table](../../docs/system-manager-config/fault-posture.md). No
+record shows that reset on the board, and a board may run another
+configuration. The rescue does not change it. The kernel's
 `watchdog.open_timeout=` parameter is not set.
 
 ## Rehearsal
@@ -251,7 +292,7 @@ plain files in RAM instead of the eMMC:
    A command line the init cannot read (missing, not a regular file, or a
    read that fails, even after part of it) is refused the same way, never
    taken for one without `rescue.rehearse`, and each refused command's
-   handler exits with status 3 (owner decision 1876).
+   handler exits with status 3.
 4. `restore.sh --rehearse` then requires `mode` = `rehearsal` before each
    device's command and sends the token on every `hash` and `write`.
 5. At the end `reboot` does what it does in eMMC mode: `OK`, then sync and

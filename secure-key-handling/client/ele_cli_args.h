@@ -48,10 +48,17 @@ struct ele_cli_cmd {
  * character, no overflow, at most UINT32_MAX. Returns 0 or -1. */
 int ele_parse_u32(const char *s, uint32_t *out);
 
-/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>.
- * <key-params> is ecdsa-p256 or ecdsa-p384; gen or sign without it or with another name is refused.
- * --raw is for sign only. Both descriptors are at most 1023 and differ; the
- * message is never an argument. Returns 0 or -1; nothing is opened here. */
+/* The command line, options first and in any order:
+ *   ele_client [--split-confirmed] [--trace-fd <fd>] <store-id> <nonce-fd> gen <key-params> | del <key-id>
+ *   ele_client [--split-confirmed] [--raw] [--trace-fd <fd>] <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>
+ *   ele_client [--trace-fd <fd>] <store-id> <nonce-fd> put <data-id> <data-fd>
+ *   ele_client [--raw] [--trace-fd <fd>] <store-id> <nonce-fd> get <data-id> | pub <key-params> <key-id>
+ *   ele_client [--raw] [--trace-fd <fd>] attest <challenge-hex>
+ *   ele_client [--trace-fd <fd>] attest <challenge-hex> <info-out> <sig-out>
+ * <key-params> is a name ele_key_params_find knows, listed or not. Every
+ * descriptor is at most 1023; the nonce's and the trace's are shared with no
+ * other. The message and the data are never arguments. Returns 0 or -1;
+ * nothing is opened here. */
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd);
 
 /* The largest message sign accepts, in bytes. */

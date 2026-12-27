@@ -35,9 +35,7 @@ static void ack_all(uint32_t flags, bool split, struct ele_ack *ack)
 static int dbl_generate(void *ctx, const struct ele_key_params *kp, uint32_t flags, uint32_t *key_id,
 			struct ele_ack *ack)
 {
-	struct ele_hsm_ctx *x = ctx;
-
-	(void)x;
+	(void)ctx;
 	if (!kp)
 		return -1;
 	ack_all(flags, device_split(), ack);
@@ -60,10 +58,8 @@ static int dbl_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id,
 
 static int dbl_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack)
 {
-	struct ele_hsm_ctx *x = ctx;
-
+	(void)ctx;
 	(void)key_id;
-	(void)x;
 	ack_all(flags, device_split(), ack);
 	/* A delete sends the strict flag only; ele_delete_key still needs the
 	 * counter acknowledgement, which only a library exposing it could give. */

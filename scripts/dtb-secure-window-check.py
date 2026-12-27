@@ -513,7 +513,10 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit, req
             memory.extend(spans)
             emit("INFO", "memory", n.path, fmt_all(spans), f"/memory {prop}")
     memory = merge(memory)
-    if not memory:
+    if not memory and stage == "live":
+        # The running kernel's tree always has its memory ranges, so this capture is incomplete.
+        fail("memory", "/", "-", "no /memory range in the live tree: the capture does not hold the memory layout")
+    elif not memory:
         emit("WARN", "memory", "/", "-", "no /memory node with a reg; the boot loader fills it in")
 
     # early_init_dt_check_for_usable_mem_range(): the first range caps memory (a zero
@@ -641,7 +644,9 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit, req
     # check" one included: the gate has no boot-time fixup or boot loader tree to
     # wait for. It changes nothing for --stage live.
     strict = require_coverage and stage == "built"
-    if not mapped and strict:
+    if not mapped and stage == "live":
+        fail("coverage", "-", fmt(wlo, whi), "no /memory range to check in the live tree: what Linux maps of the window is unknown")
+    elif not mapped and strict:
         fail("coverage", "-", fmt(wlo, whi), "no /memory range to check, and --require-coverage wants the window covered in this tree")
     elif not mapped:
         emit("WARN", "coverage", "-", fmt(wlo, whi), "no /memory range to check; coverage is decided by the tree the boot loader passes")
@@ -753,7 +758,7 @@ def main(argv=None):
     ap.add_argument("--lock", metavar="FILE", default=DEFAULT_LOCK, help="the lock to read (default secure-world/bsp.lock)")
     ap.add_argument("--window", metavar="BASE-END", help="the window, END inclusive, instead of the lock's SM_SECURE_BASE-SM_SECURE_END")
     ap.add_argument("--stage", choices=("built", "live"), default="built",
-                    help="built (default): an uncovered window is WARN; live: it is FAIL")
+                    help="built (default): an uncovered window, or a tree with no /memory range, is WARN; live: it is FAIL")
     ap.add_argument("--board-fit", metavar="BUILD_INFO",
                     help="instead of the window check: the tree's /memory size and console unit address against "
                     "the optee-board: line of this build-info.txt (docs/secure-world/board-check.md)")

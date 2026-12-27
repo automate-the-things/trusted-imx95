@@ -417,6 +417,11 @@ XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-po
 run_bg good --server "https://127.0.0.1:$P_REST" --rest-port "$P_REST" --grpc-port "$P_GRPC" \
 	--ctl-args "--transport rest --tls-ca $c/ca1.pem --tls-cert $c/client.pem --tls-key $c/client.key"
 run_bg nocert --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" --tls-ca "$c/ca1.pem"
+# the caller's proxy variables name a closed port: the UI GET still reaches
+# the server
+px=http://127.0.0.1:1
+http_proxy=$px https_proxy=$px HTTPS_PROXY=$px all_proxy=$px ALL_PROXY=$px no_proxy='' NO_PROXY='' \
+	run_bg proxyenv --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}"
 run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nolegacy"
 PATH=$tmp/nocapathcurl:$PATH run_bg nocaopts --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nocaopts"
 [ -z "${P_CBC:-}" ] || one cbc "$P_CBC" "${TLS[@]}"
@@ -561,6 +566,12 @@ ok "no client cert: renegotiation is inconclusive" has "$L" "FAIL rest renegotia
 ok "no client cert: ... and says what settles it" has "$L" "pass --tls-cert/--tls-key with a client certificate the server accepts): inconclusive"
 ok "no client cert: no renegotiation PASS" lacks "$L" "PASS rest renegotiation"
 ok "no client cert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
+
+rc_of proxyenv
+rc=$?
+L=$tmp/proxyenv.log
+clean_rc "proxy variables" "$rc" "$L"
+ok "proxy variables: the UI GET is answered by the server" has "$L" "INFO rest ui-headers: GET /ui/ answered 200"
 
 rc_of skiplegacy
 rc=$?

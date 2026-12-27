@@ -2,7 +2,7 @@
 # key_chain_test.sh: scripts/ahab/key-chain-test.sh end to end (the key
 # exchange, then the import of the wrapped key, against the host-only enclave
 # double scripts/ahab/enclave-double.py). Checks that the double recovers the
-# test key, that each of the five wrong inputs is refused at its step, that no
+# test key, that each of the six wrong inputs is refused at its step, that no
 # 64-hex run (a key, a master key or a shared secret) appears in the output,
 # and that the clone is unchanged. Throwaway keys, pinned SPSDK, sends nothing,
 # no board, no fuse.
@@ -29,6 +29,7 @@ for want in \
 	"ok: blob under the made-up master key refused at cmac" \
 	"ok: blob with a wrong signature tag refused at tlv" \
 	"ok: flipped signed byte refused at step 3" \
+	"ok: message with a non-zero user fixed info digest refused at message" \
 	"okp-chain-test: OK"; do
 	if [[ $out == *"$want"* ]]; then ok "output has: $want"; else bad "output lacks: $want"; fi
 done

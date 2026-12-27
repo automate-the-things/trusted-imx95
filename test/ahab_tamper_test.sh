@@ -5,6 +5,8 @@ set -euo pipefail
 
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=test/ahab_test_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ahab_test_lib.sh"
 
 SIGN="$ROOT/scripts/ahab/sign-test.sh"
 out="$TMP_ROOT/out"
@@ -18,11 +20,6 @@ u32() { echo $(($(u16 "$1" "$2") + 65536 * $(u16 "$1" $(($2 + 2))))); }
 setbyte() {
 	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
 	printf "$(printf '\\%03o' "$3")" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
-}
-# flip SRC DST OFFSET: copy, then invert one byte.
-flip() {
-	cp "$1" "$2"
-	setbyte "$2" "$3" $(($(u8 "$2" "$3") ^ 0xff))
 }
 # trunc SRC DST BYTES: copy of the first BYTES bytes.
 trunc() { head -c "$3" "$1" >"$2"; }

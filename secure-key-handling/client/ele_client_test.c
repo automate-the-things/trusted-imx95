@@ -46,8 +46,7 @@ static void case_flags(const char *name, uint32_t sent, bool strict_ack, bool co
 	c.flags = sent;
 	rc = ele_generate_key(&c, p256(), &id, &st);
 	CHECK((rc == 0) == want_ok, name);
-	if (want_ok)
-		CHECK(st == want, name);
+	CHECK(st == want, name);
 	/* Fail closed: no key handle without the counter acknowledgement. */
 	if (!((sent & ELE_REQ_MONOTONIC_COUNTER) && counter_ack))
 		CHECK(rc != 0 && id == 0, "no counter acknowledgement: generate fails, no key handle");
@@ -96,8 +95,6 @@ static bool all_zero(const uint8_t *p, size_t n)
 	return true;
 }
 
-/* Data storage: a put is never rollback-protected; a null member, an
- * oversize put or get and any failure fail closed with the output zero. */
 static bool all_byte(const uint8_t *p, size_t n, uint8_t v)
 {
 	size_t i;
@@ -121,6 +118,8 @@ struct guarded_big {
 	uint8_t guard[16];
 };
 
+/* Data storage: a put is never rollback-protected; a null member, an
+ * oversize put or get and any failure fail closed with the output zero. */
 static void case_data(void)
 {
 	static uint8_t big[ELE_DATA_MAX + 1];
@@ -364,7 +363,8 @@ int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
 
-	/* The four flag combinations of decision 241. */
+	/* The four flag combinations of the two-flag rule (the owner's decision;
+	 * RM00284 section 2.4.2 describes the flags). */
 	case_flags("both flags", both, true, true, false, true, ELE_ROLLBACK_PROTECTED, true);
 	/* Strict only skips the counter acknowledgement: fails closed (Q2 (c)). */
 	case_flags("strict only", ELE_REQ_STRICT_OPERATION, true, true, false, true,
@@ -374,7 +374,7 @@ int main(void)
 	case_flags("neither", 0, true, true, false, true, ELE_NOT_COMMITTED, false);
 
 	/* Both sent, but the enclave acknowledges one, or warns. */
-	/* The diagnostic state is kept, but the call fails (case_state). */
+	/* The diagnostic state is kept, but the call fails (case_flags). */
 	case_flags("strict acked, counter not", both, true, false, false, true,
 		   ELE_COMMITTED_UNPROTECTED, false);
 	case_flags("counter acked, strict not", both, false, true, false, true,

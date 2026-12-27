@@ -45,6 +45,10 @@ BI_CHECKS=0
 BI_FAILED=0
 BI_CRIT=0
 read -r -a BI_CTL_ARGS <<<"${XKMS_CTL_ARGS:-}"
+# env(1) arguments of every xkmsctl call: the caller's proxy variables never
+# send a call to another host (netface.sh appends its own local relay)
+BI_CTL_ENV=(-u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy
+	-u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy)
 
 bi_die() {
 	echo "$(basename "$0"): $*" >&2
@@ -87,7 +91,8 @@ Common options:
   --dry-run           print the plan; touch neither the board nor the server
   --help              this text
 <board>              ssh target of the board, as root (or XKMS_BOARD)
-Exit status: 0 PASS, 1 FAIL or any CRITICAL finding, 2 usage.
+Exit status: 0 PASS, 1 FAIL or any CRITICAL finding, 2 usage, 130 interrupted
+(see docs/xkms-board/cli.md).
 EOF
 }
 
@@ -97,8 +102,46 @@ bi_ctl() {
 	local a=("${BI_CTL_ARGS[@]}")
 	[ -z "$BI_SERVER" ] || a+=(--server "$BI_SERVER")
 	# --foreground keeps xkmsctl in the caller's process group, so stopping a
-	# writer's group (bi_stop_writers) reaches it.
-	timeout --foreground "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
+	# writer's group (bi_stop_writers) reaches it. BI_CTL_KILL: seconds after
+	# the timeout's TERM until a KILL, for a caller that ignores TERM, as its
+	# clients then do too (functional.sh's cleanup).
+	env "${BI_CTL_ENV[@]}" timeout --foreground ${BI_CTL_KILL:+-k "$BI_CTL_KILL"} "${BI_CTL_TIMEOUT:-60}" "$BI_CTL" "${a[@]}" "$@"
+}
+
+# bi_no_answer <rc> <text>: succeed when the end of a failed call says nothing
+# about the thing asked for: no answer in time, a client that did not run, or a
+# text about the connection or the login. The caller removes its own names from
+# the text, as they can hold any of these words.
+bi_no_answer() {
+	case $1 in 124 | 125 | 126 | 127 | 137 | 255) return 0 ;; esac
+	case $2 in
+	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate* | *[Nn]o\ such\ key\ file*) return 0 ;;
+	esac
+	return 1
+}
+
+# bi_other_name <text> <id>: succeed when the text holds a longer name with <id> in it.
+bi_other_name() {
+	[ -n "$2" ] || return 1
+	case $1 in *[[:alnum:]_-]"$2"* | *"$2"[[:alnum:]_-]*) return 0 ;; esac
+	return 1
+}
+
+# bi_key_answer <rc> <text> <id>: what the end of a `key get <id>` says. Status
+# 0: the server says the key does not exist, 3: the key exists, 2: no answer in
+# time, 1: anything else (connection, login, server, a client that did not run,
+# an answer about a longer name).
+bi_key_answer() {
+	local t=$2 re='(^|[^[:alnum:]_-])[Kk]ey {1,2}([Nn]ot [Ff]ound|does not exist)|(^|[^[:alnum:]_-])[Nn]o such key($|[^[:alnum:]_-])'
+	case $1 in
+	0) return 3 ;;
+	124 | 137) return 2 ;;
+	esac
+	! bi_other_name "$t" "$3" || return 1
+	# the place of the id keeps two spaces
+	[ -z "$3" ] || t=${t//"$3"/}
+	! bi_no_answer "$1" "$t" || return 1
+	[[ $t =~ $re ]]
 }
 
 # bi_key_absent <id>: succeed only when xkmsctl answers that the key does not
@@ -107,13 +150,14 @@ bi_ctl() {
 # error text is printed and the check fails closed.
 bi_key_absent() {
 	local out
-	if out=$(bi_ctl key get "$1" 2>&1); then
+	out=$(bi_ctl key get "$1" 2>&1)
+	bi_key_answer "$?" "$out" "$1"
+	case $? in
+	0) return 0 ;;
+	3)
 		echo "key $1 still exists"
 		return 1
-	fi
-	case $out in
-	*[Cc]onnect* | *[Dd]ial* | *[Rr]efused* | *[Tt]imed\ out* | *[Uu]nauthori* | *[Dd]enied* | *[Tt][Ll][Ss]* | *[Cc]ertificate*) ;;
-	*[Nn]ot\ [Ff]ound* | *"does not exist"* | *[Nn]o\ such\ key*) return 0 ;;
+		;;
 	esac
 	echo "no not-found answer for $1 (an error is not proof the key is gone): ${out:-no output}"
 	return 1
@@ -196,23 +240,39 @@ bi_need() { # bi_need ctl|board|work
 		ctl) command -v "$BI_CTL" >/dev/null 2>&1 || bi_die "xkmsctl not found ($BI_CTL); see docs/xkms-board/burn-in.md" ;;
 		board) [ -n "$BI_BOARD" ] || bi_die "this test needs the board's ssh target as an argument" ;;
 		work)
-			if [ -z "$BI_WORK" ]; then BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX"); fi
-			mkdir -p "$BI_WORK"
+			# without a directory here, "$BI_WORK/<file>" would be a path in /
+			if [ -z "$BI_WORK" ]; then
+				BI_WORK=$(mktemp -d "${TMPDIR:-/tmp}/xkms-burnin.XXXXXX") || bi_die "cannot make a work directory in ${TMPDIR:-/tmp}"
+			fi
+			mkdir -p "$BI_WORK" || bi_die "cannot make the work directory $BI_WORK"
+			[ -n "$BI_WORK" ] && [ -d "$BI_WORK" ] || bi_die "no work directory ('$BI_WORK')"
 			;;
 		esac
 	done
 }
 
-bi_check() { # bi_check <name> <command...>: record PASS or FAIL
-	local name=$1
+# bi_check <name> <command...>: record PASS or FAIL. The output goes to a new
+# file that is removed once it is open, so a signal inside the command leaves
+# none. Without that file the command does not run, and the check is a FAIL.
+bi_check() {
+	local name=$1 bi_f bi_w="" bi_r
 	shift
 	BI_CHECKS=$((BI_CHECKS + 1))
-	if "$@" >"${BI_WORK:-/tmp}/.last.out" 2>&1; then
+	if ! { bi_f=$(mktemp "${BI_WORK:-/tmp}/.check.XXXXXX") && [ -n "$bi_f" ] && exec {bi_w}>"$bi_f" && exec {bi_r}<"$bi_f"; } 2>/dev/null; then
+		[ -z "$bi_w" ] || exec {bi_w}>&-
+		[ -z "$bi_f" ] || rm -f "${bi_f:?}"
+		BI_FAILED=$((BI_FAILED + 1))
+		echo "FAIL $name: not run, cannot make a file for its output in ${BI_WORK:-/tmp}"
+		return 0
+	fi
+	rm -f "${bi_f:?}"
+	if "$@" >&"$bi_w" 2>&1; then
 		echo "PASS $name"
 	else
 		BI_FAILED=$((BI_FAILED + 1))
-		echo "FAIL $name: $(head -c 300 "${BI_WORK:-/tmp}/.last.out" | tr '\n' ' ')"
+		echo "FAIL $name: $(head -c 300 <&"$bi_r" | tr '\n' ' ')"
 	fi
+	exec {bi_w}>&- {bi_r}<&-
 }
 
 bi_fail() { # a failure found by the script's own logic
@@ -223,6 +283,7 @@ bi_fail() { # a failure found by the script's own logic
 
 # bi_wfail: a write that was refused. BI_WRITE_FAIL_OK=1 (disk-full, load) makes it a note:
 # a refused write was never acknowledged, so it is not in the ledger and nothing is owed for it.
+# BI_REFUSED counts the main process only: a writer in a subshell has its own count.
 bi_wfail() {
 	BI_REFUSED=$((${BI_REFUSED:-0} + 1))
 	if [ "${BI_WRITE_FAIL_OK:-0}" = 1 ]; then return 0; fi
@@ -234,8 +295,11 @@ bi_crit() { # an acknowledged write lost or corrupted
 	echo "CRITICAL: $*"
 }
 
-bi_summary() { # bi_summary <name>: the PASS/FAIL line and the exit status
+# bi_summary <name>: the refused writes of the main process when there are any,
+# then the PASS/FAIL line, and the exit status
+bi_summary() {
 	local v=PASS
+	[ "${BI_REFUSED:-0}" -eq 0 ] || echo "refused writes: $BI_REFUSED"
 	if [ "$BI_FAILED" -ne 0 ] || [ "$BI_CRIT" -ne 0 ]; then v=FAIL; fi
 	echo "SUMMARY $1: $v checks=$BI_CHECKS failed=$BI_FAILED critical=$BI_CRIT"
 	[ "$v" = PASS ]
@@ -247,6 +311,20 @@ bi_jget() {
 	[[ $1 =~ $re ]] || return 1
 	printf '%s' "${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
 }
+
+# bi_pct_x100 <percent>: the hundredths of a percent, for whole-number
+# arithmetic. It fails on all but digits with at most two decimals.
+bi_pct_x100() {
+	local a b
+	[[ $1 =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || return 1
+	IFS=. read -r a b <<<"$1"
+	b=${b}00
+	echo $((10#$a * 100 + 10#${b:0:2}))
+}
+
+# bi_rate_within <errors> <calls> <limit>: the limit in hundredths of a percent.
+# Nothing is divided, so nothing is rounded.
+bi_rate_within() { [ $(($1 * 10000)) -le $(($3 * $2)) ]; }
 
 bi_sha() { sha256sum | cut -d' ' -f1; }
 
@@ -332,9 +410,11 @@ bi_restart() {
 }
 
 # --- the durability ledger: every acknowledged write is recorded, then re-checked ----------
-# A ledger line is: kind|id|a|b|c|d, written only after xkmsctl reported success.
-# kinds: sym (key id, ciphertext, nonce, tag, plaintext), sig (key id, signature, message),
-#        meta (key id, sha256 of the key's metadata), cert (cert id, PEM sha256).
+# A ledger line is: kind|id|a|b|c|d. A try is written before the create is sent;
+# every other kind only after xkmsctl reported success.
+# kinds: try (key id), ack (key id, its create was acknowledged),
+#        sym (key id, ciphertext, nonce, tag, plaintext), sig (key id, signature, message),
+#        meta (key id, sha256 of the key's metadata), cert (cert id, PEM sha256, PEM file).
 
 bi_ledger() { echo "$BI_WORK/ledger.${1:-main}"; }
 
@@ -390,11 +470,16 @@ bi_write_set() {
 		echo "meta|$id|$(printf '%s' "$j" | bi_sha)|||" >>"$L"
 	done
 	[ "${BI_WRITE_CERT:-1}" = 1 ] || return 0
-	# one certificate object per set
+	# one certificate object per set. Nothing reads the CA's private key, so it
+	# goes at once, with one an earlier run left in this directory.
 	if [ ! -f "$BI_WORK/$name.ca.crt" ]; then
-		bi_ctl cert generate-ca --cn "burnin-$name" --output "$BI_WORK/$name.ca.crt" --key-output "$BI_WORK/$name.ca.key" >/dev/null 2>&1 ||
-			{ bi_wfail "write $name: generate-ca"; return 0; }
+		bi_ctl cert generate-ca --cn "burnin-$name" --output "$BI_WORK/$name.ca.crt" --key-output "$BI_WORK/$name.ca.key" >/dev/null 2>&1 || {
+			rm -f "$BI_WORK/$name.ca.key"
+			bi_wfail "write $name: generate-ca"
+			return 0
+		}
 	fi
+	rm -f "$BI_WORK/$name.ca.key"
 	if bi_ctl cert save "$pfx-cert" "$BI_WORK/$name.ca.crt" >/dev/null 2>&1; then
 		echo "cert|$pfx-cert|$(bi_sha <"$BI_WORK/$name.ca.crt")|$BI_WORK/$name.ca.crt||" >>"$L"
 	else
@@ -504,12 +589,13 @@ bi_verify_set() {
 			fi
 			;;
 		cert)
-			out=$(bi_ctl cert get "$id" 2>/dev/null) || out=""
-			if [ "$(printf '%s\n' "$out" | bi_sha)" != "$(cat "$b" | bi_sha)" ] &&
-				[ "$(printf '%s' "$out" | bi_sha)" != "$(printf '%s' "$(cat "$b")" | bi_sha)" ]; then
-				bi_crit "certificate $id lost or changed"
-				bad=$((bad + 1))
+			# the text, with or without its last newline, must have the hash
+			# that the ledger took when the certificate was saved
+			ok=0
+			if out=$(bi_ctl cert get "$id" 2>/dev/null) && [ -n "$out" ]; then
+				if [ "$(printf '%s\n' "$out" | bi_sha)" = "$a" ] || [ "$(printf '%s' "$out" | bi_sha)" = "$a" ]; then ok=1; fi
 			fi
+			[ "$ok" = 1 ] || { bi_crit "certificate $id lost or changed"; bad=$((bad + 1)); }
 			;;
 		esac
 	done <"$L"
@@ -526,7 +612,18 @@ bi_verify_set() {
 	fi
 }
 
-# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from the board.
+# bi_proc_sample: the daemon's RSS in KiB and open descriptors, "rss fds", from
+# the board. Without both numbers, each above 0, it prints nothing and fails.
+# BusyBox ls prints the rest and fails when a descriptor closes during the
+# listing, so only an empty listing is refused, not the status of ls.
 bi_proc_sample() {
-	bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT); [ \"\$p\" != 0 ] && echo \"\$(awk '/^VmRSS/{print \$2}' /proc/\$p/status) \$(ls /proc/\$p/fd | wc -l)\"" 2>/dev/null
+	local out
+	out=$(bi_board "p=\$(systemctl show -p MainPID --value $BI_UNIT)
+case \$p in '' | 0* | *[!0-9]*) exit 1 ;; esac
+r=\$(awk '/^VmRSS:/{print \$2}' $BI_ROOT/proc/\$p/status)
+f=\$(ls $BI_ROOT/proc/\$p/fd)
+[ -n \"\$f\" ] || exit 1
+echo \"rss=\$r fds=\$(echo \"\$f\" | wc -l)\"" 2>/dev/null) || return 1
+	[[ $out =~ ^rss=([1-9][0-9]*)\ fds=\ *([1-9][0-9]*)$ ]] || return 1
+	echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
 }

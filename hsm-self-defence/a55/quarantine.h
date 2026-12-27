@@ -38,8 +38,8 @@ enum quarantine_reason {
 struct quarantine {
 	enum quarantine_state state;
 	enum quarantine_reason reason;
-	/* last accepted sequence per sender (index quarantine_src_index), 0
-	 * before any: the note's sequences are strictly increasing per sender */
+	/* last accepted sequence per sender, 0 before any: index 0 is the M7,
+	 * 1 the adapter (quarantine_last_seq reads it by sender) */
 	uint64_t last_seq[QUARANTINE_NSRC];
 	uint32_t replays;      /* rejected non-increasing sequences */
 	uint32_t gaps;         /* accepted events with a sequence gap */

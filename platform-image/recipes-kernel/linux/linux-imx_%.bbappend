@@ -3,7 +3,7 @@
 # rejects DELTA_KERNEL_DEFCONFIG (docs/platform-image/build.md). Parsed by
 # bitbake; the kernel .config check with ftpm.cfg passes (docs/ftpm/build.md).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-# ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #378; provisional).
+# ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #378).
 # ima.cfg: IMA measurement only, no appraisal or EVM (issue #284 and its
 # ima.md).
 SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"

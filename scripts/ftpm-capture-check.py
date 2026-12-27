@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Check a captured set of read-only tpm2-tools outputs from the board's fTPM.
 
-Usage: ftpm-capture-check.py [--recipe FILE] [--nv reefs|rpmb] CAPTURE_DIR
+Usage: ftpm-capture-check.py [--recipe FILE] [--nv reefs|rpmb]
+                             [--measured-boot off|on] CAPTURE_DIR
 
-CAPTURE_DIR holds ten files, each the output of one read-only command
+CAPTURE_DIR holds these files, each the output of one read-only command
 (docs/ftpm/README.md, "Checking a capture"):
 
   properties-fixed.txt  tpm2_getcap properties-fixed
@@ -17,8 +18,11 @@ CAPTURE_DIR holds ten files, each the output of one read-only command
   fuses-before.txt      a read-only fuse read, before the first boot command
   fuses-after.txt       the same read, after the last one
   nv-level.txt          cat /usr/share/trusted-imx95/ftpm-nv-level
+  measured-boot-level.txt
+                        cat /usr/share/trusted-imx95/ftpm-measured-boot, on an
+                          image that carries that file
 
-Nine checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
+One line for each check, in this order, each starting PASS, FAIL or UNKNOWN:
 
   tpm-identity      the TPM that answers reports the manufacturer and vendor
                     strings of the optee_ftpm revision the recipe pins
@@ -30,6 +34,9 @@ Nine checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
                     are both active
   pcr-unextended    SHA-256 PCRs 0 to 16 hold the reset value (32 zero bytes):
                     no boot stage extends them (docs/ftpm/measured-boot.md)
+  pcr-measured      in place of pcr-unextended with --measured-boot on: at
+                    least one of SHA-256 PCRs 0 to 16 is extended; whether the
+                    values are right is for make measured-boot-check
   fuses-unchanged   the fuse words read after the run are byte-for-byte those
                     read before it; both reads must be 'word <n>: 0x<8 hex
                     digits>' lines, <n> counting up from 0, with '#' comment
@@ -40,6 +47,12 @@ Nine checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
                     newline: the image's statement of its fTPM NV protection
                     level, not an appraised result; the other selection's line
                     is FAIL, anything else UNKNOWN
+  measured-boot-level
+                    measured-boot-level.txt is exactly the image's statement
+                    for the expected selection (--measured-boot, default off)
+                    and one newline; the other selection's line is FAIL,
+                    anything else UNKNOWN. With off, a capture without the file
+                    gets no line for this check; with on, it is UNKNOWN
 
 A missing, empty, truncated or unparsable input makes a check UNKNOWN, never
 PASS. Exit status: 0 when every check is PASS, 1 otherwise, 2 on a usage error.
@@ -87,6 +100,7 @@ FILES = {
     "fuses_before": "fuses-before.txt",
     "fuses_after": "fuses-after.txt",
     "nv_level": "nv-level.txt",
+    "measured_boot_level": "measured-boot-level.txt",
 }
 
 # The line ftpm-nv-level (platform-image/recipes-security/optee/optee-ftpm/)
@@ -98,12 +112,21 @@ NV_LEVELS = {
     "rpmb": "ftpm-nv-level: RPMB",
 }
 
+# The image's statement of whether its boot stages are measured, one line per
+# --measured-boot value; the first key is the default. No image carries the file
+# (/usr/share/trusted-imx95/ftpm-measured-boot) yet, so a capture may lack it.
+MEASURED_BOOT_LEVELS = {
+    "off": "ftpm-measured-boot: off",
+    "on": "ftpm-measured-boot: on",
+}
+
 # The device nodes and units the device-node and tpm-target checks expect, in
 # the order of the capture commands' arguments.
 DEVICE_NODES = ("/dev/tpm0", "/dev/tpmrm0")
 TPM_UNITS = ("trusted-imx95-tpm.target", "tee-supplicant@teepriv0.service")
-# The PCRs no boot stage extends (docs/ftpm/measured-boot.md, "Summary").
-UNEXTENDED_PCRS = range(17)
+# The PCRs kept for boot measurements: no stage extends them on an image that does
+# not measure its boot (docs/ftpm/measured-boot.md, "Summary").
+BOOT_PCRS = range(17)
 PCR_VALUE_LINE = re.compile(r"^\s+(\d+)\s*:\s*(\S+)$")
 
 RECIPE_GLOB = "optee-ftpm_*.bb"
@@ -374,7 +397,8 @@ def check_tpm_target(capture):
     return "trusted-imx95-tpm.target and tee-supplicant@teepriv0.service are active"
 
 
-def check_pcr_unextended(capture):
+def read_boot_pcrs(capture):
+    """Return the boot PCRs of pcr-values.txt that do not hold the reset value."""
     lines = text_lines(capture, "pcr_values")
     if lines[0][1].strip() != "sha256:":
         raise Unknown(f"{FILES['pcr_values']}:{lines[0][0]}: no sha256: heading")
@@ -389,13 +413,24 @@ def check_pcr_unextended(capture):
         if pcr in values:
             raise Unknown(f"{FILES['pcr_values']}:{n}: PCR {pcr} appears twice")
         values[pcr] = int(value, 16)
-    missing = [str(p) for p in UNEXTENDED_PCRS if p not in values]
+    missing = [str(p) for p in BOOT_PCRS if p not in values]
     if missing:
         raise Unknown(f"{FILES['pcr_values']} lacks PCR {', '.join(missing)}")
-    extended = [str(p) for p in UNEXTENDED_PCRS if values[p] != 0]
+    return [str(p) for p in BOOT_PCRS if values[p] != 0]
+
+
+def check_pcr_unextended(capture):
+    extended = read_boot_pcrs(capture)
     if extended:
         raise Failed(f"PCR {', '.join(extended)} extended; docs/ftpm/measured-boot.md says no stage extends them")
     return "PCRs 0 to 16 hold the reset value"
+
+
+def check_pcr_measured(capture):
+    extended = read_boot_pcrs(capture)
+    if not extended:
+        raise Failed("PCRs 0 to 16 all hold the reset value: no boot measurement reached the fTPM")
+    return f"PCR {', '.join(extended)} extended; make measured-boot-check judges the values"
 
 
 FUSE_WORD_LINE = re.compile(r"word (0|[1-9][0-9]*): 0x[0-9a-f]{8}")
@@ -453,9 +488,24 @@ def check_nv_protection(capture, nv):
     raise Unknown(f"{FILES['nv_level']} is not an ftpm-nv-level line")
 
 
+def check_measured_boot_level(capture, level):
+    name = FILES["measured_boot_level"]
+    text = read_text(capture, "measured_boot_level")
+    for stated, line in MEASURED_BOOT_LEVELS.items():
+        if text == line + "\n":
+            if stated != level:
+                raise Failed(f"{name} states {line!r}, expected {MEASURED_BOOT_LEVELS[level]!r} "
+                             f"(--measured-boot {level})")
+            return f"{name} states {line!r} (the image's statement, not an appraised result)"
+    if text.count("\n") > 1:
+        raise Unknown(f"{name} holds more than one line")
+    raise Unknown(f"{name} is not an ftpm-measured-boot line")
+
+
 def parse_args(argv):
     recipe = None
     nv = next(iter(NV_LEVELS))
+    measured_boot = next(iter(MEASURED_BOOT_LEVELS))
     rest = []
     args = iter(argv)
     for a in args:
@@ -467,21 +517,26 @@ def parse_args(argv):
             nv = next(args, None)
             if nv not in NV_LEVELS:
                 raise UsageError("--nv needs " + " or ".join(NV_LEVELS))
+        elif a == "--measured-boot":
+            measured_boot = next(args, None)
+            if measured_boot not in MEASURED_BOOT_LEVELS:
+                raise UsageError("--measured-boot needs " + " or ".join(MEASURED_BOOT_LEVELS))
         elif a.startswith("-") and a != "-":
             raise UsageError(f"unknown option {a}")
         else:
             rest.append(a)
     if len(rest) != 1:
         raise UsageError("give one capture directory")
-    return recipe, Path(rest[0]), nv
+    return recipe, Path(rest[0]), nv, measured_boot
 
 
 def main(argv):
     try:
-        recipe, capture, nv = parse_args(argv)
+        recipe, capture, nv, measured_boot = parse_args(argv)
     except UsageError as err:
         print(f"{PROG}: {err}", file=sys.stderr)
-        print(f"usage: {PROG} [--recipe FILE] [--nv reefs|rpmb] CAPTURE_DIR", file=sys.stderr)
+        print(f"usage: {PROG} [--recipe FILE] [--nv reefs|rpmb] [--measured-boot off|on] CAPTURE_DIR",
+              file=sys.stderr)
         return 2
     if not capture.is_dir():
         print(f"{PROG}: {os.fsdecode(capture)} is not a directory", file=sys.stderr)
@@ -510,6 +565,12 @@ def main(argv):
         ("fuses-unchanged", check_fuses_unchanged),
         ("nv-protection", lambda c: check_nv_protection(c, nv)),
     )
+    if measured_boot == "on":
+        replaced = {"pcr-unextended": ("pcr-measured", check_pcr_measured)}
+        checks = tuple(replaced.get(check[0], check) for check in checks)
+    # Without the option a capture that lacks the statement is judged as before.
+    if measured_boot == "on" or os.path.lexists(capture / FILES["measured_boot_level"]):
+        checks += (("measured-boot-level", lambda c: check_measured_boot_level(c, measured_boot)),)
     ok = True
     for name, fn in checks:
         try:

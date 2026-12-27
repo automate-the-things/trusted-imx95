@@ -9,7 +9,7 @@ is a production derivation.
       real device.
 
   key-import-check.py check <blob> <MK_SK hex file> <raw key file>
-      Check a key_import TLV blob built by SPSDK 3.14.1 (RFC 3394 wrapping,
+      Check a key_import TLV blob built by SPSDK 3.15.0 (RFC 3394 wrapping,
       CMAC): derive OEM_IMPORT_WRAP_SK and OEM_IMPORT_CMAC_SK from the MK_SK
       (HKDF-SHA256, zero salt, the info strings the SPSDK source uses), check the
       trailing 16-byte CMAC over everything before it, and unwrap the wrapped key
@@ -39,12 +39,16 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap, aes_key_unwrap
 
 SIG_LEN = 16
-# The identifier octets of the blob's last two items. SPSDK 3.14.1
+# The identifier octets of the blob's last two items. SPSDK 3.15.0
 # spsdk/image/ahab/tlv.py, KeyImportTLV: KiEncryptedPrk (the wrapped key) has
 # TAG 21 and KiSignature (the CMAC) TAG 30, both via Ki: application class,
 # primitive, so each identifier octet is 0x40 | TAG.
 WRAPPED_TAG = 0x40 | 21
 SIG_TAG = 0x40 | 30
+# The HKDF info strings of OEM_IMPORT_WRAP_SK and OEM_IMPORT_CMAC_SK, as the
+# SPSDK source uses them.
+WRAP_INFO = b"oemelefwkeyimportwrap256"
+CMAC_INFO = b"oemelefwkeyimportcmac256"
 
 
 def hkdf_sha256(ikm, salt, info, length):
@@ -125,8 +129,8 @@ def check(blob_path, mksk_path, raw_path):
         raise ValueError("last two TLVs are not the wrapped key and the signature")
     if len(sig) != SIG_LEN:
         raise ValueError("signature TLV is not 16 bytes")
-    wrap_sk = hkdf(mksk, b"oemelefwkeyimportwrap256")
-    cmac_sk = hkdf(mksk, b"oemelefwkeyimportcmac256")
+    wrap_sk = hkdf(mksk, WRAP_INFO)
+    cmac_sk = hkdf(mksk, CMAC_INFO)
     if not cmac_ok(cmac_sk, blob[:-SIG_LEN], sig):
         print("key-import-check: CMAC mismatch")
         return 1

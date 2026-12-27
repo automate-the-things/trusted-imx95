@@ -1,11 +1,14 @@
 # Image SBOM check
 
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
 [`scripts/platform-image-sbom-check.py`](../../scripts/platform-image-sbom-check.py)
 checks offline that each target's Yocto SPDX 3.0 image SBOM (`.spdx.json`)
 describes the package manifest (`.manifest`) published next to it, and that
 every package names a declared licence. It reads build outputs only, writes
-nothing and decides no licence policy. The shipped SBOM form stays the owner's
-Q6 ([build.md](build.md)).
+nothing and decides no licence policy. Which form of the SBOM ships with a
+device is an open question for the owner ([build.md](build.md)).
 
 The other SBOM checks do not cover this:
 `scripts/platform-image-verify.sh` checks that the SBOM is listed and hashed,
@@ -30,21 +33,32 @@ any FAIL, and 2 on a usage error or unreadable input.
 
 ### Version rule
 
-The manifest holds the package manager's version. The platform image uses
+The manifest holds the package manager's version, the SBOM the recipe's. The platform image uses
 `package_ipk` (`platform-image/conf/local.conf.template`), whose version is
 `[epoch:]PKGV-PKGR`. The SBOM holds `SPDX_PACKAGE_VERSION`, which defaults to
-`PV`. The versions match when they are equal, or when the manifest version,
-with its epoch and its last `-<release>` dropped, equals the SBOM version. A
-recipe whose `PKGV` differs from `PV` therefore FAILs `manifest-in-sbom`; such
-a FAIL is a real gap between the two records, not a checker fault.
+`PV`. The versions match in three cases only:
+
+- they are equal;
+- the manifest version equals the SBOM version once its epoch, or its epoch and
+  its last `-<release>`, is dropped;
+- the SBOM version holds a `+`, as a recipe built from git has it, and the
+  manifest version is that version followed by a source revision suffix: a count, `+`, and one or
+  more 10-character revisions joined by `_`. Every revision must be the start
+  of a commit that the SBOM records for the package's own source, in a
+  `git+<url>@<commit>` download location. The package's own source is found
+  through its recipe's build: the build that has the package as output, and the
+  sources that build has as input.
+
+Every other difference FAILs `manifest-in-sbom`. Such a FAIL is a real gap
+between the two records, not a checker fault.
 
 ### Licence summary
 
 Which licences the device may ship (for example GPL-3.0 code on a device whose
-boot chain is locked) is the owner's decision, recorded against the
+boot chain is locked) is an open question for the owner, for the
 platform-image row of the specification's [Features](../SPEC.md#features)
-table. The check never FAILs on a licence identifier; it lists the facts the
-owner needs to decide.
+table. The check never FAILs on a licence identifier; it lists the facts that
+answer needs.
 
 ## OE-core graph shape
 
@@ -85,17 +99,25 @@ On one pair:
 python3 scripts/platform-image-sbom-check.py --manifest IMAGE.manifest --sbom IMAGE.spdx.json
 ```
 
+Give exactly one of the two forms: `--out`, or `--manifest` with `--sbom`.
+
 With `--out` each target starts with a `TARGET <stem>` line. A target missing
 its manifest or its SBOM (for example a debug image published with an SBOM but
-no manifest) exits 2, naming it; it is never skipped.
+no manifest) exits 2, naming it; it is never skipped. An output directory that
+names no target exits 2 too, and so does a manifest that lists no package.
+
+`make platform-image-audit OUT=<output directory>` runs this check last, after
+the output verification and each target's
+[root file system audit](rootfs-audit.md) and disk layout check. There, a
+missing input is a FAIL.
 
 The test, `test/platform_image_sbom_check_test.sh`, builds synthetic manifests
 and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed.
 
-## Real read
+## Result on real builds
 
-The checker read the SBOMs of two real `--repro` builds
-([real-build-checks.md](real-build-checks.md#checks-on-each-build)): PASS after the fix in that record's finding 2
-(the version of a git recipe), 98 manifest packages, all in the SBOM, all with a declared licence. The same finding
-notes that the path to a package's own source is tested against fixtures only. That record carries neither the FAIL
-lines before the fix nor the licence counts.
+The check passes on the SBOMs of real builds of both images
+([real-build-checks.md](real-build-checks.md#checks-on-each-build)): the
+production image with 98 manifest packages and the debug image with 149, every
+package in the SBOM and with a declared licence. Both cover the version rule
+for a recipe built from git. The licence counts are not recorded.

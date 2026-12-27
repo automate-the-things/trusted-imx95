@@ -3,6 +3,8 @@
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=test/ahab_test_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ahab_test_lib.sh"
 
 SIGN="$ROOT/scripts/ahab/sign-test.sh"
 out="$TMP_ROOT/out"
@@ -16,15 +18,6 @@ u16() {
 	echo $((lo + 256 * hi))
 }
 
-# flip <src> <dst> <offset>: <dst> is <src> with the byte at <offset> inverted.
-flip() {
-	local v
-	cp "$1" "$2"
-	v=$(od -An -tu1 -j"$3" -N1 "$2" | tr -d ' ')
-	# shellcheck disable=SC2059 # the format is the byte itself, as an octal escape
-	printf "$(printf '\\%03o' $((v ^ 0xff)))" | dd of="$2" bs=1 seek="$3" conv=notrunc status=none
-}
-
 stamp="$TMP_ROOT/stamp"
 touch "$stamp"
 
@@ -32,7 +25,7 @@ touch "$stamp"
 # verifies again through the same step.
 run env AHAB_OUT_DIR="$out" make -C "$ROOT" --no-print-directory ahab-sign-test
 check "(a) make ahab-sign-test builds, signs and verifies a mimx9596 b0 container" 0 \
-	"nxpimage, version 3.14.1" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
+	"nxpimage, version 3.15.0" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
 bin="$out/container.bin"
 if [ -s "$bin" ]; then
 	run "$SIGN" verify "$bin"
@@ -171,22 +164,7 @@ done
 # finds, since an option alone may change at a later SPSDK pin.
 venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 shim=$TMP_ROOT/fuse-shim
-mkdir -p "$shim/bin"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/python" >"$shim/bin/python"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/nxpcrypto" >"$shim/bin/nxpcrypto"
-{
-	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\nlog=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/export-args"
-	cat <<'EOF'
-if [ "${1:-} ${2:-}" = "ahab export" ]; then
-	printf '%s\n' "$*" >>"$log"
-	"$real" "$@"
-	echo "shim stand-in, not a fuse script" >ahab_oem0_srk0_hash_nxpele.bcf
-	exit 0
-fi
-exec "$real" "$@"
-EOF
-} >"$shim/bin/nxpimage"
-chmod +x "$shim/bin/python" "$shim/bin/nxpcrypto" "$shim/bin/nxpimage"
+fuse_shim "$venv" "$shim" "$TMP_ROOT/export-args"
 for args in "sign-test.sh" "sign-test.sh m7" "boot-image.sh --out $TMP_ROOT/fuse-bi"; do
 	rm -f "$TMP_ROOT/export-args"
 	lbl=${args%% --out*}
@@ -218,13 +196,13 @@ keys=$(git -C "$ROOT" ls-files -z --cached --others --exclude-standard | xargs -
 if [ -z "$keys" ]; then pass "(c) no private key under the clone"; else
 	fail "(c) private key material under the clone" "$keys"; fi
 
-# (d) a venv whose SPSDK is not 3.14.1 fails the run, naming the pin.
+# (d) a venv whose SPSDK is not 3.15.0 fails the run, naming the pin.
 fake="$TMP_ROOT/fake-venv"
 mkdir -p "$fake/bin"
 printf '#!/bin/sh\necho "nxpimage, version 3.12.1"\n' >"$fake/bin/nxpimage"
 chmod +x "$fake/bin/nxpimage"
 run env SPSDK_VENV="$fake" "$SIGN"
-check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.14.1" "3.12.1"
+check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.15.0" "3.12.1"
 
 # (g) The option table of scripts/ahab/nxpele-ro.sh agrees with the pinned
 # nxpele: a value option the wrapper skips with its value must take a value in

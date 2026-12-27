@@ -326,6 +326,7 @@ if [ "$n" = soak ] && [ -z "${STUB_NOSTAMP:-}" ]; then
 	echo "soak-start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	echo "soak-end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
+[ -z "${STUB_REFUSED:-}" ] || echo "refused writes: 2"
 echo "SUMMARY $n: PASS checks=1 failed=0 critical=0"
 EOF
 	chmod +x "$stubs/$s.sh"
@@ -346,6 +347,11 @@ ok "fake run --destructive, all passing: says PASS" out_has "$tmp/fake-all.log" 
 RC "$tmp/fake-all-1h.log" "$tmp/fake-all.txt"
 ok "fake run of seconds: refused for the default 1 h soak" out_has "$tmp/fake-all-1h.log" "shorter than the 1h asked"
 ok "fake run: the record holds the soak's own stamps" out_has "$tmp/fake-all.txt" "soak-start: "
+STUB_REFUSED=1 SUITE fake-refused --destructive
+RC "$tmp/fake-refused.log" --soak-hours 0 "$tmp/fake-refused.txt" "$tmp/man-fake.txt"
+ok "fake run with refused writes: accepted" [ "$RC" = 0 ]
+ok "fake run with refused writes: the count is in the script's log" out_has "$tmp/su/diskfull.log" "refused writes: 2"
+ok "fake run with refused writes: the record does not hold it" out_lacks "$tmp/fake-refused.txt" "refused writes"
 SUITE fake-nodestr
 NEG "fake run without --destructive: refused" "FAIL diskfull did not pass: its line is line" --soak-hours 0 "$tmp/fake-nodestr.txt" "$tmp/man-fake.txt"
 STUB_FAIL=concurrency SUITE fake-fail --destructive
