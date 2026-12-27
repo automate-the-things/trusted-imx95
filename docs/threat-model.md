@@ -6,9 +6,9 @@
 This document does not change [SPEC.md](SPEC.md). Where the two conflict, SPEC.md holds.
 
 Scope: the device that [SPEC.md](SPEC.md) describes, the NXP FRDM-IMX95-PRO. The rows used
-here are `platform-image`, `boot-container`, `system-manager-config`, `secure-world`, `ftpm`, `secure-key-handling`,
-`oem-key-provisioning`, `hsm-device-protocol`, `device-lifecycle`, `hsm-self-defence` and
-`debug-port-pin-ownership`. For each threat, this
+here are `platform-image`, `boot-container`, `boot-container-verification`, `system-manager-config`, `secure-world`,
+`ftpm`, `secure-key-handling`, `oem-key-provisioning`, `hsm-device-protocol`, `device-lifecycle`, `hsm-self-defence`
+and `debug-port-pin-ownership`. For each threat, this
 document names the SPEC row that mitigates it and what this repository builds or checks for it. It marks a threat, or
 the part that is left, **open, owner** when no row covers it or when the owner still has to decide.
 A row named here is a requirement. Its status in SPEC.md says whether it is met.
@@ -46,7 +46,7 @@ NXP's click-through terms (P2). Whether each one is also publicly downloadable w
 | A9 | The System Manager configuration: clocks, power, resources, power domains, PHYs | `system-manager-config` |
 | A10 | Device and image attestation evidence (RM00284 §3.12, via `device-lifecycle`) | `device-lifecycle` |
 | A11 | Traffic of the device protocol between xkmsd and the board | `hsm-device-protocol` |
-| A12 | The SE051 secure element (UM12527 §1.1, §2.5, via `secure-key-handling`). It holds no key and is not used ([secure-key-handling/architecture.md](secure-key-handling/architecture.md#the-se051-secure-element)) | `secure-key-handling` |
+| A12 | The SE051 secure element (UM12527 §1.1, §2.5, via `secure-key-handling`). The design gives it no key and no use ([secure-key-handling/architecture.md](secure-key-handling/architecture.md#the-se051-secure-element)); whether it holds any key, and its role, is **open, owner** | `secure-key-handling` |
 
 ## Trust boundaries
 
@@ -78,7 +78,7 @@ NXP's click-through terms (P2). Whether each one is also publicly downloadable w
 
 | Id | Threat | Attacker | Assets | Mitigated by |
 |---|---|---|---|---|
-| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. Which other images the container covers (Linux, the A55 boot chain) is not stated: **open, owner** |
+| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. The first OEM container also holds OEI, the System Manager and SPL; the second holds BL31, OP-TEE and U-Boot ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). The planned row `boot-container-verification` (#900) has SPL stop when the check of the second one fails. Neither covers Linux: verification of the kernel and the integrity of the root filesystem are **open, owner** ([platform-image/architecture.md](platform-image/architecture.md#trust-boundaries)) |
 | TH2 | A boot mode or the serial downloader is used to load an unsigned image | T-PHY | A1, A8 | Partly answered: the boot modes, and the fuses that can restrict them, are in UG10210 Rev. 2.0 §2 and IMX95RM §13.3 and §13.16.3. Any such restriction is a fuse write: **owner approval required, not planned**. What the ROM enforces per life-cycle state needs the Security Reference Manual, still missing (`boot-container`) |
 | TH3 | The signing keys are stolen | T-SUP, T-SW on the build host | A2 | `boot-container`: keys held in an HSM, after AN14471 §3.1, §3.6 |
 | TH4 | An insider has the HSM sign a malicious container | T-INS | A2, A1 | **Open, owner**: no row requires signing approval or an audit trail |
@@ -91,22 +91,23 @@ NXP's click-through terms (P2). Whether each one is also publicly downloadable w
 | TH11 | A board left in OEM open, or closed too late, is reprovisioned | T-PHY, T-SUP | A7, A6 | `oem-key-provisioning` names the move to OEM closed (RM00284 §3.23). The life cycle is closed only at the provisioning station, never on a development board. The step is irreversible and needs the owner's approval; nothing in this repository performs it (IMX95RM §13.17, §16.2.2). The per-state effects need the Security Reference Manual, still missing |
 | TH12 | The System Manager configuration is changed to cut power, clocks or PHYs, or to reassign resources | T-SUP, T-SW | A9 | `system-manager-config` holds the configuration. The System Manager image, which carries it, is an entry of the OEM-signed container ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). `system-manager/sm.lock` builds the product image without the debug monitor, and `scripts/sm-monitor-check.py` checks a build against it. That the target refuses a changed configuration at boot is **unconfirmed** |
 | TH13 | The normal world reads secure-world memory or calls into it | T-SW | A4, A8 | Partly: `secure-world` sets the scope (BL31 and OP-TEE), `make secure-world` builds it from the revisions in `secure-world/bsp.lock`, and `scripts/tfa-posture-check.py` checks the TF-A build. No reference gives the TrustZone configuration, so the isolation on the target is **unconfirmed** |
-| TH14 | An interposer on the SE051's bus reads or alters its traffic | T-PHY | A12 | `secure-key-handling`: the SE051 holds no key and is not used, so its bus carries no secret |
+| TH14 | An interposer on the SE051's bus reads or alters its traffic | T-PHY | A12 | `secure-key-handling`: in the design the SE051 holds no key and stays unused, so its bus carries no secret. The SPEC row leaves its role open: **open, owner** |
 | TH15 | The device protocol is spoofed, replayed or altered on the network | T-NET | A11 | **Open, owner**: no device-side requirement exists until go-xkms#1573 is answered (`hsm-device-protocol`) |
 | TH16 | Attestation evidence is forged or replayed, or chains to the wrong root | T-SW, T-NET | A10 | `device-lifecycle`: the enclave attestation comes first (RM00284 §3.12), then endorse-01 for the fTPM's endorsement key, enroll-01 and device-attest-01. The root the enclave attestation chains to, how it binds the endorsement key, and its wire format are **open, owner** |
-| TH17 | Linux or xkmsd is compromised at runtime, after a clean boot | T-NET, T-SW | A8, A11 | Partly: the image builds a hardened kernel configuration (`platform-image/recipes-kernel/linux/files/hardening.cfg`), runs xkmsd as its own user in a systemd sandbox (`platform-image/recipes-security/xkmsd/files/xkmsd.service`), and measures files with IMA (`hsm-self-defence`, [ima.md](hsm-self-defence/ima.md)). IMA only measures: it refuses nothing. The root filesystem has no dm-verity. Enforced runtime integrity is **open, owner** |
-| TH18 | Debug access through the debug UARTs or other debug ports | T-PHY | A4, A8 | Partly: `debug-port-pin-ownership` keeps the debug-port pins with the System Manager or unowned in production. Access over the debug UARTs is **open, owner**. The port mapping is not fixed (UM12527 §2.19, via SPEC Interfaces) |
+| TH17 | Linux or xkmsd is compromised at runtime, after a clean boot | T-NET, T-SW | A8, A11 | Partly: the image builds a hardened kernel configuration (`platform-image/recipes-kernel/linux/files/hardening.cfg`), runs xkmsd as its own user in a systemd sandbox (`platform-image/recipes-security/xkmsd/files/xkmsd.service`), and measures files with IMA (`hsm-self-defence`, [ima.md](hsm-self-defence/ima.md)). The production image ships the xkmsd unit disabled, so the daemon does not start at boot ([platform-image/xkmsd.md](platform-image/xkmsd.md)). IMA only measures: it refuses nothing. The root filesystem has no dm-verity. Enforced runtime integrity is **open, owner** |
+| TH18 | Debug access through the debug UARTs or other debug ports | T-PHY | A4, A8 | The planned row `debug-port-pin-ownership` (#901) is to keep the debug-port pins with the System Manager or unowned in production; no build checks this yet. Access over the debug UARTs is **open, owner**. The port mapping is not fixed (UM12527 §2.19, via SPEC Interfaces) |
 | TH19 | Physical tampering with the board or enclosure is not detected or answered | T-PHY | A4, A9 | `hsm-self-defence`: power domains, PHYs, key zeroisation and shutdown through the System Manager and the enclave. The EdgeLock tamper pins are **unconfirmed**. A durable key zeroisation path that stays available during the response is **unresolved**. The Cortex-A55 detector is built and is a witness only ([a55-detector.md](hsm-self-defence/a55-detector.md)). The parts that face the Cortex-M7 are blocked, and `make hsm-self-defence-check` refuses a build of them |
 | TH20 | Fault injection or side channels bypass verification or leak keys | T-LAB | A1, A4 | **Open, owner**: no row. How resistant the enclave and SE051 are was not checked: **unconfirmed** |
 | TH21 | DRAM is read by probing or a cold boot | T-PHY, T-LAB | A4, A8 | **Open, owner**: no row covers memory encryption. The DDR inline encryption in IMX95RM §16.4 is not usable today |
-| TH22 | The 10 GbE card, which is not in the kit, is malicious or reaches memory by DMA | T-SUP, T-PHY | A8, A11 | Partly: `scripts/dma-posture-check.py` checks that the SMMUv3 stays in front of the PCIe, Ethernet and USB masters ([secure-world/dma-posture.md](secure-world/dma-posture.md)). The card's documentation is missing (`hsm-device-protocol`), and the behaviour with the card fitted is **unconfirmed** |
+| TH22 | The 10 GbE card, which is not in the kit, is malicious or reaches memory by DMA | T-SUP, T-PHY | A8, A11 | Partly: `scripts/dma-posture-check.py` checks that the SMMUv3 stays in front of the PCIe, Ethernet and USB masters. One named open finding stays: the requester ID of the event collector `rcec@1,0` on the NETC bus is in no `iommu-map` entry, and whether the collector issues any DMA is not known ([secure-world/dma-posture.md](secure-world/dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs)). The card's documentation is missing (`hsm-device-protocol`), and the behaviour with the card fitted is **unconfirmed** |
 | TH23 | A flood on the network or control plane blocks the protocol or attestation | T-NET | A10, A11 | **Open, owner**: availability has no row |
-| TH24 | The build is compromised before signing (sources, toolchain, the Yocto layers) | T-SUP | A1, A8 | Partly: `platform-image/manifest.lock` pins the layers, `scripts/tool-pins.sh` pins the tools, a `--repro` build compares two builds, and `scripts/platform-image-sbom-check.py` checks the image's SBOM ([platform-image/build.md](platform-image/build.md)). The NXP BSP baseline is provisional: **open, owner** |
+| TH24 | The build is compromised before signing (sources, toolchain, the Yocto layers) | T-SUP | A1, A8 | Partly: `platform-image/manifest.lock` pins the layers, `scripts/tool-pins.sh` pins the tools, the build option `--repro` builds the image twice and compares the results, and `make platform-image-audit` runs `scripts/platform-image-sbom-check.py` on the image's SBOM ([platform-image/build.md](platform-image/build.md)). CI builds no image and runs neither on one. The NXP BSP baseline is provisional: **open, owner** |
 
 ## Open items for the owner
 
-1. What the boot container covers beyond the M7 image (TH1), and the boot ROM behaviour per life-cycle state (TH2;
-   the boot modes are in IMX95RM §13.3; the per-state rules need the Security Reference Manual, #47).
+1. How the Linux kernel is verified and the root filesystem is protected (TH1), and the boot ROM behaviour per
+   life-cycle state (TH2; the boot modes are in IMX95RM §13.3; the per-state rules need the Security Reference
+   Manual, #47).
 2. Signing governance (TH4), and pinning the CST executable under `CST_PATH` by version and checksum (TH5).
 3. Binding key use to an attested state (TH9).
 4. The root of the enclave attestation, its binding to the endorsement key, and its wire format (TH16).
@@ -115,6 +116,7 @@ NXP's click-through terms (P2). Whether each one is also publicly downloadable w
 7. Decisions to make or defer: fault and side-channel resistance (TH20), memory encryption (TH21) and availability
    (TH23).
 8. The NXP BSP baseline (TH24).
+9. The role of the SE051, and whether it holds any key (TH14).
 
 ## Not confirmed
 
