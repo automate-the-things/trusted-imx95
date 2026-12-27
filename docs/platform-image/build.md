@@ -284,20 +284,20 @@ Nothing in this layer disables debugfs, in either image: no fragment, recipe,
 systemd unit or kernel command line sets or masks it.
 
 `make platform-image-kernel-resolve` resolves all five fragments with Kconfig,
-without bitbake. The recorded result covers `hardening.cfg`, `ftpm.cfg` and
-`ima.cfg` only; `xkmsd-node.cfg` and `watchdog.cfg` were added later, and no
-result for them is recorded. The recorded run used the
+without bitbake. The recorded run used the
 kernel pin in `platform-image/manifest.lock` (`nxp-imx/linux-imx` tag
 `lf-6.18.37-2.1.0`, commit `6e694eda40aabd6671fca82b5416dbd76beeebb9`; its
 `KBUILD_DEFCONFIG:mx9-generic-bsp`, `imx_v8_defconfig`, read from
 `linux-imx_6.18.bb` at the pinned meta-imx commit), the Arm GNU Toolchain
 `15.2.rel1` of `secure-world/bsp.lock` (SHA-256 checked), then
-`make imx_v8_defconfig`, `merge_config.sh -m` with `hardening.cfg`, `ftpm.cfg`
-and `ima.cfg` in SRC_URI order, and `make olddefconfig`. Result: 89 kept,
-0 dropped. That was every assignment of the three fragments (31 in
-`hardening.cfg`, 2 in `ftpm.cfg`, 12 in `ima.cfg`) and every line
-`kernel-required.txt` had then (44; it has 53 now). `olddefconfig` printed no
-warning.
+`make imx_v8_defconfig`, `merge_config.sh -m` with `hardening.cfg`, `ftpm.cfg`,
+`ima.cfg`, `xkmsd-node.cfg` and `watchdog.cfg` in SRC_URI order, and
+`make olddefconfig`. Result: 106 kept, 0 dropped. That is every assignment of
+the five fragments (31 in `hardening.cfg`, 2 in `ftpm.cfg`, 12 in `ima.cfg`,
+5 in `xkmsd-node.cfg`, 3 in `watchdog.cfg`) and all 53 lines of
+`kernel-required.txt`. The resolved `.config` has SHA-256
+`681d911eb66a53bf58e00971d2cab1a17233e5d6a924fb5fb1018674211da4fa`.
+`olddefconfig` printed no warning.
 
 | Dropped symbol | Fragment | Reason Kconfig gives |
 |---|---|---|

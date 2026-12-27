@@ -76,7 +76,7 @@ Read the linked guide before you run a command that takes a device or an SSH des
 | `enclave-key-parameters` | [overview](docs/enclave-key-parameters/README.md) |
 | `public-surface-stability` | [overview](docs/public-surface-stability/README.md) |
 | `docs-match-main` | [SPEC](docs/SPEC.md) |
-| `sbom` | [SBOM check](docs/platform-image/sbom-check.md) |
+| `sbom` | [licences of the pins](docs/sbom/README.md), [SBOM check](docs/platform-image/sbom-check.md) |
 | `maintenance` | [dependency updates](docs/maintenance/dependency-updates.md), [toolchain images](docs/maintenance/toolchain-images.md), [checks](docs/maintenance/checks.md) |
 
 ## Install
@@ -226,6 +226,7 @@ behind the lint, documentation, coverage and secret checks, and what to do when 
 | `cst-check` | Checks that `CST_PATH` names an extracted Code Signing Tool |
 | `docs-check` | Checks the documentation's links, wording and vendor references; needs only `python3` |
 | `pins-check` | Checks that the version pins are well formed and agree; works offline |
+| `pin-licences-check` | Checks that every pinned dependency has its licence row; works offline |
 | `pins-report` | Prints every pinned version; works offline |
 | `deps-check` | Compares the pins with the latest releases; needs the network |
 | `tools` | Installs the pinned tools on the host; see [Without Docker](#without-docker) |

@@ -796,16 +796,20 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 157. **Which update framework?** Options: (a) RAUC; (b) SWUpdate; (c)
      Mender; (d) OSTree. Recommendation: (a), with install-time downgrade
      refusal written as a hook. Source: `docs/platform-image/update-survey.md`
-     §9 item 1. Status: open.
+     §9 item 1. Status: answered, (a): RAUC, with the hook
+     ([plan 204](plans/204.md), slice 25).
 158. **Root filesystem layout on the eMMC?** Options: (a) A/B root partitions
      plus a shared data partition; (b) OSTree deployments; (c) one copy plus
      a rescue system. Recommendation: (a). Source:
-     `docs/platform-image/update-survey.md` §9 item 2. Status: open.
+     `docs/platform-image/update-survey.md` §9 item 2. Status: answered, (a)
+     ([plan 204](plans/204.md), slice 24).
 159. **Is the boot container updated in the field?** Options: (a) never; (b)
      through the eMMC boot partitions; (c) inside the OS update.
      Recommendation: (a) for now, (b) as the design target (IMX95RM
      §13.12.2, §13.13.10). Source: `docs/platform-image/update-survey.md` §9
-     item 3. Status: open.
+     item 3. Status: answered, (b): in two copies, `boot0` and `boot1`; no
+     field update of it until a test board has shown the fallback
+     ([plan 204](plans/204.md), slice 29).
 160. **When is the AHAB version committed to fuses?** Options: (a) only as an
      attended service step; (b) automatically after the new image is marked
      good; (c) at install time. Recommendation: never (c); no recommendation
@@ -814,16 +818,21 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 161. **Which key signs updates, and where is it held?** Options: (a) a
      dedicated update key in the go-xkms HSM through PKCS#11; (b) the SRK
      hierarchy; (c) a file key on the build host. Recommendation: (a). Source:
-     `docs/platform-image/update-survey.md` §9 item 5. Status: open.
+     `docs/platform-image/update-survey.md` §9 item 5. Status: answered, (a)
+     ([plan 204](plans/204.md), slice 25).
 162. **Are update bundles encrypted?** Options: (a) signed only; (b) signed
      and encrypted with a device key. Recommendation: (a) at first. Source:
-     `docs/platform-image/update-survey.md` §9 item 6. Status: open.
+     `docs/platform-image/update-survey.md` §9 item 6. Status: answered, (a)
+     ([plan 204](plans/204.md), slice 25).
 163. **Which software downgrade floor sits under the hardware floor?**
      Options: (a) an install-time hook with the floor on the data partition;
      (b) the AHAB floor only; (c) both; (d) a boot-time check against a floor
      in rollback-resistant state, plus the AHAB floor, with (a) as an extra.
      Recommendation: (d), open until the mechanism is named. Source:
-     `docs/platform-image/update-survey.md` §9 item 7. Status: open.
+     `docs/platform-image/update-survey.md` §9 item 7. Status: answered, (d):
+     the floor lies in RPMB, in OP-TEE's own `ta/avb`, and U-Boot refuses a
+     lower version; (a) as an extra ([plan 204](plans/204.md), slices 25 and
+     28).
 164. **Which signing tool for AHAB 2.0?** Options: (a) SPSDK only; (b) CST
      4.0.1 only; (c) both, one as cross-check. Recommendation: (a); see
      question 62. Source: `docs/platform-image/verified-boot-survey.md` §5
@@ -950,7 +959,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 189. **Which side calls the enclave HSM API?** Options: (a) A55 Linux user
      space; (b) A55 OP-TEE; (c) the M7. No recommendation given; see
      question 197. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
-     §8 item 1. Status: open.
+     §8 item 1. The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does
+     not ([SPEC.md](SPEC.md), `secure-key-handling` row). Status: answered.
 190. **Which kernel carries the enclave driver?** Options: (a) NXP's
      `linux-imx` at the matching BSP branch; (b) mainline with NXP's patches;
      (c) wait for a mainline driver. No recommendation given. Source:
@@ -990,7 +1000,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      (a) A55 Linux through the enclave library and NVM daemon; (b) the M7;
      (c) both, with separate key stores. Recommendation: (a). Source:
      `docs/secure-key-handling/key-hierarchy-survey.md` §7 item 1.
-     Status: open.
+     The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not, as in
+     question 189. Status: answered.
 198. **Which curve for the device identity key?** Options: (a) P-256; (b)
      P-384; (c) RSA-3072. Recommendation: follow go-trusted-platform's
      enrolment profile. Source:

@@ -153,21 +153,27 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 ### Updates and rollback
 
-- An update's signature is verified before anything is written to the device. The update signing key is held in the
-  HSM and is separate from the SRK keys (open: [Update signing key](#open-questions)).
+- An update's signature is verified before anything is written to the device. The device first checks the release
+  statement, which is hybrid by default, and then the updater, RAUC, checks its bundle. The update signing key is held
+  in go-xkms's hardware, signs updates only, and is separate from the SRK keys. An update is signed and not encrypted;
+  it holds no secret, and it travels over TLS 1.3.
 - One update signature covers the whole release as a single unit, so parts signed separately cannot be combined into a
   release that was never built.
-- An update never leaves the device without a bootable image: the previous good image stays bootable until the new one
-  has booted and been marked good.
+- An update never leaves the device without a bootable image: the disk holds two systems, an update writes the one that
+  is not running, and the previous good image stays bootable until the new one has booted and been marked good. The new
+  one is started once and is marked good only after the control plane has appraised it.
+- An update never writes `xkms-state` or `tee-data`.
 - Downgrades are refused. AHAB's version check covers the boot containers only, so the kernel and root file system need
-  their own rollback rule. That rule is a boot-time floor kept in rollback-resistant storage, not only a check in the
-  install step (open: [Kernel and root file system rollback](#open-questions)).
+  their own rollback rule. That rule is a boot-time floor kept in RPMB, in the rollback index of OP-TEE's own
+  `ta/avb`: U-Boot starts no system below it, and it rises only after the new image is marked good. The install step
+  refuses a downgrade as well. A board whose RPMB key is not written gives no rollback protection and reports that.
 - The boot script and environment may only choose among images that have been verified; they never select an image
   that skipped verification.
-- The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
-  fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) is part of that design, not
-  an assumed recovery path. Whether and how the boot container is updated in the field is open
-  ([Boot container field update](#open-questions)).
+- The update path stores the order of the two systems and their tries in the U-Boot environment, and nothing else.
+- The boot container is updated in two copies, one in `boot0` and one in `boot1`, never both at once. The boot ROM's
+  fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) starts the other copy. Until a test
+  board has shown that fallback, the boot container is not updated in the field. The first write of each copy needs the
+  owner's explicit approval.
 
 ### Irreversible steps
 
@@ -212,7 +218,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   life-cycle state needs the Security Reference Manual.
 - **The image's partition layout** is put together, region by region and with its sources, in
   [emmc-layout.md](emmc-layout.md) (open: [Partition layout](#open-questions)).
-- **The update and rollback path** is given by no document in [references/](../references/README.md).
+- **The update and rollback path** is given by no document in [references/](../references/README.md). Slices 24 to 29 of
+  [plan 204](../plans/204.md#update-path) build it.
 - **Writing the image to the eMMC**, its boot partitions or its user area, is given by no document and scripted
   nowhere: it waits on the owner's answers ([Writing the eMMC](#open-questions)). The RAM and microSD
   routes are in [board-boot.md](board-boot.md).
@@ -260,7 +267,8 @@ Boot chain:
   `boot-container` row of docs/SPEC.md and is not open. The answer decides whether it is in the boot container or
   loaded later, and which agent loads it.
 - **U-Boot environment.** Proposed: a writable environment that can change the boot command is not a production setting.
-  The answer decides whether the product stores an environment, and which variables can be changed.
+  The update path stores two values there, the order of the two systems and their tries
+  ([Updates and rollback](#updates-and-rollback)). The answer decides whether any other variable can be changed.
 - **U-Boot prompt.** No rule is proposed here. The answer decides whether the product U-Boot gives a command prompt.
 - **U-Boot boot paths and commands.** Proposed: no fastboot, serial-download, fuse or storage-write commands in the
   product U-Boot. The answer decides which boot paths and commands it keeps.
@@ -271,12 +279,6 @@ Boot chain:
 
 Updates and rollback:
 
-- **Update signing key.** Proposed: the key is held in the HSM and is separate from the SRK keys. The answer decides
-  which key signs an update and where it is kept.
-- **Kernel and root file system rollback.** Proposed: a boot-time floor kept in rollback-resistant storage. The answer
-  decides where the floor is kept and what checks it.
-- **Boot container field update.** Proposed: none until a field-update design is approved. The answer decides whether
-  and how the boot container is updated in the field.
 - **Version floor commit.** Proposed: the floor is committed only after the new image has booted and been marked good,
   and never automatically. The answer decides when the floor is raised and by whom. No commit happens without the
   owner's explicit approval, whatever the answer.
@@ -287,8 +289,7 @@ Storage and attestation:
 
 - **Partition layout.** Proposed: the layout of [emmc-layout.md](emmc-layout.md). Built: the image's `.wic` file follows
   it. The answer decides the partitions of the product image.
-- **Writing the eMMC.** Nothing in this row writes the eMMC. The answers decide the production boot medium, whether the
-  image is written to the eMMC user area, and the use of `boot1` and of the U-Boot environment
-  ([emmc-layout.md](emmc-layout.md#open-questions)).
+- **Writing the eMMC.** Nothing in this row writes the eMMC. The answers decide the production boot medium, and whether
+  the image is written to the eMMC user area ([emmc-layout.md](emmc-layout.md#open-questions)).
 - **Enclave attestation.** No design is proposed here. The answer decides the root the attestation chains to, how it
   binds the fTPM's EK, and its wire format (docs/SPEC.md, Features, `device-lifecycle`).

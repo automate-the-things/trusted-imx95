@@ -10,8 +10,8 @@ of each fact. A fact without a source is marked **unconfirmed**. The page decide
 ## Scope
 
 The four regions of the eMMC device (the two hardware boot partitions, the RPMB partition and the user area): what
-sits in each, at what offset, and who writes it. Not covered: the update and rollback path (still
-[Missing](architecture.md#missing)), the production boot medium decision (the owner's), and any procedure for
+sits in each, at what offset, and who writes it. Not covered: the update and rollback path
+([plan 204](../plans/204.md#update-path)), the production boot medium decision (the owner's), and any procedure for
 writing the device. Board steps are named only to say what they do; nothing here runs, scripts or authorises one.
 
 ## Sources
@@ -44,7 +44,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
-| Nothing is proposed or sourced for it. Unconfirmed whether it holds a second copy of `flash.bin` | unconfirmed | unconfirmed | none in U or D |
+| A second copy of `flash.bin`, which the boot ROM starts when the first does not pass; a design, **unconfirmed** on a board | 0 of the partition | slice 29 of [plan 204](../plans/204.md); its first write needs the owner's explicit approval | IMX95RM §13.12.2, §13.13.10; none in U or D |
 
 ### RPMB
 
@@ -96,17 +96,16 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
 - The update and rollback path, and how the image is written to the eMMC ([architecture.md](architecture.md#missing)).
   A removable microSD is written by `make platform-image-write-sd`
   ([architecture.md](architecture.md#boot-devices)).
-- boot1's use, the boot ROM's fallback behaviour, and the RPMB block layout of the fTPM's NV.
+- The boot ROM's fallback behaviour on a board, and the RPMB block layout of the fTPM's NV.
 - The SW4 boot switch setting for each boot medium is not restated here: see UM12527 Rev. 1.0, §2.3, Table 7.
 
 ## Open questions
 
-These are the owner's to answer. They are questions 1, 3 and 10 of [the row's plan](../plans/204.md#owner-questions).
+These are the owner's to answer. They are questions 1 and 3 of [the row's plan](../plans/204.md#owner-questions).
 
 1. The production boot medium, and with it whether `flash.bin` sits in boot0 or at 32 KiB of the user area.
 2. Whether this image is written to the eMMC user area, and whether the user-area layout above is accepted.
-3. Whether boot1 holds a second boot copy, and whether the U-Boot environment is writable; both are decided with
-   the boot-container row.
+
 
 On a development board, a test image boots from a removable microSD or by serial download to RAM, for observation
 only: in such a boot nothing writes the eMMC boot partitions or any fuse. The row's scripts write none of the regions
