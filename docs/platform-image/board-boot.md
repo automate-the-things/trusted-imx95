@@ -147,17 +147,22 @@ B2 starts the board in serial download mode: SW4 is set as the FRDM-IMX95-PRO
 board user manual says (UM12527 Rev. 1.0, §2.3, Table 7). Then
 `uuu -b spl imx-boot.tagged` starts the boot image from RAM. `imx-boot.tagged`
 is one of the files the build publishes in its output directory.
-The `spl` built-in script of `uuu` loads SPL and U-Boot into RAM and leaves
-U-Boot in fastboot. It writes no medium (mfgtools (`uuu`) commit `450ef66`, the
-built-in scripts; **unconfirmed**: the script was not read against that commit
-for this section). The bundle then goes over fastboot into RAM (`FB: download`
+The `spl` built-in script of `uuu` loads SPL and U-Boot into RAM and ends there.
+It writes no medium (mfgtools (`uuu`) commit `450ef66`, `uuu/buildincmd.cpp`
+lines 356 to 358 and `uuu/spl_boot.lst` lines 4 to 25). U-Boot then enters
+fastboot by itself: after a USB boot it runs `bootcmd_mfg`, which starts
+fastboot unless it finds a valid image at `initrd_addr` (U-Boot at
+`uboot_commit` of `boot-container/inputs.lock`, `common/autoboot.c` lines 483 to
+488 and 514 to 516, `include/env/nxp/imx_env.env` lines 29 to 38).
+The bundle then goes over fastboot into RAM (`FB: download`
 of `Image`, the device tree and `initramfs.cpio` to load addresses), and
 `booti` starts it. No `saveenv` is run, and no writing script (`emmc`,
 `emmc_all`, `sd`, `sd_all`) is used.
 
 B2 is held back until both of these are done:
 
-- the `spl` script is confirmed against its source;
+- the `spl` script is confirmed against its source (done: the sources are named
+  above);
 - the boot-container documentation states that starting this unsigned
   `imx-boot` on a board in its open life cycle changes no fuse word (open).
 
