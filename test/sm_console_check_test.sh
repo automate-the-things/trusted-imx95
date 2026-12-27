@@ -430,7 +430,7 @@ if [[ $OUT == *Traceback* ]]; then fail "no traceback" "$OUT"; else pass "no tra
 in_helper=no
 while IFS= read -r line; do
 	case "$in_helper:$line" in
-	no:*'>"$T/ptys.py" <<'*) in_helper=yes ;;
+	no:*'/ptys.py" <<'*) in_helper=yes ;;
 	yes:EOF) break ;;
 	yes:*) printf '%s\n' "$line" ;;
 	esac
