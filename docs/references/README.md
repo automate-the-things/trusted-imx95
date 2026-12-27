@@ -38,17 +38,19 @@ CompuLab's, outside this repository.
 | AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave, Rev. 1.0 | oem-key-provisioning, secure-key-handling | NXP website, NXP account |
 | AN14471, Using Hardware Security Module for Code Signing, Rev. 1.0 | boot-container, secure-key-handling | NXP website |
 | HSM Code-Signing Journey (NXP presentation), 7 Jun 2024 | boot-container | NXP website |
-| System Manager documentation, built from the pinned `nxp-imx/imx-sm` release; [sm.lock](../../system-manager/sm.lock) pins the release tag and commit | system-manager-config, hsm-self-defence, boot-container | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
-| UG10163, i.MX Linux User's Guide, the release matching the pinned BSP | platform-image, device-lifecycle | https://nxp.com/docs/en/user-guide/UG10163.pdf |
-| UG10164, i.MX Yocto Project User's Guide, the release matching the pinned BSP | platform-image | https://nxp.com/docs/en/user-guide/UG10164.pdf |
+| CST_UG and CST-HSM_UG, the guides of the NXP Code Signing Tool 3.1.0 | boot-container | NXP website, NXP account; see [The Code Signing Tool in the build](#the-code-signing-tool-in-the-build) |
+| System Manager documentation, built from the pinned `nxp-imx/imx-sm` release; [sm.lock](../../system-manager/sm.lock) pins the release tag and commit | system-manager-config, hsm-self-defence, boot-container, secure-world, secure-key-handling | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
+| UG10163, i.MX Linux User's Guide, the release matching the pinned BSP | platform-image, secure-world | https://nxp.com/docs/en/user-guide/UG10163.pdf |
+| UG10164, i.MX Yocto Project User's Guide, the release matching the pinned BSP | platform-image, secure-world | https://nxp.com/docs/en/user-guide/UG10164.pdf |
 | SE051 data sheet, Plug & Trust Secure Element, latest | secure-key-handling (the SE051 holds no key), device-lifecycle (it takes no part in enrollment) | https://www.nxp.com/products/SE051 |
 | AN12973, SE051 configurations, latest | secure-key-handling | https://www.nxp.com/products/SE051 |
 | AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x, both latest | secure-key-handling, device-lifecycle | https://www.nxp.com/products/SE051, NXP secure download service |
 
 No page cites AN12973, AN13030, AN13254 or the HSM Code-Signing Journey yet; the table names the rows they are for.
 The [secure-world architecture](../secure-world/architecture.md) names UG10163 and UG10164 only as the source of facts
-it still misses. Which documents need an
-NXP account, and which ones NXP gives only on request, was not confirmed for the date above.
+it still misses. The `platform-image` row of the [SPEC](../SPEC.md) names NXP's Linux BSP documentation without a
+document number. Which documents need an NXP account, and which ones NXP gives only on request, was not confirmed for
+the date above.
 The two links to UG10163 and UG10164 were not confirmed either: they gave "not found" to an automated request.
 
 ## Where the code cites them
@@ -59,10 +61,10 @@ only in the documentation, or not yet.
 | Document | Files |
 |---|---|
 | UM12527 | [hdp-boundary-check.py](../../scripts/hdp-boundary-check.py) |
-| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh), [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py) and the container files beside them |
-| RM00284 | [the enclave client](../../secure-key-handling/client/ele_client.h), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
+| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh), [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py), [boot-image.yaml](../../scripts/ahab/boot-image.yaml), [container.yaml](../../scripts/ahab/container.yaml), [m7-container.yaml](../../scripts/ahab/m7-container.yaml) |
+| RM00284 | [ele_client.h](../../secure-key-handling/client/ele_client.h), [ele_client_test.c](../../secure-key-handling/client/ele_client_test.c), [ele_hsm_backend.c](../../secure-key-handling/client/ele_hsm_backend.c), [ele_hsm_backend.h](../../secure-key-handling/client/ele_hsm_backend.h), [ele_hsm_consts_check.c](../../secure-key-handling/client/ele_hsm_consts_check.c), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
 | AN14861 | [okp-policy-check.py](../../scripts/okp-policy-check.py) |
-| AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py) |
+| AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py), the `ahab-hsm-test` target of the [Makefile](../../Makefile) |
 
 ## Other public documentation
 
@@ -111,5 +113,5 @@ project does not have.
 
 | Document | SPEC rows that need it | Access | Public substitute (partial) |
 |---|---|---|---|
-| i.MX 95 Security Reference Manual | boot-container, oem-key-provisioning, secure-key-handling, secure-world, hsm-self-defence | Not on the public product page; available from NXP on request | Das U-Boot's AHAB documentation; RM00284 |
+| i.MX 95 Security Reference Manual | boot-container, oem-key-provisioning, secure-key-handling, secure-world, hsm-self-defence, platform-image, pq-ahab | Not on the public product page; available from NXP on request | Das U-Boot's AHAB documentation; RM00284 |
 | 10 GbE expansion card documentation | hsm-device-protocol | Unknown: the card is not named | None found; open, owner |
