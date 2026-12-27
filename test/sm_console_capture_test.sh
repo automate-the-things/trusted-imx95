@@ -227,7 +227,8 @@ exec "$REAL_STTY" "$@"
 EOF
 chmod +x "$T/sttybin/stty"
 n=0
-for shows in 'echo -ixoff' '-echo ixoff' '-echoe -ixoff'; do
+for shows in 'echo -ixon -ixoff -crtscts' '-echo ixon -ixoff -crtscts' '-echo -ixon ixoff -crtscts' \
+	'-echo -ixon -ixoff crtscts' '-echoe -ixon -ixoff -crtscts'; do
 	n=$((n + 1))
 	ptys_open
 	inputs "$T/shows$n" 1
@@ -324,6 +325,12 @@ refuse "the repository itself" "is inside the repository" SM_CONSOLE_CAPTURE="$R
 refuse "a new directory in the repository" "is inside the repository" SM_CONSOLE_CAPTURE="$ROOT/no-such/capture"
 refuse "a new directory in the repository through a link" "is inside the repository" \
 	SM_CONSOLE_CAPTURE="$T/repo/no-such/capture"
+ln -s "$ROOT/docs" "$T/docs"
+mkdir "$T/no-such"
+refuse "a path through a link and '..' into the repository" "is inside the repository" \
+	SM_CONSOLE_CAPTURE="$T/docs/../no-such/capture"
+refuse "an existing directory through a link and '..'" "is inside the repository" SM_CONSOLE_CAPTURE="$T/docs/../test"
+expect "a path through a link and '..': nothing in the directory its text names" [ -z "$(ls -A "$T/no-such")" ]
 refuse "a '..' below a directory that does not exist" "has a '..' part" SM_CONSOLE_CAPTURE="$T/new/../repo/no-such"
 run env "${IN[@]}" PATH="$T/nobin:$PATH" STTY_LOG="$T/stty.log" bash "$CAPS" b1
 check "refused: an argument" 2 "takes no argument"

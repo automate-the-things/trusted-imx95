@@ -70,7 +70,8 @@ esac
 [ -n "$cap" ] || die "set SM_CONSOLE_CAPTURE to a new or empty directory"
 case $cap in /*) ;; *) cap=$PWD/$cap ;; esac
 # The nearest parent that exists decides where a new directory would be. A '..'
-# after it could lead back into the repository.
+# after it could lead back into the repository. From here on cap is the resolved
+# directory plus the missing part, so what is checked is what is written.
 parent=$cap
 missing=
 while ! [ -d "$parent" ]; do
@@ -80,8 +81,11 @@ while ! [ -d "$parent" ]; do
 	parent=${parent:-/}
 done
 case "/$missing" in */../*) die "SM_CONSOLE_CAPTURE has a '..' part below a directory that does not exist" ;; esac
-real=$(cd "$parent" && pwd -P) || die "SM_CONSOLE_CAPTURE: cannot enter $parent"
+real=$(cd -P -- "$parent" && pwd -P) || die "SM_CONSOLE_CAPTURE: cannot enter $parent"
 case "$real/" in "${ROOT%/}"/*) die "SM_CONSOLE_CAPTURE is inside the repository $ROOT" ;; esac
+cap=${real%/}/$missing
+cap=${cap%/}
+cap=${cap:-/}
 if [ -z "$missing" ]; then
 	held=$(ls -A "$cap") || die "SM_CONSOLE_CAPTURE: cannot list $cap"
 	[ -z "$held" ] || die "SM_CONSOLE_CAPTURE=$cap is not empty"
@@ -109,14 +113,20 @@ utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # configure DEVICE BAUD: set the line, read the settings back, print the status.
 configure() {
-	local shown
+	local shown setting
 	if ! stty -F "$1" "$2" raw -echo -echoe -echok -echonl -ixon -ixoff -crtscts ||
 		! shown=$(stty -F "$1" -a); then
 		echo stty-failed
 		return
 	fi
 	shown=" ${shown//[;$'\n']/ } "
-	if [[ $shown == *" -echo "* && $shown == *" -ixoff "* ]]; then echo ok; else echo echo-on; fi
+	for setting in -echo -ixon -ixoff -crtscts; do
+		if [[ $shown != *" $setting "* ]]; then
+			echo echo-on
+			return
+		fi
+	done
+	echo ok
 }
 
 # end_reader PID: stop a reader; status is ok only when this signal ended it.
