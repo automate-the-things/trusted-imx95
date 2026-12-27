@@ -81,7 +81,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
-	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
+	okp-policy-check okp-record-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	measured-boot-check integration-test-measured-boot \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
@@ -681,6 +681,13 @@ export OKP_TRACE
 okp-policy-check: ## Check the trace of a provisioning run against the oem-key-provisioning row (OKP_TRACE=<file.jsonl>; key exchange then wrapped-key import with both rollback flags, fuses and the close recorded once and owner-approved; host-side, no enclave)
 	@[ -n "$$OKP_TRACE" ] || { echo "okp-policy-check: set OKP_TRACE=<file.jsonl>"; exit 2; }
 	@python3 scripts/okp-policy-check.py "$$OKP_TRACE"
+
+# OKP_RECORD reaches the recipe through the environment, never expanded into its shell source.
+export OKP_RECORD
+
+okp-record-check: ## Check the fields of one provisioning record and that it holds no secret (OKP_RECORD=<file.json>; docs/oem-key-provisioning/record-format.md; the station's signature is not checked, so a pass is no proof of who wrote the record; host-side, no device)
+	@[ -n "$$OKP_RECORD" ] || { echo "okp-record-check: set OKP_RECORD=<file.json>"; exit 2; }
+	@python3 -I scripts/okp-record-check.py "$$OKP_RECORD"
 
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
