@@ -124,7 +124,7 @@ ok "soak: the same PID before and after passes" grep -qxF "PASS xkmsd did not re
 for p in abc "" 0.005; do
 	K "$tmp/pct.log" soak.sh --seconds 1 --max-error-pct "$p" board.invalid
 	ok "soak, --max-error-pct '$p': exit 2" [ "$RC" = 2 ]
-	ok "soak, --max-error-pct '$p': says why" out_has "$tmp/pct.log" "--max-error-pct takes a number with at most two decimals, got '$p'"
+	ok "soak, --max-error-pct '$p': says why" out_has "$tmp/pct.log" "--max-error-pct takes a number from 0 to 100 with at most two decimals, got '$p'"
 	ok "soak, --max-error-pct '$p': no call is made" [ ! -s "$FAKE_CTL_LOG" ]
 done
 for p in 0.08 100; do
