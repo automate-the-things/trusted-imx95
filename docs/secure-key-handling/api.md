@@ -1,11 +1,11 @@
 # secure-key-handling: the C interface of the client
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists the functions, types and constants that the headers in `secure-key-handling/client/` declare. [client.md](client.md) says why the client behaves as it does, and [cli.md](cli.md) describes the program built from it.
 
-The client is not packaged as a library. `scripts/ele-lib-build.sh` compiles the sources into one program, `ele_client`, and the image installs only that program. There is no shared library, no installed header and no stable ABI. To use the interface, compile the sources into your own program.
+The client is not packaged as a library. `scripts/ele-lib-build.sh` compiles the sources into one program, `ele_client`, and the opt-in image recipe installs only that program. There is no shared library, no installed header and no stable ABI. To use the interface, compile the sources into your own program.
 
 | Header | Content | Needs the vendor library |
 |---|---|---|
