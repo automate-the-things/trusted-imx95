@@ -113,5 +113,5 @@ project does not have.
 
 | Document | SPEC rows that need it | Access | Public substitute (partial) |
 |---|---|---|---|
-| i.MX 95 Security Reference Manual | boot-container, oem-key-provisioning, secure-key-handling, secure-world, hsm-self-defence | Not on the public product page; available from NXP on request | Das U-Boot's AHAB documentation; RM00284 |
+| i.MX 95 Security Reference Manual | boot-container, oem-key-provisioning, secure-key-handling, secure-world, hsm-self-defence, platform-image, pq-ahab | Not on the public product page; available from NXP on request | Das U-Boot's AHAB documentation; RM00284 |
 | 10 GbE expansion card documentation | hsm-device-protocol | Unknown: the card is not named | None found; open, owner |
