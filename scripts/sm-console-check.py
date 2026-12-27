@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Judge a capture of scripts/sm-console-capture.sh for board step B1, B4 or B6.
+
+Usage: python3 -I scripts/sm-console-check.py --step b1|b4-wdog|b4-lockup|b6
+           --capture DIR [--image-out DIR] [--proof DIR]
+
+Prints one line per check, "PASS|FAIL|UNKNOWN <check>: <detail>", then
+"SUMMARY sm-console <step>: <verdict>". PASS needs evidence that is in the
+record: a check that could not be made is UNKNOWN. The summary is FAIL when a
+line is FAIL, else UNKNOWN when a line is UNKNOWN, else PASS for a route=ram
+capture and OBSERVED for a route=media one.
+
+Exit 0 PASS, 1 FAIL or UNKNOWN, 2 usage error, 3 OBSERVED.
+
+It reads files on the host only: it opens no device, reads no fuse and writes
+no file.
+"""
+
+import argparse
+import importlib.util
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+SECURE_WORLD_CHECK = SCRIPTS / "secure-world-bootlog-check.py"
+LINUX_CHECK = SCRIPTS / "platform-image-bootlog-check.py"
+MONITOR_CHECK = SCRIPTS / "sm-monitor-check.py"
+SECURE_WORLD_LOCK = SCRIPTS.parent / "secure-world" / "bsp.lock"
+CHILD_SECONDS = 120
+
+STEPS = ("b1", "b4-wdog", "b4-lockup", "b6")
+CAPTURE_KEYS = ("step", "route", "sm", "ap", "sm_baud", "ap_baud", "seconds",
+                "start", "end", "sm_status", "ap_status")
+SM_LOG = "sm-console.log"
+AP_LOG = "ap-console.log"
+
+# Step: (reason name, error id or None, cite). The reason name and error id the
+# kernel prints after the reset, each with the path and line range it is read
+# from at sm_commit and kernel_commit. A step without an entry is UNKNOWN.
+B4_EXPECTED = {}
+
+# (word, cite) pairs from the message strings of the image's kernel and boot
+# loader at their pinned revisions, each with its path and line range. A line is
+# an error line when it holds a name and an error word of the component. A
+# component with an empty list is UNKNOWN.
+ELE_NAMES = ()
+ELE_ERRORS = ()
+V2X_NAMES = ()
+V2X_ERRORS = ()
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+LINE = re.compile(r"[^\r\n]+")
+UNCLEAN = re.compile(rb"[^\t\n\r\x1b\x20-\x7e]")
+# The reset-reason line, docs/hsm-self-defence/a55-input-paths.md, "SM reset reason".
+REASON_LINE = re.compile(r"(?:^|\s)SYS [Bb]oot reason:")
+REASON = re.compile(r"(?:^|\s)SYS [Bb]oot reason: ([A-Za-z0-9_]+), origin: (-?[0-9]+), errid: (-?[0-9]+)\s*$")
+CHILD_LINE = re.compile(r"(PASS|FAIL|SKIP|INFO) ([a-z0-9-]+): (.*)")
+SECURE_WORLD_NEEDED = ("bl31-version", "optee-version", "optee-driver")
+# Names that do not depend on the order in which devices were plugged in.
+STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
+
+
+class Unknown(Exception):
+    """A check that could not be made; the text is its detail."""
+
+
+def printable(text):
+    """The text with every character outside 0x20 to 0x7e replaced."""
+    return re.sub(r"[^\x20-\x7e]", "?", text)
+
+
+def quoted(line):
+    return f"'{printable(line.strip())[:200]}'"
+
+
+def load_name(path, name):
+    """A name of another check script, loaded from its file, not retyped."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("loaded_check", path)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        return getattr(mod, name)
+    except (KeyboardInterrupt, GeneratorExit):
+        raise
+    except BaseException as err:  # an exit at import too must not end this check with its code
+        raise Unknown(f"{name} of scripts/{path.name} cannot be loaded: {type(err).__name__}") from None
+
+
+def bl31_re():
+    value = load_name(SECURE_WORLD_CHECK, "BL31_RE")
+    if not isinstance(value, re.Pattern):
+        raise Unknown(f"BL31_RE of scripts/{SECURE_WORLD_CHECK.name} is not a pattern")
+    return value
+
+
+def monitor_strings():
+    value = load_name(MONITOR_CHECK, "MONITOR_STRINGS")
+    if not isinstance(value, tuple) or not value or not all(isinstance(s, str) and s for s in value):
+        raise Unknown(f"MONITOR_STRINGS of scripts/{MONITOR_CHECK.name} is not a list of strings")
+    return value
+
+
+def read_file(directory, name):
+    """The bytes of a regular file of a capture; a device or pipe is not opened."""
+    path = Path(directory) / name
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise Unknown(f"{name} is not a regular file")
+        return path.read_bytes()
+    except OSError as err:
+        raise Unknown(f"{name}: {err.strerror}") from None
+
+
+def read_record(directory):
+    """capture.txt as a dictionary, complete and with both statuses ok."""
+    record = {}
+    for line in read_file(directory, "capture.txt").decode("utf-8", "replace").splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in CAPTURE_KEYS:
+            raise Unknown(f"capture.txt holds a line that is not of the record: {quoted(line)}")
+        if key in record:
+            raise Unknown(f"capture.txt holds {key}= more than once")
+        record[key] = value
+    for key in CAPTURE_KEYS:
+        if not record.get(key, "").strip():
+            raise Unknown(f"capture.txt has no {key}=")
+    if record["route"] not in ("ram", "media"):
+        raise Unknown(f"route={printable(record['route'])} is neither ram nor media")
+    for key in ("sm_status", "ap_status"):
+        if record[key] != "ok":
+            raise Unknown(f"{key}={printable(record[key])}")
+    return record
+
+
+class Log:
+    """A console log: is it clean, its text, and the start of each boot in it."""
+
+    def __init__(self, directory, name):
+        raw = read_file(directory, name)
+        self.clean = not UNCLEAN.search(raw)
+        self.raw = raw.decode("utf-8", "replace")
+        self.text = ANSI.sub("", self.raw)
+
+    def boots(self):
+        banner = bl31_re()
+        starts = []
+        for line in LINE.finditer(self.text):
+            starts += [line.start() + m.start() for m in banner.finditer(line.group())]
+        return starts
+
+
+def check_fuses(capture):
+    readings = []
+    for name in ("fuses-before.txt", "fuses-after.txt"):
+        data = read_file(capture, name)
+        if not data.strip():
+            raise Unknown(f"{name} is empty")
+        readings.append(data)
+    if readings[0] != readings[1]:
+        return "FAIL", "fuses-before.txt and fuses-after.txt differ"
+    return "PASS", "fuses-before.txt and fuses-after.txt are byte-identical"
+
+
+def boot_reason(boot):
+    """(reason, errid, line) of a boot's SYS Boot reason line."""
+    lines = [m.group() for m in LINE.finditer(boot) if REASON_LINE.search(m.group())]
+    if not lines:
+        raise Unknown("the boot holds no 'SYS Boot reason:' line")
+    found = {m.groups() if m else None for m in map(REASON.search, lines)}
+    if None in found or len(found) != 1:
+        raise Unknown(f"the 'SYS Boot reason:' lines are damaged or disagree: {quoted(lines[-1])}")
+    reason, _, errid = found.pop()
+    return reason, int(errid), lines[-1]
+
+
+def run_child(script, text, *args):
+    """Run a check script on the text; (exit status, its output lines)."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-B", str(script), "--log", "/dev/stdin", *args],
+                              input=text.encode("utf-8", "replace"), capture_output=True,
+                              timeout=CHILD_SECONDS, check=False)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+        raise Unknown(f"scripts/{script.name} did not run: {type(err).__name__}") from None
+    if done.returncode not in (0, 1):
+        why = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Unknown(f"scripts/{script.name} exit {done.returncode}: {quoted(why[-1] if why else '')}")
+    return done.returncode, done.stdout.decode("utf-8", "replace").splitlines()
+
+
+def last_boot(ap):
+    starts = ap.boots()
+    if not starts:
+        raise Unknown(f"{AP_LOG} holds no BL31 version banner, so no boot")
+    return ap.text[starts[-1]:]
+
+
+def check_system_manager(ap):
+    _, _, line = boot_reason(last_boot(ap))
+    return "PASS", f"the System Manager answered the kernel: {quoted(line)}"
+
+
+def check_secure_world(ap):
+    _, lines = run_child(SECURE_WORLD_CHECK, last_boot(ap), "--lock", str(SECURE_WORLD_LOCK))
+    found = [m.groups() for m in map(CHILD_LINE.fullmatch, lines) if m]
+    skipped = [name for verdict, name, _ in found if verdict == "SKIP"]
+    note = f"; not judged: {', '.join(skipped)}" if skipped else ""
+    failed = [f"{name}: {printable(detail)}" for verdict, name, detail in found if verdict == "FAIL"]
+    if failed:
+        return "FAIL", "; ".join(failed) + note
+    for needed in SECURE_WORLD_NEEDED:
+        verdicts = [verdict for verdict, name, _ in found if name == needed]
+        if not verdicts or set(verdicts) != {"PASS"}:
+            raise Unknown(f"{needed} is {verdicts[0] if verdicts else 'absent'}{note}")
+    if not ap.clean:
+        raise Unknown(f"{AP_LOG} is not clean: damaged bytes can hide a warning{note}")
+    return "PASS", f"{', '.join(SECURE_WORLD_NEEDED)} pass{note}"
+
+
+def check_linux(ap, image_out, route):
+    boot = last_boot(ap)
+    if not image_out:
+        raise Unknown("no --image-out, so no build to compare with")
+    status, lines = run_child(LINUX_CHECK, boot, f"--out={image_out}", "--route", route)
+    summary = next((line for line in lines if line.startswith("SUMMARY ")), "")
+    failed = [printable(line[5:]) for line in lines if line.startswith("FAIL ")]
+    if status == 1 and failed and ": FAIL" in summary:
+        return "FAIL", "; ".join(failed)
+    if status != 0 or ": PASS" not in summary:
+        raise Unknown(f"scripts/{LINUX_CHECK.name} gave no verdict, exit {status}")
+    if not ap.clean:
+        raise Unknown(f"{AP_LOG} is not clean: damaged bytes can hide a failure")
+    return "PASS", f"scripts/{LINUX_CHECK.name} passes on route {route}"
+
+
+def has_word(line, words):
+    return any(re.search(rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])", line, re.IGNORECASE)
+               for word, _ in words)
+
+
+def check_component(ap, names, errors):
+    if not names or not errors:
+        raise Unknown("the script has no word list for this component")
+    starts = ap.boots()
+    named = [(m.start(), m.group()) for m in LINE.finditer(ap.text) if has_word(m.group(), names)]
+    bad = [(at, line) for at, line in named if has_word(line, errors)]
+    # The first boot loader stage prints before the BL31 banner, so with more
+    # than one boot the lines before the last banner can be of either boot.
+    if len(starts) > 1:
+        # A line starts before the banner it holds.
+        unsure = [line for at, line in bad if starts[-2] <= at + len(line) and at + len(line) <= starts[-1]]
+        bad = [(at, line) for at, line in bad if at + len(line) > starts[-1]]
+    else:
+        unsure = []
+    if bad:
+        return "FAIL", f"{len(bad)} error line(s), the first: {quoted(bad[0][1])}"
+    if unsure:
+        raise Unknown(f"an error line before the last BL31 banner, its boot is not known: {quoted(unsure[0])}")
+    if not starts:
+        raise Unknown(f"{AP_LOG} holds no BL31 version banner, so no boot")
+    if not ap.clean:
+        raise Unknown(f"{AP_LOG} is not clean: damaged bytes can hide an error line")
+    return "PASS", f"no error line; {len(named)} line(s) name the component"
+
+
+def check_system_reset(ap, step):
+    starts = ap.boots()
+    count = f"{len(starts)} boot(s) in {AP_LOG}"
+    if len(starts) < 2:
+        raise Unknown(f"{count}, two are needed")
+    end = starts[2] if len(starts) > 2 else len(ap.text)
+    try:
+        reason, errid, line = boot_reason(ap.text[starts[1]:end])
+    except Unknown as err:
+        raise Unknown(f"{count}; the second: {err}") from None
+    if step not in B4_EXPECTED:
+        raise Unknown(f"{count}; the script has no expected reason for {step}; the second boot: {quoted(line)}")
+    want, want_errid, _ = B4_EXPECTED[step]
+    expected = want if want_errid is None else f"{want}, errid {want_errid}"
+    if reason != want or want_errid not in (None, errid):
+        return "FAIL", f"{count}; the second is not after {expected}: {quoted(line)}"
+    return "PASS", f"{count}; the second is after {expected}: {quoted(line)}"
+
+
+def monitor_string_in(log, strings):
+    return next((s for s in strings if s in log.raw or s in log.text), None)
+
+
+def check_no_monitor(capture, record, proof):
+    strings = monitor_strings()
+    sm = Log(capture, SM_LOG)
+    found = monitor_string_in(sm, strings)
+    if found:
+        return "FAIL", f"{SM_LOG} holds the monitor string {quoted(found)}"
+    if not sm.clean:
+        raise Unknown(f"{SM_LOG} is not clean: damaged bytes can hide a monitor string")
+    if not Log(capture, AP_LOG).boots():
+        raise Unknown(f"{AP_LOG} holds no BL31 version banner, so no boot")
+    if not proof:
+        raise Unknown("no --proof: a quiet log does not show that this console was the one read")
+    try:
+        other = read_record(proof)
+        if other["step"] != "b2":
+            raise Unknown(f"step={printable(other['step'])}, not b2")
+        for key in ("sm", "sm_baud"):
+            if other[key] != record[key]:
+                raise Unknown(f"its {key}= is not the one of this capture")
+        if not STABLE_DEVICE.fullmatch(record["sm"]):
+            raise Unknown("sm= is not a name under /dev/serial/by-id/ or /dev/serial/by-path/, "
+                          "so equal names can be two ports")
+        shown = monitor_string_in(Log(proof, SM_LOG), strings)
+        if not shown:
+            raise Unknown(f"its {SM_LOG} holds no monitor string")
+    except Unknown as err:
+        raise Unknown(f"the proof does not hold: {err}") from None
+    return "PASS", f"no monitor string; the proof shows {quoted(shown)} on the same console"
+
+
+def step_checks(args, record):
+    """(name, function) of each check of the step. The record is None when it is not complete."""
+    def on_ap(check, *rest):
+        return lambda: check(Log(args.capture, AP_LOG), *rest)
+
+    checks = [("fuses-unchanged", lambda: check_fuses(args.capture))]
+    if args.step == "b1":
+        checks += [
+            ("b1-system-manager", on_ap(check_system_manager)),
+            ("b1-secure-world", on_ap(check_secure_world)),
+            ("b1-linux", on_ap(check_linux, args.image_out, record["route"] if record else None)),
+            ("b1-ele-error", on_ap(check_component, ELE_NAMES, ELE_ERRORS)),
+            ("b1-v2x-error", on_ap(check_component, V2X_NAMES, V2X_ERRORS)),
+        ]
+    elif args.step == "b6":
+        checks.append(("b6-no-monitor", lambda: check_no_monitor(args.capture, record, args.proof)))
+    else:
+        checks.append(("b4-system-reset", on_ap(check_system_reset, args.step)))
+    return checks
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog="sm-console-check.py", allow_abbrev=False,
+        description="Judge a capture of scripts/sm-console-capture.sh. Offline and read only. "
+        "Exit 0 PASS, 1 FAIL or UNKNOWN, 2 usage error, 3 OBSERVED (route=media).")
+    parser.add_argument("--step", required=True, choices=STEPS)
+    parser.add_argument("--capture", required=True, help="the capture directory")
+    parser.add_argument("--image-out", help="step b1: the image build's output directory")
+    parser.add_argument("--proof", help="step b6: the capture directory of step b2")
+    args = parser.parse_args(argv)
+    if not Path(args.capture).is_dir():
+        parser.error("--capture is not a directory")
+
+    verdicts = []
+
+    def out(verdict, name, detail):
+        verdicts.append(verdict)
+        print(f"{verdict} {name}: {detail}")
+
+    record = None
+    try:
+        record = read_record(args.capture)
+        if record["step"] != args.step and (args.step, record["step"]) != ("b6", "b1"):
+            wrong, record = record["step"], None
+            raise Unknown(f"step={printable(wrong)}, not {args.step}")
+        out("PASS", "capture", f"complete, step={record['step']}, route={record['route']}, both consoles ok")
+    except Unknown as err:
+        out("UNKNOWN", "capture", str(err))
+
+    for name, check in step_checks(args, record):
+        if record is None:
+            out("UNKNOWN", name, "the capture line is not PASS")
+            continue
+        try:
+            verdict, detail = check()
+        except Unknown as err:
+            verdict, detail = "UNKNOWN", str(err)
+        out(verdict, name, detail)
+
+    if "FAIL" in verdicts:
+        summary, status = "FAIL", 1
+    elif record is None or "UNKNOWN" in verdicts:
+        summary, status = "UNKNOWN", 1
+    elif record["route"] == "ram":
+        summary, status = "PASS", 0
+    else:
+        summary, status = "OBSERVED", 3
+    print(f"SUMMARY sm-console {args.step}: {summary}")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
