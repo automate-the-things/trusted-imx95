@@ -653,6 +653,11 @@ printf 'LM2 name="AP"\nPD_M7 start=1\nSCMI_AGENT2 name="AP-NS"\nGPIO2 OWNER\n' >
 printf 'GPIO2 OWNER\n' >"$g/ref-lm.txt"
 run "$gc" --ap-ns "$g/ref-lm.cfg" "$g/ref-lm.txt"
 check "grants --ap-ns: a right over the M7 before the first agent is REFUSED" 1 "grants: REFUSED LM AP: PD_M7 start=1"
+# A name and its permission on two lines, joined by a backslash, are one line.
+apns_cfg ref-cont "" "$ns_ddr"$'\n'"$ns_ocram"$'\nM7P \\\n  OWNER\n'
+{ cat "$g/apns-ok.txt"; printf 'M7P OWNER\n'; } >"$g/ref-cont.txt"
+run "$gc" --ap-ns "$g/ref-cont.cfg" "$g/ref-cont.txt"
+check "grants --ap-ns: a continued line with a right over the M7 is REFUSED" 1 "grants: REFUSED AP-NS: M7P OWNER"
 # The memory on either side of the M7's is not refused.
 apns_cfg apns-edge "" 'OCRAM EXEC, begin=0x020480000, size=256K'$'\nOCRAM DATA, begin=0x020300000, end=0x02037FFFF\nLMM_1 GET\n'
 "$gc" --ap-ns --print "$g/apns-edge.cfg" >"$g/apns-edge.txt"
