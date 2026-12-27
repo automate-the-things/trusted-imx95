@@ -1,6 +1,6 @@
 # Repository checks
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What the general checks test, what a failure means, and what to do when you add a script, a test or a page. The
