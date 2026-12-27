@@ -1,6 +1,6 @@
 # Secure key handling: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists the make targets, the scripts and the client program of the secure-key-handling row, with every option,
@@ -14,7 +14,7 @@ recipe fails, whatever the exit code of the script; run the script directly to r
 
 | Target | What it does | Network | In CI |
 |---|---|---|---|
-| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock` and the toolchain pin it names, then compares the lock with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | yes |
+| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock` and the toolchain pin it names, then compares the lock with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | through the unit tests |
 | `make ele-lib` | Fetches the pinned library source, builds the library and `ele_client` for arm64, and writes them to `ELE_OUT` | yes | no |
 | `make ele-client-test` | Fetches the pinned library source, then runs `test/ele_client_test.sh` with the backend tests required | yes | no |
 | `make skh-policy-check SKH_TRACE=<file>` | Checks a trace of enclave operations against the row's rules | no | through the integration test |
