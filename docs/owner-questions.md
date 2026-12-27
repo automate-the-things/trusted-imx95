@@ -959,7 +959,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 189. **Which side calls the enclave HSM API?** Options: (a) A55 Linux user
      space; (b) A55 OP-TEE; (c) the M7. No recommendation given; see
      question 197. Source: `docs/secure-key-handling/ele-hsm-api-survey.md`
-     §8 item 1. Status: open.
+     §8 item 1. The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does
+     not ([SPEC.md](SPEC.md), `secure-key-handling` row). Status: answered.
 190. **Which kernel carries the enclave driver?** Options: (a) NXP's
      `linux-imx` at the matching BSP branch; (b) mainline with NXP's patches;
      (c) wait for a mainline driver. No recommendation given. Source:
@@ -999,7 +1000,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      (a) A55 Linux through the enclave library and NVM daemon; (b) the M7;
      (c) both, with separate key stores. Recommendation: (a). Source:
      `docs/secure-key-handling/key-hierarchy-survey.md` §7 item 1.
-     Status: open.
+     The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not, as in
+     question 189. Status: answered.
 198. **Which curve for the device identity key?** Options: (a) P-256; (b)
      P-384; (c) RSA-3072. Recommendation: follow go-trusted-platform's
      enrolment profile. Source:
