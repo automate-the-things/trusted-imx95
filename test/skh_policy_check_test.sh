@@ -106,6 +106,17 @@ check "an empty trace stops the check" 2 "no record"
 run python3 "$CHK" "$TMP_ROOT/missing.jsonl"
 check "a missing trace stops the check" 2 "skh-policy-check:"
 
+# The bad byte comes after a good record: no verdict is printed for that record.
+printf '{"op":"sign","api":"hsm"}\n{"op":"sign","api":"hsm","note":"\377"}\n' >"$TMP_ROOT/not-utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/not-utf8.jsonl"
+check "a trace that is not UTF-8 stops the check" 2 "skh-policy-check: $TMP_ROOT/not-utf8.jsonl: not UTF-8 text"
+case $OUT in *Traceback*) fail "a trace that is not UTF-8 printed a traceback" "$OUT" ;; esac
+case $OUT in *"ok 1 "*) fail "a trace that is not UTF-8 printed a verdict" "$OUT" ;; esac
+
+printf '{"op":"sign","api":"hsm","note":"\303\251"}\n' >"$TMP_ROOT/utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/utf8.jsonl"
+check "a trace with valid UTF-8 text outside ASCII keeps its verdict" 0 "ok 1 sign: ok" "skh-policy-check: OK (1 records"
+
 run python3 "$CHK"
 check "no argument prints the usage" 2 "usage: skh-policy-check.py"
 
