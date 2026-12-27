@@ -1,6 +1,6 @@
 # The layer's recipe check (offline)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/platform-image-recipe-check.py` reads the text of the layer's own
@@ -45,7 +45,8 @@ printed. No make target runs the script on its own.
 - **Syntax.** Backslash continuations are joined and comment lines dropped.
   The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
   assignments, `:append` and `:prepend`, and `VAR[flag]` flags. It skips
-  shell function bodies. Each operator keeps bitbake's meaning
+  shell function bodies and `addtask`, `deltask`, `addhandler`,
+  `EXPORT_FUNCTIONS` and `export` lines. Each operator keeps bitbake's meaning
   (`bitbake/lib/bb/parse/ast.py`, `DataNode`): `:=` expands its value at
   once from what is set before it, so a later assignment does not change it;
   `+=` and `.=` ignore a `??=` default; on a flag, `?=` sets only an unset
