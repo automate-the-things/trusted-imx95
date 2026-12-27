@@ -33,7 +33,7 @@ t="$TMP_ROOT/good"
 tree "$t"
 run python3 "$CHK" "$t"
 check "a copy of the row's files keeps the row; with no recipe B5 says xkmsd is missing" 0 \
-	"no xkmsd recipe yet: missing"
+	"ok B5 release" "no xkmsd recipe yet: missing" "hdp-boundary-check: OK (6 checks"
 
 t="$TMP_ROOT/b1"
 tree "$t"
@@ -196,9 +196,9 @@ mkdir -p "$t/platform-image/recipes-xkms/xkmsd"
 printf '%s\n' 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"' "SRCREV = \"\${AUTOREV}\"" \
 	>"$t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb"
 run python3 "$CHK" "$t"
-check "B5: an xkmsd recipe that follows a branch is a notice, exit 0" 0 \
-	"NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry" "follows a branch" \
-	"B5 is a notice"
+check "B5: an xkmsd recipe that follows a branch fails" 1 \
+	"FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "follows a branch" \
+	"1 of 6 checks break"
 
 # b5_recipe <name> <recipe text, printf format>: a tree whose xkmsd recipe is that text.
 b5_recipe() {
@@ -210,33 +210,33 @@ b5_recipe() {
 }
 
 b5_recipe comment-only 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"\n# tag=v1.2.3 is planned\nSRCREV = "0123"\n'
-check "B5: tag= only in a comment is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
+check "B5: tag= only in a comment fails" 1 "FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 b5_recipe trailing-comment 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1" # tag=v1.2.3\nSRCREV = "0123"\n'
-check "B5: tag= only in a trailing comment is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
+check "B5: tag= only in a trailing comment fails" 1 "FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 b5_recipe other-var 'XKMS_NOTE = "tag=v1.2.3"\nSRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n'
-check "B5: tag= only in another variable is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
+check "B5: tag= only in another variable fails" 1 "FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 b5_recipe other-entry 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1 file://x.patch;tag=1"\nSRCREV = "0123"\n'
-check "B5: tag= on another SRC_URI entry is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
+check "B5: tag= on another SRC_URI entry fails" 1 "FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 b5_recipe untagged-nobranch 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123456789abcdef"\n'
-check "B5: an untagged SRCREV with nobranch=1 is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no tag= in the go-xkms SRC_URI entry"
+check "B5: an untagged SRCREV with nobranch=1 fails" 1 "FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 b5_recipe indirection 'XKMS_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRC_URI = "${XKMS_URI}"\nSRCREV = "0123"\n'
-check "B5: a variable indirection in SRC_URI is a notice, exit 0 as unresolvable" 0 "NOTICE B5 (proposed, pending owner approval)" "variable indirection"
+check "B5: a variable indirection in SRC_URI fails as unresolvable" 1 "FAIL B5 release" "variable indirection" "1 of 6 checks break"
 
 b5_recipe indirection-in-uri 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=${XKMS_TAG};nobranch=1"\nSRCREV = "0123"\n'
-check "B5: a variable inside the go-xkms entry is a notice, exit 0 as unresolvable" 0 "NOTICE B5 (proposed, pending owner approval)" "cannot be resolved"
+check "B5: a variable inside the go-xkms entry fails as unresolvable" 1 "FAIL B5 release" "cannot be resolved" "1 of 6 checks break"
 
 b5_recipe no-fetch 'SRC_URI = "file://x.patch"\nSRCREV = "0123"\n'
-check "B5: a recipe with no go-xkms fetch entry is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "no go-xkms fetch entry"
+check "B5: a recipe with no go-xkms fetch entry fails" 1 "FAIL B5 release" "no go-xkms fetch entry" "1 of 6 checks break"
 
 b5_recipe autorev-tagged 'SRC_URI = "git://example.invalid/go-xkms;tag=v1.2.3;nobranch=1"\nSRCREV = "${AUTOREV}"\n'
 list_pin "$t" v1.2.3 '${AUTOREV}'
 run python3 "$CHK" "$t"
-check "B5: a tag with SRCREV AUTOREV is a notice, exit 0" 0 "NOTICE B5 (proposed, pending owner approval)" "SRCREV is AUTOREV"
+check "B5: a tag with SRCREV AUTOREV fails" 1 "FAIL B5 release" "SRCREV is AUTOREV" "1 of 6 checks break"
 
 b5_recipe continued 'SRC_URI = "file://x.patch \\\\\n    git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1 \\\\\n    file://y.patch"\n# SRCREV = "${AUTOREV}"\nSRCREV = "0123"\n'
 check "B5: a tag on a continued SRC_URI line, with the list not holding it, fails B6 only" 1 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "FAIL B6 version"
@@ -244,7 +244,7 @@ list_pin "$t" v1.2.3 0123
 run python3 "$CHK" "$t"
 check "B5: a tag on a continued SRC_URI line passes; a commented AUTOREV is ignored" 0 "ok B5 release: xkmsd recipes fetch a tagged go-xkms release" "ok B6 version"
 
-# A B5 violation with B1, B3 and B4 also broken still fails closed.
+# A B5 violation with B1, B3 and B4 also broken: each one counts.
 t="$TMP_ROOT/b5-and-others"
 b5_recipe and-others 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;branch=main"\nSRCREV = "0123"\n'
 printf '# A new trace\n\nNo owner named.\n' >"$t/docs/hsm-device-protocol/new.md"
@@ -252,8 +252,8 @@ printf '# A new trace\n\nNo owner named.\n' >"$t/docs/hsm-device-protocol/new.md
 printf '# spec\n' >"$t/docs/SPEC.md"
 run python3 "$CHK" "$t"
 check "B5 together with B1, B3 and B4 violations exits non-zero" 1 \
-	"FAIL B1 row" "FAIL B3 no-protocol" "FAIL B4 owner" "NOTICE B5 (proposed, pending owner approval)" \
-	"3 of 5 enforced checks break"
+	"FAIL B1 row" "FAIL B3 no-protocol" "FAIL B4 owner" "FAIL B5 release" \
+	"4 of 6 checks break"
 
 # B6: the surface list holds the go-xkms release and commit the recipe pins.
 tagged='SRC_URI = "git://example.invalid/go-xkms;protocol=https;tag=v1.2.3;nobranch=1"\nSRCREV = "0123"\n'
@@ -452,7 +452,7 @@ script, tree = sys.argv[1:]
 doc = ast.get_docstring(ast.parse(open(script, encoding="utf-8").read())) or ""
 listed = sorted(re.findall(r"^- (B[0-9]+) ", doc, re.M))
 out = subprocess.run([sys.executable, script, tree], stdout=subprocess.PIPE, universal_newlines=True).stdout
-reported = sorted(re.findall(r"^(?:ok|FAIL|NOTICE) (B[0-9]+)\b", out, re.M))
+reported = sorted(re.findall(r"^(?:ok|FAIL) (B[0-9]+)\b", out, re.M))
 print(f"docstring: {' '.join(listed)}; reported: {' '.join(reported)}")
 sys.exit(not listed or listed != reported)
 EOF
