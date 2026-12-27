@@ -106,8 +106,15 @@ This repository patches it. The patch and its options are in `platform-image/rec
   (`arch/arm/mach-imx/imx9/scmi/soc.c:597`) stops the boot when no complete log was written.
 
 SPL extends no PCR: it writes the log only. Nothing reads the log until OP-TEE is built with
-`TRUSTED_IMX95_OPTEE_EVENT_LOG` on ([below](#the-build-time-address-of-the-log)). No image with the patch has been built
-or booted yet; only `spl/u-boot-spl.bin` was compiled with it.
+`TRUSTED_IMX95_OPTEE_EVENT_LOG` on ([below](#the-build-time-address-of-the-log)).
+
+What has been built with the patch:
+
+- `make platform-image-parse` passes with the default selection, and stops with `sha1` and with `sha512-sha256`.
+- `bitbake u-boot-imx` passes with `sha256` and with `sha256-sha384-sha512`. `u-boot-spl.bin` is 183229 and 186301
+  bytes. The limit is 196608 bytes (`CONFIG_SPL_MAX_SIZE`); the linker checks only the ELF sections against it, not the
+  whole file.
+- The other five selections were not built. No full image with the patch was built, and nothing of it ran on a board.
 
 **Closing it:** nothing measures SPL itself. The ROM and the enclave load it, so the list of stages names it.
 
