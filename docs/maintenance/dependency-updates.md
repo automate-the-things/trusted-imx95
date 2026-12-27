@@ -1,6 +1,6 @@
 # Dependency updates
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How a pin moves on `row/178-maintenance`, the standing maintenance branch. It applies to a dependabot bump, a `deps/*` branch and a manual one. Every step is offline except where it says so.
@@ -12,7 +12,7 @@ How a pin moves on `row/178-maintenance`, the standing maintenance branch. It ap
 
 Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps-check`: it prints, from the files in the tree only, every tool with its version, repo, release tag (`v<VERSION> (src)` for a tool built from source) and `_HOLD` reason, the Alpine, Python, uv and Debian snapshot pins, the requirement count of each requirements file, and every workflow action as `owner/repo@<12 hex> # <tag>`. It does not print the Go and gosec pins. It reports and does not judge; it exits 1 only when a file is missing.
 
-`make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.25` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name. One of them, `test/pins_drift_check_test.sh`, holds the current Alpine and Python versions in its cases: change them there in the same commit, or `make test` fails.
+`make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.25` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name. It does not check them, so look at those files by hand. `test/pins_drift_check_test.sh` is one of them; it reads the current versions from the pin file and needs no change.
 
 A bump is done when `make pins-check` passes and `make deps-check` prints `OK` for the pin (or `HELD`, when the pin carries a `_HOLD` reason).
 
@@ -52,7 +52,7 @@ ACTIONLINT, GITLEAKS and TRIVY (`SOURCE_TOOLS`) are built in the Dockerfile's `g
 
 1. Set `<TOOL>_VERSION` to the new release, without a leading `v`, and `<TOOL>_COMMIT` to the commit its tag names in `<TOOL>_REPO` (40 lowercase hex).
 2. Set `<TOOL>_SUM` to the module's `h1:` sum: the line for `<module> v<TOOL>_VERSION` in the `go.sum` that `go get <module>@v<TOOL>_VERSION` writes in an empty module, checked against the public Go checksum database.
-3. Build the binary and scan it as the toolchain image scan does (`trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` on a directory holding it). For each module with a fixed HIGH or CRITICAL finding, raise it as a dependency pin, below.
+3. Build the binary and scan it at the severities the toolchain image scan refuses (`trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` on a directory holding it). For each module with a fixed HIGH or CRITICAL finding, raise it as a dependency pin, below.
 4. `<TOOL>_HOLD` works as for a release binary.
 5. Move the tool's row in `sbom/pin-licences.txt`. Its value is the version and the commit.
 6. Run, in order: `make pins-check`, `make pin-licences-check`, `make tools`, `make build`, `make lint`, `make test`.

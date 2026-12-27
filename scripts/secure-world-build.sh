@@ -359,6 +359,40 @@ for hv in HARDENING CONF_REQUIRED; do
 	done
 done
 
+# --- The measured-boot event log ------------------------------------------------
+# TRUSTED_IMX95_OPTEE_EVENT_LOG of the same file, off or on: on builds OP-TEE
+# without device-tree support and with the log's address and size. A differing
+# value in the environment is refused: the file is the only place it is set.
+optee_event_log_sel=$(nv_value "$nv_inc" TRUSTED_IMX95_OPTEE_EVENT_LOG) ||
+	die "$nv_inc: no TRUSTED_IMX95_OPTEE_EVENT_LOG line, the event-log selection"
+case "$optee_event_log_sel" in off | on) ;;
+*) die "$nv_inc: TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not $optee_event_log_sel" ;;
+esac
+[ "${TRUSTED_IMX95_OPTEE_EVENT_LOG-$optee_event_log_sel}" = "$optee_event_log_sel" ] ||
+	die "TRUSTED_IMX95_OPTEE_EVENT_LOG is $TRUSTED_IMX95_OPTEE_EVENT_LOG in the environment and $optee_event_log_sel in $nv_inc, the only place it is set"
+event_log_set=$(nv_value "$nv_inc" "TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[$optee_event_log_sel]") ||
+	die "$nv_inc: no TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[$optee_event_log_sel] line"
+optee_event_log=()
+if [ "$optee_event_log_sel" = off ]; then
+	[ -z "$event_log_set" ] || die "$nv_inc: TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[off] must be empty: $event_log_set"
+else
+	[[ "$event_log_set" =~ ^CFG_DT=n\ CFG_CORE_TPM_EVENT_LOG=y\ CFG_TPM_LOG_BASE_ADDR=(0x[0-9A-Fa-f]{1,15})\ CFG_TPM_MAX_LOG_SIZE=(0x[0-9A-Fa-f]{1,15})$ ]] ||
+		die "$nv_inc: TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on] is not CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y and the log's address and size in hex: $event_log_set"
+	log_base=$((BASH_REMATCH[1])) log_size=$((BASH_REMATCH[2]))
+	read -ra optee_event_log <<<"$event_log_set"
+	# Whole 4 KiB pages, inside the SM's secure window and clear of BL31 and BL32.
+	[ "$log_size" -gt 0 ] && [ $((log_base % 0x1000)) -eq 0 ] && [ $((log_size % 0x1000)) -eq 0 ] ||
+		die "$nv_inc: the event log's address and size must be whole 4 KiB pages: $event_log_set"
+	[ "$sm_base" -le "$log_base" ] && [ $((log_base + log_size - 1)) -le "$sm_end" ] ||
+		die "$nv_inc: the event log is not inside the SM secure window (${pin[SM_SECURE_BASE]} to ${pin[SM_SECURE_END]}): $event_log_set"
+	if [ "$log_base" -lt $((bl31_base + bl31_size)) ] && [ "$bl31_base" -lt $((log_base + log_size)) ]; then
+		die "$nv_inc: the event log overlaps the BL31 window (${pin[BL31_BASE]}, ${pin[BL31_SIZE]}): $event_log_set"
+	fi
+	if [ "$log_base" -lt $((bl32_base + bl32_size)) ] && [ "$bl32_base" -lt $((log_base + log_size)) ]; then
+		die "$nv_inc: the event log overlaps the BL32 window (${pin[BL32_BASE]}, ${pin[BL32_SIZE]}): $event_log_set"
+	fi
+fi
+
 # --- The TF-A release set --------------------------------------------------------
 # One set for both builds (#377): TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc,
 # which the image's imx-atf bbappend requires as well, goes on the BL31 make
@@ -658,6 +692,8 @@ optee_flags=(
 	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
 	"${optee_hardening[@]}"
 )
+# Nothing is added while the event log is off.
+optee_flags+=("${optee_event_log[@]}")
 # The TA dev kit the fTPM TA builds against.
 step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
 # The fTPM TA, its NV in the storage of the TRUSTED_IMX95_FTPM_NV selection.
@@ -695,6 +731,11 @@ optee_conf_check() {
 		done <"$conf"
 		[ "$name=$v" = "$want" ] ||
 			die "${conf#"$bld"/}: $name=${v:-<unset>}, the $nv NV storage needs $want; nothing published"
+	done
+	for want in "${optee_event_log[@]}"; do
+		name=${want%%=*} v=$(conf_value "$conf" "${want%%=*}")
+		[ "$name=$v" = "$want" ] ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>}, the event log needs $want; nothing published"
 	done
 	# OP-TEE's effective window (#377 slice 3): the TZDRAM the generated
 	# conf.mk gives, after every platform default, must be the lock's BL32

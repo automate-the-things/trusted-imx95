@@ -1,6 +1,6 @@
 # pq-ahab
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 A hybrid SRK set gives an AHAB container two signatures, one classical and one post-quantum, each checked against its
@@ -27,7 +27,7 @@ two host tests sign hybrid containers with throwaway keys. `test/ahab_hsm_test.s
 | `test/ahab_policy_test.sh` | runs the policy check on hybrid and classical test containers, with and without that key |
 | `scripts/ahab/accept.sh` | rejects a mismatch of the second SRK table's hash at stage 2.2, class `anchor` |
 | `test/ahab_accept_test.sh` | checks that a classical image under a policy with `PQC_SRK_TABLE_HASH` is rejected at stage 2.2 |
-| `test/okp/record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
+| `scripts/okp-record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
 
 `scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys, without `--pqc`, before it signs, so `make boot-image` cannot
 sign with an ML-DSA key.

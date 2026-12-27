@@ -1,6 +1,6 @@
 # Booting the platform image on a board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This document describes how the platform image is started on a board without
@@ -183,7 +183,7 @@ The script refuses, and writes nothing, when:
 - the image does not match its line in `SHA256SUMS`;
 - the target is not a block device, or is a partition;
 - the target is an eMMC, one of its boot partitions or its RPMB node;
-- the kernel does not report the target as removable;
+- the kernel does not report the target as removable, unless it is an SD card;
 - the target is read-only, mounted, used as swap or held by another device;
 - the target is smaller than the image.
 
