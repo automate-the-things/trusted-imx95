@@ -1,6 +1,6 @@
 # System Manager commands: make targets and scripts
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists every command that builds or checks NXP's System Manager (SM) configuration: arguments, flags,
@@ -76,6 +76,7 @@ Files written to `SM_OUT`:
 | `sm-manifest.txt` | Every pin, the digests of both builds and the results of the checks |
 | `build-1.log`, `build-2.log` | The compiler logs |
 | `tree-1/`, `tree-2/` | The two build trees |
+| `pd-map/` | The power-domain map and the two grant lists it is checked against |
 | `cache/`, `toolchain/`, `shim/` | Downloads, the extracted toolchain and the fixed `date` command |
 
 Exit codes: 0 when both builds pass every gate and are byte-identical; 1 when a check fails. When the toolchain
@@ -106,8 +107,8 @@ Exit codes: 0 pass; 1 when a check fails; `make`'s code when the build fails.
 ### `scripts/sm-grants-check.sh`
 
 ```sh
-scripts/sm-grants-check.sh [--ap-s] <patched cfg> <allowlist>
-scripts/sm-grants-check.sh [--ap-s] --print <cfg>
+scripts/sm-grants-check.sh [--ap-s | --ap-ns] <patched cfg> <allowlist>
+scripts/sm-grants-check.sh [--ap-s | --ap-ns] --print <cfg>
 scripts/sm-grants-check.sh --secure-window <cfg> <base> <end>
 ```
 
@@ -115,17 +116,21 @@ scripts/sm-grants-check.sh --secure-window <cfg> <base> <end>
 |---|---|
 | none | Compare the M7's grants with the allowlist, line for line |
 | `--ap-s`, must come first | Use the secure A55 agent's section instead of the M7's |
+| `--ap-ns`, must come first | Use the non-secure A55 agent's section instead of the M7's |
 | `--print` | Print the grants in the form of the allowlist, and compare nothing |
 | `--secure-window` | Fail on any DDR grant, other than the `AP-S` agent's, that overlaps `<base>` to `<end>`. The end is inclusive. Each is hexadecimal with `0x` or decimal, with an optional `K`, `M` or `G` |
 
-A grant the list lacks prints `UNLISTED`; a listed line the file lacks prints `STALE`.
+A grant the list lacks prints `UNLISTED`; a listed line the file lacks prints `STALE`. With `--ap-s` or
+`--ap-ns`, a line of the AP LM that gives the A55 a right over the M7 prints `REFUSED`, listed or not; the rules are in
+[build.md](build.md), section 7a. `--print` refuses nothing.
 
-Exit codes: 0 pass; 1 for a difference, an overlap, a file with no such grants, a DDR line whose range it cannot
+Exit codes: 0 pass; 1 for a difference, a refused line, an overlap, a file with no such grants, a DDR line whose range it cannot
 read, an unreadable file or wrong usage.
 
 ```sh
 scripts/sm-grants-check.sh "$cfg" system-manager/m7-grants.txt
 scripts/sm-grants-check.sh --ap-s "$cfg" system-manager/ap-s-grants.txt
+scripts/sm-grants-check.sh --ap-ns "$cfg" system-manager/ap-ns-grants.txt
 scripts/sm-grants-check.sh --secure-window "$cfg" 0x8A000000 0x8DFFFFFF
 ```
 
@@ -138,12 +143,13 @@ scripts/sm-pd-map-check.sh --print <map>
 
 The first form checks the map, `system-manager/power-domains.txt`, against the configuration and against every
 `*-grants.txt` file beside the map; at least one must exist. `--print` prints the map as a table. The rules are in
-[power-domain-map.md](power-domain-map.md).
+[power-domain-map.md](power-domain-map.md). Run it on the copy a build leaves in `out/system-manager/pd-map/`: beside
+`system-manager/ap-ns-grants.txt` it fails, because that list does not name every power domain of `AP-NS`.
 
 Exit codes: 0 pass; 1 for a failed rule, an unreadable file or wrong usage.
 
 ```sh
-scripts/sm-pd-map-check.sh system-manager/power-domains.txt "$cfg"
+scripts/sm-pd-map-check.sh out/system-manager/pd-map/power-domains.txt "$cfg"
 ```
 
 ### `scripts/sm-fault-posture-check.py`
