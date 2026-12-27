@@ -101,10 +101,10 @@ a throwaway vendor test SRK table (`srk_set: nxp`), O1 and O2 with test SRK 0 of
 Container 3's addresses:
 
 - `tee` `0x8C000000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/platform.mk:63` (`BL32_BASE ?= 0x8C000000`) and
-  imx-optee-os `99f4089` `core/arch/arm/plat-imx/conf.mk:729` (`CFG_TZDRAM_START = CFG_DRAM_BASE + 0x0C000000`).
+  imx-optee-os `99f4089` `core/arch/arm/plat-imx/conf.mk:729` (`CFG_TZDRAM_START ?= ($(CFG_DRAM_BASE) + 0x0C000000)`).
   `CFG_DRAM_BASE ?= 0x80000000` for the mx95 flavours is `conf.mk:299` at that commit. The entry is
-  written out in the yaml, because the `tee` shorthand cannot carry an address; its other fields equal what
-  the shorthand produced.
+  written out in the yaml. SPSDK 3.15.0's `tee` shorthand produces the same fields and the same default
+  address, and also accepts a `load_address` and an `entry_point`.
 - `atf` `0x8A200000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/include/platform_def.h:33`
   (`BL31_BASE U(0x8A200000)`). SPSDK 3.15.0's `atf` default is the same address, so the shorthand stays.
 - `uboot` is a stand-in with SPSDK's default address.
