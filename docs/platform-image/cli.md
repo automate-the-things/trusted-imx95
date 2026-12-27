@@ -79,7 +79,7 @@ bitbake's own code when bitbake fails. There is no `-h`. With `make`, pass the o
 | Option | Default | Meaning |
 |---|---|---|
 | `--check`, `--dry-run` | off | Name every missing host tool. Fetch and build nothing |
-| `--repro` | off | Build twice, in `<DIR>.repro-a` and `<DIR>.repro-b`, and publish only when the outputs match. **Both directories are emptied first.** Outputs that differ stay in `<output directory>.repro-a` and `.repro-b` |
+| `--repro` | off | Build twice, in `<DIR>.repro-a` and `<DIR>.repro-b`, and publish only when the outputs match. **Both directories are emptied first.** One that has files but no marker file of the script is refused. Outputs that differ stay in `<output directory>.repro-a` and `.repro-b` |
 | `DIR` | `$PLATFORM_IMAGE_DIR`, else `<cache>/trusted-imx95/platform-image` | The build directory; outside the checkout, with no `..` |
 
 ```sh
@@ -203,8 +203,8 @@ make platform-image-kernel-config
 ### `platform-image-kernel-resolve`
 
 Resolves the kernel configuration fragments with the kernel's own tools, without bitbake. Prints `kept` or `dropped`
-for each symbol, and fails on any drop. Needs network, `git`, `make`, `tar`, `gcc`, `flex` and `bison`. Without
-`--toolchain` it also needs an x86_64 Linux host and `curl`.
+for each symbol, and fails on any drop. Needs network, `git`, `make`, `tar`, `sha256sum`, `gcc`, `flex` and
+`bison`. Without `--toolchain` it also needs an x86_64 Linux host and `curl`.
 
 Script: `scripts/platform-image-kernel-resolve.sh [options]`. Exit codes: 0, 1. The target passes no options.
 
@@ -329,14 +329,14 @@ Script: `scripts/platform-image-write-sd.sh --out DIR --device DEV [--image NAME
 It refuses, before it writes anything:
 
 - an image that does not match `SHA256SUMS`, or does not fit;
-- an image name that is a path or not an uncompressed `.wic`;
 - a partition, or a path that is not a block device;
 - an eMMC, an eMMC boot partition or an RPMB device;
 - a disk the kernel does not report as removable, unless it is an SD card;
 - a disk that is read-only, mounted, used as swap, held by a stacked device such as LVM or dm-crypt, or busy.
 
-Exit codes: 0 written and read back; 1 refused or a mismatch; 2 a usage error, which includes `-h` and more than one
-candidate image. Last line: `SUMMARY platform-image-write-sd: PASS|FAIL`.
+Exit codes: 0 written and read back; 1 refused or a mismatch; 2 a usage error, which includes `-h`, more than one
+candidate image, and an image name that is a path or not an uncompressed `.wic`. Last line:
+`SUMMARY platform-image-write-sd: PASS|FAIL`; a usage error does not print it.
 
 ```sh
 make platform-image-write-sd OUT=.platform-image/out PI_SD_DEVICE=/dev/<disk>
