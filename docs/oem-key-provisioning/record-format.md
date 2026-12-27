@@ -1,6 +1,6 @@
 # Station record format
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is a station-side proposal. The record schema and the registry belong to go-trusted-platform
@@ -10,7 +10,7 @@ The provisioning station leaves one record per device. This page proposes the fi
 and what it must never hold. Until the owner answers, the checker uses these defaults for the record's open choices: the
 enclave UID is the key, with the board serial alongside; only a hash of each wrapped blob is kept,
 never the blob; the SRK lock state and the life-cycle state before and after are mandatory. They sit
-in one table at the top of the test-only checker `test/okp/record-check.py`, so another owner answer is a one-line edit.
+in one table at the top of the checker `scripts/okp-record-check.py`, so another owner answer is a one-line edit.
 
 ## Station signature
 
@@ -75,11 +75,9 @@ Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-
 
 ## What the checker refuses
 
-> **Internal and test-only.** The checker is a test helper under `test/okp/`: nothing installs it,
-> no Makefile target runs it, and it is not a command of this repository yet. The record it reads is a public
-> surface ([SPEC.md](../SPEC.md), row `public-surface-stability`), and the reader becomes a command
-> ([plan 759](../plans/759.md), slice 15).
-> `make test` runs it on the fixtures (test/okp_record_check_test.sh).
+The checker is `scripts/okp-record-check.py`, and `make okp-record-check OKP_RECORD=<record.json>` runs it on one
+record ([cli.md](cli.md#station-record-check)). It does not check the station's signature, so a pass is no proof of
+who wrote the record.
 
 The checker reads one record and touches no device. It prints one line: `ok` for a valid record, or that the file is
 not readable JSON. For a refused record it prints one line per problem, with the file and the JSON path and never the
@@ -120,19 +118,17 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 
 ## Pre-close mode
 
-> **Internal and test-only.** A second mode of the same test helper, used only by tests
-> (`test/okp_pre_close_test.sh`, `test/okp_record_check_test.sh` and `test/public_surface_golden_test.sh`), reads
-> one JSON file and runs nothing against a device. It checks a
-> record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
-> ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
-> `spsdk_version`, `public_keys`, `soc_revision` and `boot_image_digest` are present. `life_cycle_after`, `outcome` and
-> `step_times` are not required, since such a record cannot hold them. Every other required field of the table is
-> still required, and the ordinary field, hash-width and secret checks still run.
+The script's pre-close mode (`-h` names its option) reads one JSON file and runs nothing against a device. It checks a
+record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
+ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
+`spsdk_version`, `public_keys`, `soc_revision` and `boot_image_digest` are present. `life_cycle_after`, `outcome` and
+`step_times` are not required, since such a record cannot hold them. Every other required field of the table is
+still required, and the ordinary field, hash-width and secret checks still run.
 
 A third mode, `--fields`, prints the field names of the table, one per line, for the public-surface list and reads no
 record; `test/public_surface_golden_test.sh` uses it.
 
-There is no public target and no public invocation of the checker yet.
+The make target has no variable for these two modes: run the script itself.
 
 ## A public surface
 

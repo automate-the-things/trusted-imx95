@@ -4,12 +4,12 @@
 # pre-close gate and the post-close checks (architecture.md, "Pre-close gate and the close").
 # Reads JSON and Markdown only: no device, no network, no fuse, no life-cycle step.
 #
-# Overrides: OKP_SCRIPTS_DIR (record-check.py), OKP_ARCH_DOC (architecture.md), OKP_FORMAT_DOC
+# Overrides: OKP_SCRIPTS_DIR (okp-record-check.py), OKP_ARCH_DOC (architecture.md), OKP_FORMAT_DOC
 # (record-format.md).
 # Rerun: bash test/okp_pre_close_test.sh (scratch copies are built in a temp dir each run).
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-scripts=${OKP_SCRIPTS_DIR:-$here/test/okp}
+scripts=${OKP_SCRIPTS_DIR:-$here/scripts}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fails=0
@@ -29,7 +29,7 @@ json.dump(rec, open(sys.argv[2], "w"))
 chk() { # chk SCRIPTS_DIR ARGS...
   local d=$1
   shift
-  out=$(python3 -I "$d/record-check.py" "$@" 2>&1)
+  out=$(python3 -I "$d/okp-record-check.py" "$@" 2>&1)
   rc=$?
 }
 expect() { # expect NAME RC WANT...
@@ -70,7 +70,7 @@ expect "an extra argument is a usage error" 2
 
 # scratch copy of the checker, never in the tree
 mkdir -p "$work/s/scripts"
-cp "$scripts/record-check.py" "$work/s/scripts/"
+cp "$scripts/okp-record-check.py" "$work/s/scripts/"
 
 python3 -I -c '
 import sys
@@ -79,7 +79,7 @@ s = open(p).read()
 t = s.replace("!= PRE_CLOSE_STATE", "!= \"\" and False", 1)
 assert t != s
 open(p, "w").write(t)
-' "$work/s/scripts/record-check.py"
+' "$work/s/scripts/okp-record-check.py"
 chk "$work/s/scripts" --pre-close "$work/closed.json"
 if [ "$rc" = 0 ]; then ok "without the OEM-open comparison the closed record passes (so the case bites)"
 else bad "scratch checker still refuses the closed record: rc=$rc $out"; fi
