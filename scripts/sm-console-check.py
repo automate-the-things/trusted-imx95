@@ -54,7 +54,7 @@ V2X_ERRORS = ()
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LINE = re.compile(r"[^\r\n]+")
 UNCLEAN = re.compile(rb"[^\t\n\r\x1b\x20-\x7e]")
-# The reset-reason line, docs/hsm-self-defence/a55-input-paths.md, "SM reset reason".
+# The reset-reason line, described in a55-input-paths.md, "SM reset reason".
 REASON_LINE = re.compile(r"(?:^|\s)SYS [Bb]oot reason:")
 REASON = re.compile(r"(?:^|\s)SYS [Bb]oot reason: ([A-Za-z0-9_]+), origin: (-?[0-9]+), errid: (-?[0-9]+)\s*$")
 CHILD_LINE = re.compile(r"(PASS|FAIL|SKIP|INFO) ([a-z0-9-]+): (.*)")
