@@ -46,6 +46,8 @@ platform-image/manifest.lock:layer_meta_virtualization_commit	meta-virtualizatio
 platform-image/manifest.lock:layer_meta_yocto_commit	meta-yocto	24c24cef5d1523fefe43a3e3d34667b37ae551f3	GPL-2.0-only AND MIT	LICENSE	build	-
 platform-image/manifest.lock:layer_openembedded_core_commit	openembedded-core	5d1aa5c806c061a2994f4decb59016610f093213	GPL-2.0-only AND MIT	LICENSE	build	-
 platform-image/manifest.lock:manifest_commit	imx-manifest	0c44ab18abe471b4326037b61893f4e69b6fc182	MIT	LICENSE.txt	build	-
+platform-image/recipes-security/xkmsd/xkmsd_git.bb:SRCREV	go-xkms	v0.67.0-alpha 4a5fda982150c44a082cc7a88427efd3935f72cf	AGPL-3.0-only	LICENSE	shipped	Linux image
+platform-image/recipes-security/xkmsd/xkmsd_git.bb:XKMS_GO_VERSION	go	1.27.4 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840	BSD-3-Clause	go/LICENSE	build	-
 scripts/ahab/build-requirements.txt:packaging	packaging	26.4	Apache-2.0 OR BSD-2-Clause	packaging-26.4.dist-info/licenses/LICENSE	build	-
 scripts/ahab/build-requirements.txt:setuptools	setuptools	83.0.0	MIT AND Apache-2.0 AND (Apache-2.0 OR BSD-2-Clause) AND LGPL-3.0-only AND MPL-2.0 AND BSD-3-Clause	setuptools-83.0.0.dist-info/licenses/LICENSE	build	-
 scripts/ahab/build-requirements.txt:setuptools-scm	setuptools-scm	9.2.2	MIT	setuptools_scm-9.2.2.dist-info/licenses/LICENSE	build	-
@@ -103,6 +105,7 @@ scripts/ahab/requirements.txt:wasmtime	wasmtime	24.0.0	Apache-2.0 WITH LLVM-exce
 scripts/ahab/requirements.txt:wcwidth	wcwidth	0.9.6	MIT AND HPND-Markus-Kuhn	wcwidth-0.9.6.dist-info/licenses/LICENSE	build	-
 scripts/ahab/requirements.txt:x690	x690	1.0.0.post1	MIT	x690-1.0.0.post1.dist-info/LICENSE.txt	build	-
 scripts/ahab/requirements.txt:zipp	zipp	4.1.2	MIT	zipp-4.1.2.dist-info/licenses/LICENSE	build	-
+scripts/platform-image-hosttools.sh:version	buildtools-extended	6.0.1 fe21a5aaf7084db0792d0c7392201875ab813bef68e8ab04b02ad5d15447cd2c	-	-	environment	-
 scripts/tool-pins.sh:ACTIONLINT_VERSION	actionlint	1.7.12 914e7df21a07ef503a81201c76d2b11c789d3fca	MIT	LICENSE.txt	build	-
 scripts/tool-pins.sh:GITLEAKS_COMPRESS_VERSION	github.com/klauspost/compress	v1.20.5	Apache-2.0 AND BSD-3-Clause AND MIT	LICENSE	build	-
 scripts/tool-pins.sh:GITLEAKS_VERSION	gitleaks	8.30.1 83d9cd684c87d95d656c1458ef04895a7f1cbd8e	MIT	LICENSE	build	-
@@ -121,10 +124,10 @@ secure-world/bsp.lock:MANIFEST_COMMIT	imx-manifest	0c44ab18abe471b4326037b61893f
 secure-world/bsp.lock:META_IMX_COMMIT	meta-imx	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	build	-
 secure-world/bsp.lock:MSTPM_COMMIT	ms-tpm-20-ref	98b60a44aba79b15fcce1c0d1e46cf5918400f6a	BSD-2-Clause	LICENSE	shipped	fTPM trusted application
 secure-world/bsp.lock:OPTEE_COMMIT	imx-optee-os	99f40897dd1fc28b4c792773b167e3db629db2ff	BSD-2-Clause AND BSD-3-Clause AND (GPL-2.0-or-later OR BSD-2-Clause) AND (Apache-2.0 OR GPL-2.0-or-later) AND Apache-2.0 WITH LLVM-exception	LICENSE	shipped	OP-TEE BL32
-secure-world/bsp.lock:PYWHEEL cffi	cffi	2.1.1	MIT-0	cffi-2.1.1.dist-info/licenses/LICENSE	build	-
-secure-world/bsp.lock:PYWHEEL cryptography	cryptography	50.0.2	Apache-2.0 OR BSD-3-Clause	cryptography-50.0.2.dist-info/licenses/LICENSE	build	-
-secure-world/bsp.lock:PYWHEEL pycparser	pycparser	3.12	BSD-3-Clause	pycparser-3.12.dist-info/licenses/LICENSE	build	-
-secure-world/bsp.lock:PYWHEEL pyelftools	pyelftools	0.33	Unlicense	pyelftools-0.33.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL cffi	cffi	2.1.1 a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2	MIT-0	cffi-2.1.1.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL cryptography	cryptography	50.0.2 4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856	Apache-2.0 OR BSD-3-Clause	cryptography-50.0.2.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL pycparser	pycparser	3.12 a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e	BSD-3-Clause	pycparser-3.12.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL pyelftools	pyelftools	0.33 f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036	Unlicense	pyelftools-0.33.dist-info/licenses/LICENSE	build	-
 secure-world/bsp.lock:TFA_COMMIT	imx-atf	af9eb2c1748ee3abc0ead7dc76e462f50c573036	BSD-3-Clause AND BSD-2-Clause AND (GPL-2.0-or-later OR BSD-2-Clause) AND (NCSA OR MIT) AND Zlib AND (GPL-2.0-or-later OR BSD-3-Clause) AND (GPL-2.0-only OR MIT) AND Apache-2.0	docs/license.rst	shipped	TF-A BL31
 secure-world/bsp.lock:TOOLCHAIN_VERSION	arm-gnu-toolchain aarch64-none-linux-gnu	15.2.rel1 9a685b335bd709d683a8c782253c37e8c36c10e6924e59e39d4769b02132eb43	GPL-3.0-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1 AND GPL-2.0-only AND LGPL-3.0-only AND LGPL-2.1-only AND LGPL-2.0-only AND MIT AND Zlib AND LicenseRef-newlib	license.txt	build	-
 system-manager/sm.lock:sm_commit	imx-sm	eec232878ab7dd460f5a8f3767d39dc7e9412efa	BSD-3-Clause AND Apache-2.0	LICENSE.txt	shipped	System Manager
