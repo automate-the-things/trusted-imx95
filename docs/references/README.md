@@ -61,10 +61,10 @@ only in the documentation, or not yet.
 | Document | Files |
 |---|---|
 | UM12527 | [hdp-boundary-check.py](../../scripts/hdp-boundary-check.py) |
-| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh), [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py) and the container files beside them |
-| RM00284 | [the enclave client](../../secure-key-handling/client/ele_client.h), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
+| IMX95RM | [power-domains.txt](../../system-manager/power-domains.txt), [sm-pd-map-check.sh](../../scripts/sm-pd-map-check.sh), [rm-layout-check.py](../../scripts/ahab/rm-layout-check.py), [boot-image-rm-profile.txt](../../scripts/ahab/boot-image-rm-profile.txt), [boot-image.sh](../../scripts/ahab/boot-image.sh), [msg-sig-check.py](../../scripts/ahab/msg-sig-check.py), [boot-image.yaml](../../scripts/ahab/boot-image.yaml), [container.yaml](../../scripts/ahab/container.yaml), [m7-container.yaml](../../scripts/ahab/m7-container.yaml) |
+| RM00284 | [ele_client.h](../../secure-key-handling/client/ele_client.h), [ele_client_test.c](../../secure-key-handling/client/ele_client_test.c), [ele_hsm_backend.c](../../secure-key-handling/client/ele_hsm_backend.c), [ele_hsm_backend.h](../../secure-key-handling/client/ele_hsm_backend.h), [ele_hsm_consts_check.c](../../secure-key-handling/client/ele_hsm_consts_check.c), [skh-policy-check.py](../../scripts/skh-policy-check.py), [skh-capture-check.py](../../scripts/skh-capture-check.py), [okp-policy-check.py](../../scripts/okp-policy-check.py), [device-lifecycle-capture-check.py](../../scripts/device-lifecycle-capture-check.py) |
 | AN14861 | [okp-policy-check.py](../../scripts/okp-policy-check.py) |
-| AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py) |
+| AN14471 | [hsm-sign-test.sh](../../scripts/ahab/hsm-sign-test.sh), [test-hsm.py](../../scripts/ahab/test-hsm.py), the `ahab-hsm-test` target of the [Makefile](../../Makefile) |
 
 ## Other public documentation
 
