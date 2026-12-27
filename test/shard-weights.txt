@@ -145,6 +145,7 @@
 1 test/platform_image_ftpm_test.sh
 1 test/platform_image_hosttools_test.sh
 3 test/platform_image_dt_check_test.sh
+1 test/platform_image_measured_boot_test.sh
 1 test/platform_image_kernel_config_test.sh
 36 test/platform_image_kernel_resolve_test.sh
 2 test/platform_image_kernel_test.sh

@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+# test/platform_image_measured_boot_test.sh: the U-Boot append that makes SPL write the
+# event log. The patches are those of the pinned commit and have the pinned SHA-256, the
+# digest selection and the fragments agree with the patch, the log's place agrees with
+# OP-TEE's flags and lies in the secure window, the events agree with the list of stages,
+# and the log writer, built for the host, writes logs measured-boot-check.py reads. Each
+# rule also runs on a copy that breaks it. No bitbake, no network, no board.
+set -uo pipefail
+
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CHECKS="$TMP_ROOT/checks.py"
+cat >"${CHECKS:?}" <<'EOF'
+"""checks.py TREE CASE [ARG...]: one rule on the files of TREE."""
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TREE = Path(sys.argv[1])
+FILES = TREE / "platform-image/recipes-bsp/u-boot/files"
+APPEND = (TREE / "platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend").read_text()
+FLAGS = (TREE / "platform-image/recipes-security/optee/optee-ftpm-flags.inc").read_text()
+DIGESTS = ("sha256", "sha384", "sha512")
+PREFIX = "CONFIG_SPL_IMX_EVENT_LOG"
+
+
+def need(ok, text):
+    if not ok:
+        sys.exit("error: " + text)
+
+
+def one(pattern, text, what):
+    found = re.findall(pattern, text, re.M)
+    need(len(found) == 1, f"{what}: found {len(found)} times")
+    return found[0]
+
+
+def lock(name, key):
+    return one(rf"^{key}=(\S+)$", (TREE / name).read_text(), key)
+
+
+def commit():
+    return lock("boot-container/inputs.lock", "uboot_commit")
+
+
+def patch_text():
+    return "".join(p.read_text() for p in sorted((FILES / commit()).glob("*.patch")))
+
+
+def new_files():
+    """{path: text} of the files the patch creates."""
+    files = {}
+    pattern = r"^--- /dev/null\n\+\+\+ b/(\S+)\n@@ -0,0 \+1,(\d+) @@.*\n"
+    text = patch_text()
+    for m in re.finditer(pattern, text, re.M):
+        lines = text[m.end():].split("\n")[:int(m.group(2))]
+        need(all(line.startswith("+") for line in lines), f"{m.group(1)}: a line is not an added line")
+        files[m.group(1)] = "".join(line[1:] + "\n" for line in lines)
+    return files
+
+
+def configs():
+    """{option: value} of the base fragment."""
+    text = (FILES / "measured-boot.cfg").read_text()
+    values = dict(re.findall(r"^(CONFIG_\w+)=(\S+)$", text, re.M))
+    values.update((name, None) for name in re.findall(r"^# (CONFIG_\w+) is not set$", text, re.M))
+    return values
+
+
+def case_directory():
+    have = sorted(p.name for p in FILES.iterdir() if p.is_dir())
+    need(have == [commit()], f"patch directories {have}, the pinned commit is {commit()}")
+
+
+def case_pin(rev=None):
+    """The append's check, run by sh as the recipe's function is."""
+    name = "trusted_imx95_uboot_patch_check"
+    body = one(rf"^({name}\(\) \{{\n(?:.*\n)*?\}}\n)", APPEND, name)
+    need(f'do_fetch[prefuncs] += "{name}"\n' in APPEND, "do_fetch does not run the check")
+    values = {
+        "SRCREV": commit() if rev is None else rev,
+        "TRUSTED_IMX95_UBOOT_FILES": str(FILES),
+        "TRUSTED_IMX95_UBOOT_PATCH_SHA256": one(
+            r'^TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "([0-9a-f]{64})"$', APPEND, "the pin"),
+    }
+    for key, value in values.items():
+        body = body.replace("${" + key + "}", value)
+    script = 'bbfatal() { echo "bbfatal: $*"; exit 1; }\n' + body + name + "\n"
+    sys.exit(subprocess.run(["sh", "-c", script], check=False).returncode)
+
+
+def case_sources():
+    base = re.findall(r'^SRC_URI \+= "file://(\S+)"$', APPEND, re.M)
+    patches = ["${SRCREV}/" + p.name for p in sorted((FILES / commit()).iterdir())]
+    need(base == patches + ["measured-boot.cfg"], f"SRC_URI += has {base}")
+    late = re.findall(r'^SRC_URI:append:measured-boot-(\w+) = " file://(\S+)"$', APPEND, re.M)
+    need(late == [(d, f"measured-boot-{d}.cfg") for d in DIGESTS], f"SRC_URI:append has {late}")
+    need(len(re.findall(r"^SRC_URI", APPEND, re.M)) == len(base) + len(late), "another SRC_URI line")
+
+
+def case_digests(value=None):
+    """Prints the overrides the append sets for a value of the build variable."""
+    if value is None:
+        value = one(r'^TRUSTED_IMX95_MEASURED_BOOT_ALGS \?= "(.*)"$', APPEND, "the default")
+    expression = one(r'^OVERRIDES \.= "\$\{@(.*)\}"$', APPEND, "OVERRIDES")
+
+    class Data:
+        @staticmethod
+        def getVar(name):
+            need(name == "TRUSTED_IMX95_MEASURED_BOOT_ALGS", f"reads {name}")
+            return value
+
+    class Bb:
+        @staticmethod
+        def fatal(text):
+            sys.exit("fatal: " + text)
+
+    print("overrides " + eval(expression, {"d": Data, "bb": Bb}) + ";")
+
+
+def case_options():
+    symbols = {"CONFIG_" + name for name in re.findall(r"^\+config (\w+)$", patch_text(), re.M)}
+    base = configs()
+    need(set(base) == symbols, f"options of one side only: {sorted(set(base) ^ symbols)}")
+    need(base[PREFIX] == "y", "the event log is not on")
+    for digest in DIGESTS:
+        option = f"{PREFIX}_{digest.upper()}"
+        need(base[option] is None, f"measured-boot.cfg sets {option}")
+        text = (FILES / f"measured-boot-{digest}.cfg").read_text()
+        need(text == option + "=y\n", f"measured-boot-{digest}.cfg has {text!r}")
+
+
+def case_place():
+    base = configs()
+    start, size = (int(base[f"{PREFIX}_{key}"], 16) for key in ("ADDR", "SIZE"))
+    want = tuple(int(one(rf"^TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS\[on\] = .*\b{key}=(0x[0-9A-Fa-f]+)", FLAGS, key), 16)
+                 for key in ("CFG_TPM_LOG_BASE_ADDR", "CFG_TPM_MAX_LOG_SIZE"))
+    need((start, size) == want, "the log's place is not the one OP-TEE reads")
+    bsp = {key: int(lock("secure-world/bsp.lock", key), 16) for key in (
+        "BL31_BASE", "BL31_SIZE", "BL32_BASE", "BL32_SIZE", "SM_SECURE_BASE", "SM_SECURE_END")}
+    end = start + size - 1
+    need(bsp["SM_SECURE_BASE"] <= start and end <= bsp["SM_SECURE_END"], "the log is outside the secure window")
+    for image in ("BL31", "BL32"):
+        first = bsp[image + "_BASE"]
+        need(int(base[f"{PREFIX}_{image}_ADDR"], 16) == first, f"{image} is measured at another address")
+        need(end < first or start >= first + bsp[image + "_SIZE"], f"the log overlaps {image}")
+
+
+def case_events():
+    files = new_files()
+    measure, writer = files["common/spl/spl_imx_measure.c"], files["common/spl/spl_event_log.c"]
+    rows = dict(re.findall(r'^\t\{ (CONFIG_\w+), "(\w+)" \},$', measure, re.M))
+    stage = {f"{PREFIX}_BL31_ADDR": "bl31", f"{PREFIX}_BL32_ADDR": "op-tee", "CONFIG_TEXT_BASE": "u-boot"}
+    need(set(rows) == set(stage), f"the patch measures {sorted(rows)}")
+    pcr = one(r"^#define LOG_PCR\s+(\d+)$", measure, "LOG_PCR")
+    need(writer.count("put32(p, EV_POST_CODE)") == 1, "the event type is not EV_POST_CODE")
+    wrote = {stage[key]: [pcr, "0x00000001", name] for key, name in rows.items()}
+    listed = {}
+    for line in (TREE / "measured-boot/stages.txt").read_text().splitlines():
+        cells = line.split("|")
+        if not line.startswith("#") and cells[1] == "event" and "unset" not in cells[2:5]:
+            listed[cells[0]] = cells[2:5]
+    need(wrote == listed, f"the patch writes {wrote}, the list has {listed}")
+
+
+COMMON_H = """
+#ifndef COMMON_H
+#define COMMON_H
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef unsigned long ulong;
+#define IS_ENABLED(x) (x)
+#define ARRAY_SIZE(x) ((int)(sizeof(x) / sizeof((x)[0])))
+#define TPM2_SHA1_DIGEST_SIZE 20
+#define EV_POST_CODE 1u
+#define EV_NO_ACTION 3u
+#define TPM2_ALG_SHA256 0x0b
+#define TPM2_ALG_SHA384 0x0c
+#define TPM2_ALG_SHA512 0x0d
+#define TCG_EFI_SPEC_ID_EVENT_SIGNATURE_03 "Spec ID Event03"
+#define TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_MAJOR_TPM2 2
+#define TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_MINOR_TPM2 0
+#define TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_ERRATA_TPM2 2
+#define SHA256_SUM_LEN 32
+#define SHA384_SUM_LEN 48
+#define SHA512_SUM_LEN 64
+#define CHUNKSZ_SHA256 1
+#define CHUNKSZ_SHA384 1
+#define CHUNKSZ_SHA512 1
+static inline void put_unaligned_le16(u16 v, void *p)
+{
+	u8 *b = p;
+	b[0] = v;
+	b[1] = v >> 8;
+}
+static inline void put_unaligned_le32(u32 v, void *p)
+{
+	put_unaligned_le16(v, p);
+	put_unaligned_le16(v >> 16, (u8 *)p + 2);
+}
+void sha256_csum_wd(const unsigned char *, unsigned, unsigned char *, unsigned);
+void sha384_csum_wd(const unsigned char *, unsigned, unsigned char *, unsigned);
+void sha512_csum_wd(const unsigned char *, unsigned, unsigned char *, unsigned);
+#endif
+"""
+
+MAIN_C = """
+#include <stdio.h>
+#include "common.h"
+#include <spl_event_log.h>
+#define FILL(name, size) \\
+void name(const unsigned char *in, unsigned len, unsigned char *out, unsigned chunk) \\
+{ (void)len; (void)chunk; memset(out, in[0], size); }
+FILL(sha256_csum_wd, 32)
+FILL(sha384_csum_wd, 48)
+FILL(sha512_csum_wd, 64)
+static u8 mem[4096 + 64];
+static int build(struct spl_event_log *log, u32 size)
+{
+	if (spl_event_log_start(log, mem, size) ||
+	    spl_event_log_add(log, 0, "SECURE_RT_EL3", "\\x11", 1) ||
+	    spl_event_log_add(log, 0, "BL_33", "\\x22", 1) ||
+	    spl_event_log_add(log, 0, "SECURE_RT_EL1_OPTEE", "\\x33", 1))
+		return -1;
+	return spl_event_log_finish(log);
+}
+int main(int argc, char **argv)
+{
+	struct spl_event_log log;
+	u32 full, size, i;
+	FILE *f;
+
+	if (argc != 2 || build(&log, 4096))
+		return 2;
+	full = log.used;
+	f = fopen(argv[1], "wb");
+	if (!f || fwrite(mem, 1, full, f) != full || fclose(f))
+		return 3;
+	for (size = 16; size <= 4096; size += 16) {
+		memset(mem, 0xa5, sizeof(mem));
+		if ((build(&log, size) == 0) != (size >= full))
+			return 4;
+		for (i = size; i < sizeof(mem); i++)
+			if (mem[i] != 0xa5)
+				return 5;
+	}
+	return 0;
+}
+"""
+
+STUBS = ("tpm_tcg2.h asm/unaligned.h linux/kconfig.h linux/kernel.h linux/string.h linux/types.h "
+         "u-boot/sha256.h u-boot/sha512.h").split()
+
+
+def case_writer(work, size, *digests):
+    """Builds the patch's log writer with cc, runs it and parses its log."""
+    work = Path(work)
+    files = {"stub/" + name: '#include "common.h"\n' for name in STUBS}
+    files.update({"stub/common.h": COMMON_H, "main.c": MAIN_C})
+    files.update(("new/" + name, text) for name, text in new_files().items())
+    for name, text in files.items():
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text(text)
+    flags = [f"-D{PREFIX}_{d.upper()}={int(d in digests)}" for d in DIGESTS]
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", *flags, f"-I{work}/stub", f"-I{work}/new/include",
+                    "-o", str(work / "writer"), str(work / "new/common/spl/spl_event_log.c"),
+                    str(work / "main.c")], check=True)
+    log = work / "eventlog.bin"
+    code = subprocess.run([str(work / "writer"), str(log)], check=False).returncode
+    need(code == 0, f"the writer's host run exits {code}")
+    need(log.stat().st_size == int(size), f"the log has {log.stat().st_size} bytes, want {size}")
+    spec = importlib.util.spec_from_file_location("check", TREE / "scripts/measured-boot-check.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    parsed = check.parse_log(work)
+    sizes = {0x0b: 32, 0x0c: 48, 0x0d: 64}
+    want_algs = {alg: n for (alg, n), d in zip(sizes.items(), DIGESTS) if d in digests}
+    need(dict(parsed.algorithms) == want_algs, f"the header lists {parsed.algorithms}")
+    want = [(0, 1, name + b"\0", {alg: bytes([fill]) * n for alg, n in want_algs.items()}) for name, fill in (
+        (b"SECURE_RT_EL3", 0x11), (b"BL_33", 0x22), (b"SECURE_RT_EL1_OPTEE", 0x33))]
+    have = [tuple(event)[1:3] + (bytes(event[4]), dict(event[3])) for event in parsed.events]
+    need(have == want, f"the log holds {have}")
+
+
+sys.dont_write_bytecode = True
+os.umask(0o022)
+globals()["case_" + sys.argv[2]](*sys.argv[3:])
+print("held")
+EOF
+
+U=platform-image/recipes-bsp/u-boot
+INC=platform-image/recipes-security/optee/optee-ftpm-flags.inc
+APPEND="$U/u-boot-imx_%.bbappend"
+on() { run python3 -I "$CHECKS" "$@"; }
+
+COMMIT=
+while IFS='=' read -r key value; do
+	[ "$key" != uboot_commit ] || COMMIT=$value
+done <"$ROOT/boot-container/inputs.lock"
+PATCH="$U/files/$COMMIT/0001-spl-imx-measure-the-container-images.patch"
+
+# broken <name> <file> <old> <new>: T is a copy of the checked files with one text replaced.
+broken() {
+	local f
+	T="${TMP_ROOT:?}/tree-$1"
+	for f in "$INC" boot-container/inputs.lock secure-world/bsp.lock measured-boot/stages.txt \
+		scripts/measured-boot-check.py; do
+		mkdir -p "$T/${f%/*}"
+		cp "$ROOT/$f" "$T/$f"
+	done
+	mkdir -p "$T/${U%/*}"
+	cp -R "$ROOT/$U" "$T/$U"
+	python3 -I -c 'import sys
+path, old, new = sys.argv[1:]
+text = open(path).read()
+assert old in text and old != new
+open(path, "w").write(text.replace(old, new, 1))' "$T/$2" "$3" "$4" || fail "$1: the copy is not altered"
+}
+
+on "$ROOT" directory
+check "the patch directory has the name of the pinned U-Boot commit" 0
+broken directory boot-container/inputs.lock "uboot_commit=$COMMIT" "uboot_commit=0${COMMIT#?}"
+on "$T" directory
+check "another pinned commit has no patch directory" 1 "patch directories"
+
+on "$ROOT" pin
+check "the patches have the pinned SHA-256" 0
+on "$ROOT" pin "0${COMMIT#?}"
+check "the append refuses another U-Boot commit" 1 "bbfatal: U-Boot commit 0${COMMIT#?} has no measured-boot patches"
+on "$ROOT" pin ""
+check "the append refuses an empty U-Boot commit" 1 "has no measured-boot patches"
+broken pin "$PATCH" "SECURE_RT_EL3" "SECURE_RT_EL4"
+on "$T" pin
+check "an altered patch breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
+broken second "$APPEND" "# U-Boot SPL" "# The U-Boot SPL"
+echo x >"${T:?}/${U:?}/files/${COMMIT:?}/0002-x.patch"
+on "$T" pin
+check "a second patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
+on "$T" sources
+check "a patch file that SRC_URI does not name is refused" 1 "SRC_URI += has"
+
+on "$ROOT" sources
+check "SRC_URI has every patch, then the base fragment, then the digest fragments" 0
+broken order "$APPEND" "SRC_URI:append:measured-boot-sha256 = \" " "SRC_URI:prepend:measured-boot-sha256 = \" "
+on "$T" sources
+check "a digest fragment before the base fragment is refused" 1 "SRC_URI:append has"
+
+on "$ROOT" digests
+check "the default digest is SHA-256" 0 "overrides :measured-boot-sha256;"
+on "$ROOT" digests "sha256 sha384  sha512"
+check "all three digests can be on" 0 "overrides :measured-boot-sha256:measured-boot-sha384:measured-boot-sha512;"
+on "$ROOT" digests "sha256 sha1"
+check "an unknown digest name stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS: sha1 is not"
+on "$ROOT" digests " "
+check "an empty list of digests stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS names no digest"
+
+on "$ROOT" options
+check "the fragments set every option of the patch and no other" 0
+broken option "$U/files/measured-boot.cfg" "CONFIG_SPL_IMX_EVENT_LOG_SIZE=" "CONFIG_SPL_IMX_EVENT_LOG_BYTES="
+on "$T" options
+check "an option the patch does not have is refused" 1 "options of one side only"
+broken digest-on "$U/files/measured-boot.cfg" "# CONFIG_SPL_IMX_EVENT_LOG_SHA512 is not set" "CONFIG_SPL_IMX_EVENT_LOG_SHA512=y"
+on "$T" options
+check "a digest that the base fragment sets is refused" 1 "measured-boot.cfg sets"
+
+on "$ROOT" place
+check "the log's place is OP-TEE's, in the secure window and outside BL31 and OP-TEE" 0
+broken optee "$INC" "CFG_TPM_LOG_BASE_ADDR=0x8A300000" "CFG_TPM_LOG_BASE_ADDR=0x8A301000"
+on "$T" place
+check "another address in OP-TEE's flags is refused" 1 "not the one OP-TEE reads"
+broken size "$INC" "CFG_TPM_MAX_LOG_SIZE=0x1000" "CFG_TPM_MAX_LOG_SIZE=0x2000"
+on "$T" place
+check "another size in OP-TEE's flags is refused" 1 "not the one OP-TEE reads"
+broken window secure-world/bsp.lock "SM_SECURE_END=0x8DFFFFFF" "SM_SECURE_END=0x8A300FFE"
+on "$T" place
+check "a log that ends outside the secure window is refused" 1 "outside the secure window"
+broken overlap secure-world/bsp.lock "BL31_SIZE=0x00040000" "BL31_SIZE=0x00100001"
+on "$T" place
+check "a log that overlaps BL31 is refused" 1 "the log overlaps BL31"
+
+on "$ROOT" events
+check "the patch writes the events of the list of stages" 0
+broken name measured-boot/stages.txt "|BL_33|" "|BL_32|"
+on "$T" events
+check "an event name that differs from the list is refused" 1 "the patch writes"
+broken pcr "$PATCH" "+#define LOG_PCR		0" "+#define LOG_PCR		1"
+on "$T" events
+check "a PCR that differs from the list is refused" 1 "the patch writes"
+
+if command -v cc >/dev/null 2>&1; then
+	# writer <tree> <size> <digest...>: the log writer of a tree, in a new directory.
+	writer() {
+		local tree=$1
+		shift
+		on "$tree" writer "$(mktemp -d "$TMP_ROOT/writer.XXXXXX")" "$@"
+	}
+	writer "$ROOT" 256 sha256
+	check "the log writer: SHA-256, 256 bytes" 0
+	writer "$ROOT" 304 sha384
+	check "the log writer: SHA-384, 304 bytes" 0
+	writer "$ROOT" 624 sha256 sha384 sha512
+	check "the log writer: three digests, 624 bytes" 0
+	broken bound "$PATCH" "+	if (len > log->size - log->used)" "+	if (len > log->size)"
+	writer "$T" 256 sha256
+	check "a log writer that passes the end of its memory is refused" 1 "the writer's host run exits"
+	broken count "$PATCH" "+	p = put32(p, name_len);" "+	p = put32(p, name_len - 1);"
+	writer "$T" 256 sha256
+	check "a log writer with a wrong event size is refused" 1 "in parse_log"
+else
+	fail "the log writer: no C compiler (cc) on PATH"
+fi
+
+finish
