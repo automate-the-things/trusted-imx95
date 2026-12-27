@@ -1,6 +1,6 @@
 # secure-world — the lock pins against the meta-imx recipes
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How `scripts/bsp-recipe-pins-check.py` shows that the standalone pins and the platform image's recipes name the same
@@ -70,8 +70,8 @@ hardening and early-TA flags of OP-TEE) without the check judging it. Shell task
 fetched tree is listed as `INFO` only.
 
 `ftpm-srcrev` and `mstpm-srcrev` count, in an optee-ftpm bbappend (wildcards included) or a configuration file or class,
-Python code, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from `${...}` as
-lines that may set the revision.
+Python code, `addhandler`, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from
+`${...}` as lines that may set the revision.
 
 ### Against a meta-imx tree (`--meta-imx DIR`)
 
