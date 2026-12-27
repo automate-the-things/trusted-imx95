@@ -308,8 +308,8 @@ while IFS='=' read -r key value; do
 done <"$ROOT/boot-container/inputs.lock"
 PATCH="$U/files/$COMMIT/0001-spl-imx-measure-the-container-images.patch"
 
-# broken <name> <file> <old> <new>: T is a copy of the checked files with one text replaced.
-broken() {
+# tree <name>: T is a copy of the checked files.
+tree() {
 	local f
 	T="${TMP_ROOT:?}/tree-$1"
 	for f in "$INC" boot-container/inputs.lock secure-world/bsp.lock measured-boot/stages.txt \
@@ -319,6 +319,11 @@ broken() {
 	done
 	mkdir -p "$T/${U%/*}"
 	cp -R "$ROOT/$U" "$T/$U"
+}
+
+# broken <name> <file> <old> <new>: T is a copy of the checked files with one text replaced.
+broken() {
+	tree "$1"
 	python3 -I -c 'import sys
 path, old, new = sys.argv[1:]
 text = open(path).read()
@@ -341,8 +346,11 @@ check "the append refuses an empty U-Boot commit" 1 "has no measured-boot patche
 broken pin "$PATCH" "SECURE_RT_EL3" "SECURE_RT_EL4"
 on "$T" pin
 check "an altered patch breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
-broken second "$APPEND" "# U-Boot SPL" "# The U-Boot SPL"
-echo x >"${T:?}/${U:?}/files/${COMMIT:?}/0002-x.patch"
+tree second
+SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0002-x.patch"
+[ ! -e "$SECOND" ] || fail "second: the copy already has the file"
+echo x >"${SECOND:?}"
+[ -s "$SECOND" ] || fail "second: the copy is not altered"
 on "$T" pin
 check "a second patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 on "$T" sources
@@ -411,10 +419,11 @@ if command -v cc >/dev/null 2>&1; then
 	check "the log writer: three digests, 624 bytes" 0
 	broken bound "$PATCH" "+	if (len > log->size - log->used)" "+	if (len > log->size)"
 	writer "$T" 256 sha256
-	check "a log writer that passes the end of its memory is refused" 1 "the writer's host run exits"
+	check "a log writer that passes the end of its memory is refused" 1 "the writer's host run exits 4"
 	broken count "$PATCH" "+	p = put32(p, name_len);" "+	p = put32(p, name_len - 1);"
 	writer "$T" 256 sha256
-	check "a log writer with a wrong event size is refused" 1 "in parse_log"
+	check "a log writer with a wrong event size is refused" 1 "in parse_log" \
+		"check.Failed: event 2 has 256 digests, the header lists 1 algorithms"
 else
 	fail "the log writer: no C compiler (cc) on PATH"
 fi
