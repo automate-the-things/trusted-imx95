@@ -227,7 +227,7 @@ names their real paths.
 |---|---|
 | 0 | record written |
 | 1 | usage error; nothing written |
-| 2 | record not written |
+| 2 | record not written; or only the last `fsync` of its directory failed, and the new record is in place |
 | 3 | record written, but an input could not be read; its fields are `unreadable` |
 
 ```sh
@@ -248,7 +248,7 @@ reported as not available and the exit code does not change.
 | Exit | Meaning |
 |---|---|
 | 0 | no input failed |
-| 1 | an input could not be read, or a snapshot could not be written |
+| 1 | an input could not be read, a snapshot could not be written, or an old one could not be removed |
 | 2 | `OUTDIR` is refused and nothing is written, or a signal stopped the script |
 
 ```sh
