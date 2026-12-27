@@ -1,6 +1,6 @@
 # EdgeLock enclave event decoder
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). `scripts/ele-event-decode.py`
@@ -125,11 +125,11 @@ this check shows the rows that differ.
 
 `test/ele_event_decode_test.sh` runs the decoder on fixture captures: known
 events in every group and stage, unknown codes in every field, an unknown
-and a `0x400` life cycle, the empty log, several runs, a get-events error,
+and a zero life cycle, the empty log, several runs, a get-events error,
 and the input errors. The direct form is checked against the log form word
 for word, then covers one word of each indication group, an unknown
-indication, an unknown command, the empty log, each life-cycle value and a
-value outside U-Boot's `0x3ff` mask, each also under `--strict`. It checks
+indication, an unknown command, the empty log, each life-cycle value (`0x400`,
+outside U-Boot's `0x3ff` mask, included), each also under `--strict`. It checks
 that the table file names the commit the lock pins, and runs `--check-source`
 on a made-up `ele_ahab.c` as a file, a tree and an archive: a match passes;
 one changed entry, an extra code and another commit fail; a wrong archive
