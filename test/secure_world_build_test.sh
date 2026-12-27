@@ -761,20 +761,26 @@ check "board values this script cannot read do not stop the build" 0 "secure-wor
 expect "values this script cannot read are written as unread" [ "$(board_line "$TMP_ROOT/board-unread/out/build-info.txt")" = \
 	"optee-board: PLATFORM=$oplat ddr-size=unread console-uart=unread nsec-shm=unread (console-uart from UART9_BASE)" ]
 
+# The event-log selection line of the inc, as committed and with the log on.
+ev_off='TRUSTED_IMX95_OPTEE_EVENT_LOG = "off"'
+ev_on='TRUSTED_IMX95_OPTEE_EVENT_LOG = "on"'
 # The hardening set and the gate's flags are the platform image's
 # (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
 # optee-ftpm-flags.inc, which optee-os and optee-os-tadevkit require), not a
 # copy in the script: the build runs from a copy of the repository whose inc is
 # edited, and follows it.
 # inc_run <name> <from> <to> [VAR=value...]: fullrun of a repository copy with
-# from -> to in the inc.
+# from -> to in the inc, with the event log selected on when INC_EVENT_LOG=on.
 inc_run() {
 	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
 	mkdir -p "$r"
 	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$ROOT/secure-world" "$r/"
 	inc=$r/platform-image/recipes-security/optee/optee-ftpm-flags.inc
 	: >"$inc.new"
-	while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [ "$l" = "$ev_off" ] && [ "${INC_EVENT_LOG:-}" = on ]; then l=$ev_on; fi
+		printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"
+	done <"$inc"
 	if cmp -s "$inc" "$inc.new"; then
 		RC=99 OUT="inc_run: '$2' is not in optee-ftpm-flags.inc"
 		return 0
@@ -892,6 +898,85 @@ flag_value() {
 	done <"$1"
 	return 1
 }
+# The measured-boot event log, TRUSTED_IMX95_OPTEE_EVENT_LOG of the inc.
+# optee_words <make line>: its words from PLATFORM= on, without the paths of the run.
+optee_words() {
+	local w on=0 out=
+	for w in $1; do
+		[[ "$w" == PLATFORM=* ]] && on=1
+		[ "$on" = 1 ] || continue
+		case $w in CROSS_COMPILE=* | CROSS_COMPILE64=* | EARLY_TA_PATHS=*) continue ;; esac
+		out+=" $w"
+	done
+	printf '%s\n' "${out# }"
+}
+# optee_calls_are <make log> <event-log words>: every OP-TEE make call, dev kit
+# and OS, carries the known words and the event-log words, and nothing else.
+optee_calls_are() {
+	local l want n=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/optee "* ]] || continue
+		n=$((n + 1))
+		want="$ev_known${2:+ $2} CFG_EARLY_TA=y CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee all"
+		[[ "$l" == *" ta_dev_kit" ]] && want="$ev_known${2:+ $2} ta_dev_kit"
+		[ "$(optee_words "$l")" = "$want" ] || { echo "got:  $(optee_words "$l")" "want: $want"; return 1; }
+	done <"$1"
+	[ "$n" = 4 ]
+}
+optee_calls_are_not() { ! optee_calls_are "$@" >/dev/null; }
+ev_known="PLATFORM=$oplat CFG_ARM64_core=y CFG_TEE_CORE_LOG_LEVEL=0 CFG_TEE_TA_LOG_LEVEL=0"
+ev_known+=" $(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_FLAGS reefs || true) CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n CFG_PKCS11_TA=y"
+ev_known+=" CFG_TZDRAM_START=$tz_base CFG_TZDRAM_SIZE=$tz_size $(sed -n 's/^TRUSTED_IMX95_OPTEE_HARDENING = "\(.*\)"$/\1/p' "$nv_inc")"
+ev_words="CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000"
+expect "event log off: the OP-TEE make calls carry no further word" optee_calls_are "$TMP_ROOT/ok/make.log" ""
+inc_run ev-on "$ev_off" "$ev_on"
+check "event log on: the build publishes" 0 "secure-world-build: OK"
+expect "event log on: the dev kit and OP-TEE OS carry its four words" optee_calls_are "$TMP_ROOT/ev-on/make.log" "$ev_words"
+expect "event log on: the known words alone do not match" optee_calls_are_not "$TMP_ROOT/ev-on/make.log" ""
+expect "event log on: build-info records its words" file_has "$TMP_ROOT/ev-on/out/build-info.txt" "$ev_words"
+expect "event log off: build-info names no event log" file_lacks "$TMP_ROOT/ok/out/build-info.txt" TPM_LOG
+# ev_refused <what> <name> <from> <to> <message> [VAR=value...]: refused, nothing published.
+ev_refused() {
+	inc_run "$2" "$3" "$4" "${@:6}"
+	check "$1 fails the build" nonzero "$5"
+	expect "$1 publishes nothing" nothing_published "$2"
+}
+ev_refused "an event-log selection that is neither off nor on" ev-other "$ev_off" "${ev_off/off/yes}" \
+	"TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not yes"
+ev_refused "an empty event-log selection" ev-empty "$ev_off" "${ev_off/off/}" \
+	"TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not "
+ev_refused "a file without the event-log selection" ev-none "$ev_off" "" \
+	"no TRUSTED_IMX95_OPTEE_EVENT_LOG line"
+ev_refused "a word in the off set" ev-offword 'EVENT_LOG_FLAGS[off] = ""' 'EVENT_LOG_FLAGS[off] = "CFG_DT=n"' \
+	"TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[off] must be empty"
+fullrun ev-env "$oklock" TRUSTED_IMX95_OPTEE_EVENT_LOG=on
+check "an environment value that differs from the file fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_EVENT_LOG is on in the environment and off in "
+expect "an environment value that differs from the file publishes nothing" nothing_published ev-env
+INC_EVENT_LOG=on
+ev_refused "an on set that keeps device-tree support" ev-dt "\"$ev_words" "\"${ev_words/CFG_DT=n/CFG_DT=y}" \
+	"TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on] is not CFG_DT=n"
+# ev_place <what> <name> <address> <size> <message>: the log at another place.
+ev_place() {
+	ev_refused "$1" "$2" 'BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000' "BASE_ADDR=$3 CFG_TPM_MAX_LOG_SIZE=$4" "$5"
+}
+ev_place "a log of size 0" ev-zero 0x8A300000 0x0 "must be whole 4 KiB pages"
+ev_place "a log that starts inside a page" ev-base 0x8A300800 0x1000 "must be whole 4 KiB pages"
+ev_place "a log that ends inside a page" ev-size 0x8A300000 0x1800 "must be whole 4 KiB pages"
+ev_place "a log below the secure window" ev-below 0x89FFF000 0x1000 "not inside the SM secure window"
+ev_place "a log that runs past the secure window" ev-past 0x8DFFF000 0x2000 "not inside the SM secure window"
+ev_place "a log on BL31's last page" ev-bl31 0x8A23F000 0x1000 "overlaps the BL31 window"
+ev_place "a log that runs into BL31" ev-bl31in 0x8A1FF000 0x2000 "overlaps the BL31 window"
+ev_place "a log on BL32's last page" ev-bl32 0x8DFFF000 0x1000 "overlaps the BL32 window"
+ev_place "a log that runs into BL32" ev-bl32in 0x8BFFF000 0x2000 "overlaps the BL32 window"
+inc_run ev-edge 'BASE_ADDR=0x8A300000' 'BASE_ADDR=0x8A240000'
+check "a log right after BL31 builds and publishes" 0 "secure-world-build: OK"
+# A platform default that overrides an event-log word stops the build.
+ev_refused "a conf.mk that turns device-tree support back on" ev-confdt "$ev_off" "$ev_on" \
+	"CFG_DT=y, the event log needs CFG_DT=n; nothing published" STUB_CONF_SET=CFG_DT=y
+ev_refused "a conf.mk without the log's address" ev-confaddr "$ev_off" "$ev_on" \
+	"CFG_TPM_LOG_BASE_ADDR=<unset>, the event log needs CFG_TPM_LOG_BASE_ADDR=0x8A300000" STUB_CONF_SET=CFG_TPM_LOG_BASE_ADDR=
+INC_EVENT_LOG=
 # carries_set <make line> <flags>: every K=V of the set, and no other K=.
 carries_set() {
 	local w line=" $1 "
@@ -1367,9 +1452,12 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # the inc's TRUSTED_IMX95_OPTEE_HARDENING line, its hardening set.
 # The TF-A release set (TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc, #377)
 # is part of it as well: the BL31 make line takes it.
+# The event log adds no word while it is off, so its inc lines are part of it
+# only when it is not, and the script's optee_flags+= only when it adds more.
+ev_add="optee_flags+=(\"\${optee_event_log[@]}\")"
 # optee_config_digest [lock [script [inc [recipe [tfa-inc]]]]]: defaults to the committed files.
 optee_config_digest() {
-	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} ti=${5:-$tfa_inc} l on=0 acc=
+	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} ti=${5:-$tfa_inc} l on=0 ev=0 acc=
 	if [ -f "$ti" ]; then
 		while IFS= read -r l || [ -n "$l" ]; do
 			[[ "$l" == "TRUSTED_IMX95_TFA_RELEASE "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
@@ -1377,6 +1465,8 @@ optee_config_digest() {
 	fi
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == TRUSTED_IMX95_FTPM_NV* || "$l" == "TRUSTED_IMX95_OPTEE_HARDENING "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		[[ "$l" == "TRUSTED_IMX95_OPTEE_EVENT_LOG "* && "$l" != "$ev_off" ]] && ev=1
+		[[ "$ev" = 1 && "$l" == TRUSTED_IMX95_OPTEE_EVENT_LOG* ]] && acc+="${l//[[:space:]]/ }"$'\n'
 	done <"$inc"
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == "FTPM_TA_STORAGE_ID["* || "$l" == "TRUSTED_IMX95_FTPM_NV ?="* ]] && acc+="${l//[[:space:]]/ }"$'\n'
@@ -1389,6 +1479,7 @@ optee_config_digest() {
 	while IFS= read -r l; do
 		if [[ "$l" == "optee_flags=("* ]]; then on=1; fi
 		if [[ "$l" == "bl31_args=("* ]]; then on=4; fi
+		if [[ "$l" == *"optee_flags+="* && "$l" != "$ev_add" ]]; then acc+="$l"$'\n'; fi
 		if [[ "$l" == "ftpm_uuid="* || "$l" == "pkcs11_uuid="* ]]; then acc+="$l"$'\n'; fi
 		if [[ "$l" =~ ^step\ [a-z0-9-]+\ v?make\  ]]; then on=2; fi
 		# vmake's body: the env -i allow-list every vendor make runs under.
@@ -1456,6 +1547,13 @@ expect "a changed conf.mk set in optee-ftpm-flags.inc fails the digest guard" no
 expect "a changed NV flag set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_inc"
 dg_hard=$(edited_copy hard.inc "$nv_inc" 'CFG_CORE_ASLR=y CFG_CORE_STACK' 'CFG_CORE_ASLR=n CFG_CORE_STACK')
 expect "a changed hardening set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_hard"
+dg_ev=$(edited_copy ev.inc "$nv_inc" "$ev_off" "$ev_on")
+expect "the event log turned on in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_ev"
+dg_evw=$(edited_copy evw.inc "$dg_ev" 0x8A300000 0x8A400000)
+expect "the event log's address is part of the digest while it is on" \
+	[ "$(optee_config_digest "$good" "$sw" "$dg_ev")" != "$(optee_config_digest "$good" "$sw" "$dg_evw")" ]
+dg_add=$(edited_copy add.sh "$sw" "$ev_add" "${ev_add%)} CFG_CORE_PAUTH=y)")
+expect "a word added next to the event log fails the digest guard" not_tied_with "$good" "$dg_add"
 dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
 expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
 dg_tfa=$(edited_copy tfa.inc "$tfa_inc" 'LOG_LEVEL=20' 'LOG_LEVEL=40' || true)
