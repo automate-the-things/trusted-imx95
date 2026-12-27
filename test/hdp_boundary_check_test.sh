@@ -443,6 +443,43 @@ list_pin "$t" v1.2.3 0123
 run python3 "$CHK" "$t"
 check "an image recipe that is not UTF-8 exits 2" 2 "hdp-boundary-check: $t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb: not UTF-8 text"
 
+# ids_match <script>: the check ids the script reports for the repository are
+# the ids of the list in its docstring.
+ids_match() {
+	python3 - "$1" "$ROOT" <<'EOF'
+import ast, re, subprocess, sys
+script, tree = sys.argv[1:]
+doc = ast.get_docstring(ast.parse(open(script, encoding="utf-8").read())) or ""
+listed = sorted(re.findall(r"^- (B[0-9]+) ", doc, re.M))
+out = subprocess.run([sys.executable, script, tree], stdout=subprocess.PIPE, universal_newlines=True).stdout
+reported = sorted(re.findall(r"^(?:ok|FAIL|NOTICE) (B[0-9]+)\b", out, re.M))
+print(f"docstring: {' '.join(listed)}; reported: {' '.join(reported)}")
+sys.exit(not listed or listed != reported)
+EOF
+}
+
+# docstring_copy <name> <regex> <text>: a scratch copy of the script with the one match replaced.
+docstring_copy() {
+	python3 - "$CHK" "$TMP_ROOT/$1.py" "$2" "$3" <<'EOF'
+import re, sys
+src, dst, old, new = sys.argv[1:]
+text, n = re.subn(old, lambda m: new, open(src, encoding="utf-8").read(), flags=re.M | re.S)
+assert n == 1, f"{n} matches of {old}"
+open(dst, "w", encoding="utf-8").write(text)
+EOF
+}
+
+run ids_match "$CHK"
+check "the docstring lists the checks the script reports" 0 "reported: B1 B2 B3 B4 B5 B6"
+
+expect "the copy without B6 is written" docstring_copy no-b6 '^- B6 version: .*?\n(?=\n)' ''
+run ids_match "$TMP_ROOT/no-b6.py"
+check "negative: a docstring without B6 is noticed" 1 "docstring: B1 B2 B3 B4 B5; reported: B1 B2 B3 B4 B5 B6"
+
+expect "the copy with B7 is written" docstring_copy with-b7 '^(?=- B6 version: )' $'- B7 extra: a check the script does not run.\n'
+run ids_match "$TMP_ROOT/with-b7.py"
+check "negative: a docstring with an id the script does not report is noticed" 1 "docstring: B1 B2 B3 B4 B5 B6 B7; reported: B1 B2 B3 B4 B5 B6"
+
 run python3 "$CHK" "$TMP_ROOT/absent"
 check "an unreadable tree exits 2" 2 "hdp-boundary-check:"
 
