@@ -188,7 +188,11 @@ allowlist stays empty. Every other check passes:
 | wic layout | PASS |
 | SBOM | PASS: 149 manifest packages, all in the SBOM, all with a declared licence (production: 98) |
 
-Unlike the production image, the debug image's root password is not locked; the debug profile does not require it.
+The audit requires a locked root password in the production profile only. In the debug profile a usable root password is
+an `INFO` line, not a `FAIL`, and this run recorded no such line.
+
+At this checkout the debug image had no ssh server and did not start xkmsd. It has both now
+([build.md](build.md#reaching-the-debug-image)), and no audit of a debug image built since is recorded.
 
 ### Reproducibility check of the first debug run
 
