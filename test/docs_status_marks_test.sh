@@ -83,4 +83,119 @@ mark "the enclave-access recipe summary says that R6 is the owner's decision" \
 run says "$ROOT/$recipe" "$PROPOSED" '^SUMMARY = '
 check "the enclave-access recipe summary does not say proposed" 1
 
+# statuses PAGE PATH...: no sentence of the files at or under each PATH calls a
+# requirement proposed that the requirement table of PAGE calls decided. Wrapped
+# comment lines are joined first. A table that cannot be read fails, and so does
+# a PATH with no file.
+statuses() {
+	python3 - "$@" <<'EOF'
+import os, re, sys
+
+def cells(line):
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
+
+def table(page):
+    lines = iter(open(page, encoding="utf-8").read().splitlines())
+    for line in lines:
+        head = cells(line)
+        if head[:2] == ["#", "Requirement"] and "Status" in head:
+            break
+    else:
+        sys.exit(f"{page}: no requirement table with a Status column")
+    next(lines, None)
+    found = {}
+    for line in lines:
+        if not line.startswith("|"):
+            break
+        row = cells(line)
+        if len(row) != len(head) or not re.fullmatch(r"R[0-9]+", row[0]):
+            sys.exit(f"{page}: a row of the requirement table cannot be read: {line[:60]}")
+        status = row[head.index("Status")]
+        if status != "decided" and not status.startswith("proposed"):
+            sys.exit(f"{page}: {row[0]} has the unknown status '{status}'")
+        found[row[0]] = status
+    if not found:
+        sys.exit(f"{page}: the requirement table holds no requirement")
+    return found
+
+def sentences(text):
+    blocks, comment, joined = [], None, False
+    for line in text.splitlines():
+        note = re.match(r"\s*[#;]+(.*)", line)
+        if note and not note.group(1).strip():
+            comment = None
+        elif note and comment is not None:
+            blocks[-1] += " " + note.group(1)
+        elif note:
+            blocks.append(note.group(1))
+            comment = True
+        else:
+            if joined:
+                blocks[-1] += " " + line
+            else:
+                blocks.append(line)
+            comment = None
+        joined = not note and line.endswith("\\")
+    for block in blocks:
+        flat = " ".join(block.split())
+        yield from re.split(r"(?:(?<=[.!?])|(?<=[.!?]\)))\s+(?=[A-Z(\[])", flat)
+
+status = table(sys.argv[1])
+faults = []
+for path in sys.argv[2:]:
+    files = [path] if os.path.isfile(path) else [os.path.join(d, n) for d, _, names in os.walk(path) for n in names]
+    if not files:
+        sys.exit(f"{path}: no file to read")
+    for file in sorted(files):
+        for sentence in sentences(open(file, encoding="utf-8").read()):
+            if re.search(r"(?<!no longer )\bpropos(?:ed|al)\b", sentence, re.I):
+                for name in re.findall(r"\bR[0-9]+\b", sentence):
+                    if status.get(name) == "decided":
+                        faults.append(f"{file}: {name} is decided, not proposed: {sentence}")
+print("\n".join(faults))
+sys.exit(bool(faults))
+EOF
+}
+
+page=$ROOT/docs/hsm-device-protocol/xkmsd-node.md
+recipes=$ROOT/platform-image/recipes-security
+run statuses "$page" "$recipes/enclave-access" "$recipes/gbe-network" "$recipes/xkmsd"
+check "the files of the xkmsd node's recipes call no decided requirement proposed" 0
+
+copy=$(reversed "$recipes/enclave-access/enclave-access.bb" "\(R6, the owner's decision\)" '(R6, proposed)')
+run statuses "$page" "$copy"
+check "negative: the enclave-access summary with R6 proposed is noticed" 1 "R6 is decided, not proposed: SUMMARY = "
+
+copy=$(reversed "$recipes/gbe-network/gbe-network.bb" "\(R7, the owner's decision\)" '(R7, proposed)')
+run statuses "$page" "$copy"
+check "negative: the gbe-network summary with R7 proposed is noticed" 1 "R7 is decided, not proposed: SUMMARY = "
+
+copy=$TMP_ROOT/one-sentence.conf
+cat >"$copy" <<'EOF'
+# Drop-in for xkmsd.service: the enclave node is reserved for the unit, and
+# xkmsd stops when the node goes (Requirement R6, the owner's decision; R11, proposed,
+# pending owner approval). The udev rule tags the node for systemd.
+[Unit]
+EOF
+run statuses "$page" "$copy"
+check "negative: the drop-in's comment with R6 and R11 in one sentence is noticed" 1 "R6 is decided, not proposed: Drop-in"
+
+copy=$TMP_ROOT/wrapped.conf
+printf '%s\n' '# The mode of the node is Requirement R6,' '# proposed, pending owner approval.' >"$copy"
+run statuses "$page" "$copy"
+check "negative: R6 and proposed on two comment lines are noticed" 1 "R6 is decided, not proposed"
+
+copy=$TMP_ROOT/open.conf
+printf '%s\n' '# The stop is Requirement R11,' '# proposed, pending owner approval.' >"$copy"
+run statuses "$page" "$copy"
+check "a sentence that calls only R11 proposed passes" 0
+
+copy=$(reversed "$page" '(?m)^\| R[0-9]+ \|.*\n' '')
+run statuses "$copy" "$recipes/enclave-access"
+check "negative: a table with no requirement is noticed" 1 "the requirement table holds no requirement"
+
+copy=$(reversed "$page" '\| Status \|' '| State |')
+run statuses "$copy" "$recipes/enclave-access"
+check "negative: a table with no Status column is noticed" 1 "no requirement table with a Status column"
+
 finish
