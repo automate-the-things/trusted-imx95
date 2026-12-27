@@ -278,7 +278,14 @@ contacts nothing:
 
     scripts/xkms/burnin/suite.sh --dry-run <board>
 
-[burn-in.md](burn-in.md) gives the full run.
+The full run uses the board's own `xkmsctl`, by default
+`/usr/local/bin/xkmsctl`. The deploy does not install it. If the board has none,
+copy the one from the build directory:
+
+    scp build/xkms/<commit>/xkmsctl <board>:/usr/local/bin/xkmsctl
+    ssh <board> chmod 755 /usr/local/bin/xkmsctl
+
+[burn-in.md](burn-in.md#board-client) gives the full run.
 
 ### Put the whole eMMC back
 
