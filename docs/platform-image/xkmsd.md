@@ -1,6 +1,6 @@
 # Platform image: how xkmsd is packaged and checked
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 xkmsd is go-xkms's key management daemon. This repository only packages it
@@ -142,8 +142,9 @@ The profile changes neither `xkmsd_git.bb` nor `xkmsd.service`: the production p
 ships the unit disabled and never names the development file. The development
 recipe depends on the `xkmsd` package for the daemon, fetches only those three local
 files and builds nothing. Its name does not start with `xkmsd`, so
-`make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
-`xkmsd*` and `go-xkms*` recipe, does not read it. B6 of the same check holds the pin to
+`make hdp-boundary-check` B5 does not read it. B5 looks for a tagged go-xkms
+release in every `xkmsd*` and `go-xkms*` recipe; a breach prints a notice and
+does not fail the check. B6 of the same check holds the pin to
 `public-surface/surfaces.lock`: a new go-xkms release changes the tag, `SRCREV`,
 `PV` and the list in one commit.
 
@@ -413,7 +414,11 @@ nothing about production key custody.
 
 `make platform-image-target-check` checks what this script does not: that the
 root file system is mounted read-only and that `xkms-state` and `tee-data` are the
-only writable block mounts. Two more checks run only when asked for: with
+only writable block mounts. It also checks `xkmsd.service` against
+`SYSTEMD_AUTO_ENABLE` in `xkmsd_git.bb`: with `disable`, as today, the unit must
+be installed, not enabled and not active, so this check fails on the debug
+image, which enables it. With `enable` it runs the on-target check above. Two
+more checks run only when asked for: with
 `ARGS=--bounded-restart`, that a failing unit stops at its start limit; with
 `ARGS="--persist write"`, a reboot, then `ARGS="--persist verify"`, that state
 survives a reboot. `docs/platform-image/board-boot.md`, "The on-target
