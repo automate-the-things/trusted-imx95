@@ -9,8 +9,8 @@
 # was also computed from the downloaded file; none is typed by hand. A value
 # that could not be read would be the word UNREAD, which the script refuses.
 
-# meta-imx at the tag rel_imx_6.18.37_2.1.0 (peeled); must equal META_IMX_COMMIT
-# of secure-world/bsp.lock.
+# meta-imx at the tag rel_imx_6.18.37_2.1.0_v1; must equal META_IMX_COMMIT of
+# secure-world/bsp.lock.
 meta_imx_commit=2eb758f42cfb96042344815b7dd7755b06ba1e3b
 
 # U-Boot: recipes-bsp/u-boot/u-boot-imx-common_2026.04.inc (SRCREV, branch
