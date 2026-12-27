@@ -19,9 +19,12 @@ These choices are proposed, not decided; settling them needs the owner's approva
 ## Capture
 
 The capture must be the `ahab_status` output from its command line up to the
-next U-Boot prompt. Other U-Boot commands also print a `Lifecycle:` line, and
-bare `0x%08x` lines from other output would read as event words, so a capture
-that runs past the prompt, or starts after the command line, can be misread.
+next U-Boot prompt. Two other U-Boot commands, those that move the life cycle
+to OEM closed and to OEM locked, also print a `Lifecycle:` line when they refuse
+because the part is in another state (`arch/arm/mach-imx/ele_ahab.c`, at the
+commit named under [Table source](#table-source)), and bare `0x%08x` lines from
+other output would read as event words, so a capture that runs past the prompt,
+or starts after the command line, can be misread.
 
 ## Output
 
@@ -60,8 +63,8 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
   verdict on events is taken from the last run. An unknown code counts in
   every run.
 - **Notes.** A run of more than 8 words gets a `NOTE` line, because U-Boot
-  prints at most 8 and the capture may mix output. A run with no events
-  section is printed as `INCOMPLETE run N`; when it is the last run, the summary says `INCOMPLETE`
+  prints at most 8 (`AHAB_MAX_EVENTS` in the same `ele_ahab.c`) and the
+  capture may mix output. A run with no events section is printed as `INCOMPLETE run N`; when it is the last run, the summary says `INCOMPLETE`
   and the exit code is `2`.
 - **Get-events error.** U-Boot's `Get ELE EVENTS error` line is printed as `ERROR run N`. In the
   last run it fails the decoder (exit code `1`, `events=error` in the summary), with or without
@@ -73,8 +76,8 @@ The i.MX 95 encoding is used: `0x10` OEM Open, `0x20` OEM secure world
 closed, `0x40` OEM closed, `0x80` OEM Locked, `0x100` and `0x200` field
 return, `0x400` BRICKED, and the pre-OEM states below `0x10`. The value is
 masked with `0x7ff`, wide enough for `0x400`. U-Boot itself
-masks the fuse word with `0x3ff` before printing it, so a bricked part prints
-as `0x00000000`; the decoder adds a note when the masked value is zero.
+masks the fuse word with `0x3ff` before printing it (`do_ahab_status` in the
+same `ele_ahab.c`), so a bricked part prints as `0x00000000`; the decoder adds a note when the masked value is zero.
 
 ## Table source
 
