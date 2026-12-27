@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/skh-policy-check.py: the secure-key-handling row of docs/SPEC.md as
 # a fail-closed check of a trace of enclave operations. Each vector is one
-# record; the two-flag rule (RM00284 §2.4.2, owner decision 241) is checked
+# record; the two-flag rule (RM00284 §2.4.2) is checked
 # flag by flag, so a record with one flag alone fails.
 set -uo pipefail
 # shellcheck source=test/lib.sh
@@ -105,6 +105,17 @@ check "an empty trace stops the check" 2 "no record"
 
 run python3 "$CHK" "$TMP_ROOT/missing.jsonl"
 check "a missing trace stops the check" 2 "skh-policy-check:"
+
+# The bad byte comes after a good record: no verdict is printed for that record.
+printf '{"op":"sign","api":"hsm"}\n{"op":"sign","api":"hsm","note":"\377"}\n' >"$TMP_ROOT/not-utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/not-utf8.jsonl"
+check "a trace that is not UTF-8 stops the check" 2 "skh-policy-check: $TMP_ROOT/not-utf8.jsonl: not UTF-8 text"
+case $OUT in *Traceback*) fail "a trace that is not UTF-8 printed a traceback" "$OUT" ;; esac
+case $OUT in *"ok 1 "*) fail "a trace that is not UTF-8 printed a verdict" "$OUT" ;; esac
+
+printf '{"op":"sign","api":"hsm","note":"\303\251"}\n' >"$TMP_ROOT/utf8.jsonl"
+run python3 "$CHK" "$TMP_ROOT/utf8.jsonl"
+check "a trace with valid UTF-8 text outside ASCII keeps its verdict" 0 "ok 1 sign: ok" "skh-policy-check: OK (1 records"
 
 run python3 "$CHK"
 check "no argument prints the usage" 2 "usage: skh-policy-check.py"

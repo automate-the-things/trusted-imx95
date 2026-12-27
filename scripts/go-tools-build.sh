@@ -1,6 +1,6 @@
 #!/bin/sh
 # go-tools-build.sh <pin-file> <out-dir>: builds the SOURCE_TOOLS of the pin file
-# (actionlint, gitleaks) from source with the Go on PATH and installs them in
+# (actionlint, gitleaks, trivy) from source with the Go on PATH and installs them in
 # <out-dir>; any failure names the tool and installs nothing for it.
 #
 # Each tool is built in a throwaway module whose one `go get` takes the tool's
@@ -68,7 +68,8 @@ build() {
 	if ! (cd "$dir" && GOBIN="$dir/bin" go install ${ldflags:+"-ldflags=$ldflags"} "$pkg"); then
 		die "$name: go install $pkg failed"
 	fi
-	go version -m "$dir/bin/$bin" | tr '\t' ' ' >"$dir/version.txt" || die "$name: go version -m $bin failed"
+	go version -m "$dir/bin/$bin" >"$dir/version.raw" || die "$name: go version -m $bin failed"
+	tr '\t' ' ' <"$dir/version.raw" >"$dir/version.txt" || die "$name: cannot convert the go version -m output of $bin"
 	while IFS= read -r line; do
 		grep -qxF "$line" "$dir/version.txt" || die "$name: the built $bin does not record the pinned '$line'"
 	done <"$dir/want.bin"
@@ -83,3 +84,7 @@ build GITLEAKS github.com/zricethezav/gitleaks/v8 github.com/zricethezav/gitleak
 	GITLEAKS_COMPRESS=github.com/klauspost/compress \
 	GITLEAKS_XCRYPTO=golang.org/x/crypto \
 	GITLEAKS_XTEXT=golang.org/x/text
+# trivy's release binaries print the version set here; set it the same way.
+ldflags="-X=github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION:-}"
+build TRIVY github.com/aquasecurity/trivy github.com/aquasecurity/trivy/cmd/trivy trivy \
+	TRIVY_XNET=golang.org/x/net

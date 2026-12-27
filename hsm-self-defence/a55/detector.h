@@ -135,8 +135,9 @@ void hsd_parse_case_switch(struct hsd_text t, struct hsd_u32_field *out);
  * number included, is malformed. */
 void hsd_parse_breaker(struct hsd_text t, struct hsd_breaker_field *out);
 
-/* Stable names: "absent", "present", "malformed"; "a55-self-reported",
- * "sm-reported"; "none", "integrity", "confidentiality". */
+/* Stable names: "absent", "present", "malformed", "unreadable";
+ * "a55-self-reported", "sm-reported"; "none", "integrity",
+ * "confidentiality"; "closed", "open". */
 const char *hsd_state_name(enum hsd_state s);
 const char *hsd_trust_name(enum hsd_trust t);
 const char *hsd_lockdown_name(enum hsd_lockdown_mode m);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN} and ${systemd_unitdir}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the gbe-network recipe (R7, owner decision (ruling 1873, queue item 479);
+# Static check of the gbe-network recipe (R7 of docs/hsm-device-protocol/xkmsd-node.md;
 # docs/plans/24.md slices S3 and S6): the two systemd-networkd files (DHCP for
 # IPv4, IPv6 off, no forwarding, no discovery responder), the recipe that
 # installs only them, and that the image recipe installs it once. No bitbake.
@@ -194,6 +194,8 @@ recipe_ok() {
 	esac
 	while IFS= read -r l; do
 		case $l in '#'*) continue ;; esac
+		# the licence text of OE-core, not a fetched file
+		[ "$l" != 'LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"' ] || continue
 		case $l in *file://*)
 			case $l in *file://10-xkmsd-port0.network* | *file://10-xkmsd-port1.network*) ;; *)
 				echo "fetches another file: $l"
@@ -233,8 +235,8 @@ recipe_ok() {
 }
 
 # image_ok FILE: an active IMAGE_INSTALL line (=, += or :append) of the image
-# recipe installs gbe-network, as a word, exactly once (R7, owner decision
-# (ruling 1873, queue item 479)).
+# recipe installs gbe-network, as a word, exactly once (R7 of
+# docs/hsm-device-protocol/xkmsd-node.md).
 image_ok() {
 	local f=$1 l v w n=0
 	while IFS= read -r l; do
@@ -327,6 +329,8 @@ printf '%s\n' "${t0//inherit allarch/inherit nopackages}" >"$scratch/arch.bb"
 neg "negative: recipe not allarch" recipe_ok "$scratch/arch.bb"
 printf '%s\n' "$t0" 'SRC_URI += "file://other.network"' >"$scratch/src.bb"
 neg "negative: recipe fetches a third file" recipe_ok "$scratch/src.bb"
+printf '%s\n' "${t0//73f1eb20/73f1eb21}" >"$scratch/lic.bb"
+neg "negative: recipe names another licence checksum" recipe_ok "$scratch/lic.bb"
 printf '%s\n' "$t0" '    install -m 0644 ${UNPACKDIR}/other.conf ${D}${sysconfdir}/' >"$scratch/inst.bb"
 neg "negative: recipe installs another file" recipe_ok "$scratch/inst.bb"
 printf '%s\n' "$t0" 'SYSTEMD_SERVICE:${PN} = "x.service"' >"$scratch/unit.bb"

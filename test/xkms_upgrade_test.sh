@@ -90,6 +90,12 @@ T=board.test
 # --- help and usage ----------------------------------------------------------
 up --help
 check "help" 0 "usage: xkmsd-upgrade.sh" "--apply" "--ref"
+check "help: the status is the build's or the deploy's" 0 "the exit status of the build or
+the deploy that failed"
+check "help: what the deploy restores" 0 "a failure or an interruption from the install on
+              restores the backup"
+expect "help: does not name the deploy's status only" test "${OUT#*exit status of the deploy.}" = "$OUT"
+expect "help: does not say every failure restores" test "${OUT#*restores it on any failure}" = "$OUT"
 up
 check "no target is a usage error" 2 "no ssh target"
 up --bogus "$T"

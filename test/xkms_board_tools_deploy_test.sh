@@ -9,6 +9,15 @@
 D "$tmp/u.log" --help
 ok "deploy --help exits 0" [ "$RC" = 0 ]
 ok "deploy --help names --rollback" out_has "$tmp/u.log" "--rollback"
+ok "deploy --help: a failure or an interruption from the install on restores" out_has "$tmp/u.log" "from the install on restores the backup and restarts xkmsd"
+ok "deploy --help: an earlier one installs nothing" out_has "$tmp/u.log" "one installs nothing, and starts xkmsd again if it was stopped"
+ok "deploy --help: not every failure restores the backup" out_lacks "$tmp/u.log" "on any failure restore the backup"
+ok "deploy --help: the exit statuses of an interruption" out_has "$tmp/u.log" "after an interruption 129 (HUP),
+130 (INT, Ctrl-C) or 143 (TERM)"
+ok "deploy --help: what cannot be caught" out_has "$tmp/u.log" "KILL, a lost network or a power cut cannot be caught"
+ok "deploy --help: XKMS_KEEP sets how many backups are kept" out_has "$tmp/u.log" "The newest XKMS_KEEP backups are kept, 5 by default."
+ok "deploy --help: XKMS_UI_HOST applies to every listener" out_has "$tmp/u.log" "XKMS_UI_HOST replaces the address the probes use, whatever address the daemon"
+ok "deploy --help: XKMS_UI_HOST is not for a wildcard listener only" out_lacks "$tmp/u.log" "a wildcard address"
 : >"$FAKE_SSH_LOG"
 XKMS_STAMP=20260101T000000Z D "$tmp/dry.log" --dry-run board.invalid "$tmp/b-new"
 ok "deploy --dry-run exits 0" [ "$RC" = 0 ]
@@ -16,6 +25,42 @@ ok "deploy --dry-run prints a plan" out_has "$tmp/dry.log" "plan:"
 ok "deploy --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 D "$tmp/bad.log" onlyone
 ok "deploy with one argument is a usage error" [ "$RC" = 2 ]
+U() { # U <name> <message> <args...>: a usage error, exit 2 with the message and no ssh call
+	local name=$1 msg=$2
+	shift 2
+	: >"$FAKE_SSH_LOG"
+	D "$tmp/usage.log" "$@"
+	ok "$name: exit 2" [ "$RC" = 2 ]
+	ok "$name: says why" out_has "$tmp/usage.log" "xkmsd-deploy: $msg (see --help)"
+	ok "$name: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+}
+st=20260101T000000Z
+U "--unseal-file without a value" "--unseal-file needs a file" board.invalid "$tmp/b-new" --unseal-file
+U "--rollback without a value" "--rollback needs a stamp" board.invalid --rollback
+U "an empty --unseal-file" "--unseal-file needs a file" --unseal-file "" board.invalid "$tmp/b-new"
+U "an empty --rollback with the target" "--rollback needs a stamp" --rollback "" board.invalid
+U "an empty --rollback with the target and a build dir" "--rollback needs a stamp" --rollback "" board.invalid "$tmp/b-new"
+U "an unknown option" "unknown option --nosuch" --nosuch board.invalid "$tmp/b-new"
+U "--unseal-only with --rollback" "--unseal-only and --barrier-status refuse --rollback" --unseal-only --rollback "$st" board.invalid
+U "--barrier-status with --rollback" "--unseal-only and --barrier-status refuse --rollback" --barrier-status --rollback "$st" board.invalid
+U "--unseal-only without --unseal-file" "--unseal-only needs --unseal-file" --unseal-only board.invalid
+U "--barrier-status with a build dir" "--unseal-only and --barrier-status take the ssh target only, no build dir" --barrier-status board.invalid "$tmp/b-new"
+U "an ssh target with a space" "bad ssh target" "board invalid" "$tmp/b-new"
+U "a bad --rollback stamp" "bad stamp" --rollback ../etc board.invalid
+XKMS_STAMP=today U "a bad XKMS_STAMP" "stamp must look like 20261124T120000Z" board.invalid "$tmp/b-new"
+XKMS_KEEP=5x U "a non-numeric XKMS_KEEP" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_HEALTH_WAIT=5x U "a non-numeric XKMS_HEALTH_WAIT" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_SETTLE=5x U "a non-numeric XKMS_SETTLE" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_MIN_FREE_KB=5x U "a non-numeric XKMS_MIN_FREE_KB" "numeric option expected, got '5x'" board.invalid "$tmp/b-new"
+XKMS_UI_HOST='a/b' U "a bad XKMS_UI_HOST" "bad XKMS_UI_HOST" board.invalid "$tmp/b-new"
+for v in abc 0 08443 65536 70000 18446744073709560059; do
+	XKMS_PORT=$v U "XKMS_PORT=$v" "XKMS_PORT must be a port, 1 to 65535" board.invalid "$tmp/b-new"
+done
+for v in "" 65535; do
+	XKMS_PORT=$v D "$tmp/port.log" --dry-run board.invalid "$tmp/b-new"
+	ok "XKMS_PORT='$v': accepted" [ "$RC" = 0 ]
+	ok "XKMS_PORT='$v': the plan names port ${v:-8443}" out_has "$tmp/port.log" "REST listener: port ${v:-8443} (XKMS_PORT)"
+done
 
 # --- success path ------------------------------------------------------------
 R=$tmp/boardA
@@ -139,9 +184,11 @@ ok "only the old unified-tls/cert.pem: the barrier stays sealed" [ ! -e "$R/run/
 R=$tmp/board-bootstrap
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
-# a throwaway bootstrap cert made now, like the daemon's: a CN naming the
-# board and no extensions (no SAN), so only that name verifies; the key
-# stays in $tmp and nothing is committed
+# a throwaway bootstrap cert made now, like the daemon's (go-xkms
+# ensureBootstrapCert): a CN naming the board and a SAN with that name as a
+# DNS name and the listener's address (127.0.0.1, where the real-TLS probe
+# below connects); a CN-only twin (no extensions) is kept to show that curl
+# refuses it. The keys stay in $tmp and nothing is committed
 bootname=xkms-boot-test
 # openssl makes the cert and serves it below; without it this test fails
 # rather than skip (the toolchain image installs it)
@@ -150,14 +197,19 @@ command -v openssl >/dev/null || {
 	exit 1
 }
 mkdir -p "$tmp/tls"
+printf '[e]\nsubjectKeyIdentifier=none\nauthorityKeyIdentifier=none\nsubjectAltName=DNS:%s,IP:127.0.0.1\n' "$bootname" >"$tmp/tls/san.cnf"
 printf '[e]\nsubjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n' >"$tmp/tls/noext.cnf"
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/tls/boot-key.pem" \
 	-subj "/CN=$bootname" -out "$tmp/tls/boot.csr" 2>/dev/null &&
 	openssl x509 -req -in "$tmp/tls/boot.csr" -key "$tmp/tls/boot-key.pem" -days 1 \
-		-extfile "$tmp/tls/noext.cnf" -extensions e -out "$tmp/tls/boot.pem" 2>/dev/null ||
-	echo "openssl cannot make the test bootstrap cert" >&2
+		-extfile "$tmp/tls/san.cnf" -extensions e -out "$tmp/tls/boot.pem" 2>/dev/null &&
+	openssl x509 -req -in "$tmp/tls/boot.csr" -key "$tmp/tls/boot-key.pem" -days 1 \
+		-extfile "$tmp/tls/noext.cnf" -extensions e -out "$tmp/tls/boot-cn.pem" 2>/dev/null ||
+	echo "openssl cannot make the test bootstrap certs" >&2
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "bootstrap cert: the SAN names the board and the listener's address" bash -c 's=$(openssl x509 -in "$1" -noout -ext subjectAltName) && [[ $s == *"DNS:$2"* ]] && [[ $s == *"IP Address:127.0.0.1"* ]]' _ "$tmp/tls/boot.pem" "$bootname"
 # shellcheck disable=SC2016 # $1 is a bash -c positional arg, expanded by the inner shell
-ok "bootstrap cert: CN only, no extensions" bash -c 'openssl x509 -in "$1" -noout -text | { ! grep -q "X509v3"; }' _ "$tmp/tls/boot.pem"
+ok "CN-only bootstrap cert: no extensions" bash -c 'openssl x509 -in "$1" -noout -text | { ! grep -q "X509v3"; }' _ "$tmp/tls/boot-cn.pem"
 cp "$tmp/tls/boot.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
 echo "$bootname" >"$R/run/bootname"
 touch "$R/run/bootstrap"
@@ -269,36 +321,66 @@ ok "fresh init, --unseal-only: the barrier ends unsealed through the CA bundle" 
 ok "fresh init, --unseal-only: the passphrase is sent once" [ "$(nposts)" = 1 ]
 
 # --- real TLS: the deploy's own r_curl against openssl s_server serving the
-# CN-only bootstrap cert on 127.0.0.1, with the host's real curl. curl checks
-# the name, so a --cacert probe by address fails, and the deploy's probe by
-# the cert's name (--resolve to the address) passes.
+# bootstrap cert on 127.0.0.1, with the host's real curl. The cert carries the
+# daemon's SAN (the board's name and 127.0.0.1); curl checks the name, so a
+# --cacert probe by a name the cert does not carry fails, and the deploy's
+# probe by the cert's name (--resolve to the address) passes. A CN-only cert
+# is refused by that same probe: curl matches only the SAN.
 R=$tmp/board-tls
 mkdir -p "$R/var/lib/xkms/storage/unified-tls"
 cp "$tmp/tls/boot.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
 fns=$(awk '/^(r_init|r_curl|r_bootname)\(\) \{/,/^\}/' "$deploy")
-tlsport="" sp=""
-for _ in 1 2 3 4 5; do
-	p=$((20000 + RANDOM % 20000))
-	openssl s_server -quiet -accept "127.0.0.1:$p" -cert "$tmp/tls/boot.pem" -key "$tmp/tls/boot-key.pem" -www </dev/null >/dev/null 2>&1 &
-	sp=$!
-	i=0
-	while [ "$i" -lt 50 ] && kill -0 "$sp" 2>/dev/null; do
-		if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then tlsport=$p; break; fi
-		i=$((i + 1))
-		sleep 0.1
+tls_serve() { # tls_serve <cert> <key>: openssl s_server on a free 127.0.0.1 port; sets tlsport ("" when none) and sp
+	local p i
+	tlsport="" sp=""
+	for _ in 1 2 3 4 5; do
+		p=$((20000 + RANDOM % 20000))
+		openssl s_server -quiet -accept "127.0.0.1:$p" -cert "$1" -key "$2" -www </dev/null >/dev/null 2>&1 &
+		sp=$!
+		i=0
+		while [ "$i" -lt 50 ] && kill -0 "$sp" 2>/dev/null; do
+			if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then tlsport=$p; break; fi
+			i=$((i + 1))
+			sleep 0.1
+		done
+		[ -z "$tlsport" ] || return 0
+		kill "$sp" 2>/dev/null
+		wait "$sp" 2>/dev/null || :
 	done
-	[ -z "$tlsport" ] || break
-	kill "$sp" 2>/dev/null
-	wait "$sp" 2>/dev/null || :
-done
+	sp=""
+}
+tls_serve "$tmp/tls/boot.pem" "$tmp/tls/boot-key.pem"
 ok "real TLS: openssl s_server listens on 127.0.0.1" [ -n "$tlsport" ]
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
-ok "real TLS: a plain --cacert probe by IP fails the name check" bash -c '"$1/curl" -s -o /dev/null --max-time 5 --cacert "$2" "https://127.0.0.1:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport"
+ok "real TLS: a --cacert probe by a name the cert does not carry fails the name check (60)" bash -c 'https_proxy=http://127.0.0.1:1 "$1/curl" --noproxy "*" -s -o /dev/null --max-time 5 --cacert "$2" --resolve "other-$4:$3:127.0.0.1" "https://other-$4:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport" "$bootname"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
-ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools"
+ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; curl() { printf "%s " "$@" >"$R/args"; command curl "$@"; }; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ] && [[ $(<"$R/args") == *" --resolve $5:$3:127.0.0.1 "*" https://$5:$3/ "* ]]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools" "$bootname"
+# a proxy in the environment (a closed port here) is never used; no_proxy is
+# cleared, so an exemption for 127.0.0.1 cannot pass the case by itself
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "real TLS: the deploy's probe ignores a proxy in the environment" bash -c 'eval "$1"; R=$2; PATH=$4; unset no_proxy NO_PROXY; export https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1; r_init; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "real TLS: the CA-bundle path is unchanged (no bundle, no request)" bash -c 'eval "$1"; R=$2; r_init; r_curl --max-time 5 "https://127.0.0.1:$3/"; [ $? = 77 ]' _ "$fns" "$R" "$tlsport"
 [ -z "$sp" ] || { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || :; }
+# a CN-only bootstrap cert (no SAN): the deploy's probe by its CN, through
+# --resolve, is refused with curl's certificate error (60). curl before 8.24
+# still falls back to the CN, so there the case cannot run and says so; the
+# toolchain image's curl runs it.
+cp "$tmp/tls/boot-cn.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+tls_serve "$tmp/tls/boot-cn.pem" "$tmp/tls/boot-key.pem"
+ok "real TLS, CN-only cert: openssl s_server listens on 127.0.0.1" [ -n "$tlsport" ]
+curlv=$("$tmp/hosttools/curl" --version)
+curlv=${curlv#curl }
+curlv=${curlv%% *}
+IFS=. read -r cmaj cmin _ <<<"$curlv"
+if [ "${cmaj:-0}" -gt 8 ] || { [ "${cmaj:-0}" = 8 ] && [ "${cmin:-0}" -ge 24 ]; }; then
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "real TLS, CN-only cert: the deploy's bootstrap probe through --resolve is refused (60)" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; curl() { printf "%s " "$@" >"$R/args"; command curl "$@"; }; CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null "https://127.0.0.1:$3/"; [ $? = 60 ] && [[ $(<"$R/args") == *"--resolve $5:$3:127.0.0.1"* ]]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools" "$bootname"
+else
+	echo "note: curl $curlv still matches the CN of a SAN-less cert; the CN-only refusal case needs curl 8.24 or later (the toolchain image)"
+fi
+[ -z "$sp" ] || { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || :; }
+cp "$tmp/tls/boot.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
 # a bootstrap cert that names no host is refused before any request
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/tls/noname-key.pem" \
 	-subj "/O=xkms" -days 1 -out "$R/var/lib/xkms/storage/unified-tls/cert.pem" 2>/dev/null
@@ -321,7 +403,7 @@ done
 chmod 644 "$pf"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
-ok "unseal file mode 644: refused" [ "$RC" != 0 ]
+ok "unseal file mode 644: refused, exit 1" [ "$RC" = 1 ]
 ok "unseal file mode 644: says why" out_has "$tmp/unseal-mode.log" "must be mode 600"
 ok "unseal file mode 644: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 chmod 600 "$pf"
@@ -331,7 +413,7 @@ printf '\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"
 chmod 600 "$pfe"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-empty.log" --unseal-file "$pfe" board.invalid "$tmp/b-new"
-ok "unseal file with an empty first line: refused" [ "$RC" != 0 ]
+ok "unseal file with an empty first line: refused, exit 1" [ "$RC" = 1 ]
 ok "unseal file with an empty first line: says why" out_has "$tmp/unseal-empty.log" "the first line (the passphrase) is empty"
 ok "unseal file with an empty first line: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 printf '\r\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"

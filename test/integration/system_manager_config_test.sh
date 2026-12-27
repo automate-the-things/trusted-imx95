@@ -10,11 +10,10 @@
 #    image that does not carry the lock's monitor mode.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval that
-#    follows #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation listed as missing, IMX95RM as held,
-#    and the power-domain map's page (what switching NETC off does and does
-#    not cut).
+# 3. The row's documents say, in any words, what the configuration rests on:
+#    the System Manager stays NXP's code, what the M7 gets through SCMI, the
+#    shutdown path and the grants the M7 does not hold, the documentation that
+#    is missing, and what switching NETC off does and does not cut.
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
 # needs no perl, and its toolchain is a file:// URL, so a shim stands in for
@@ -371,79 +370,95 @@ check "negative: a power-domains.txt whose PD_NETC owner is not AP-NS fails the 
 
 # --- 3. the row's documents ---
 
-# holds <file> <text>: the file holds the text.
-holds() { [[ $(<"$1") == *"$2"* ]]; }
+# says FILE TERM...: one sentence or table row of FILE holds every TERM, a
+# Python regex. Emphasis, code marks and line wraps do not count.
+says() {
+	python3 - "$@" <<'EOF'
+import re, sys
+text = re.sub(r"[*`]", "", open(sys.argv[1], encoding="utf-8").read())
+units = []
+for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-|#>]|[0-9]+\. |[A-Z]+ = ))", text):
+    flat = " ".join(block.split())
+    units += [flat] if flat.startswith("|") else re.split(r"(?:(?<=[.!?])|(?<=[.!?]\)))\s+(?=[A-Z(\[])", flat)
+sys.exit(not any(all(re.search(t, u) for t in sys.argv[2:]) for u in units))
+EOF
+}
 
-ROW='| system-manager-config | '
-expect "SPEC.md: the row is there" holds "$SPEC" "$ROW"
-for s in "The configuration of NXP's System Manager on the Cortex-M33, which stays NXP's code." \
-	"The configuration change is approved after the survey of #167 (owner rulings 1243 and 1244): it follows that survey." \
-	"It gives the Cortex-M7 firmware of trusted-firmware's \`imx95\` row its clocks, power and resources through SCMI, and the power domains and PHYs that \`hsm-self-defence\` acts on." \
-	"The System Manager's documentation and IMX95RM are not in [references/](references/README.md) and are listed as missing." \
-	"[system-manager-config/architecture.md](system-manager-config/architecture.md)"; do
-	expect "SPEC.md: the row says: ${s:0:60}" holds "$SPEC" "$s"
-done
+# reversed FILE MARK WORD: a scratch copy of FILE with every MARK now WORD.
+reversed() {
+	local out
+	out=$(mktemp "$TMP_ROOT/page.XXXXXX")
+	python3 - "$1" "$2" "$3" >"$out" <<'EOF'
+import re, sys
+sys.stdout.write(re.sub(sys.argv[2], sys.argv[3], open(sys.argv[1], encoding="utf-8").read()))
+EOF
+	echo "$out"
+}
 
-expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
-	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
-expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
-	"The configuration change is approved by the owner and follows the review of #167"
-expect "architecture.md: the four deltas are the accepted configuration" holds "$ARCH" \
-	"are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1"
-expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
-	"its clocks, power and resources through SCMI"
-expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
-	"acts through the System Manager on power domains and PHYs"
-expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
-	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
-expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
-	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM is held" holds "$ARCH" "- IMX95RM: held"
-expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
-	"are now
-  recorded in [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
-expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
+# mark NAME FILE MARK WORD TERM...: FILE says TERM... with MARK in the same
+# sentence, and the copy that says WORD for MARK does not.
+mark() {
+	local name=$1 file=$2 mark=$3 word=$4 copy
+	shift 4
+	expect "$name" says "$file" "$mark" "$@"
+	copy=$(reversed "$file" "$mark" "$word")
+	expect "negative: $name: the copy still has the sentence" says "$copy" "$word" "$@"
+	run says "$copy" "$mark" "$@"
+	check "negative: $name: '$word' instead is noticed" 1
+}
 
-# Negative: the document check sees a dropped IMX95RM held entry.
-cp "$ARCH" "$TMP_ROOT/arch.md"
-body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM: held/- (dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM: held"
-check "negative: an architecture.md without the IMX95RM held entry fails the check" 1
+# The Requirements cell of the SPEC row, one sentence per unit.
+ROW="$TMP_ROOT/spec-row.md"
+python3 - "$SPEC" >"$ROW" <<'EOF'
+import sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    if cells[0] == "system-manager-config":
+        print(cells[2] + "\n\n" + cells[3])
+EOF
+expect "SPEC.md: the row is there" test -s "$ROW"
+mark "SPEC.md: the System Manager stays NXP's code" "$ROW" "\bNXP's code" "this project's code" 'Cortex-M33'
+mark "SPEC.md: the M7 gets its clocks, power and resources through SCMI" "$ROW" '\bSCMI\b' registers \
+	'Cortex-M7' 'clocks' 'power' 'resources'
+mark "SPEC.md: the M7 gets the power domains and PHYs hsm-self-defence acts on" "$ROW" '\bpower domains and PHYs' fuses \
+	'Cortex-M7' 'hsm-self-defence'
+mark "SPEC.md: the System Manager's documentation is missing" "$ROW" '\bmissing\b' held "System Manager('s)? documentation"
+mark "SPEC.md: the row links its document" "$ROW" 'system-manager-config/architecture\.md' none.md '\]\('
 
-# Negative: the document check sees a dropped System Manager documentation Missing entry.
-cp "$ARCH" "$TMP_ROOT/arch.md"
-body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- The System Manager documentation:/- (dropped):}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- The System Manager documentation:"
-check "negative: an architecture.md without the System Manager documentation under Missing fails the check" 1
+mark "architecture.md: the System Manager stays NXP's code" "$ARCH" "\bNXP's code" "this project's code" 'Cortex-M33'
+mark "architecture.md: the configuration has the four patches applied" "$ARCH" '\bapplied\b' dropped \
+	'0001 to 0004' '[Cc]onfiguration'
+mark "architecture.md: the M7's clocks, power and resources through SCMI" "$ARCH" 'through\s+SCMI\b' 'through registers' \
+	'Cortex-M7' 'clocks' 'power' 'resources'
+mark "architecture.md: hsm-self-defence acts on power domains and PHYs through the System Manager" "$ARCH" \
+	'through\s+the\s+System\s+Manager\b' directly 'hsm-self-defence' 'power domains' 'PHYs'
+mark "architecture.md: the grants are the committed allowlist" "$ARCH" '\(\.\./\.\./system-manager/m7-grants\.txt\)' '(none.txt)' 'M7'
+mark "architecture.md: IMX95RM is held" "$ARCH" '(?<!not )\bheld\b' 'not held' 'IMX95RM'
+mark "architecture.md: the power-domain facts are in the power-domain map" "$ARCH" '\(power-domain-map\.md\)' '(none.md)' '[Pp]ower-domain facts'
+mark "architecture.md: on tamper the M7 shuts the AP LM down through LMM, a system shutdown is the fallback" "$ARCH" \
+	'\bfallback\b' 'first step' 'hsm-self-defence' 'LMM' 'SYS ALL'
+mark "architecture.md: the M7 holds no grant on the network's power domain or a PHY" "$ARCH" \
+	'\bno\s+(?:M7\s+)?grant\b' 'a grant' 'hsm-self-defence' 'PD_NETC' 'PHY'
 
-# The power-domain map's page: what switching NETC off cuts and what it does
-# not, with cites, and no decision on owner question 1.
+# The Missing section alone.
+MISSING="$TMP_ROOT/missing.md"
+python3 - "$ARCH" >"$MISSING" <<'EOF'
+import re, sys
+found = re.search(r"^## Missing\n(.*?)(?=^## |\Z)", open(sys.argv[1], encoding="utf-8").read(), re.M | re.S)
+print(found.group(1) if found else "")
+EOF
+mark "architecture.md: the System Manager documentation is under Missing" "$MISSING" 'System\s+Manager\s+documentation' 'other notes' '^- '
+
+mark "references/README.md: IMX95RM is listed" "$REFS" '\bIMX95RM\b' IMX95XX '^\| IMX95(RM|XX)\b'
+mark "references/README.md: the System Manager documentation is listed" "$REFS" 'System Manager documentation' 'other notes' \
+	'^\| (System Manager documentation|other notes)'
+
+# The power-domain map's page: what switching NETC off cuts and what it does not.
 PDMAP="$ROOT/docs/system-manager-config/power-domain-map.md"
-for s in "**18 NETC**, \`PD_NETC\`, off." \
-	"## Powering NETC off: what it cuts and what it does not" \
-	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail (IMX95RM), so switching the
-    slice off does not remove that supply." \
-	"Its individual reset, IRST_0, belongs to the NETC slice (IMX95RM)" \
-	"is an open owner question
-and is not decided here"; do
-	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
-done
-# Negative: a page that drops the VDD_ETH fact fails the check.
-body=$(<"$PDMAP")
-printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"
-run holds "$TMP_ROOT/pdmap.md" "runs from its own VDD_ETH rail"
-check "negative: a power-domain-map.md without the VDD_ETH fact fails the check" 1
-
-# The hsm-self-defence shutdown path, the owner's answer to Q4 and Q5.
-SHUTDOWN="The \`hsm-self-defence\` shutdown path is the owner's answer to Q4 and Q5"
-expect "architecture.md: the hsm-self-defence shutdown path is the owner's answer" holds "$ARCH" "$SHUTDOWN"
-# Negative: an architecture.md without the shutdown path fails the check.
-body=$(<"$ARCH")
-printf '%s\n' "${body//"$SHUTDOWN"/(dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "$SHUTDOWN"
-check "negative: an architecture.md without the hsm-self-defence shutdown path fails the check" 1
+mark "power-domain-map.md: NETC is the domain switched off" "$PDMAP" '\boff\b' on '18 NETC' 'PD_NETC'
+mark "power-domain-map.md: the SerDes PHY has its own rail" "$PDMAP" '\bVDD_ETH\b' PD_NETC '\bSerDes PHY\b' '\brail\b'
+mark "power-domain-map.md: switching NETC off does not remove the SerDes PHY's supply" "$PDMAP" \
+	'does\s+not\s+remove' removes 'SerDes PHY' 'supply'
+mark "power-domain-map.md: the PHY/PCS reset belongs to the NETC slice" "$PDMAP" '\bIRST_0\b' IRST_9 'NETC'
 
 finish

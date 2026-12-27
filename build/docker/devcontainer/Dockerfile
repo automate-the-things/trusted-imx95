@@ -11,7 +11,7 @@
 # CST_PATH at build time and never enters the image (docs/references/README.md
 # §The Code Signing Tool in the build).
 
-ARG ALPINE_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ARG ALPINE_IMAGE=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # The secure-world stage's glibc base (below). Must equal scripts/tool-pins.sh's
 # SW_PYTHON_VERSION@SW_PYTHON_DIGEST, which `make build` checks.
 ARG SW_IMAGE=python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
@@ -46,8 +46,8 @@ RUN sh /pins/fetch-tools.sh /pins/tool-pins.sh /out/bin
 FROM ${GO_IMAGE} AS gosec
 ARG GOSEC_VERSION=2.30.0
 ARG GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
-ARG GOSEC_XNET_VERSION=v0.63.0
-ARG GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
+ARG GOSEC_XNET_VERSION=v0.64.0
+ARG GOSEC_XNET_SUM=h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
 ENV GOFLAGS=-trimpath CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out
 WORKDIR /gosec-build
 # The Go module proxy (Makefile GO_BUILD_PROXY) comes only as the BuildKit
@@ -64,11 +64,11 @@ RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
  && grep -qxF " mod github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" /tmp/gosec-version.txt \
  && grep -qxF " dep golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" /tmp/gosec-version.txt
 
-# Build-only: actionlint and gitleaks from source on the same Go, at their pins
-# in scripts/tool-pins.sh (SOURCE_TOOLS), with the dependencies the pins raise.
-# scripts/go-tools-build.sh fails the build unless go.sum holds every pinned
-# module sum and each built binary records every pinned module and sum. Only
-# the two binaries leave it.
+# Build-only: actionlint, gitleaks and trivy from source on the same Go, at their
+# pins in scripts/tool-pins.sh (SOURCE_TOOLS), with the dependencies the pins
+# raise. scripts/go-tools-build.sh fails the build unless go.sum holds every
+# pinned module sum and each built binary records every pinned module and sum.
+# Only the three binaries leave it.
 FROM ${GO_IMAGE} AS go-tools
 COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/
 # The Go module proxy comes as in the gosec stage: the secret, this RUN only.
@@ -115,7 +115,7 @@ ENV ELE_SRC=/opt/ele-src
 ENV REQUIRE_ELE_SRC=1
 # BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
 ENV REQUIRE_CPIO=1
-# SPSDK 3.14.1 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
+# SPSDK 3.15.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
 # the venv is built here. py3-pip is a normal package and stays in the image: the

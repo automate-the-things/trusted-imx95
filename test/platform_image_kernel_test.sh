@@ -290,7 +290,8 @@ expect "no ima_appraise boot argument in the image layer" test "$appraise_arg" -
 # The xkmsd node (issue #24, docs/plans/24.md S1): xkmsd-node.cfg builds in the
 # driver that registers hsm0_ch0 and the drivers the two 1 GbE ports need. Its
 # section of the required table and the fragment must agree both ways, and
-# every symbol is built in (=y): module support is off (hardening.cfg).
+# every symbol is built in (=y), not a module, so no driver depends on a module
+# being loaded.
 expect "the required table has one xkmsd node section" test "$xbegins" -eq 1 -a "$xends" -eq 1 -a "$xsec" -eq 0
 expect "the xkmsd node section names the enclave and the port symbols" test "${#XKMSD_REQ[@]}" -ge 5
 # The symbols the node needs by name (the per-symbol negatives below only cover

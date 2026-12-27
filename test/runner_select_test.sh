@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci.yml's preflight step `Balanced runner pool (ruling 1137)` (ci-template
+# ci.yml's preflight step `Balanced runner pool` (ci-template
 # v1.54, #159), run by the template's own tests, copied unchanged to
 # test/testdata/runner-select-tests.py. That script reads ci.yml from the
 # parent of its own directory, so it runs here on a copy laid out that way.

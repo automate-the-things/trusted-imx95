@@ -36,12 +36,12 @@ ROW_CHECK = ROOT / "scripts" / "hsm-self-defence-check.py"
 LOG_CHECK = ROOT / "scripts" / "ima-log-check.py"
 
 # The capture directory: one file per entry, the contract with the capture
-# step. Key, file name, board validation item.
+# step. Key, file name, first board validation item it serves (dmesg also
+# serves item 3).
 FILES = {
     "config": ("config", 1),
     "dmesg": ("dmesg", 2),
     "policy": ("policy", 3),
-    "journal": ("journal", 3),
     "ascii": ("ascii_runtime_measurements", 4),
     "binary": ("binary_runtime_measurements", 4),
     "pcr10-sha1": ("pcr10-sha1", 4),
@@ -61,11 +61,15 @@ FUSE_FORM = "word <n>: 0x<8 hex digits>"
 # (ima.md, "Init order") logs this when IMA finds no TPM.
 BYPASS = "No TPM chip found, activating TPM-bypass!"
 KERNEL_IMA_TPM = re.compile(r"\b(?:ima|tpm)", re.IGNORECASE)
-# PID 1's line after it wrote the policy (systemd src/core/ima-setup.c). The
-# pinned systemd source could not be read where this check was written, so the
-# text is unconfirmed: a journal without it makes the check UNKNOWN, not FAIL.
+# PID 1's line after it wrote the policy (systemd src/core/ima-setup.c). PID 1
+# does this before journald runs, so the line is in the kernel log. The pinned
+# systemd source could not be read where this check was written, so the text is
+# unconfirmed: a dmesg without it makes the check UNKNOWN, not FAIL.
 POLICY_PATH = "/etc/ima/ima-policy"
 POLICY_LOADED = "loaded the IMA custom policy " + POLICY_PATH
+# One hook, two names: a policy may say FILE_MMAP, the kernel reads it back as
+# MMAP_CHECK. No other name is treated as an alias here.
+MMAP_ALIAS, MMAP_HOOK = "func=FILE_MMAP", "func=MMAP_CHECK"
 REQUIRED = ("/usr/bin/xkmsd", "/etc/xkms/xkmsd.yaml")
 LAST_LINE = re.compile(r": (OK|FAIL) \((?:\d+ failed, )?(\d+) entries, replay ([0-9a-f]+)\)$")
 CONFIG_SET = re.compile(r"^CONFIG_(\w+)=(.*)$")
@@ -203,17 +207,22 @@ def check_dmesg(capture, extra):
     raise Failed(f"no '{BYPASS}'; the kernel's IMA and TPM lines follow")
 
 
+def same_hook(rule):
+    """The rule with the mmap hook under the name the kernel prints."""
+    return " ".join(MMAP_HOOK if w == MMAP_ALIAS else w for w in rule.split())
+
+
 def check_policy(capture, extra):
     want = [" ".join(w) for w in (l.split("#", 1)[0].split() for l in repo_lines(POLICY)) if w]
     got = [" ".join(l.split()) for l in read_text(capture, "policy") if l.strip()]
-    if got != want:
+    if [same_hook(r) for r in got] != [same_hook(r) for r in want]:
         extra.extend(f"  want: {r}" for r in want)
         extra.extend(f"  got:  {r}" for r in got)
         raise Failed(f"{len(got)} rules read back, not the {len(want)} rules of ima-policy in order")
-    if not any(POLICY_LOADED in line for line in read_text(capture, "journal")):
-        raise Unknown(f"policy as ima-policy, but journal has no '{POLICY_LOADED}' "
+    if not any(POLICY_LOADED in line for line in read_text(capture, "dmesg")):
+        raise Unknown(f"policy as ima-policy, but dmesg has no '{POLICY_LOADED}' "
                       "(the line's text is unconfirmed)")
-    return f"{len(want)} rules as ima-policy; journal: '{POLICY_LOADED}'"
+    return f"{len(want)} rules as ima-policy; dmesg: '{POLICY_LOADED}'"
 
 
 def log_check(capture, extra, label, args):

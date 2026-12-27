@@ -83,6 +83,6 @@ done <"$arch"
 n=0
 for s in "${steps[@]}"; do
 	n=$((n + 1))
-	echo "step $n: $s: provisioning station only (ruling 1234)"
+	echo "step $n: $s: provisioning station only (docs/oem-key-provisioning/architecture.md)"
 done
 echo "station-preflight: dry run; it ran none of these steps, opened no device and wrote no fuse"

@@ -8,6 +8,13 @@ facts of IMX95RM Ch. 13 as docs/boot-container/boot-image.md ("Layout
 check") states them with section cites; the profile adds the boot device, its page
 size and the named known deviations of the test image.
 
+An OEM container carries one SRK table, or two: a hybrid set, the ECDSA P-384
+table first and the ML-DSA table second. `--pqc-srk-hash <hex>` gives the hash of
+the second table, and an image is either all hybrid (every OEM container has two
+tables and the option is given) or all one-table (the option is not given). A
+single ML-DSA table fails: the manual allows one, this project does not. The
+vendor container is held to neither shape.
+
 Every check prints `ok <rule> <where>` or `FAIL <rule> <where>: <why>`, where
 <where> is `c<k>/-` for container k or `c<k>/e<i>` for its image entry i. The
 last line is `rm-layout: OK ...` (exit 0) or `rm-layout: FAIL ...` (exit 1).
@@ -66,6 +73,11 @@ HASHES = {
 }
 SRK_ALGS = {0x27: "ecdsa", 0x21: "rsa", 0x22: "rsa", 0xD2: "ml-dsa"}
 ECDSA_COORD = {1: 32, 2: 48, 3: 66}  # P-256, P-384, P-521
+ECDSA_P384 = 2
+# The parameter-set byte of an ML-DSA SRK record -> (name, signature length of FIPS 204).
+# The two sets are the ones the pinned SPSDK (3.15.0) writes in an SRK record.
+MLDSA_PARAMS = {9: ("ML-DSA-65", 3309), 10: ("ML-DSA-87", 4627)}
+SIG_HEADER = 8  # the header of one signature container, before the signature bytes
 
 # M7 TCM (IMX95RM §3.2): 256 KB ITCM and
 # 256 KB DTCM by default; the M33 sees the ITCM at 0x303C0000 (secure alias) and the
@@ -199,6 +211,7 @@ class Container:
         self.length = 0
         self.srk_set = 0
         self.srk_sel = 0
+        self.oem_srk = True  # any set but the vendor's: held to the OEM table shapes
         self.entries = []  # (index, type, core, load, entry, abs offset, size)
         self.kind = "oem"
 
@@ -246,25 +259,64 @@ def part_header(d, o, tag_first):
     return d[o + 3], d[o], u16(d, o + 1)
 
 
-def check_srk_array(d, c, a, alen, expect_hash, r):
-    """Returns the selected SRK record's (algorithm, curve) or None."""
+def check_table_shape(c, tables, r):
+    """The algorithms an OEM container's SRK tables may hold: one table of one algorithm
+    that is not ML-DSA, or an ECDSA P-384 table and then an ML-DSA table. The classic key
+    before the ML-DSA one is the manual's order (IMX95RM §13.6.1). The manual allows a
+    single ML-DSA table; refusing it is this project's rule. This project also asks for
+    one algorithm in a table and for P-384 in the first of two. The limit of two tables
+    and the ML-DSA parameter sets are those of the pinned SPSDK 3.15.0.
+    `tables` holds each table's four (algorithm, curve or parameter set, flags) records."""
+    where = "c%d/-" % c.k
+    hybrid = len(tables) > 1
+
+    def rule(cond, name, why):
+        # A one-table container prints these rules only when it breaks one.
+        if hybrid or not cond:
+            r.check(cond, name, where, why)
+        return cond
+
+    rule(len(tables) <= 2, "srk-table-count", "%d SRK tables, want one or two" % len(tables))
+    for t, recs in enumerate(tables[:2]):
+        algs = [SRK_ALGS.get(rec[0], "%#x" % rec[0]) for rec in recs]
+        if not rule(len(set(algs)) == 1, "srk-table-mixed",
+                    "table %d mixes the algorithms %s, want one" % (t, ", ".join(algs))):
+            continue
+        if t == 0 and not rule(algs[0] != "ml-dsa", "srk-table-order", "table 0 is the ML-DSA table, it must be table 1"):
+            continue
+        if not hybrid:
+            continue
+        want = "ecdsa" if t == 0 else "ml-dsa"
+        if not rule(algs[0] == want, "srk-table-alg", "table %d of two holds %s records, want %s" % (t, algs[0], want)):
+            continue
+        params = [rec[1] for rec in recs]
+        if t == 0:
+            rule(set(params) == {ECDSA_P384}, "srk-table-curve",
+                 "table 0 of two has the curves %s, want P-384 (2) in every record" % params)
+        else:
+            rule(len(set(params)) == 1 and params[0] in MLDSA_PARAMS, "srk-table-param",
+                 "table 1 has the parameter sets %s, want one of ML-DSA-65 (9) or ML-DSA-87 (10) in every record" % params)
+
+
+def check_srk_array(d, c, a, alen, expect_hash, expect_pqc, r):
+    """Returns the selected SRK record's (algorithm, curve, flags) of each table read."""
     where = "c%d/-" % c.k
     tag, ver, ln = part_header(d, a, False)
     if not r.check(tag == TAG_SRK_ARRAY and ver == 0x00, "srk-array-tag", where,
                    "SRK table array tag %#x version %#x, want 0x5a 0x00" % (tag, ver)):
-        return None
+        return []
     ntab = d[a + 4]
     r.check(ntab >= 1, "srk-array-tag", where, "SRK table array holds no table")
     p = a + 8
-    selected = None
+    tables = []
     for t in range(ntab):
         if p + 4 > a + alen:
             r.fail("srk-array-length", where, "SRK table %d starts past the array" % t)
-            return None
+            return []
         ttag, tver, tlen = part_header(d, p, True)
         if not r.check(ttag == TAG_SRK_TABLE and tver == 0x43, "srk-table-tag", where,
                        "SRK table %d tag %#x version %#x, want 0xd7 0x43" % (t, ttag, tver)):
-            return None
+            return []
         q, recs = p + 4, []
         for j in range(4):
             rtag, alg, rlen = part_header(d, q, True)
@@ -272,7 +324,7 @@ def check_srk_array(d, c, a, alen, expect_hash, r):
             ok = rtag == TAG_SRK_RECORD and rlen >= 12
             r.check(ok, "srk-record-tag", where, "table %d record %d tag %#x length %d, want 0xe1" % (t, j, rtag, rlen))
             if not ok:
-                return None
+                return []
             r.check(alg in SRK_ALGS, "srk-record-alg", where, "table %d record %d algorithm %#x" % (t, j, alg))
             if SRK_ALGS.get(alg) == "ecdsa":
                 r.check(d[q + 5] in ECDSA_COORD, "srk-record-curve", where,
@@ -288,7 +340,16 @@ def check_srk_array(d, c, a, alen, expect_hash, r):
             else:
                 r.check(got == expect_hash, "srk-hash", where,
                         "SHA-512 of the SRK table is %s, expected %s" % (got, expect_hash))
-            selected = recs[c.srk_sel] if c.srk_sel < 4 else None
+        elif t == 1 and c.oem_srk:
+            # The PQC SRK hash is the SHA-512 of the whole second SRK table, its header and
+            # its records. The SRK data that follows is not part of the table and is not
+            # hashed (IMX95RM §13.6.1.1, §13.6.1.3; the hash fuses are in §13.6.1.5). The
+            # pinned SPSDK 3.15.0 computes the same value; not confirmed on a board.
+            got = hashlib.sha512(d[p:p + tlen]).hexdigest()
+            r.check(got == expect_pqc, "pqc-srk-hash", where,
+                    "two SRK tables, no --pqc-srk-hash to check the second against" if expect_pqc is None
+                    else "SHA-512 of the second SRK table is %s, expected %s" % (got, expect_pqc))
+        tables.append(recs)
         p += tlen
         dtag, dver, dlen = part_header(d, p, False)
         r.check(dtag == TAG_SRK_DATA and dver == 0x00 and dlen >= 8, "srk-data-tag", where,
@@ -297,10 +358,40 @@ def check_srk_array(d, c, a, alen, expect_hash, r):
                 "SRK data names key %d, the flags select %d" % (d[p + 4], c.srk_sel))
         p += max(dlen, 8)
     r.check(p - a == alen, "srk-array-length", where, "array length %d, its tables and data end at %d" % (alen, p - a))
-    return selected
+    if c.oem_srk:
+        check_table_shape(c, tables, r)
+        if ntab == 1 and expect_pqc is not None:
+            r.fail("pqc-srk-hash", where, "one SRK table, but --pqc-srk-hash names a second")
+    return [recs[c.srk_sel] for recs in tables]
 
 
-def check_sigblk(d, c, sigoff, expect_hash, r):
+def signature_lengths(d, at, end, ntab):
+    """The lengths of the signature containers at `at`: the first, and for two SRK tables
+    the second when its header is there. The signature block holds one signature offset
+    (IMX95RM §13.6), and there are as many signatures as tables, the classic key's first
+    (IMX95RM §13.6.1). The manual does not state where the second one starts: that it
+    starts where the first ends, with no padding, follows the layout the pinned SPSDK
+    3.15.0 writes and reads for this chip."""
+    lens = [u16(d, at + 1)]
+    second = at + lens[0]
+    if ntab >= 2 and lens[0] >= SIG_HEADER and second + SIG_HEADER <= end:
+        tag, ver, ln = part_header(d, second, False)
+        if tag == TAG_SIGNATURE and ver == 0x00 and ln >= SIG_HEADER:
+            lens.append(ln)
+    return lens
+
+
+def want_signature(rec):
+    """(length, text) of the signature container the SRK record calls for, or None."""
+    alg = SRK_ALGS.get(rec[0])
+    if alg == "ecdsa" and rec[1] in ECDSA_COORD:
+        return SIG_HEADER + 2 * ECDSA_COORD[rec[1]], "r then s for curve %d" % rec[1]
+    if alg == "ml-dsa" and rec[1] in MLDSA_PARAMS:
+        return SIG_HEADER + MLDSA_PARAMS[rec[1]][1], MLDSA_PARAMS[rec[1]][0]
+    return None
+
+
+def check_sigblk(d, c, sigoff, expect_hash, expect_pqc, r):
     where = "c%d/-" % c.k
     sb = c.start + sigoff
     if sb + 16 > len(d):
@@ -327,6 +418,8 @@ def check_sigblk(d, c, sigoff, expect_hash, r):
             r.deviate("sig-align-4", "sigblk-align", where, "signature at %#x in the signature block" % o)
         else:
             r.fail("sigblk-align", where, "%s at %#x is not on an 8-byte boundary" % (n, o))
+    ntab = d[sb + srk + 4] if sb + srk + 4 < len(d) else 0
+    siglens = signature_lengths(d, sb + sig, min(sb + sblen, len(d)), ntab)
     # Each part's length, its bounds and the zero padding up to the next part.
     end = 16
     for n, o in parts:
@@ -336,21 +429,28 @@ def check_sigblk(d, c, sigoff, expect_hash, r):
             return
         if any(d[sb + end:sb + o]):
             r.fail("sigblk-padding", where, "non-zero bytes between %#x and the %s at %#x" % (end, n, o))
-        plen = u16(d, sb + o + 1)
+        plen = sum(siglens) if n == "signature" else u16(d, sb + o + 1)
         if not r.check(o + plen <= sblen, "sigblk-bounds", where,
                        "%s %#x+%#x past the signature block (%#x)" % (n, o, plen, sblen)):
             return
         end = o + plen
     if any(d[sb + end:sb + sblen]):
         r.fail("sigblk-padding", where, "non-zero bytes after the last part, %#x..%#x" % (end, sblen))
-    selected = check_srk_array(d, c, sb + srk, u16(d, sb + srk + 1), expect_hash, r)
+    selected = check_srk_array(d, c, sb + srk, u16(d, sb + srk + 1), expect_hash, expect_pqc, r)
     stag, sver, slen = part_header(d, sb + sig, False)
     r.check(stag == TAG_SIGNATURE and sver == 0x00, "signature-tag", where,
             "signature tag %#x version %#x, want 0xd8 0x00" % (stag, sver))
-    if selected and SRK_ALGS.get(selected[0]) == "ecdsa" and selected[1] in ECDSA_COORD:
-        want = 8 + 2 * ECDSA_COORD[selected[1]]
-        r.check(slen == want, "signature-length", where,
-                "ECDSA signature length %d, want %d (r then s for curve %d)" % (slen, want, selected[1]))
+    if selected and SRK_ALGS.get(selected[0][0]) == "ecdsa" and selected[0][1] in ECDSA_COORD:
+        want, text = want_signature(selected[0])
+        r.check(slen == want, "signature-length", where, "ECDSA signature length %d, want %d (%s)" % (slen, want, text))
+    if len(selected) == 2 and c.oem_srk:
+        # The signature part of a hybrid container is one signature of each table.
+        want = want_signature(selected[1])
+        if len(siglens) < 2:
+            r.fail("signature-length", where, "two SRK tables, but the signature part holds one signature (%d bytes)" % slen)
+        elif want is not None:
+            r.check(siglens[1] == want[0], "signature-length", where,
+                    "second signature length %d, want %d (%s)" % (siglens[1], want[0], want[1]))
 
 
 def check_container(d, start, k, prof, expect_hash, r):
@@ -363,6 +463,7 @@ def check_container(d, start, k, prof, expect_hash, r):
     r.check(c.length > ARRAY_START and start + c.length <= len(d), "header-length", where,
             "length %#x runs past the file or holds no image array" % c.length)
     c.srk_set, c.srk_sel = flags & 0xF, (flags >> 4) & 0x3
+    c.oem_srk = c.srk_set != 1
     r.check(c.srk_set in SRK_SETS, "flags-srk-set", where, "SRK set %d is not 0-4" % c.srk_set)
     r.check(flags & FLAGS_RESERVED == 0, "flags-reserved", where,
             "flags %#x set reserved bits %#x" % (flags, flags & FLAGS_RESERVED))
@@ -382,7 +483,7 @@ def check_container(d, start, k, prof, expect_hash, r):
     check_entries(d, c, n, sigoff, r)
     if sigoff < c.length:
         # SRK set 1 is the vendor (NXP) set, checked against its own anchor.
-        check_sigblk(d, c, sigoff, expect_hash[1] if c.srk_set == 1 else expect_hash[0], r)
+        check_sigblk(d, c, sigoff, expect_hash[0] if c.oem_srk else expect_hash[1], expect_hash[2], r)
     types = {e[1] for e in c.entries}
     if types and types <= {TYPE_ELE_FW}:
         c.kind = "ele"
@@ -555,6 +656,8 @@ def main():
     ap.add_argument("--profile", required=True, help="boot device, page size and the known-deviation list")
     ap.add_argument("--srk-hash", required=True, help="the SRK table hash srk-hash.py prints (hex)")
     ap.add_argument("--nxp-srk-hash", help="the vendor (SRK set 1) table hash, hex; needed when a container is on set 1")
+    ap.add_argument("--pqc-srk-hash", help="the hash of the second (ML-DSA) SRK table of the OEM containers, SHA-512 in hex; "
+                    "needed when they carry two tables, refused when they carry one")
     ap.add_argument("--offset", default="0", help="file offset of the first container (default 0)")
     ap.add_argument("--reference", help="the unsigned container file the Yocto build assembled; the image must hold "
                     "the same containers and entries (type, core, load, entry) unless the profile names a difference")
@@ -572,6 +675,13 @@ def main():
             r.fail("nxp-srk-hash", "-", "--nxp-srk-hash is not a SHA-512 in hex")
         elif nxp == expect:
             r.fail("nxp-srk-hash", "-", "--nxp-srk-hash equals --srk-hash: the OEM anchor must never accept a vendor container")
+    pqc = None
+    if args.pqc_srk_hash is not None:
+        pqc = args.pqc_srk_hash.strip().lower()
+        if len(pqc) != 128 or any(ch not in "0123456789abcdef" for ch in pqc):
+            r.fail("pqc-srk-hash", "-", "--pqc-srk-hash is not a SHA-512 in hex")
+        elif pqc in (expect, nxp):
+            r.fail("pqc-srk-hash", "-", "--pqc-srk-hash equals another anchor: each SRK table has its own hash")
     try:
         d = open(args.image, "rb").read()
         start = int(args.offset, 0)
@@ -592,7 +702,7 @@ def main():
     while cur + ARRAY_START <= first_payload:
         if cs and d[cur + 3] != TAG_CONTAINER:
             break
-        cs.append(check_container(d, cur, len(cs), prof, (expect, nxp), r))
+        cs.append(check_container(d, cur, len(cs), prof, (expect, nxp, pqc), r))
         first_payload = min([first_payload] + [e[5] for e in cs[-1].entries if e[6] > 0])
         if cs[-1].length <= ARRAY_START:
             break

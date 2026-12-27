@@ -329,6 +329,129 @@ check "FTPM_NV=rpmb from the environment on the REE FS set: nv-protection FAIL" 
 run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$FIX/good" FTPM_NV=bogus
 check "make ftpm-capture-check FTPM_NV=bogus: exit 2" 2 "--nv needs reefs or rpmb"
 
+# --- An image that measures its boot (--measured-boot on): pcr-measured takes
+# the place of pcr-unextended, and measured-boot-level reads the image's
+# statement. The captures are made here from the good set.
+OFF_LINE='ftpm-measured-boot: off'
+ON_LINE='ftpm-measured-boot: on'
+
+# measured_verdicts <name> <rc> <pcr check> <its status> <level status>: the last
+# run exited <rc> and printed ten lines, PASS for each check but the two given.
+measured_verdicts() {
+	local name=$1 rc=$2 pcr=$3 i want lines=()
+	expect_rc "$name" "$rc" || return 0
+	mapfile -t lines < <(printf '%s\n' "$OUT")
+	if [ "${#lines[@]}" -ne 10 ]; then
+		fail "$name" "${#lines[@]} lines, want 10; output: $OUT"
+		return 0
+	fi
+	for i in 0 1 2 3 4 5 6 7 8 9; do
+		case $i in
+		6) want="$4 $pcr: " ;;
+		9) want="$5 measured-boot-level: " ;;
+		*) want="PASS ${CHECKS[$i]}: " ;;
+		esac
+		if [[ "${lines[$i]}" != "$want"* ]]; then
+			fail "$name" "line $((i + 1)) is '${lines[$i]}', want '$want...'"
+			return 0
+		fi
+	done
+	pass "$name"
+}
+
+# extend_pcr <dir> <pcr>...: give each PCR of the capture a value other than reset.
+extend_pcr() {
+	local d=$1 text line pcr
+	shift
+	text=$(<"$d/pcr-values.txt")
+	while IFS= read -r line; do
+		for pcr in "$@"; do
+			[[ "$line" =~ ^[[:space:]]+${pcr}[[:space:]]*: ]] && line="${line%%0x*}0x$(printf 'A5%.0s' {1..32})"
+		done
+		printf '%s\n' "$line"
+	done <<<"$text" >"$d/pcr-values.txt"
+}
+
+m=$(copy_set good); extend_pcr "$m" 0 4; printf '%s\n' "$ON_LINE" >"$m/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$m"
+measured_verdicts "measuring image, --measured-boot on: every check PASS" 0 pcr-measured PASS PASS
+check "pcr-measured PASS names the PCRs and the check that judges them" 0 \
+	"PASS pcr-measured: PCR 0, 4 extended; make measured-boot-check judges the values" \
+	"PASS measured-boot-level: measured-boot-level.txt states '$ON_LINE'"
+run "${CHECK[@]}" "$m"
+measured_verdicts "measuring image without the option: both checks FAIL" 1 pcr-unextended FAIL FAIL
+check "measured-boot-level FAIL names both statements" 1 \
+	"FAIL measured-boot-level: measured-boot-level.txt states '$ON_LINE', expected '$OFF_LINE'"
+d=$(copy_set good); printf '%s\n' "$ON_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "every PCR at reset with --measured-boot on: pcr-measured FAIL" 1 pcr-measured FAIL PASS
+run "${CHECK[@]}" "$d"
+measured_verdicts "statement on, PCRs at reset, no option: measured-boot-level FAIL" 1 pcr-unextended PASS FAIL
+d=$(copy_set good); extend_pcr "$d" 16; printf '%s\n' "$ON_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "only PCR 16 extended with --measured-boot on: PASS" 0 pcr-measured PASS PASS
+d=$(copy_set good); extend_pcr "$d" 23; printf '%s\n' "$ON_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "only PCR 23 extended with --measured-boot on: pcr-measured FAIL" 1 pcr-measured FAIL PASS
+d=$(copy_set good); extend_pcr "$d" 0; printf '%s\n' "$OFF_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "statement off with --measured-boot on: measured-boot-level FAIL" 1 pcr-measured PASS FAIL
+d=$(copy_set good); extend_pcr "$d" 0
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "missing statement with --measured-boot on: measured-boot-level UNKNOWN" 1 pcr-measured PASS UNKNOWN
+check "missing statement: names the file" 1 "UNKNOWN measured-boot-level: measured-boot-level.txt is missing"
+d=$(copy_set good); rm "$d/pcr-values.txt"; printf '%s\n' "$ON_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" --measured-boot on "$d"
+measured_verdicts "missing pcr-values.txt with --measured-boot on: pcr-measured UNKNOWN" 1 pcr-measured UNKNOWN PASS
+d=$(copy_set good); printf '%s\n' "$OFF_LINE" >"$d/measured-boot-level.txt"
+run "${CHECK[@]}" "$d"
+measured_verdicts "statement off without the option: every check PASS" 0 pcr-unextended PASS PASS
+run "${CHECK[@]}" --measured-boot off "$d"
+measured_verdicts "statement off with --measured-boot off: every check PASS" 0 pcr-unextended PASS PASS
+run "${CHECK[@]}" --measured-boot off "$FIX/good"
+verdicts "--measured-boot off and no statement: the nine checks PASS" 0 PASS PASS PASS PASS PASS PASS PASS PASS PASS
+
+# A statement that is not one of the two lines is UNKNOWN in both modes.
+for bad in '' "$ON_LINE" "$ON_LINE"$'\n'"$ON_LINE"$'\n' "$ON_LINE"$'\n'"$OFF_LINE"$'\n' "$OFF_LINE "$'\n' \
+	$'ftpm-measured-boot: yes\n' $'cat: ftpm-measured-boot: No such file or directory\n' $'\377\n'; do
+	printf '%s' "$bad" >"$m/measured-boot-level.txt"
+	run "${CHECK[@]}" --measured-boot on "$m"
+	measured_verdicts "statement $(printf '%q' "$bad") with --measured-boot on: UNKNOWN" 1 pcr-measured PASS UNKNOWN
+	printf '%s' "$bad" >"$d/measured-boot-level.txt"
+	run "${CHECK[@]}" "$d"
+	measured_verdicts "statement $(printf '%q' "$bad") without the option: UNKNOWN" 1 pcr-unextended PASS UNKNOWN
+done
+rm "$d/measured-boot-level.txt"; ln -s absent "$d/measured-boot-level.txt"
+run "${CHECK[@]}" "$d"
+measured_verdicts "statement a dangling link without the option: UNKNOWN" 1 pcr-unextended PASS UNKNOWN
+
+for bad in yes ON ""; do
+	run "${CHECK[@]}" --measured-boot "$bad" "$FIX/good"
+	check "--measured-boot '$bad': exit 2" 2 "--measured-boot needs off or on"
+done
+run "${CHECK[@]}" "$FIX/good" --measured-boot
+check "--measured-boot with no value: exit 2" 2 "--measured-boot needs off or on"
+
+printf '%s\n' "$ON_LINE" >"$m/measured-boot-level.txt"
+run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$m" FTPM_MEASURED_BOOT=on
+measured_verdicts "make ftpm-capture-check FTPM_MEASURED_BOOT=on: exit 0" 0 pcr-measured PASS PASS
+run env FTPM_MEASURED_BOOT=on make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$m"
+measured_verdicts "FTPM_MEASURED_BOOT=on from the environment: exit 0" 0 pcr-measured PASS PASS
+run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$m"
+check "make ftpm-capture-check on the measuring image without FTPM_MEASURED_BOOT: fails" nonzero \
+	"FAIL pcr-unextended:" "FAIL measured-boot-level:"
+cp "$FIX/nv-level-rpmb/nv-level.txt" "$m/nv-level.txt"
+run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$m" FTPM_NV=rpmb FTPM_MEASURED_BOOT=on
+measured_verdicts "make ftpm-capture-check with FTPM_NV=rpmb and FTPM_MEASURED_BOOT=on: exit 0" 0 pcr-measured PASS PASS
+# shellcheck disable=SC2016 # the dollar sign is the case: it must reach the script as text
+run env FTPM_MEASURED_BOOT='$(touch '"$TMP_ROOT"'/ran)' make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$m"
+check "FTPM_MEASURED_BOOT holding a shell command: exit 2" 2 "--measured-boot needs off or on"
+if [ -e "$TMP_ROOT/ran" ]; then
+	fail "FTPM_MEASURED_BOOT holding a shell command: not run" "the command ran"
+else
+	pass "FTPM_MEASURED_BOOT holding a shell command: not run"
+fi
+
 # --- The make help line names every check the script runs, in its order.
 # The names come from the script's checks tuple, so a check added there and
 # not to the help line fails here.
@@ -359,6 +482,11 @@ else
 		fail "make help line names every check in order" "it no longer says host-side, no TPM"
 	else
 		pass "make help line names every check in order"
+	fi
+	if [[ "$help" == *FTPM_MEASURED_BOOT=on*pcr-measured*measured-boot-level* ]]; then
+		pass "make help line names the measured boot option and its checks"
+	else
+		fail "make help line names the measured boot option and its checks" "got: $help"
 	fi
 fi
 

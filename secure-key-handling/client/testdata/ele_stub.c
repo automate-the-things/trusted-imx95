@@ -51,8 +51,8 @@ static int stub_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *
 	return 0;
 }
 
-/* Data storage: one object in memory. Fails closed on a set fail flag, a
- * length over ELE_DATA_MAX, an unknown id or a short buffer. */
+/* Data storage: one object in memory. A store fails on the fail flag, no data
+ * or a length over ELE_DATA_MAX, and replaces the object under any id. */
 static int stub_data_store(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
 			   struct ele_ack *ack)
 {
@@ -68,6 +68,8 @@ static int stub_data_store(void *ctx, uint32_t flags, uint32_t data_id, const ui
 	return 0;
 }
 
+/* A retrieve fails on the fail flag, an empty store or an unknown id. A short
+ * buffer is not refused: it gets what fits and the object's full length. */
 static int stub_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len)
 {
 	struct ele_stub *s = ctx;
@@ -87,7 +89,7 @@ static int stub_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t 
 static int stub_pubkey(void *ctx, const struct ele_key_params *kp, uint32_t key_id, uint8_t *out, size_t *out_len)
 {
 	struct ele_stub *s = ctx;
-	size_t i, n = kp && kp->listed ? 2u * (((size_t)kp->bits + 7u) / 8u) : 0;
+	size_t i, n = ele_pub_len(kp);
 
 	if (s->fail || n == 0 || key_id == 0 || key_id > s->next_id || *out_len < n)
 		return -1;

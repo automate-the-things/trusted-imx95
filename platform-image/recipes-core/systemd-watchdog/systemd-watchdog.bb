@@ -6,8 +6,8 @@
 # docs/platform-image/build.md, "Hardware watchdog"); this recipe changes no
 # System Manager configuration and no fuse.
 SUMMARY = "systemd drop-in arming the hardware watchdog"
-# MISSING: no license is chosen for image configuration; documentation only.
-LICENSE = "CLOSED"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 SRC_URI = "file://watchdog.conf"
 S = "${UNPACKDIR}"

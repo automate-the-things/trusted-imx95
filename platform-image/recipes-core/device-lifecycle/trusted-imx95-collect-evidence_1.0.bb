@@ -9,7 +9,8 @@
 # client), so this recipe is not added to any image. Delete the file and
 # nothing else changes.
 SUMMARY = "Device-side evidence collector for endorse-01 (proposed)"
-LICENSE = "CLOSED"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 # The script comes from this repository, not from a copy: THISDIR is
 # platform-image/recipes-core/device-lifecycle, so three levels up is the

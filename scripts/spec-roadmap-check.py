@@ -1,22 +1,18 @@
 #!/usr/bin/env python3
-"""spec-roadmap-check.py v1 [DIR]: the agreement check between a project's
-docs/SPEC.md and ROADMAP.md, in CI (ci-template v1.56, the Tenant Agent's
-12:47Z order, 2026-11-22).
+"""spec-roadmap-check.py v1 [DIR]: checks that a project's docs/SPEC.md and
+ROADMAP.md agree.
 
-Copied into a repository as scripts/spec-roadmap-check.py; the lint job of
-ci.yml runs it on every pull request and push. It reads the two files from the
-checkout at DIR (default: the current directory), needs no token and no
-network, and is the token-free port of the Software Department's hand-run
-check. The rule is handbook roadmap.md §2a and project-spec.md §5: the
-features named across ROADMAP.md's Complete, Now, Next, Later and Future
-sections are exactly the features in SPEC.md's `## Features` table, each in
-the section its status names:
+It reads the two files from the checkout at DIR (default: the current
+directory) and needs no token and no network. The lint job of ci.yml runs it.
+The features named across ROADMAP.md's Complete, Now, Next, Later and Future
+sections must be exactly the features in SPEC.md's `## Features` table, each in
+a section its status allows:
 
-  shipped -> Complete; in progress -> Now or Next; planned -> Later;
-  future -> Future.
+  shipped -> Complete; in progress -> Now or Next; standing -> Now;
+  planned -> Later; future -> Future.
 
 Prints PASS, or FAIL with one ::error line per mismatch, and exits 1 on any
-mismatch or a missing file. testdata/spec-roadmap-check-tests.py holds the
+mismatch or a missing file. test/testdata/spec-roadmap-check-tests.py holds the
 cases.
 """
 import os
@@ -95,7 +91,7 @@ def main(argv):
         return 0
     print(f"spec-roadmap-check: FAIL, {len(errs)} mismatch(es)")
     for e in errs:
-        print(f"::error::SPEC/ROADMAP agreement (handbook roadmap.md §2a): {e}")
+        print(f"::error::SPEC/ROADMAP agreement: {e}")
     return 1
 
 

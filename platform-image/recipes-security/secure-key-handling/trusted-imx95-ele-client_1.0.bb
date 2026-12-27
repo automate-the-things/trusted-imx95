@@ -14,7 +14,8 @@
 # library's header paths in the sysroot, and the package name of the
 # library's storage daemon.
 SUMMARY = "ELE key-store client ele_client, linked against the image's libele_hsm (opt-in)"
-LICENSE = "CLOSED"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 # The client's own sources, from this repository, not from a copy: THISDIR is
 # platform-image/recipes-security/secure-key-handling, so three levels up is

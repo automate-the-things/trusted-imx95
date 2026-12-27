@@ -13,13 +13,17 @@ run make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: the repository keeps the hsm-device-protocol row" 0 \
 	"ok B1 row" "ok B3 no-protocol" "ok B4 owner" "hdp-boundary-check: OK (6 checks"
 
+# hdp_tree <dir>: the files the check reads, copied under <dir>.
+hdp_tree() {
+	mkdir -p "$1/docs/references" "$1/public-surface"
+	cp "$ROOT/docs/SPEC.md" "$1/docs/"
+	cp "$ROOT/docs/references/README.md" "$1/docs/references/"
+	cp -R "$ROOT/docs/hsm-device-protocol" "$1/docs/"
+	printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$1/public-surface/surfaces.lock"
+}
+
 t="$TMP_ROOT/tree"
-mkdir -p "$t/docs/references"
-cp "$ROOT/docs/SPEC.md" "$t/docs/"
-cp "$ROOT/docs/references/README.md" "$t/docs/references/"
-cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
-mkdir -p "$t/public-surface"
-printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$t/public-surface/surfaces.lock"
+hdp_tree "$t"
 printf 'syntax = "proto3";\n' >"$t/docs/hsm-device-protocol/wire.proto"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
 check "make hdp-boundary-check: a tree that defines a wire protocol breaks the row" nonzero \
@@ -33,12 +37,7 @@ HDP_MARK2="$TMP_ROOT/hdp-mark-dollar"
 export HDP_MARK HDP_MARK2
 rm -f "$HDP_MARK" "$HDP_MARK2"
 t="$TMP_ROOT/inj/a \`touch \"\$HDP_MARK\"\` \$(touch \"\$HDP_MARK2\") b"
-mkdir -p "$t/docs/references"
-cp "$ROOT/docs/SPEC.md" "$t/docs/"
-cp "$ROOT/docs/references/README.md" "$t/docs/references/"
-cp -R "$ROOT/docs/hsm-device-protocol" "$t/docs/"
-mkdir -p "$t/public-surface"
-printf 'hdp_device_side_release=none\nhdp_device_side_commit=none\n' >"$t/public-surface/surfaces.lock"
+hdp_tree "$t"
 run env HDP_TREE="$t" make -s -C "$ROOT" hdp-boundary-check
 check "make hdp-boundary-check: a tree path with a backtick, \$( ) and a space reaches the check literally" 0 \
 	"hdp-boundary-check: OK (6 checks"

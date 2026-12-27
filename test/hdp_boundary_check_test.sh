@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests of scripts/hdp-boundary-check.py: the repository keeps the
-# hsm-device-protocol row, and fixture trees that break each check (B1 to B5)
+# hsm-device-protocol row, and fixture trees that break each check (B1 to B6)
 # fail with the check named. Offline; writes only under $TMP_ROOT.
 # The recipe fixtures hold ${VAR} text that must reach the .bb file unexpanded.
 # shellcheck disable=SC2016
@@ -45,6 +45,24 @@ open(p, "w", encoding="utf-8").write(s)
 EOF
 run python3 "$CHK" "$t"
 check "B1: a row that drops go-xkms #1521 fails" 1 "FAIL B1 row" "go-xkms #1521 owns the open questions"
+
+# The row and the documents may name the open issue go-xkms#1573 instead; another number does not count.
+for n in 1573 15731; do
+	t="$TMP_ROOT/successor-$n"
+	tree "$t"
+	python3 - "$n" "$t/docs/SPEC.md" "$t"/docs/hsm-device-protocol/*.md <<'EOF'
+import re, sys
+for p in sys.argv[2:]:
+    s = open(p, encoding="utf-8").read()
+    s, n = re.subn(r"go-xkms ?#(?:1521|1573)\b", "go-xkms#" + sys.argv[1], s)
+    assert n, p
+    open(p, "w", encoding="utf-8").write(s)
+EOF
+done
+run python3 "$CHK" "$TMP_ROOT/successor-1573"
+check "B1 and B4: go-xkms#1573 in place of go-xkms #1521 passes" 0 "ok B1 row" "ok B4 owner"
+run python3 "$CHK" "$TMP_ROOT/successor-15731"
+check "B1 and B4: another issue number fails" 1 "FAIL B1 row" "FAIL B4 owner"
 
 # The ruling numbers and the issue reference are cited, but not with the statements they back.
 t="$TMP_ROOT/b1-statements"
@@ -142,6 +160,12 @@ tree "$t"
 printf '{"asyncapi": ' >"$t/device-protocol.json"
 run python3 "$CHK" "$t"
 check "B3: an unparsable JSON file is reported, not skipped" 1 "FAIL B3 no-protocol" "device-protocol.json is not parsable JSON"
+
+t="$TMP_ROOT/b3-content-not-utf8"
+tree "$t"
+printf 'name: \377\n' >"$t/ci.yaml"
+run python3 "$CHK" "$t"
+check "B3: a YAML file that is not UTF-8 is reported, not skipped" 1 "FAIL B3 no-protocol" "ci.yaml is not UTF-8 text and cannot be inspected"
 
 t="$TMP_ROOT/b3-content-ok"
 tree "$t"
@@ -406,6 +430,18 @@ run "${unreadable_chk[@]}" "$t"
 check "B4: an unreadable document subtree exits 2 and does not report success" 2 \
 	"hdp-boundary-check:" "Permission denied"
 chmod 755 "$t/docs/hsm-device-protocol/design"
+
+# A file the check needs as text that is not UTF-8 exits 2 with its path.
+t="$TMP_ROOT/spec-not-utf8"
+tree "$t"
+printf '\377\n' >>"$t/docs/SPEC.md"
+run python3 "$CHK" "$t"
+check "a SPEC that is not UTF-8 exits 2" 2 "hdp-boundary-check: $t/docs/SPEC.md: not UTF-8 text"
+
+b5_recipe not-utf8 "$tagged"'# \0377\n'
+list_pin "$t" v1.2.3 0123
+run python3 "$CHK" "$t"
+check "an image recipe that is not UTF-8 exits 2" 2 "hdp-boundary-check: $t/platform-image/recipes-xkms/xkmsd/xkmsd_git.bb: not UTF-8 text"
 
 run python3 "$CHK" "$TMP_ROOT/absent"
 check "an unreadable tree exits 2" 2 "hdp-boundary-check:"

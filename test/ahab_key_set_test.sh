@@ -5,10 +5,18 @@
 #   (a) ECDSA P-256 (one key and four), P-384 and P-521 sets print srk_type,
 #       curve, hash_type and prehash, in that order, and nothing else;
 #   (b) a mixed P-256 + P-384 set is refused by name;
-#   (c) an RSA key and an ML-DSA key (which names pq-ahab) are refused;
+#   (c) an RSA key, and an ML-DSA key without --pqc (which names --pqc), are
+#       refused;
 #   (d) a private key, PEM or DER, is refused, also inside a public set;
 #   (e) a missing file, a directory and a file that holds no key are refused;
-#   (f) no argument, or an option, is a usage error (exit 2).
+#   (f) no argument, or an option, is a usage error (exit 2);
+#   (g) four P-384 and four ML-DSA keys after --pqc print the four lines and
+#       pqc_srk_type and pqc_param, for ML-DSA-65 and ML-DSA-87;
+#   (h) a hybrid set is refused for each cause: a classical set that is not
+#       P-384, an ML-DSA key before --pqc, a key after it that is not ML-DSA
+#       (ECDSA, round-3 Dilithium, a raw key), ML-DSA-44, mixed parameter
+#       sets, a private key in either list, an unreadable file;
+#   (i) --pqc twice, or without a key on each side, is a usage error (exit 2).
 # Every refusal exits 1 with nothing on stdout and a stderr line naming the file.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -23,14 +31,23 @@ gen() { # gen <nxpcrypto key type> <name>: writes <name>.pem (private) and <name
 	"$venv/bin/nxpcrypto" key generate -k "$1" -o "$k/$2.pem" >/dev/null 2>&1 ||
 		fail "nxpcrypto key generate -k $1 failed"
 }
-gen secp256r1 p256a
-gen secp256r1 p256b
-gen secp256r1 p256c
-gen secp256r1 p256d
-gen secp384r1 p384
-gen secp521r1 p521
-gen rsa2048 rsa
-gen mldsa65 mldsa
+# genall <type>:<name>...: gen for each, four at a time; each has its own files
+genall() {
+	local spec pid pids=()
+	for spec in "$@"; do
+		(gen "${spec%%:*}" "${spec#*:}" && [ -s "$k/${spec#*:}.pub" ]) &
+		pids+=("$!")
+		if [ "${#pids[@]}" -eq 4 ]; then
+			for pid in "${pids[@]}"; do wait "$pid" || fail "key generation failed"; done
+			pids=()
+		fi
+	done
+	for pid in "${pids[@]}"; do wait "$pid" || fail "key generation failed"; done
+}
+genall secp256r1:p256a secp256r1:p256b secp256r1:p256c secp256r1:p256d \
+	secp384r1:p384 secp384r1:p384b secp384r1:p384c secp384r1:p384d \
+	secp521r1:p521 rsa2048:rsa mldsa65:mldsa mldsa65:mldsab \
+	mldsa65:mldsac mldsa65:mldsad mldsa87:mldsa87 mldsa44:mldsa44
 
 # ks <args>...: OUT holds stdout only, ERR stderr, RC the exit code.
 ks() {
@@ -88,7 +105,7 @@ refused "(b) a mixed P-256 + P-384 set is refused" "mixed set" "$k/p256a.pub" "$
 
 # (c)
 refused "(c) an RSA key is refused by name" "$k/rsa.pub" "RSA key" -- "$k/p256a.pub" "$k/rsa.pub"
-refused "(c) an ML-DSA key is refused and names pq-ahab" "$k/mldsa.pub" "ML-DSA" "pq-ahab" -- "$k/mldsa.pub"
+refused "(c) an ML-DSA key without --pqc is refused and names --pqc" "$k/mldsa.pub" "ML-DSA" "--pqc" -- "$k/mldsa.pub"
 
 # (d)
 refused "(d) a PEM private key is refused" "$k/p256a.pem" "private key" -- "$k/p256a.pem"
@@ -121,5 +138,87 @@ if [ "$RC" -eq 2 ] && [ -z "$OUT" ]; then
 else
 	fail "(f) an option (rc=$RC, want 2)"
 fi
+
+# (g)
+p384=("$k/p384.pub" "$k/p384b.pub" "$k/p384c.pub" "$k/p384d.pub")
+mldsa=("$k/mldsa.pub" "$k/mldsab.pub" "$k/mldsac.pub" "$k/mldsad.pub")
+# hybrid <name> <parameter set> <ML-DSA key>...: the four P-384 keys and these
+hybrid() {
+	local name=$1 param=$2 want
+	shift 2
+	want=$(printf '%s\n' srk_type=ecdsa curve=secp384r1 hash_type=sha384 prehash=sha384 \
+		pqc_srk_type=ml-dsa "pqc_param=$param")
+	ks "${p384[@]}" --pqc "$@"
+	if [ "$RC" -eq 0 ] && [ "$OUT" = "$want" ] && [ -z "$ERR" ]; then
+		pass "$name"
+	else
+		fail "$name (rc=$RC stdout=[$OUT] stderr=[$ERR])"
+	fi
+}
+hybrid "(g) four P-384 and four ML-DSA-65 keys print six lines" mldsa65 "${mldsa[@]}"
+hybrid "(g) an ML-DSA-87 table prints mldsa87" mldsa87 "$k/mldsa87.pub"
+
+# (h) No tool of the venv writes a round-3 Dilithium key: the files are made
+# from an ML-DSA-65 key of the same length, under the round-3 algorithm
+# identifier (dil), the draft ML-DSA identifier (draft) and none (raw).
+"$venv/bin/python" -I -c '
+import sys
+from asn1crypto import core, pem
+src, out = sys.argv[1:]
+raw = pem.unarmor(open(src, "rb").read())[2][-1952:]  # the key ends the file
+class Alg(core.Sequence):
+    _fields = [("algorithm", core.ObjectIdentifier)]
+class Info(core.Sequence):
+    _fields = [("algorithm", Alg), ("public_key", core.OctetBitString)]
+def write(name, data):
+    open(out + "/" + name, "wb").write(data)
+for name, oid in (("dil", "1.3.6.1.4.1.2.267.7.6.5"), ("draft", "1.3.6.1.4.1.2.267.12.6.5")):
+    der = Info({"algorithm": {"algorithm": oid}, "public_key": raw}).dump()
+    write(name + ".der", der)
+    write(name + ".pub", pem.armor("PUBLIC KEY", der))
+write("raw.pub", raw)
+' "$k/mldsa.pub" "$k"
+refused "(h) a P-256 classical set is refused with --pqc" "$k/p256a.pub" "secp384r1" -- \
+	"$k/p256a.pub" "$k/p256b.pub" --pqc "${mldsa[@]}"
+refused "(h) a P-521 classical set is refused with --pqc" "$k/p521.pub" "secp384r1" -- \
+	"$k/p521.pub" --pqc "${mldsa[@]}"
+refused "(h) an ML-DSA key before --pqc is refused" "$k/mldsa.pub" "ML-DSA" "--pqc" -- \
+	"$k/p384.pub" "$k/mldsa.pub" --pqc "$k/mldsab.pub"
+refused "(h) an ECDSA key after --pqc is refused" "$k/p384b.pub" "not an ML-DSA key" -- \
+	"${p384[@]}" --pqc "$k/mldsa.pub" "$k/p384b.pub"
+for f in dil.pub dil.der; do
+	refused "(h) a round-3 Dilithium key is refused ($f)" "$k/$f" "round-3 Dilithium" -- "${p384[@]}" --pqc "$k/$f"
+done
+for f in raw.pub draft.pub; do
+	refused "(h) a key that does not name ML-DSA is refused ($f)" "$k/$f" "does not name ML-DSA" -- \
+		"${p384[@]}" --pqc "$k/$f"
+done
+refused "(h) an ML-DSA-44 key is refused" "$k/mldsa44.pub" "only mldsa65 and mldsa87" -- \
+	"${p384[@]}" --pqc "$k/mldsa44.pub"
+refused "(h) mixed parameter sets are refused" "mixed set" "$k/mldsa.pub" "$k/mldsa87.pub" "parameter set" -- \
+	"${p384[@]}" --pqc "$k/mldsa.pub" "$k/mldsa87.pub"
+refused "(h) an ML-DSA private key after --pqc is refused" "$k/mldsab.pem" "private key" -- \
+	"${p384[@]}" --pqc "$k/mldsa.pub" "$k/mldsab.pem"
+refused "(h) an ECDSA private key before --pqc is refused" "$k/p384b.pem" "private key" -- \
+	"$k/p384.pub" "$k/p384b.pem" --pqc "${mldsa[@]}"
+refused "(h) a missing file after --pqc is refused" "cannot read" "$k/absent.pub" -- \
+	"${p384[@]}" --pqc "$k/mldsa.pub" "$k/absent.pub"
+refused "(h) a file that holds no key is refused after --pqc" "cannot read" "$k/junk.pub" -- \
+	"${p384[@]}" --pqc "$k/junk.pub"
+
+# (i)
+usage() { # usage <name> <args>...
+	local name=$1
+	shift
+	ks "$@"
+	if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"usage: key-set.py"* ]]; then
+		pass "$name"
+	else
+		fail "$name (rc=$RC, want 2; stdout=[$OUT] stderr=[$ERR])"
+	fi
+}
+usage "(i) --pqc twice is a usage error" "$k/p384.pub" --pqc "$k/mldsa.pub" --pqc "$k/mldsab.pub"
+usage "(i) --pqc with no key after it is a usage error" "$k/p384.pub" --pqc
+usage "(i) --pqc with no key before it is a usage error" --pqc "$k/mldsa.pub"
 
 finish

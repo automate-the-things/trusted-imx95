@@ -214,7 +214,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 # BL31_BASE must be where the boot container loads and enters bl31.bin (#377
 # slice 3). The container takes one of two forms for it:
 #   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
-#     3.14.1 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     3.15.0 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
 #     address) places it at its atf default, spsdk_atf_default below. That is
 #     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
 #     it, so a lock that moves BL31 is refused until the container names the
@@ -255,15 +255,15 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 case "${pin[TFA_REPO]}" in
 https://github.com/nxp-imx/imx-atf.git)
 	[[ "${pin[TFA_TAG]}" =~ ^lf-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C (owner ruling 1234)"
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C"
 	# The imx-atf tag of the BSP release: the BL31 is the release's own.
 	[ "${pin[TFA_TAG]}" = "${pin[LF_RELEASE]}" ] ||
-		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]} (owner ruling 1234)"
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]}"
 	;;
-*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source (owner ruling 1234)" ;;
+*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source" ;;
 esac
 [ "${pin[OPTEE_REPO]}" = https://github.com/nxp-imx/imx-optee-os.git ] ||
-	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
+	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git"
 
 # --- The fTPM NV storage -------------------------------------------------------
 # One selector for the platform image and this build (the owner's decision):
@@ -341,7 +341,7 @@ for hv in HARDENING CONF_REQUIRED; do
 		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
 	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
 		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
-	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
+	hfloor="CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 	if [ "$hv" = HARDENING ]; then
 		read -ra optee_hardening <<<"$hs"
 	else

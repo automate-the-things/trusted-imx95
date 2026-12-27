@@ -487,8 +487,9 @@ nf_curl() {
 	# other curl config file (an `insecure` there would turn verification off);
 	# --cacert replaces the bundle but not the CA directory curl was built with,
 	# so --capath names an empty one; the environment names --tls-ca too, for a
-	# curl that falls back to OpenSSL's default locations
-	local a=(-q -sS -o /dev/null -w '%{http_code}' --max-time "${NF_CURL_TIMEOUT:-10}" --cacert "$tls_ca" --capath "$nf_dir/no-capath" -X "$m")
+	# curl that falls back to OpenSSL's default locations; --noproxy '*': the
+	# caller's proxy variables never send a probe to another host
+	local a=(-q -sS --noproxy '*' -o /dev/null -w '%{http_code}' --max-time "${NF_CURL_TIMEOUT:-10}" --cacert "$tls_ca" --capath "$nf_dir/no-capath" -X "$m")
 	[ "$addr" = "$host" ] || a+=(--connect-to "$hostu:$port:$addru:$port")
 	[ $# -lt 6 ] || a+=(--cert "$5" --key "$6")
 	case $m in POST | PUT | PATCH) a+=(-H 'Content-Type: application/json' --data '{}') ;; esac
@@ -753,7 +754,7 @@ nf_relay_count() {
 # --addr other than the host the call goes through nf_relay (TLS still names
 # the host); a call the relay did not carry to --addr proves nothing: FAIL
 nf_grpc_probe() {
-	local label=$1 out rc n0="" e=() a=(--server "grpcs://$hostu:$grpc_port" --transport grpc --tls-ca "$tls_ca")
+	local label=$1 out rc n0="" e=("${BI_CTL_ENV[@]}") a=(--server "grpcs://$hostu:$grpc_port" --transport grpc --tls-ca "$tls_ca")
 	[ $# -lt 3 ] || a+=(--tls-cert "$2" --tls-key "$3")
 	if [ "$addr" != "$host" ]; then
 		if ! nf_relay; then
@@ -761,8 +762,7 @@ nf_grpc_probe() {
 			return
 		fi
 		n0=$(nf_relay_count)
-		e=(-u NO_PROXY -u no_proxy -u ALL_PROXY -u all_proxy -u HTTP_PROXY -u http_proxy
-			"HTTPS_PROXY=http://127.0.0.1:$NF_RELAY_PORT" "https_proxy=http://127.0.0.1:$NF_RELAY_PORT")
+		e+=("HTTPS_PROXY=http://127.0.0.1:$NF_RELAY_PORT" "https_proxy=http://127.0.0.1:$NF_RELAY_PORT")
 	fi
 	out=$(env "${e[@]}" timeout 20 "$BI_CTL" "${a[@]}" key list 2>&1)
 	rc=$?
@@ -802,8 +802,7 @@ nf_actl() {
 	fi
 	n0=$(nf_relay_count)
 	out=$(
-		unset NO_PROXY no_proxy ALL_PROXY all_proxy HTTP_PROXY http_proxy
-		export HTTPS_PROXY="http://127.0.0.1:$NF_RELAY_PORT" https_proxy="http://127.0.0.1:$NF_RELAY_PORT"
+		BI_CTL_ENV+=("HTTPS_PROXY=http://127.0.0.1:$NF_RELAY_PORT" "https_proxy=http://127.0.0.1:$NF_RELAY_PORT")
 		bi_ctl "$@" 2>&1
 	)
 	rc=$?

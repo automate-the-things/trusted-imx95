@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# sign-test.sh [verify <bin>]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# sign-test.sh [verify <bin> | m7 [<payload file>]]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# verify <bin> only verifies <bin>. m7 [<payload file>] builds the container of
+# m7-container.yaml around the payload file (default: 4 KiB of random bytes);
+# AHAB_OUT_DIR receives m7-container.bin.
 # AHAB_TEST_CURVE names the test SRKs' curve, secp256r1 or secp384r1 (default
 # secp384r1); any other value is refused before a key is made. Each image
 # entry's hash_type is the key set's hash, as scripts/ahab/key-set.py reads it

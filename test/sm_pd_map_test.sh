@@ -116,13 +116,16 @@ check "clean: the committed map agrees with the committed grants files" 0 "pd-ma
 
 run bash "$pc" --print "$real_map"
 check "--print shows the header, the NETC row and the HSIO_TOP row" 0 "rm_index" "NETC" "PD_NETC" "IR0:eth-phy-pcs" "PD_HSIO_TOP"
-# The manual does not say which HSIO slice carries the PHY resets and the
-# isolation: the map says unknown on both, and claims neither.
+# The four HSIO PHY resets are HSIO_TOP's, and HSIO_WAON has its function
+# reset only. No source settles which HSIO slice carries the isolation: the map
+# says unknown on both, and neither row claims it.
 # shellcheck disable=SC2016 # expands in the child shell
-expect "the HSIO controls are unknown on both HSIO slices" bash -c '
-	grep -Eq "^15 HSIO_TOP PD_HSIO_TOP on [^ ]+ R0:func,unknown unknown AP-NS " "$1" &&
-	grep -Eq "^16 HSIO_WAON PD_HSIO_WAON on - unknown unknown SM " "$1" &&
-	! grep -Eq "^1[56] .*(usb1-phy|pcie2-phy|usb,pll)" "$1"' _ "$real_map"
+expect "the HSIO PHY resets are on HSIO_TOP and the HSIO isolation is unknown on both" bash -c '
+	grep -Eq "^15 HSIO_TOP PD_HSIO_TOP on [^ ]+ R0:func,IR0:usb1-phy,IR1:usb2-phy,IR2:pcie1-phy,IR3:pcie2-phy unknown AP-NS " "$1" &&
+	grep -Eq "^16 HSIO_WAON PD_HSIO_WAON on - R0:func unknown SM " "$1" &&
+	! grep -Eq "^16 .*-phy" "$1" &&
+	! grep -Eq "^1[56] .*(usb,pll|pll,pcie)" "$1" &&
+	! grep -Eq "^1[56] ([^ ]+ ){5}[^ ]*(usb|pll|pcie)" "$1"' _ "$real_map"
 
 # Columns.
 map_with 18 "$(row 18) extra"

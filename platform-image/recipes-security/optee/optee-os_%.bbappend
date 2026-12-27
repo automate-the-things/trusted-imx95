@@ -1,5 +1,5 @@
-# OP-TEE OS with the fTPM TA linked in as an early TA, NV on the REE file system
-# (SPEC row ftpm, issue #378; provisional, pending the owner's answers in
+# OP-TEE OS with the fTPM TA linked in as an early TA; optee-ftpm-flags.inc
+# selects its NV storage (SPEC row ftpm, issue #378; the design is
 # docs/ftpm/README.md). The recipe is meta-imx's optee-os_4.10.0.imx.bb; parsed
 # and built by bitbake with the early TA (docs/ftpm/build.md).
 require recipes-security/optee/optee-ftpm-flags.inc

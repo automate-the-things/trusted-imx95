@@ -4,8 +4,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-FAMILY=mimx9596
-REVISION=b0
+# shellcheck source=scripts/ahab/okp-msg-config.sh
+. "$here/okp-msg-config.sh"
+FAMILY=$OKP_FAMILY
+REVISION=$OKP_REVISION
 
 die() {
 	echo "key-exchange-test: $*" >&2
@@ -30,54 +32,9 @@ for i in 0 1 2 3 4; do
 		{ tail -n 3 "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 done
 
-# config <signer pem> <output name>: the key_exchange_req configuration. The
-# fields are the template's (nxpimage signed-msg get-template -m
-# key_exchange_req) with test values only.
-config() {
-	cat >"$work/$2.yaml" <<EOF
-family: $FAMILY
-revision: $REVISION
-output: $2.bin
-container_version: 2
-srk_set: oem
-used_srk_id: 0
-srk_revoke_mask: 0
-fuse_version: 0
-sw_version: 0
-check_all_signatures: default
-signer: type=file;file_path=$1
-srk_table:
-  flag_ca: false
-  hash_algorithm: default
-  srk_array:
-    - srk0.pem
-    - srk1.pem
-    - srk2.pem
-    - srk3.pem
-message:
-  issue_date: 2026-11
-  uuid: '00000000000000000000000000000000'
-  flags: 0
-  command:
-    KEY_EXCHANGE_REQ:
-      key_store_id: 0
-      key_exchange_algorithm: ECDH HKDF SHA256 KEY IMPORT
-      salt_flags: 0
-      derived_key_grp: 0
-      derived_key_size_bits: 256
-      derived_key_type: AES
-      derived_key_lifetime: PERSISTENT
-      derived_key_usage:
-        - Cache
-        - Derive
-      derived_key_permitted_algorithm: HKDF SHA256
-      derived_key_lifecycle: CURRENT
-      derived_key_id: 0
-      private_key_id: 0
-      input_peer_public_key_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
-      input_user_fixed_info_digest: '0x0000000000000000000000000000000000000000000000000000000000000000'
-EOF
-}
+# config <signer pem> <output name>: <output name>.yaml, the key_exchange_req
+# configuration of scripts/ahab/okp-msg-config.sh, which writes <output name>.bin.
+config() { okp_key_exchange_req_config "$1" "$2.bin" >"$work/$2.yaml"; }
 
 verify() { (cd "$work" && "$nxpimage" signed-msg verify -f "$FAMILY" -r "$REVISION" -b "$1") >"$work/verify.log" 2>&1; }
 
@@ -89,26 +46,11 @@ config srk0.pem msg
 ok "message built"
 if verify msg.bin; then ok "message verifies"; else tail -n 3 "$work/verify.log" >&2; bad "message does not verify"; fi
 
-# tamper <offset> <name>: copy msg.bin with the byte at <offset> set to 0xff
-# (or 0x00 when it already is 0xff).
-tamper() {
-	cp "$work/msg.bin" "$work/$2.bin"
-	cur=$(od -An -tu1 -j "$1" -N 1 "$work/msg.bin" | tr -d ' ')
-	if [ "$cur" = 255 ]; then
-		printf '\000' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	else
-		printf '\377' | dd of="$work/$2.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
-	fi
-}
+# tamper <offset> <name>: <name>.bin, msg.bin with the byte at <offset> flipped.
+tamper() { flip_byte "$work/msg.bin" "$1" "$work/$2.bin"; }
 size=$(wc -c <"$work/msg.bin")
 [ "$size" -gt 600 ] || die "the message is only $size bytes"
 
-# u16 <file> <offset>: little-endian 16-bit value.
-u16() {
-	local lo hi
-	read -r lo hi < <(od -An -tu1 -j "$2" -N 2 "$1")
-	echo $((lo + hi * 256))
-}
 # Offsets come from the message itself: the container header (byte 12) gives the
 # signature block, whose header gives the SRK table (+6) and the signature (+8).
 block=$(u16 "$work/msg.bin" 12)
@@ -122,9 +64,9 @@ echo "offsets from the header: signature block $block, SRK table $srk_off, signa
 sig_data_off=$((sig_off + 8 + 10)) # a byte inside the r value of the signature
 tamper "$((srk_off + 20))" tampered-srk-table
 if verify tampered-srk-table.bin; then bad "tampered srk-table accepted"; else ok "tampered srk-table rejected"; fi
-# SPSDK verify does not reject a flipped body byte; the independent check below does.
+# SPSDK verify's result on a flipped body byte is recorded, not asserted: the signature check below rejects the same file.
 tamper "$body_off" tampered-body
-if verify tampered-body.bin; then ok "SPSDK verify accepts a flipped body byte (the signature check below rejects it)"; else ok "SPSDK verify rejects a flipped body byte"; fi
+if verify tampered-body.bin; then echo "info: SPSDK verify accepts a flipped body byte"; else echo "info: SPSDK verify rejects a flipped body byte"; fi
 
 # Check the signature independently: SPSDK verify accepted a flipped signature byte.
 sigcheck() { "$venv/bin/python" -I "$here/msg-sig-check.py" "$1" "$2" >"$work/sigcheck.log" 2>&1; }

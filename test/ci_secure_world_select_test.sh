@@ -114,6 +114,10 @@ for p in \
 	secure-world/sub/dir/file \
 	scripts/secure-world-build.sh \
 	scripts/ftpm-nv-select.sh \
+	scripts/tfa-posture-check.py \
+	scripts/optee-cve-check.py \
+	scripts/ahab/boot-image.yaml \
+	system-manager/ap-s-grants.txt \
 	scripts/tool-pins.sh \
 	scripts/in-toolchain-image.sh \
 	scripts/image-tag.sh \
@@ -127,6 +131,36 @@ for p in \
 	.github/workflows/ci.yml; do
 	want_sw "select: a PR changing $p selects the build" true pull_request false "$p"
 done
+
+# unwatched <script>: each $root/ path of the script, but the output directory,
+# that SECURE_WORLD_PATTERN does not match; fails when the script has none.
+unwatched() {
+	local p paths
+	paths=$(python3 -I - "$1" <<'EOF'
+import re, sys
+code = "\n".join(l for l in open(sys.argv[1]) if not l.lstrip().startswith("#"))
+paths = set(re.findall(r"""\$(?:root|\{root\})"?/([^\s"';|&)}]+)""", code))
+print("\n".join(sorted(paths - {".secure-world/out"})))
+EOF
+	)
+	[ -n "$paths" ] || return 1
+	while IFS= read -r p; do
+		grep -qE "$SW_PATTERN" <<<"$p" || printf '%s\n' "$p"
+	done <<<"$paths"
+}
+sw_script=$ROOT/scripts/secure-world-build.sh
+if missed=$(unwatched "$sw_script") && [ -z "$missed" ]; then
+	pass "select: every repository path secure-world-build.sh reads is watched"
+else
+	fail "select: every repository path secure-world-build.sh reads is watched" "not matched: ${missed:-no path read}"
+fi
+{
+	cat "$sw_script"
+	# shellcheck disable=SC2016 # the script's own $root, written literally
+	printf '%s\n' 'extra=$root/scripts/not-watched.txt'
+} >"$TMP_ROOT/sw-extra.sh"
+expect "select: a path the pattern lacks is named" \
+	grep -qxF scripts/not-watched.txt <<<"$(unwatched "$TMP_ROOT/sw-extra.sh")"
 
 want_sw "select: a push selects the build (README only)" true push false README.md
 want_sw "select: a schedule run selects the build (README only)" true schedule true README.md

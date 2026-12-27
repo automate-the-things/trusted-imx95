@@ -647,7 +647,7 @@ all_optee_hardened() {
 		[[ "$l" == *"/optee "* ]] || continue
 		n=$((n + 1))
 		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y \
-			CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y; do
+			CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n; do
 			[[ " $l " == *" $f "* ]] || return 1
 		done
 		[[ "$l" != *CFG_TEE_CORE_DEBUG=y* && "$l" != *CFG_CORE_ASLR=n* ]] || return 1
@@ -661,7 +661,7 @@ expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_harden
 expect "a make log with CFG_ENABLE_EMBEDDED_TESTS=y fails the hardening check" not_hardened \
 	"${mlog//CFG_ENABLE_EMBEDDED_TESTS=n/CFG_ENABLE_EMBEDDED_TESTS=y}"
 expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
-	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+	"optee-hardening: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
 # CFG_INSECURE follows the NV selection: without RPMB the pinned OP-TEE's REE
 # FS has no rollback counter (core/kernel/nv_counter.c) and opens or commits
 # no object unless CFG_INSECURE=y (core/tee/tee_ree_fs.c), so the default
@@ -689,18 +689,26 @@ expect "a reefs make log with CFG_INSECURE=n fails the reefs check" not_insecure
 # storage flags (reefs: CFG_INSECURE=y, no RPMB integrity), and the build says
 # it checked them.
 check "the build checks the generated OP-TEE conf.mk" 0 \
-	"secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+	"secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
 for c in optee optee-devkit; do
 	expect "the passing $c conf.mk fixture is production with the reefs storage" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
-		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y
+		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y \
+		CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n
 done
 # Failing: a conf.mk in which a platform default turned one back on.
-for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=y; do
+for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=y \
+	CFG_IMX_ELE_ECC_DRV=y CFG_IMX_ELE_RSA_DRV=y; do
 	n=conf-${c%%=*}
 	fullrun "$n" "$oklock" STUB_CONF_SET="$c"
 	check "a conf.mk with $c fails the build" nonzero "$c, a production OP-TEE needs ${c%=y}=n" "nothing published"
 	expect "a conf.mk with $c publishes nothing" nothing_published "$n"
+done
+for d in CFG_IMX_ELE_ECC_DRV CFG_IMX_ELE_RSA_DRV; do
+	fullrun "conf-unset-$d" "$oklock" STUB_CONF_SET="$d="
+	check "a conf.mk with no value for $d fails the build" nonzero \
+		"$d=<unset>, a production OP-TEE needs $d=n" "nothing published"
+	expect "a conf.mk with no value for $d publishes nothing" nothing_published "conf-unset-$d"
 done
 # conf_refused <name> <selection> <conf.mk words> <message>: refused, nothing published.
 conf_refused() {
@@ -830,6 +838,21 @@ inc_run inc-gate 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=
 check "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n fails the build" nonzero \
 	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
 expect "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n publishes nothing" nothing_published inc-gate
+# The enclave ECC and RSA drivers are off in both sets as well.
+nv_inc=$ROOT/platform-image/recipes-security/optee/optee-ftpm-flags.inc
+for d in CFG_IMX_ELE_ECC_DRV CFG_IMX_ELE_RSA_DRV; do
+	for v in HARDENING CONF_REQUIRED; do
+		l=$(sed -n "s/^TRUSTED_IMX95_OPTEE_$v = //p" "$nv_inc")
+		inc_run "inc-$v-no-$d" "$l" "${l/"$d=n "/}"
+		check "an inc $v set without $d=n fails the build" nonzero \
+			"TRUSTED_IMX95_OPTEE_$v must carry $d=n"
+		expect "an inc $v set without $d=n publishes nothing" nothing_published "inc-$v-no-$d"
+		inc_run "inc-$v-on-$d" "$l" "${l/"$d=n "/"$d=y "}"
+		check "an inc $v set with $d=y fails the build" nonzero \
+			"TRUSTED_IMX95_OPTEE_$v must carry $d=n"
+		expect "an inc $v set with $d=y publishes nothing" nothing_published "inc-$v-on-$d"
+	done
+done
 expect "build-info records the vendor make environment" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
 	"vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 
@@ -856,7 +879,6 @@ expect "no make command line carries the caller's CC or CROSS_COMPILE" no_leaked
 # value, the same OP-TEE flag set on the dev kit and OS builds, and the fTPM
 # TA's storage ID from optee-ftpm_*.bb. A script that hard-codes one set, or
 # ignores the selector, fails here.
-nv_inc=$ROOT/platform-image/recipes-security/optee/optee-ftpm-flags.inc
 nv_bb=$ROOT/platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb
 # flag_value <file> <name> <key>: the quoted value of `name[key] = "..."`.
 flag_value() {
@@ -899,7 +921,7 @@ for nv in reefs rpmb; do
 	expect "$nv: every OP-TEE make call ends with CFG_INSECURE=$nv_ins" optee_insecure "$nv_log" "$nv_ins"
 	nv_conf=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_CONF "$nv" || true)
 	expect "optee-ftpm-flags.inc has a $nv conf.mk set" test -n "$nv_conf"
-	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n $nv_conf"
+	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n $nv_conf"
 done
 fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
 check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
@@ -1335,7 +1357,7 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # The artefact hashes in docs/secure-world/build.md hold for one build
 # configuration. build.md records the SHA-256 of that configuration: every
 # non-comment, non-blank line of bsp.lock (all the source, toolchain and wheel
-# pins), the uuid assignments, the optee_flags array and every make build step
+# pins), the uuid assignments, the optee_flags and bl31_args arrays and every make build step
 # of the script (bl31, optee-devkit, ftpm and optee, with their flags and
 # continuation lines), whitespace squeezed. This check recomputes it from the
 # files, so a changed pin or flag cannot leave old hashes standing.
@@ -1366,6 +1388,7 @@ optee_config_digest() {
 	done <"$lk"
 	while IFS= read -r l; do
 		if [[ "$l" == "optee_flags=("* ]]; then on=1; fi
+		if [[ "$l" == "bl31_args=("* ]]; then on=4; fi
 		if [[ "$l" == "ftpm_uuid="* || "$l" == "pkcs11_uuid="* ]]; then acc+="$l"$'\n'; fi
 		if [[ "$l" =~ ^step\ [a-z0-9-]+\ v?make\  ]]; then on=2; fi
 		# vmake's body: the env -i allow-list every vendor make runs under.
@@ -1378,6 +1401,7 @@ optee_config_digest() {
 		if [ "$on" = 1 ] && [[ "$l" == ")" ]]; then on=0; fi
 		if [ "$on" = 2 ] && [[ "$l" != *"\\" ]]; then on=0; fi
 		if [ "$on" = 3 ] && [[ "$l" == "vmake_path="* || "$l" == "}" ]]; then on=0; fi
+		if [ "$on" = 4 ] && [[ "$l" == *")" ]]; then on=0; fi
 	done <"$sc"
 	printf '%s' "$acc" | sha256sum | cut -d' ' -f1
 }
@@ -1420,6 +1444,12 @@ edited_copy() {
 }
 ftpm_script=$(edited_copy ftpm-script.sh "$sw" CFG_PKCS11_TA=y CFG_PKCS11_TA=n)
 expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
+# One argument of each line of the bl31_args array.
+dg_spd=$(edited_copy bl31-spd.sh "$sw" 'SPD=opteed' 'SPD=tspd')
+expect "a changed BL31 argument on the array's first line fails the digest guard" not_tied_with "$good" "$dg_spd"
+# shellcheck disable=SC2016 # the script's own ${pin[...]} text, matched literally
+dg_size=$(edited_copy bl31-size.sh "$sw" 'BL32_SIZE="${pin[BL32_SIZE]}"' 'BL32_SIZE="${pin[BL32_BASE]}"')
+expect "a changed BL31 argument on the array's last line fails the digest guard" not_tied_with "$good" "$dg_size"
 dg_inc=$(edited_copy flags.inc "$nv_inc" 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
 dg_conf=$(edited_copy conf.inc "$nv_inc" 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
 expect "a changed conf.mk set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_conf"

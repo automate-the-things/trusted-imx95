@@ -14,7 +14,8 @@
 # overlay) read as not available (exit 0, one stderr line, no case-switch file,
 # the other snapshots still written), every other gpioget answer (another exit
 # status or message, a success without a clean level) read as a failed read
-# (exit 1, the drop line, the old case-switch removed), and
+# (exit 1, the drop line, the old case-switch removed), an old snapshot that
+# cannot be removed (exit 1, reported as not removed), a failed mktemp, and
 # the collector feeding hsd-a55-detect end to end. Runs shellcheck on the
 # collector when shellcheck is on PATH. No cc fails the test.
 set -euo pipefail
@@ -76,6 +77,24 @@ mkdir -p "$badhead"
 cp "$stubs/dmesg" "$stubs/dmsetup" "$stubs/gpioget" "$badhead/"
 printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$badhead/head"
 chmod 755 "$badhead/head"
+# badrm: an rm that refuses the one path STUB_RM_KEEP, as a read-only
+# directory does, but for root too; any other call goes to the real rm, with
+# the double off PATH.
+badrm=$TMP_ROOT/badrm
+mkdir -p "$badrm"
+cat >"$badrm/rm" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+	if [ "\$a" = "\$STUB_RM_KEEP" ]; then exit 1; fi
+done
+PATH=$tools
+exec rm "\$@"
+EOF
+# badmktemp: an mktemp that makes no file.
+badmktemp=$TMP_ROOT/badmktemp
+mkdir -p "$badmktemp"
+printf '#!/bin/sh\nexit 1\n' >"$badmktemp/mktemp"
+chmod 755 "$badrm/rm" "$badmktemp/mktemp"
 
 pfx='[    0.512345] imx-sm-misc scmi_dev.5: '
 printf '[    0.100000] Booting Linux on physical CPU 0x0\n%sSYS Boot reason: wdog3, origin: 2, errid: -1\n' "$pfx" >"$TMP_ROOT/log"
@@ -275,6 +294,32 @@ for spec in kernel-log:DMESG:dmesg dmsetup-status:DMSETUP:dmsetup; do
 	expect "collect: an empty $cmd output removes the old $name" test ! -e "$d/$name"
 	expect "collect: an empty $cmd output leaves no temp file" test -z "$(find "$d" -name ".$name.*")"
 done
+
+# An old snapshot that cannot be removed is reported as not removed, exit 1,
+# for a failed read (drop) and for an input that is not available (na).
+d=$(mktemp -d "$TMP_ROOT/keep.XXXXXX")
+collect_run "$stubs" "$d"
+collect_run "$badrm:$stubs" "$d" STUB_DMESG_RC=1 STUB_RM_KEEP="$d/kernel-log"
+check "collect: a failed read with an old snapshot that stays exits 1" 1
+expect "collect: a failed read reports the old snapshot not removed" \
+	test "$OUT" = "detector-collect: kernel-log not collected (dmesg exit 1); old snapshot not removed"
+expect "collect: the kernel-log that could not be removed is still there" test -e "$d/kernel-log"
+collect_run "$stubs" "$d"
+collect_run "$badrm:$nodmsetup" "$d" STUB_RM_KEEP="$d/dmsetup-status"
+check "collect: not available with an old snapshot that stays exits 1" 1
+expect "collect: not available reports the old snapshot not removed" \
+	test "$OUT" = "detector-collect: dmsetup-status: old snapshot not removed
+dmsetup-status: not available (no dmsetup)"
+expect "collect: the dmsetup-status that could not be removed is still there" test -e "$d/dmsetup-status"
+
+# No temp file can be made: every input is a fault and no old snapshot stays.
+collect_run "$stubs" "$d"
+collect_run "$badmktemp:$stubs" "$d"
+check "collect: a failed mktemp exits 1" 1 \
+	"kernel-log not collected (no temp file); old snapshot removed" \
+	"dmsetup-status not collected (no temp file); old snapshot removed" \
+	"case-switch not collected (no temp file); old snapshot removed"
+expect "collect: a failed mktemp leaves no snapshot" test -z "$(find "$d" -mindepth 1)"
 
 # Mutant: a collector that ignores the write's status must fail write_fail.
 # shellcheck disable=SC2016 # the needle is collector text, not expanded here

@@ -1,40 +1,33 @@
 #!/usr/bin/env bash
-# scripts/ci-mask-lan.sh: mask the LAN addresses a pool runner's environment
-# names (internal addresses stay out of public
-# repositories, and their CI logs count). The pool sets the DEVCACHE_*
-# package caches, GOPROXY's LAN module proxy and the LAN CI registry; on a
-# forge, the release registry (RELEASE_REGISTRY) and the forge's own host
-# (GITHUB_SERVER_URL), which the image publishing and resolving name. A
-# BuildKit build echoes its build arguments and `go env` prints GOPROXY.
-# Run before any step that builds: for each entry of those variables whose
-# host is internal, it prints ::add-mask:: for the entry, its host:port and
-# its host, so the runner masks the address in every later line. A host is
-# internal when it is a private IPv4 address, or (ci-template v1.53) a
-# host name: a single label with no dot
-# (a LAN host name) or a name under .internal, .lan, .local, .localdomain,
-# .home.arpa, .corp or .intranet (the list of scripts/docs-check.py). Public
-# hosts and keywords (proxy.golang.org, direct, off) are left.
-# v1.53: every variable whose name ends
-# in _REGISTRY is scanned (CI_REGISTRY, CI_IMAGE_REGISTRY, RELEASE_REGISTRY,
-# a copy's IT_REGISTRY). The template's mask step sets CI_IMAGE_REGISTRY from
-# the Actions secret of that name, which the runner already masks whole; this
-# script adds the bare host name. The registry is never a `vars` value: Actions
-# prints a step's env in its log header before the run body, so no add-mask
-# can cover a variable in time. A _REGISTRY_OWNER or other non-host name is
-# not scanned.
+# scripts/ci-mask-lan.sh: mask the internal addresses a runner's environment
+# names. CI logs of a public repository are public, a BuildKit build echoes its
+# build arguments and `go env` prints GOPROXY, so run this before any step that
+# builds.
+#
+# It scans the DEVCACHE_* package caches, GOPROXY, every variable whose name
+# ends in _REGISTRY, and GITHUB_SERVER_URL. For each entry whose host is
+# internal it prints ::add-mask:: for the entry, its host:port and its host, so
+# the runner masks the address in every later line. A host is internal when it
+# is a private IPv4 address, a single label with no dot, or a name under
+# .internal, .lan, .local, .localdomain, .home.arpa, .corp or .intranet (the
+# list of scripts/docs-check.py). Public hosts and keywords (proxy.golang.org,
+# direct, off) are left.
+#
+# Never pass a registry address as a `vars` value: Actions prints a step's env in
+# its log header before the run body, so no add-mask can cover it in time. The
+# runner masks an Actions secret whole; this script adds the bare host name.
 #
 #   usage: scripts/ci-mask-lan.sh
 set -euo pipefail
 
-# LOCAL CHANGE to the template file (#159, Codex security P1 at verify 15): the host
-# is classified in its canonical form (lower case, one trailing root dot removed),
-# since DNS ignores both and `https://FORGE.CORP:3000` or `https://forge.corp.:3000`
-# is the same internal host; and a host this script cannot classify (empty, a
-# bracketed IPv6 literal, a character outside a-z 0-9 . _ -) fails closed: it is
-# treated as internal and masked, and an entry with userinfo before an @ is masked
-# whatever its host. Every spelling that can appear later is masked:
-# the entry, its authority (userinfo and port included), the host as written and the
-# canonical host, with and without the port. For the handbook to take back.
+# Local difference from the template: the host is classified in its canonical form
+# (lower case, one trailing root dot removed), since DNS ignores both and
+# `https://FORGE.CORP:3000` or `https://forge.corp.:3000` is the same internal host.
+# A host this script cannot classify (empty, a bracketed IPv6 literal, a character
+# outside a-z 0-9 . _ -) fails closed: it is treated as internal and masked. An entry
+# with userinfo before an @ is masked whatever its host. Every spelling that can
+# appear later is masked: the entry, its authority (userinfo and port included), the
+# host as written and the canonical host, with and without the port.
 private() {
 	local h=${1,,}
 	h=${h%.}

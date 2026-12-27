@@ -110,6 +110,8 @@ r "go-xkms-commit: ${commit:-unknown}"
 
 verdict=PASS
 stopped=""
+# INT to the suite alone ends it once the running script has ended: no next one
+trap 'exit 130' INT
 for s in "${steps[@]}"; do
 	if [ -n "$stopped" ]; then
 		r "$s: not run (stopped after the CRITICAL in $stopped)"

@@ -79,9 +79,10 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
+	measured-boot-check integration-test-measured-boot \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
@@ -94,6 +95,28 @@ help: ## List the targets
 			printf '  %-24s %s\n' "$${BASH_REMATCH[1]}" "$${BASH_REMATCH[2]}"; \
 		fi; \
 	done < $(firstword $(MAKEFILE_LIST))
+
+## --- Developer targets ---
+
+.PHONY: clean
+clean: ## Remove the build output a target can make again, in its default place, with the cached toolchain and System Manager sources and .tools/bin, so the next build needs the network (scripts/make-clean.sh prints each path removed or kept)
+	@scripts/make-clean.sh
+
+# Each stage is its own recipe line, so make -j keeps the order.
+.PHONY: ci
+ci: ## The pull request stages of ci.yml that need no runner, registry or secret, in the order the file lists them; leaves out the image builds, the sm-toolchain-check and secure-world builds, the coverage shards (one run here), the integration image (its tests run in this environment) and the pull request checks
+	@python3 -I scripts/spec-roadmap-check.py
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory security
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory coverage
+	@$(MAKE) --no-print-directory integration-test-local
+
+.PHONY: all
+all: ## Build, lint and test, in this order
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
 
 ## --- The five CI stages (ci-standard.md §1) ---
 
@@ -129,6 +152,10 @@ test: check-tracked-cst ## Unit tests: the CST guard first, then every test/*_te
 # prerequisite would run the suite a second time.
 coverage: check-tracked-cst ## Unit tests, once, and the share of project scripts a test runs (COVERAGE_THRESHOLD)
 	@scripts/check-script-tests.sh $(COVERAGE_THRESHOLD)
+
+.PHONY: coverage-report
+coverage-report: check-tracked-cst ## Unit tests, once, then each project script as tested or untested; no threshold
+	@scripts/check-script-tests.sh --report
 
 # CI runs make coverage as shards (ci.yml's Unit tests matrix): each shard runs
 # its share of the suite, planned longest first over test/shard-weights.txt,
@@ -168,7 +195,7 @@ pins-check: ## Offline: scripts/tool-pins.sh and scripts/ahab/requirements.txt a
 	@scripts/pins-check.sh scripts/tool-pins.sh scripts/ahab/requirements.txt
 	@scripts/pins-drift-check.sh scripts/tool-pins.sh .
 
-pins-report: ## Offline: print every pin (tools, images, requirements, workflow actions) from the files in the tree
+pins-report: ## Offline: print the pins of the tools, the Alpine and Python images, uv, the Debian snapshot and the workflow actions, and the number of requirements in each requirements file, from the files in the tree (not the Go and gosec pins, nor the dependency pins of a source tool)
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows
 
 deps-check: ## Latest-version check: scripts/tool-pins.sh, Alpine, scripts/ahab/requirements.txt (PyPI) and the workflow action pins (needs the network)
@@ -209,7 +236,7 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check; docs/: no survey note or process wording
+docs-check: references-check ## README.md, ROADMAP.md, AGENTS.md, CLAUDE.md and docs/: links, anchors, no internal host, IP or /home path, no process wording (docs/SPEC.md and docs/plans/ excepted); docs/: no survey note; README.md and docs/: references-check
 	@python3 scripts/docs-check.py .
 	@python3 scripts/doc-hygiene-check.py .
 
@@ -268,7 +295,7 @@ SW_LOCK  ?= $(CURDIR)/secure-world/bsp.lock
 secure-world: ## Build bl31.bin and tee.bin (fTPM and PKCS#11 early TAs) from secure-world/bsp.lock into SW_OUT, with SHA256SUMS
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --work "$(SW_WORK)" --out "$(SW_OUT)" --cache "$(SW_CACHE)"
 
-secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and owner ruling 1234's source (imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
+secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and the BL31 source (NXP's imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --check-lock
 
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
@@ -316,7 +343,7 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
 
-platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; the node is initialised and unsealed first, every netface.sh phase runs, and a step that fails fails the run, never SKIP (needs network, Go, gcc, libusb headers, openssl, ss, ip, setpriv, python3 and user namespaces; not in integration-test-platform-image)
 	@scripts/platform-image-xkmsd-netface.sh
 
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
@@ -576,7 +603,7 @@ skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
-## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused (owner rulings 1243 and 1244, #26) ---
+## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused ---
 
 HSD_ROOT ?= $(CURDIR)
 # HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
@@ -592,7 +619,7 @@ endif
 endif
 export HSD_ROOT
 
-hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, the A55 detector and the measurement-only IMA log built, the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
+hsm-self-defence-check: ## Check the hsm-self-defence row: its docs/SPEC.md status agrees with ROADMAP.md, its documents are listed, the A55 detector and the measurement-only IMA log are built and the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
 	@python3 scripts/hsm-self-defence-check.py "$$HSD_ROOT"
 
 integration-test-hsm-self-defence: ## Integration test of the hsm-self-defence row: make hsm-self-defence-check on this tree and on trees that break the row
@@ -641,12 +668,33 @@ okp-policy-check: ## Check the trace of a provisioning run against the oem-key-p
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
 
-# FTPM_CAPTURE and FTPM_NV reach the recipe through the environment, never expanded into its shell source.
-export FTPM_CAPTURE FTPM_NV
+# FTPM_CAPTURE, FTPM_NV and FTPM_MEASURED_BOOT reach the recipe through the environment, never expanded into its shell source.
+export FTPM_CAPTURE FTPM_NV FTPM_MEASURED_BOOT
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset; with FTPM_MEASURED_BOOT=on pcr-measured instead: at least one of them extended), fuses-unchanged (the fuse words read after the run equal those read before), nv-protection (nv-level.txt is the image's statement of the expected fTPM NV level, FTPM_NV=reefs|rpmb, default reefs; not an appraised result), measured-boot-level (measured-boot-level.txt is the image's statement of the expected FTPM_MEASURED_BOOT=off|on, default off; no line when it is off and the file is absent); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
-	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
+	@set --; [ -z "$$FTPM_NV" ] || set -- --nv "$$FTPM_NV"; [ -z "$$FTPM_MEASURED_BOOT" ] || set -- "$$@" --measured-boot "$$FTPM_MEASURED_BOOT"; python3 -I scripts/ftpm-capture-check.py "$$@" "$$FTPM_CAPTURE"
+
+# MB_CAPTURE and MB_STAGES reach the recipe through the environment, never expanded into its shell source
+# (as HDP_TREE above): a command-line value holding a dollar sign is refused.
+ifeq ($(origin MB_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MB_CAPTURE)),)
+$(error measured-boot-check: a command-line MB_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MB_CAPTURE='<dir>' make measured-boot-check)
+endif
+endif
+ifeq ($(origin MB_STAGES),command line)
+ifneq ($(findstring $$,$(value MB_STAGES)),)
+$(error measured-boot-check: a command-line MB_STAGES holding a dollar sign is refused, Make would expand it; set it in the environment instead: MB_STAGES='<file>' make measured-boot-check)
+endif
+endif
+export MB_CAPTURE MB_STAGES
+
+measured-boot-check: ## Check a captured TCG event log and quote against the captured PCR values and the list of boot stages (MB_CAPTURE=<dir> holding eventlog.bin, pcr-values.txt, quote.msg, quote.sig, quote-key.pem and nonce.bin; MB_STAGES=<file>, default measured-boot/stages.txt; a path holding a dollar sign only through the environment, never on the command line): log-format (a crypto-agile log, one digest for each algorithm of its header in every event), log-replay (the log replays to the captured PCRs in every bank of its header, and a PCR of 0 to 16 it does not name, except 10, is at its reset value), quote-registers (the quote is over the captured PCRs), quote-selection (it selects every PCR the log extends, in at least one bank of the header), quote-nonce (it carries the nonce), quote-signature (it verifies under the captured public key; whose key is not judged), stage-events (exactly one event for each event stage of the list, and no other event that extends a PCR; UNKNOWN while an event stage is unset); host-side, no TPM
+	@[ -n "$$MB_CAPTURE" ] || { echo "measured-boot-check: set MB_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/measured-boot-check.py --stages "$${MB_STAGES:-measured-boot/stages.txt}" "$$MB_CAPTURE"
+
+integration-test-measured-boot: ## Integration test of the measured-boot-chain row: make measured-boot-check end to end on captures written at run time
+	@bash test/integration/measured_boot_test.sh
 
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
@@ -680,9 +728,23 @@ integration-test-device-lifecycle: ## Integration test of the device-lifecycle r
 # DL_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export DL_CAPTURE
 
-device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed); host-side, no board, verifies no signature
+device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss, fuses-before.txt, fuses-after.txt), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed), fuses-unchanged (the two fuse readings byte-equal, not parsed); host-side, no board, verifies no signature
 	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
+
+# MBL_CAPTURE reaches the recipe through the environment, never expanded into its shell source
+# (as MB_CAPTURE above): Make expands a command-line value when it exports it, so one holding a
+# dollar sign is refused. A value from the environment is passed on as it is.
+ifeq ($(origin MBL_CAPTURE),command line)
+ifneq ($(findstring $$,$(value MBL_CAPTURE)),)
+$(error manifest-evidence-capture-check: a command-line MBL_CAPTURE holding a dollar sign is refused, Make would expand it; set it in the environment instead: MBL_CAPTURE='<dir>' make manifest-evidence-capture-check)
+endif
+endif
+export MBL_CAPTURE
+
+manifest-evidence-capture-check: ## Check a capture of the attestation-manifest layers (MBL_CAPTURE=<dir>, its files listed in scripts/manifest-evidence-capture-check.py; a path holding a dollar sign only through the environment, never on the command line): files (exactly the twelve of the capture, each regular, not empty and under its size cap), nonce (32 lowercase hex digits), hardware-nonce (bundle.json under the bundle rules of device-lifecycle-capture-check, bound to the nonce), quote-nonce (quote.msg is one TPM quote over the nonce), quote-registers (its digest is the hash of the values in quote.pcrs), quote-key (ak.pub is one public area of a signing key), event-log (a crypto-agile header, then at least one event) and ima-list (at least one entry, each for register 10), each parsed to its end, ek-certificate (its key is the EK of bundle.json), fuses-unchanged (the two fuse readings are byte-equal); host-side, no board, verifies no signature
+	@[ -n "$$MBL_CAPTURE" ] || { echo "manifest-evidence-capture-check: set MBL_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/manifest-evidence-capture-check.py "$$MBL_CAPTURE"
 
 srk-hash-check: ## Compare the SRK table hash of four public SRK PEMs with an expected-hash file (SRK_EXPECTED=<file> SRK_FILES="<srk0> <srk1> <srk2> <srk3>"; pinned SPSDK; host-side only, no fuse)
 	@[ -n "$$SRK_EXPECTED" ] && [ -n "$$SRK_FILES" ] || { echo "srk-hash-check: set SRK_EXPECTED=<file> and SRK_FILES=\"<srk0> <srk1> <srk2> <srk3>\""; exit 2; }
@@ -714,16 +776,16 @@ it-image: ## Print the integration image tag (by content)
 # integration image that way. Locally, and on a pull request, a tag the
 # daemon holds is used as before.
 #
-# Checking the tag once is not enough (Codex security P1 on #19): every later
-# `docker create` or `docker run` would resolve the tag again, and a pull
-# request's job can move it in between. So a trusted build records the image
+# Checking the tag once is not enough: every later `docker create` or
+# `docker run` would resolve the tag again, and a pull request's job can move
+# it in between. So a trusted build records the image
 # ID it settles on, the verified pull's or its own `docker build --iidfile`,
 # in TOOLCHAIN_ID_FILE (IT_ID_FILE for the integration image), both in the
 # job's RUNNER_TEMP. `make -s toolchain-ref` (`it-ref`) prints that ID on a
 # trusted run and the tag otherwise; ci.yml exports it as TOOLCHAIN_IMAGE, so
 # every container a trusted job starts names an image ID, never a tag. The
-# integration image is built once per run (ci.yml's integration-image job,
-# ci-template v1.85.0): a job that takes it, from the run's artifact under the
+# integration image is built once per run (ci.yml's integration-image job):
+# a job that takes it, from the run's artifact under the
 # builder's ID or from the registry by digest, gets IT_VERIFIED_ID from
 # scripts/ci-image-cache.sh, and `it-ref` prints that ID while the daemon
 # holds it.
@@ -734,16 +796,16 @@ IT_IMAGE_ID       ?=
 # Each trusted rebuild moves the integration image's content tag to a new ID
 # and leaves the old one dangling. Every integration build carries this
 # label, the image's repository (<CI_STACK_PREFIX>it), so
-# scripts/reap-stale-ci-stacks.sh (v6) finds those IDs and removes the ones
+# scripts/reap-stale-ci-stacks.sh finds those IDs and removes the ones
 # no lease or stack uses.
 IT_REAP_LABEL      = ci.reap.repository=$(firstword $(subst :, ,$(IT_IMAGE)))
-# The same for the toolchain image (reaper v7): a trusted run without a
+# The same for the toolchain image: a trusted run without a
 # verified pull rebuilds it with --no-cache under its content tag, and each
 # rebuild leaves the previous ID dangling.
 TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IMAGE)))
 # Each image this Makefile builds is checked before anything can push it: no
 # proxy address (APT_PROXY, DEVCACHE_*, GO_BUILD_PROXY), RFC 1918 address or
-# .internal/.lan host in its history or config (issue #580). A proxy reaches a
+# .internal/.lan host in its history or config. A proxy reaches a
 # build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
 # every --build-arg and Dockerfile ARG/ENV free of one.
 LEAK_CHECK = scripts/image-proxy-leak-check.sh
@@ -842,7 +904,7 @@ sw-image: ## Print the secure-world image tag (by content)
 
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
-# The apt cache the secure-world stage's apt-get goes through (issue #580); CI
+# The apt cache the secure-world stage's apt-get goes through; CI
 # sets it in the environment from DEVCACHE_APT_PROXY when the cache answers.
 # Empty: no proxy. It reaches the build only as the BuildKit secret apt_proxy,
 # read from the environment (env=APT_PROXY, never the value on a command

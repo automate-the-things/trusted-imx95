@@ -105,7 +105,6 @@ pcr() {
 grab config "gzip -dc /proc/config.gz"
 grab dmesg "dmesg"
 grab policy "cat $SEC/policy"
-grab journal "journalctl -b --no-pager _PID=1"
 grab boot-time "systemd-analyze time"
 # The firmware TPM may have no sha1 bank: then the file is left out on purpose
 # and the check judges the lists without it.

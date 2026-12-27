@@ -1,5 +1,5 @@
 /* Minimal key-store client over the enclave HSM API: key generate, sign,
- * delete (docs/secure-key-handling/client.md): the caller is the Linux A55
+ * delete (docs/secure-key-handling/client.md). The caller is the Linux A55
  * side (the owner's decision).
  *
  * The client reaches the library through an ops table, so the policy below runs
@@ -14,7 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The two request flags of the rollback rule (owner decision 241; RM00284 section 2.4.2). */
+/* The two request flags of the rollback rule: an update needs both (the
+ * owner's decision; RM00284 section 2.4.2 describes the flags). */
 #define ELE_REQ_STRICT_OPERATION 0x1u
 #define ELE_REQ_MONOTONIC_COUNTER 0x2u
 

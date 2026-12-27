@@ -191,19 +191,15 @@ static int reason_tail(const char *s, size_t n, struct hsd_reason_field *v)
 	return pos == n;
 }
 
-/* One kernel log line. Lines without "<kind> reason: " (kind boot or
- * shutdown, any ASCII case) are not ours and are skipped. */
-static void kernel_log_line(const char *s, size_t n, struct hsd_record *out)
+/* One " reason: ", at offset kend of a line of n bytes. It is ours only when the
+ * word before it is boot or shutdown, in any ASCII case. */
+static void reason_marker(const char *s, size_t n, size_t kend,
+			  struct hsd_record *out)
 {
-	long r = find(s, n, " reason: ");
-	size_t kend, kbeg, send, sbeg;
+	size_t kbeg = kend, send, sbeg;
 	int shutdown;
 	struct hsd_reason_field *slot = NULL, *other, v;
 
-	if (r < 0)
-		return;
-	kend = (size_t)r;
-	kbeg = kend;
 	while (kbeg > 0 && s[kbeg - 1] != ' ')
 		kbeg--;
 	if (eq_nocase(s + kbeg, kend - kbeg, "boot"))
@@ -245,6 +241,19 @@ static void kernel_log_line(const char *s, size_t n, struct hsd_record *out)
 		return;
 	}
 	reason_merge(slot, &v);
+}
+
+/* One kernel log line: every " reason: " in it, from left to right. */
+static void kernel_log_line(const char *s, size_t n, struct hsd_record *out)
+{
+	size_t pos = 0;
+	long r;
+
+	while ((r = find(s + pos, n - pos, " reason: ")) >= 0) {
+		pos += (size_t)r;
+		reason_marker(s, n, pos, out);
+		pos++;
+	}
 }
 
 void hsd_parse_kernel_log(struct hsd_text t, struct hsd_record *out)

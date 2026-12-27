@@ -1,0 +1,6 @@
+response_version=3
+ek_handle=0x81010001
+ek_template=test-template
+quote_key=test-key.ctx
+pcrs=sha256:0,1,2,3,4,5,6,7,8,9,10
+ek_cert=test-ek-cert.der

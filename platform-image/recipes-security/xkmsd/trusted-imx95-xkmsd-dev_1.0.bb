@@ -20,8 +20,8 @@ SUMMARY = "xkmsd development profile: software keys made on the device, debug im
 # go-xkms recipes whose go-xkms pin hdp-boundary-check B5 reads.
 # test/platform_image_xkmsd_test.sh fails this recipe if it ever fetches
 # anything but file:// entries or adds a compile step.
-LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
+LICENSE = "AGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/AGPL-3.0-only;md5=73f1eb20517c55bf9493b7dd6e480788"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/dev:"
 SRC_URI = "file://xkmsd-dev.yaml \
