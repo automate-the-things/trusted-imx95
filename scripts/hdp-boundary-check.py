@@ -32,11 +32,15 @@ Checks, each one line of output:
 - B6 version: public-surface/surfaces.lock exists, names no key twice, and its
   hdp_device_side_release and hdp_device_side_commit are the go-xkms tag and
   the SRCREV that every image recipe of xkmsd or go-xkms pins. Both are `none`
-  when there is no recipe, or when a recipe names no tag or no SRCREV.
+  when there is no recipe, or when a recipe names no tag or no SRCREV. When
+  public-surface/freeze.lock is in the tree, it is a regular file reached
+  through no link, its first section holds one line `pin go-xkms <MAJOR>`, and
+  the tag of every recipe is a release of that MAJOR; no recipe or no tag is a
+  fault.
 
 Exit status: 0 when all six checks hold, 1 when one of them does not, 2 when
-the tree cannot be read or a document, recipe or list the check reads is not
-UTF-8 text (a YAML or JSON file that is not UTF-8 text is a B3 fault).
+the tree cannot be read or a document, recipe, list or freeze record the
+check reads is not UTF-8 text (a YAML or JSON file that is not UTF-8 text is a B3 fault).
 """
 
 import json
@@ -351,8 +355,60 @@ def recipe_pin(text):
     return tags[0], revs[-1]
 
 
+FREEZE_RECORD = "public-surface/freeze.lock"
+PIN_LINE = re.compile(r"pin go-xkms ([1-9][0-9]*)")
+RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+
+
+def recorded_major(tree):
+    """(MAJOR, faults) of the go-xkms line in the first section of the freeze record; (None, []) without a record."""
+    path = os.path.join(tree, FREEZE_RECORD)
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, []
+    if not os.path.isfile(path) or os.path.realpath(path) != os.path.join(os.path.realpath(tree), FREEZE_RECORD):
+        return None, [f"{FREEZE_RECORD} is not a regular file of the tree"]
+    sections, majors, faults = 0, [], []
+    for number, line in enumerate(read(path).split("\n"), 1):
+        if line.startswith("#") or not line.strip():
+            continue
+        if line.partition(" ")[0] == "release":
+            sections += 1
+        if sections > 1:
+            break
+        if line.split()[0] != "pin":
+            continue
+        found = PIN_LINE.fullmatch(line)
+        if found is None:
+            faults.append(f"{FREEZE_RECORD} line {number}: malformed pin line")
+        elif not sections:
+            faults.append(f"{FREEZE_RECORD} line {number}: pin line before the first release line")
+        else:
+            majors.append(found.group(1))
+    if len(majors) > 1:
+        faults.append(f"{FREEZE_RECORD}: the first section has more than one pin line of go-xkms")
+    elif not majors and not faults:
+        faults.append(f"{FREEZE_RECORD}: the first section has no pin line of go-xkms")
+    return (None, faults) if faults else (majors[0], [])
+
+
+def release_line(tree, pins):
+    """With a freeze record, the faults of the pins that are not on its go-xkms MAJOR."""
+    major, faults = recorded_major(tree)
+    if major is None:
+        return faults
+    for rel, tag, _ in pins:
+        found = RELEASE_TAG.fullmatch(tag)
+        if found is None:
+            faults.append(f"{rel} pins tag {tag}, which has no MAJOR; {FREEZE_RECORD} holds go-xkms {major}")
+        elif found.group(1) != major:
+            faults.append(f"{rel} pins tag {tag}, which leaves go-xkms {major}, the MAJOR {FREEZE_RECORD} holds")
+    return faults
+
+
 def b6_version(tree):
-    """The list must hold the go-xkms release and commit the xkmsd recipes pin."""
+    """The list must hold the go-xkms release and commit the xkmsd recipes pin, on the MAJOR of a freeze record."""
     if not os.path.isfile(os.path.join(tree, SURFACE_LIST)):
         return [f"{SURFACE_LIST} is missing: the public surfaces have no list to hold the go-xkms pin"]
     values, dupes = surface_list(tree)
@@ -370,7 +426,7 @@ def b6_version(tree):
                 faults.append(f"{SURFACE_LIST} has no {key}")
             elif have != want:
                 faults.append(f"{SURFACE_LIST} {key} is {have}, {rel} pins {what} {want}: change the tag, SRCREV, PV and the list in one commit")
-    return faults
+    return faults + release_line(tree, pins)
 
 
 def main(argv):

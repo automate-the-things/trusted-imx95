@@ -52,6 +52,7 @@ lines and `#` lines are ignored. The fields of a line are separated by one space
 |---|---|
 | `release <name>` | Opens the section of a release |
 | `surface <key> <value>` | The value the list holds, for each surface key. The vendor pins are not recorded: they have no version here |
+| `pin go-xkms <MAJOR>` | The go-xkms release line: the MAJOR of `hdp_device_side_release`, a whole number from 1 |
 | `golden <sha256> <path>` | The digest of one file under `test/fixtures/golden/`, the writer's inputs included; the path is relative to the tree |
 
 This command prints the section of a tree and writes no file:
@@ -63,7 +64,11 @@ python3 -I scripts/public-surface-check.py --freeze-record <release> <tree>
 It refuses an empty name and a name that holds whitespace or a control character.
 It prints no section when L1 or G1 fails, or when an entry under
 `test/fixtures/golden/` is a symbolic link, is not a regular file or directory, is
-an empty directory, or has a control character in its name.
+an empty directory, or has a control character in its name. It also prints none
+when `hdp_device_side_release` is not `vMAJOR.MINOR.PATCH` with an optional
+pre-release suffix, or is below `v1.0.0` and is not a candidate for it
+(`v1.0.0-rc.N`): a release below 1.0 promises no stable line. The list of this tree
+names a release below 1.0, so the command refuses this tree today.
 
 The list is compared with the first section. A later release appends a section,
 whose goldens are held too. A commit for the next major version replaces the
@@ -89,15 +94,19 @@ checks and prints no `pre-freeze`.
 | L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a line is not `key=value`; a key is unknown or repeated; the commit is not 40 hex digits; a version is not a whole number; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
 | L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a pin names a file outside the tree; a vendor format has a version key |
 | G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` or `test/fixtures/golden/station-record/v<station_record_version>/` is missing or empty |
-| F1 no removal | The freeze record is malformed, or a surface of its first section is not in the list |
-| F2 majors | A surface of the first section has another major in the list. The versions are whole numbers, so the number is the major; `none` equals only `none`; the bundle's format is compared as a whole. `hdp_device_side_release` and `hdp_device_side_commit` are not compared |
+| F1 no removal | The freeze record is malformed, its first section has no `pin` line, a section has more than one, a `pin` line names something other than `go-xkms`, or a surface of the first section is not in the list |
+| F2 majors | A surface of the first section has another major in the list. The versions are whole numbers, so the number is the major; `none` equals only `none`; the bundle's format is compared as a whole. `hdp_device_side_release` and `hdp_device_side_commit` are not compared here; B6 below holds the go-xkms MAJOR |
 | F3 golden digests | A golden of any section is missing, is not a regular file of the tree, or has another digest. A golden the record does not name is no fault |
 
 `make hdp-boundary-check` (B6) holds the go-xkms pin to the list: it fails when
 there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
 from the tag or `SRCREV` of the xkmsd recipe (`none` for both when the recipe
 names no tag or the tree holds no recipe). A new go-xkms release changes the tag,
-`SRCREV`, `PV` and the list in one commit. B5 of the same check fails when an xkmsd
+`SRCREV`, `PV` and the list in one commit. With a freeze record in the tree, B6
+also fails when the MAJOR of the recipe's tag is not the one in the `pin` line of the
+record's first section; a newer MINOR, PATCH or candidate of the same MAJOR passes.
+It fails too when the tag has no MAJOR (`none` included), when that line is missing,
+repeated or malformed, and when the record is not a regular file of the tree. B5 of the same check fails when an xkmsd
 recipe does not fetch go-xkms at a release tag.
 
 ## Golden evidence bundles

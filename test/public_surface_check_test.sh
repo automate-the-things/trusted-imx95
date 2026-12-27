@@ -57,9 +57,15 @@ record() {
 	cat "$TMP_ROOT/section" >>"$1/$FREEZE"
 }
 
+# stable <dir>: a scratch tree whose go-xkms release --freeze-record accepts.
+stable() {
+	tree "$1"
+	put "$1" hdp_device_side_release v1.2.3
+}
+
 # frozen <dir>: a scratch tree that holds its own freeze record.
 frozen() {
-	tree "$1"
+	stable "$1"
 	record "$1" r1 || fail "a scratch tree is recorded"
 }
 
@@ -280,7 +286,7 @@ unlistable() {
 }
 
 t="$TMP_ROOT/unlistable"
-tree "$t"
+stable "$t"
 unlistable "a golden version directory that cannot be listed" "$GOLDEN/evidence-bundle/v1"
 unlistable "--freeze-record on a case directory that cannot be listed" "$GOLDEN/evidence-bundle/v1/rsa-ek-v2" \
 	--freeze-record r1
@@ -294,7 +300,7 @@ check "no argument exits 2" 2 "usage: public-surface-check.py"
 # The record --freeze-record prints.
 
 t="$TMP_ROOT/rec"
-tree "$t"
+stable "$t"
 cp -R "$t" "$TMP_ROOT/rec.before"
 python3 -I "$CHK" --freeze-record r1 "$t" >"$TMP_ROOT/rec1"
 expect "--freeze-record exits 0" test "$?" -eq 0
@@ -305,7 +311,7 @@ run cat "$TMP_ROOT/rec1"
 check "the record holds the release, the surfaces and the writer's inputs" 0 "release r1" \
 	"surface hdp_device_side_release " "surface hdp_device_side_commit " "surface evidence_bundle_format " \
 	"surface evidence_bundle_version 1" "surface station_record_version 1" "surface update_interface_version none" \
-	" $GOLDEN/evidence-bundle/v1.inputs/rsa-ek-v2/sig.dat"
+	$'\npin go-xkms 1\ngolden ' " $GOLDEN/evidence-bundle/v1.inputs/rsa-ek-v2/sig.dat"
 lacks "the record holds no vendor pin" "vendor_pin"
 expect "the record has one golden line per file" test \
 	"$(find "$t/$GOLDEN" -type f | wc -l)" -eq "$(grep -c '^golden ' "$TMP_ROOT/rec1")"
@@ -317,71 +323,99 @@ refused "--freeze-record with no tree exits 2" 2 "usage: public-surface-check.py
 refused "--freeze-record on an unreadable tree exits 2" 2 "not a readable directory" r1 "$TMP_ROOT/does-not-exist"
 
 t="$TMP_ROOT/rec-l1"
-tree "$t"
+stable "$t"
 without "$t" station_record_version
 refused "--freeze-record on a tree with an L1 fault exits 1" 1 "station_record_version has no version" r1 "$t"
 
 t="$TMP_ROOT/rec-nolist"
-tree "$t"
+stable "$t"
 rm "$t/$LIST"
 refused "--freeze-record on a tree with no list exits 1" 1 "no $LIST" r1 "$t"
 
 t="$TMP_ROOT/rec-g1"
-tree "$t"
+stable "$t"
 rm -r "$t/$GOLDEN/station-record/v1"
 refused "--freeze-record on a tree with a G1 fault exits 1" 1 "station-record/v1 is missing" r1 "$t"
 
 t="$TMP_ROOT/rec-link"
-tree "$t"
+stable "$t"
 ln -s after-a1.json "$t/$GOLDEN/station-record/v1/link.json"
 refused "--freeze-record on a golden that is a symbolic link exits 1" 1 "link.json is a symbolic link" r1 "$t"
 
 t="$TMP_ROOT/rec-linked-root"
-tree "$t"
+stable "$t"
 mv "$t/$GOLDEN" "$t/moved"
 ln -s ../../moved "$t/$GOLDEN"
 refused "--freeze-record on a linked golden directory exits 1" 1 "$GOLDEN is reached through a symbolic link" r1 "$t"
 
 t="$TMP_ROOT/rec-bytes"
-tree "$t"
+stable "$t"
 : >"$t/$GOLDEN/station-record/v1/"$'\377.json'
 refused "--freeze-record on a golden's name that is not UTF-8 exits 1" 1 "has a name that is not UTF-8" r1 "$t"
 
 t="$TMP_ROOT/rec-fifo"
-tree "$t"
+stable "$t"
 mkfifo "$t/$GOLDEN/station-record/v1/pipe.json"
 refused "--freeze-record on a golden that is a named pipe exits 1" 1 \
 	"$GOLDEN/station-record/v1/pipe.json is not a regular file" r1 "$t"
 
 t="$TMP_ROOT/rec-control"
-tree "$t"
+stable "$t"
 : >"$t/$GOLDEN/station-record/v1/"$'a\nb.json'
 refused "--freeze-record on a control character in a golden's name exits 1" 1 "has a control character in its name" r1 "$t"
 
 t="$TMP_ROOT/rec-empty"
-tree "$t"
+stable "$t"
 mkdir "$t/$GOLDEN/evidence-bundle/v1/empty"
 refused "--freeze-record on an empty case directory exits 1" 1 \
 	"$GOLDEN/evidence-bundle/v1/empty is an empty directory" r1 "$t"
 
 t="$TMP_ROOT/rec-empty-deep"
-tree "$t"
+stable "$t"
 mkdir -p "$t/$GOLDEN/evidence-bundle/v1/case/empty"
 refused "--freeze-record on an empty directory one level deeper exits 1" 1 \
 	"$GOLDEN/evidence-bundle/v1/case/empty is an empty directory" r1 "$t"
 
 t="$TMP_ROOT/rec-empty-link"
-tree "$t"
+stable "$t"
 mkdir "$t/empty"
 ln -s ../../../../../empty "$t/$GOLDEN/evidence-bundle/v1/link"
 refused "--freeze-record on a link to an empty directory exits 1" 1 "v1/link is a symbolic link" r1 "$t"
 lacks "a link to an empty directory is one fault" "is an empty directory"
 
 t="$TMP_ROOT/rec-nofile"
-tree "$t"
+stable "$t"
 rm -r "${t:?}/$GOLDEN"
 mkdir -p "$t/$GOLDEN/evidence-bundle/v1/empty" "$t/$GOLDEN/station-record/v1/empty"
 refused "--freeze-record on goldens that hold no file exits 1" 1 "$GOLDEN holds no file" r1 "$t"
+
+# The go-xkms release a record can be made with.
+
+t="$TMP_ROOT/rec-pin"
+stable "$t"
+for v in v1.0.0-rc.1 v1.0.0 v1.2.0 v1.3.0-alpha v2.0.0; do
+	put "$t" hdp_device_side_release "$v"
+	run python3 -I "$CHK" --freeze-record r1 "$t"
+	major=${v#v}
+	check "--freeze-record on go-xkms $v records its MAJOR" 0 "pin go-xkms ${major%%.*}"$'\n'
+done
+for v in v0.67.0-alpha v0.99.0 v0.99.0-rc.1 v1.0.0-alpha v1.0.0-rc v1.0.0-rc.1.2; do
+	put "$t" hdp_device_side_release "$v"
+	refused "--freeze-record on go-xkms $v exits 1" 1 "hdp_device_side_release $v is below v1.0.0" r1 "$t"
+done
+for v in 1.2.3 v1 v1.2 v01.2.3 v1.2.3- v1.2.3+build main; do
+	put "$t" hdp_device_side_release "$v"
+	refused "--freeze-record on the go-xkms release $v exits 1" 1 "$v is not vMAJOR.MINOR.PATCH" r1 "$t"
+done
+
+# The repository's own list is refused for as long as its go-xkms release is below 1.0.
+t="$TMP_ROOT/rec-today"
+tree "$t"
+if grep -q '^hdp_device_side_release=v0\.' "$t/$LIST"; then
+	refused "--freeze-record on the repository's list exits 1" 1 "is below v1.0.0" r1 "$t"
+else
+	echo "skip: the repository's go-xkms release is not below 1.0"
+fi
 
 # A tree that holds a record.
 
@@ -511,13 +545,19 @@ with_line() {
 	malformed "$1" "$3"
 }
 
-with_line "an unknown line" "image x" "not a release, surface or golden line"
+with_line "an unknown line" "image x" "not a release, surface, pin or golden line"
 with_line "a release line with no name" "release" "malformed release line"
 with_line "a release name that holds a space" "release a b" "malformed release line"
 with_line "a surface line with no value" "surface update_interface_version" "malformed surface line"
 with_line "a vendor pin in the record" "surface vendor_pin_boot_container x" "is a vendor pin, not a surface"
 with_line "a surface recorded twice in a section" "surface station_record_version 1" \
 	"surface station_record_version recorded twice"
+with_line "a pin line recorded twice" "pin go-xkms 1" "pin go-xkms recorded twice in one section"
+with_line "a pin of another name" "pin other 1" "the pin is not of go-xkms"
+with_line "a pin line with no MAJOR" "pin go-xkms" "malformed pin line"
+with_line "a pin line that holds a tag" "pin go-xkms v1.2.3" "malformed pin line"
+with_line "a pin line with MAJOR 0" "pin go-xkms 0" "malformed pin line"
+with_line "a pin line with one field too many" "pin go-xkms 1 2" "malformed pin line"
 with_line "a short digest" "golden abc $GOLDEN/x" "not 64 lowercase hex digits"
 with_line "an uppercase digest" "golden ${zeros%0}A $GOLDEN/x" "not 64 lowercase hex digits"
 with_line "an absolute golden path" "golden $zeros /$GOLDEN/x" "the golden path is absolute"
@@ -539,6 +579,12 @@ malformed "a record of comments only" "holds no release section"
 cp "$TMP_ROOT/good" "$t/$FREEZE"
 unrecorded "$t" surface
 malformed "a first section with no surface" "the first section has no surface line"
+
+cp "$TMP_ROOT/good" "$t/$FREEZE"
+unrecorded "$t" pin
+malformed "a first section with no pin" "the first section has no pin line of go-xkms"
+printf 'release r2\npin go-xkms 1\n' >>"$t/$FREEZE"
+malformed "a pin in the second section only" "the first section has no pin line of go-xkms"
 
 cp "$TMP_ROOT/good" "$t/$FREEZE"
 unrecorded "$t" golden
