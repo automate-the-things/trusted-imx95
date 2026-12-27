@@ -4,9 +4,10 @@
 An independent oracle for the tamper-event record contract of the A55 tamper
 response design note, written from the note's text alone. It reads the note's
 tables (Fields, Event codes, Validation order and rejections, Test vectors and
-the state machine's transition table), recomputes every test vector's CRC-32
-with zlib, classifies every vector by the note's check order, and compares the
-result, the state after and the last sequence with what the note says. Given
+the state machine's transition table), recomputes with zlib the CRC-32 of each
+test vector that is not rejected on its size, classifies every vector by the
+note's check order, and compares the result, the state after and the last
+sequence with what the note says. Given
 the parser's header (--header) and source (--source), it also compares their
 constants and reject-name strings with the note's tables.
 
