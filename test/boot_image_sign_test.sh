@@ -218,7 +218,20 @@ rec_has() { local w; for w in "$@"; do [ "${rec/"$w"/}" != "$rec" ] || return 1;
 expect "sign: record.txt names the tool versions, the policy and the image digests" \
 	rec_has "tool nxpimage" "policy " "image boot-image.bin " "srk_table_hash $srk_hash"
 expect "sign: record.txt has no STAND-IN" [ "${rec/STAND-IN/}" = "$rec" ]
-expect "sign: record.txt does not carry the signer's address" [ "${rec/$port/}" = "$rec" ]
+# no_address <text> <port>: the text holds no form of the signer's address; the
+# digits of the port alone can also stand inside a digest.
+no_address() {
+	local re="port=$2|:$2([^0-9]|\$)"
+	[[ "$1" != *127.0.0.1* ]] && [[ ! "$1" =~ $re ]]
+}
+has_address() { ! no_address "$@"; }
+expect "sign: record.txt does not carry the signer's address" no_address "$rec" "$port"
+for w in "$signer" "host 127.0.0.1" "port=$port" "localhost:$port" "http://localhost:$port/api"; do
+	expect "sign: a record with '${w/"$port"/<port>}' carries the signer's address" \
+		has_address "$rec"$'\n'"signer $w"$'\n'"end" "$port"
+done
+expect "sign: the digits of the port inside a digest are not the signer's address" \
+	no_address "$rec"$'\n'"input x ab${port}cd" "$port"
 n=0
 while IFS= read -r l; do [[ "$l" != "sign sha384 "* ]] || n=$((n + 1)); done <"$hsm/hsm.log"
 expect "sign: the test HSM signed the two OEM containers (SHA-384 digests)" [ "$n" -eq 2 ]
