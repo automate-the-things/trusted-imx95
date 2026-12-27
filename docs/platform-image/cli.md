@@ -104,7 +104,7 @@ Set them in the environment or on the `make` command line.
 | `PLATFORM_IMAGE_REPRO_STAMP` | the clock | A fixed build stamp, `YYYYMMDDHHMMSS`. `--repro` sets `20380119031407` for its second build |
 | `ALLOW_DIRTY` | unset | `1` accepts extra `conf/*.conf` files in the build directory, and records the build as dirty |
 | `BB_NUMBER_THREADS` | the CPU count, 16 at most | Parallel bitbake tasks |
-| `PARALLEL_MAKE` | `-j` with the same number | Parallel compile jobs in each task |
+| `PARALLEL_MAKE` | `-j` with the CPU count, 16 at most | Parallel compile jobs in each task |
 | `SSTATE_DIR` | set by `env.sh` | bitbake's shared-state cache. `--repro` uses its own |
 | `TRUSTED_IMX95_FTPM_NV` | `reefs` | Where the firmware TPM keeps its state: `reefs` or `rpmb`. The debug image refuses `rpmb`. No image was built with `rpmb` ([ftpm](../ftpm/README.md)) |
 
