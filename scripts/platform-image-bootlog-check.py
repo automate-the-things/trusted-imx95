@@ -58,8 +58,16 @@ MULTI_USER_RE = re.compile(r"Reached target (?:multi-user\.target - )?Multi-User
 # on the console, so each of these counts on its own.
 FAILED_STATUS_RE = re.compile(
     r"(?:Failed to (?:start|stop|reload|restart|mount|unmount|remount|listen on|activate swap|"
-    r"deactivate swap|set up automount)|Dependency failed for|Assertion failed for|"
-    r"Timed out starting|Timed out stopping|Timed out waiting for device) (.+?)\.?\s*$")
+    r"deactivate swap|set up automount|unset automount)|"
+    r"Failed (?:stopping|unmounting|deactivating swap)|Reload failed for|"
+    r"Dependency failed for|Assertion failed for|"
+    r"Timed out (?:starting|stopping|reloading|mounting|unmounting|activating swap|deactivating swap|"
+    r"waiting for device)|"
+    r"Cannot (?:start|stop|reload) frozen unit|Hard concurrency limit hit for slice of unit) (.+?)\.?\s*$")
+# The status lines that carry text after the unit name.
+FAILED_STATUS_MID_RE = re.compile(
+    r"(?:Stopped (?P<stopped>.+?) with error|Starting of (?P<unsupported>.+?) unsupported|"
+    r"Unit (?P<once>.+?) has been started before and cannot be started again)\.?\s*$")
 FAILED_RESULT_RE = re.compile(r"(\S+\.(?:service|mount|socket|swap|path|timer|device|target|scope|slice|automount)): "
                               r"(?:Failed with result|Unit entered failed state)")
 # The RAM route: the kernel loaded an initramfs, and nothing hands the boot to
@@ -209,9 +217,9 @@ def failed_units(lines):
         if m:
             failed.append(m.group(1))
             continue
-        m = FAILED_STATUS_RE.search(line)
+        m = FAILED_STATUS_RE.search(line) or FAILED_STATUS_MID_RE.search(line)
         if m:
-            what = m.group(1).strip()
+            what = m.group(m.lastindex).strip()
             u = UNIT_RE.match(what)
             failed.append(u.group(1) if u else "unnamed: " + what)
     seen, out = set(), []
