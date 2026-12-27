@@ -93,7 +93,9 @@ xkmsd, when any of them is, holds or lies under a symlink, or is or holds a
 mount point (`findmnt`, else `/proc/self/mountinfo`). Preflight
 reserves room on each filesystem for the backup, the staged binary and the
 copies a rollback makes beside the live trees. After a successful deploy only the
-newest 5 backups are kept. `--rollback` checks the unit, its listener, its
+newest 5 backups are kept. The deploy does not install the `xkmsctl` of the
+build directory; the burn-in needs one on the board
+([user.md](user.md#test-the-board)). `--rollback` checks the unit, its listener, its
 version and that it stays up; it makes none of the HTTPS probes below. A unit
 that was stopped when the backup was taken is left stopped, and the rollback
 then exits 1. `--dry-run` contacts nothing.
@@ -254,7 +256,9 @@ erases xkmsd, its keys and its backups, and it needs the owner's approval.
 
 To put the whole eMMC back to a stock backup,
 `scripts/board-rescue/restore.sh` kexecs the board, over its ssh session,
-into a rescue initramfs that writes the eMMC from the backup; the protocol is in
+into a rescue initramfs that writes the eMMC from the backup.
+`scripts/board-rescue/build-initramfs.sh` must have built that initramfs first,
+in `build/board-rescue/rescue.cpio.gz`; the protocol is in
 [the rescue README](../../scripts/board-rescue/README.md#rescue-protocol).
 The rescue port is open to the network, so everything on it after the
 board's nonce is authenticated under a per-session key that the board returns
