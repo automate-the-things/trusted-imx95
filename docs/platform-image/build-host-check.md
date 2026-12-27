@@ -1,6 +1,6 @@
 # Build-host check of the platform image metadata
 
-> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Provisional. Records one BitBake run of the metadata in `platform-image/`, and how to repeat it.
 
 The run parsed the metadata and configured the kernel; it built no image. Its
@@ -121,6 +121,10 @@ absent):
 | `DEFAULT_MMAP_MIN_ADDR` | `65536` | `65536` |
 | `PANIC_TIMEOUT` | `-1` | `-1` |
 | `MAGIC_SYSRQ_DEFAULT_ENABLE` | `0xb0` | `0xb0` |
+
+The target now also runs `scripts/platform-image-dt-check.sh --kconfig-only`
+on the same `.config` and fails when that check fails
+([build.md](build.md#what-is-in-the-tree)).
 
 ## Not covered
 
