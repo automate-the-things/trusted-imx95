@@ -1,6 +1,6 @@
 # secure-world — commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The `make` targets and scripts of the secure world. What the build does is in [build.md](build.md); what the board
