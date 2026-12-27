@@ -1,6 +1,6 @@
 # Station record format
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 station record (Status: proposed, pending owner approval) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is a station-side proposal. The record schema and the registry belong to go-trusted-platform
@@ -96,8 +96,8 @@ is not readable JSON or a usage error. It refuses:
   personal data (operator name, full name, email, phone; a value is never judged, so use a role). A term matches
   anywhere in the name; case and punctuation are ignored;
 - a string of plain hex or base64 of 32 bytes or more outside the declared hash fields;
-- an SRK hash whose width does not match the silicon revision (256-bit on A0/A1, 512-bit on B0), and a public key
-  hash that is not hex of 64 or 128 characters. Upper case is accepted in these fields;
+- an SRK hash that is not hex or whose width does not match the silicon revision (256-bit on A0/A1, 512-bit on B0),
+  and a public key hash that is not hex of 64 or 128 characters. Upper case is accepted in these fields;
 - a boot image digest that is not lowercase hex of 64 or 128 characters;
 - malformed nested evidence: a lock state that is not true or false (or an empty lock object), a step
   time that is not an RFC 3339 timestamp with a zone, and a payload hash that is null, not a string, or
