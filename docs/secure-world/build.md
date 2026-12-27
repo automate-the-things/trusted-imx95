@@ -1,6 +1,6 @@
 # secure-world — the pinned, reproducible build
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How BL31 and OP-TEE are built here. The design is [architecture.md](architecture.md) and
@@ -332,7 +332,9 @@ all miss `SECURE_WORLD_PATTERN` (`secure-world/`, the script, the pin file, the 
 `system-manager/ap-s-grants.txt`, `ftpm-nv-select.sh`, `optee-ftpm-flags.inc`, `optee-ftpm_4.10.0.bb`,
 `imx-atf-flags.inc`, `platform-image/conf/local.conf.template`, the `Makefile`, `ci.yml`). The job's own `if:` ends in
 `needs.preflight.outputs.secure_world != 'false'`, so a README-only PR skips the whole job (image build, setup and
-build) and the CI Gate counts it passed (mode `sw`). A push, schedule, manual run or the full tier always builds.
+build) and the CI Gate counts it passed (mode `sw`). The pattern decides nothing on a push, schedule, manual or merge queue
+run, nor on a `ci:full` pull request unless the repository variable `CI_MERGE_QUEUE` is `true`. A draft pull request
+skips the job.
 `make test` runs only the offline lock check and the script's unit tests.
 
 *The allowed BL31 and OP-TEE sources.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
@@ -382,8 +384,8 @@ Not read here: the live device tree after firmware fixups, and whether OP-TEE ad
 Step (c) is not done here. It needs the boot container to carry these images (`boot-container` row). It runs on the
 lab's board host, and any boot-media change is announced first. It will check:
 
-1. The TF-A and OP-TEE banners in the boot log show these builds: TF-A's build message and OP-TEE's version line,
-   with their commits and the `SOURCE_DATE_EPOCH` date.
+1. The boot log shows these builds: TF-A's banner names its commit, and the Linux driver's `optee: revision` line
+   names OP-TEE's. OP-TEE prints no version line of its own at the log level `0` set above.
 2. `/dev/tee0` and `/dev/teepriv0` are present.
 3. The PKCS#11 TA answers: `pkcs11-tool --module <OP-TEE's libckteec> --list-slots` lists OP-TEE's slots.
 4. The fTPM TA answers (the image's kernel sets `CONFIG_TCG_FTPM_TEE`): `/dev/tpmrm0` appears after
