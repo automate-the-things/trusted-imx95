@@ -339,7 +339,8 @@ ok "functional, no delete works: no private key is left" gone ca.key s.key c.key
 # key (missing), the get after the delete (delete), the export that must be
 # refused of the P-256 key (export) or the AES key (exportaes), the verify of
 # another payload (verify), the decrypt with a changed tag (tag), the list of the
-# certificates (certlist) or the status (status).
+# certificates (certlist), the status (status), or the question about the
+# certificate after its save (certsaved) or after its delete (certdeleted).
 cat >"$tmp/cleanctl" <<'EOF'
 #!/bin/bash
 d=$FAKE_SIG_DIR
@@ -348,9 +349,15 @@ case "${ODD%%:*} $*" in
 	"verify key verify "*"-p256 other-payload "* | "tag key decrypt "*"-aes "*" --tag A" | \
 	"certlist cert list" | "status status") odd=1 ;;
 "delete key get "*-ed) ! grep -qxF "key delete $3" "$FAKE_CTL_LOG" || odd=1 ;;
+"certsaved cert exists "*-cert) ! grep -qF "cert save $3 " "$FAKE_CTL_LOG" || odd=1 ;;
+"certdeleted cert exists "*-cert) ! grep -qxF "cert delete $3" "$FAKE_CTL_LOG" || odd=1 ;;
 esac
 if [ -n "${odd:-}" ] && (set -C; : >"$d/odd") 2>/dev/null; then
 	[ "${ODD#*:}" != second ] || { basename "$FAKE_KMS"/.certs/*-cert2; exit 0; }
+	case ${ODD#*:} in
+	longer) echo "certificate ${3}2 exists"; exit 0 ;;
+	longergone) echo "certificate ${3}2 does not exist"; exit 0 ;;
+	esac
 	case ${ODD#*:} in
 	hang) exec sleep 120 ;;
 	texthang) echo "error: $1: not supported"; exec sleep 120 ;;
@@ -490,6 +497,10 @@ done
 n="cert list"
 FC "$tmp/fo.log" none ODD=certlist:second
 ok "functional, $n: only the second certificate FAILs" one_fail "$tmp/fo.log" "$n" ""
+FC "$tmp/fo.log" none ODD=certsaved:longer
+ok "functional, cert exists: an answer for a longer name FAILs" one_fail "$tmp/fo.log" "cert exists" "certificate $b-cert2 exists"
+FC "$tmp/fo.log" none ODD=certdeleted:longergone
+ok "functional, cert delete: an answer for a longer name FAILs" one_fail "$tmp/fo.log" "cert delete" "certificate $b-cert2 does not exist"
 n=status
 FC "$tmp/fo.log" none ODD=status:tls
 ok "functional, $n: a failed TLS handshake FAILs" one_fail "$tmp/fo.log" "$n" "error: remote error: tls"
