@@ -1,6 +1,6 @@
 # oem-key-provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This file is the detail of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). Where it conflicts with SPEC.md,
@@ -14,7 +14,8 @@ fuse value appears here.
 The row is in progress ([SPEC.md](../SPEC.md), `oem-key-provisioning` row): its host-side checks exist and its device
 steps do not. Each irreversible step of the row waits for the owner's explicit approval. This file describes the flow
 and runs nothing against a device.
-The commands that exist today are host-side; [cli.md](cli.md) lists them.
+The commands that exist today run on the host alone, except one wrapper that reads from the enclave of an attached
+device and writes nothing; [cli.md](cli.md) lists them.
 
 ## Problem
 
@@ -95,8 +96,9 @@ JSONL trace of one provisioning run, one JSON record per step in the order the s
 (`make okp-policy-check OKP_TRACE=<file.jsonl>`) or passed as the script's argument. It performs no device step: it
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
 kept this row, and refuses (exit 1) when it did not. A trace it cannot read or parse, a trace that is not UTF-8, a
-trace with no record, and an SRK deny list it cannot load stop it with exit 2.
-It prints `ok N` or `FAIL N` for record N, `FAIL end of trace` for
+trace with no record, a record that is not a JSON object, an import whose `request_flags` or `ack_flags` is not a
+list of strings, and an SRK deny list it cannot load stop it with exit 2.
+It prints `ok N` or `FAIL N` for the record on line N of the trace (blank lines count), `FAIL end of trace` for
 an incomplete run, then a summary. The rules:
 
 - every device step (`key_exchange`, `key_import`, `counter_fuse_config`, `lifecycle_close`) carries `warnings`,
@@ -150,8 +152,8 @@ keep and break the row.
 
 ## Order of the steps
 
-The steps that cannot be undone are marked; each needs the owner's explicit approval
-([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3.24).
+The steps that cannot be undone are marked (RM00284 §3.23, §3.24); each needs the owner's explicit approval
+([README.md](../../README.md#safety), Safety).
 
 | Step | Source | Reversible | Where it runs |
 |---|---|---|---|
@@ -161,7 +163,7 @@ The steps that cannot be undone are marked; each needs the owner's explicit appr
 | Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, owner's explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
 
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
-SPEC row's citations (see [Missing](#missing)). The table lists them in the SPEC row's order. This project sets the
+SPEC row's citations (see [Missing](#missing)). The table's order of these two is not a rule. This project sets the
 station order:
 
 - The import runs before the close, in OEM open, with every warning a failure.
@@ -290,7 +292,8 @@ Read-only readings of the development board.
      The gate's trace record carries that digest value and the device's `device_uid`, and the close must name the
      same two, so a gate record from another image or another board does not admit the close.
 
-  Each result goes into the station record.
+  The gate's trace record holds the result of each item. The station record has a field for what items 1 to 5 and 7
+  read ([record-format.md](record-format.md#fields)); it has none for item 6, which is an input of the station.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
   in the same boot as a passing gate, with nothing in between. The policy check (`okp-policy-check`) requires a
   passing gate record right before the close, and refuses a trace without one.
