@@ -1,6 +1,6 @@
 # device-lifecycle: endorse-01 evidence bundle
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, the bundle this repository's collector writes; a proposal to go-xkms and go-trusted-platform until they fix the format (#177) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, the bundle this repository's collector writes; a proposal to go-xkms and go-trusted-platform until they fix the format (#177) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page defines the one evidence bundle the Cortex-A55 composes for go-xkms's endorse-01. The verifier (go-xkms#2656) and the wire format (go-trusted-platform#886) belong to those projects; the bundle is the device side's input to them. This repository ships no verifier: a test-only fixture helper (`test/device_lifecycle/bundle_fixture.py`) builds and checks synthetic bundles for its own tests and is not a command for users or for the provisioning station.

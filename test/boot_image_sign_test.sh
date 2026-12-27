@@ -83,7 +83,16 @@ mv "$keys/ele.bin" "$fx/ele.bin"
 # --- the other inputs, real by the input check ---
 pi=$fx/pi
 mkdir "$pi"
-for f in u-boot.bin u-boot-spl.bin oei.bin; do rnd 4096 "$pi/$f"; done
+for f in u-boot.bin u-boot-spl.bin; do rnd 4096 "$pi/$f"; done
+parts=$TMP_ROOT/oei-parts
+mkdir "$parts"
+rnd 2049 "$parts/oei-m33-ddr.bin"
+rnd 513 "$parts/fx_imem.bin"
+rnd 258 "$parts/fx_dmem.bin"
+rnd 511 "$parts/fx_imem_qb.bin"
+rnd 130 "$parts/fx_dmem_qb.bin"
+joined_oei "$pi/oei.bin" "$parts/oei-m33-ddr.bin" "$parts/fx_imem.bin" "$parts/fx_dmem.bin" \
+	"$parts/fx_imem_qb.bin" "$parts/fx_dmem_qb.bin" >"$TMP_ROOT/oei-lines"
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 lock=$fx/inputs.lock
 cp "$ROOT/boot-container/inputs.lock" "$lock"
@@ -98,6 +107,7 @@ done <"$lock"
 	done <"$ROOT/platform-image/manifest.lock"
 	echo "uboot_commit=$uboot_pin"
 	echo "platform_image_dirty=no"
+	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
 for f in m7.bin sm.bin bl31.bin tee.bin; do rnd 4096 "$fx/$f"; done
 echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)" >>"$lock"

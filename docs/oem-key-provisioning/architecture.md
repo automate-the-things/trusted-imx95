@@ -85,8 +85,9 @@ A host-side test builds and verifies a key-exchange signed message on a test SRK
 A host-side test runs the chain from key exchange to import against a host-only enclave double on test keys
 ([key-chain.md](key-chain.md)); it proves nothing about a device.
 
-A host-side checker reads one station record file and refuses a missing field or a secret
+A host-side checker, `scripts/okp-record-check.py`, reads one station record file and refuses a missing field or a secret
 ([record-format.md](record-format.md), proposed, pending owner approval); it touches no device.
+`make okp-record-check OKP_RECORD=<record.json>` runs it. It does not check the station's signature.
 
 ## Host-side policy check of a provisioning run
 
@@ -324,8 +325,9 @@ needs a tool whose location variable is unset stops too. The host-side scripts d
   ([SPEC.md](../SPEC.md), Boundaries); the device side of attestation is the `device-lifecycle` row.
 - The use of the provisioned keys by the HSM API (signing, data storage, attestation) is the
   `secure-key-handling` row (RM00284 §3.4, §3.8, §3.12).
-- The NXP SE051 secure element on the board is not part of this flow. It stays unused
-  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md)).
+- The NXP SE051 secure element on the board is not part of this flow. That it stays unused is proposed; its role is
+  the owner's open question 236 in [owner-questions.md](../owner-questions.md)
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#the-se051-secure-element)).
 - The enclave's HSM API is called from Linux on the Cortex-A55
   ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md)).
 - The CompuLab UCM-iMX95 material is reference only and is not cited for this device

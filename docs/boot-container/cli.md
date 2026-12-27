@@ -1,6 +1,6 @@
 # Boot container commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The make targets and scripts that build, sign, check and place the i.MX 95 boot
@@ -108,7 +108,7 @@ refuses stand-ins.
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `BI_OUT` | directory | `out/boot-image` in the clone | the collected inputs go to `BI_OUT/inputs`, the published set to `BI_OUT/current/` |
+| `BI_OUT` | directory | `out/boot-image` in the clone | the published set goes to `BI_OUT/current/`; `boot-image-inputs` and `boot-image-test` collect the inputs in `BI_OUT/inputs`, `boot-image` in its work directory |
 | `BI_M7` | file | unset | the Cortex-M7 image of trusted-firmware |
 | `BI_PLATFORM_IMAGE` | directory | unset | a platform-image build output, for U-Boot, SPL and OEI |
 | `BI_ELE` | file | unset | the enclave firmware container; needs `BI_ELE_LICENCE=accepted` |

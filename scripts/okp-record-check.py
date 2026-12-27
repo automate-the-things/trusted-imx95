@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Check one proposed station record (JSON) for required fields and for secrets.
 
-Proposed, pending owner approval: see docs/oem-key-provisioning/record-format.md.
-Internal and test-only (owner default): it lives under test/, nothing installs
-it, no Makefile target runs it, and no SPEC row names it. Only the okp tests under
-test/ call it; it is not a command of this repository.
+The format is proposed, pending owner approval: see
+docs/oem-key-provisioning/record-format.md. `make okp-record-check` runs this
+script on one record.
+The mode --pre-close checks a record written before the irreversible step.
 The mode --fields prints the record's field names, one per line; its caller is
 test/public_surface_golden_test.sh, which compares the golden records to it.
 Reads the one file named on the command line and nothing else: no network, no
 device, no subprocess. The signature envelope around the payload is
-go-trusted-platform's and is not read here.
+go-trusted-platform's and is not read here: the station's signature is not
+checked, and a pass is no proof of who wrote the record.
 
 Exit 0: the record is valid. Exit 1: each problem is printed with the file and
 the JSON path (never a value). Exit 2: usage error, or the file is not JSON.
@@ -67,7 +68,7 @@ ITEM_FIELDS = {
 
 # Hash width in hex characters. SRK hash by silicon revision (256-bit on
 # A0/A1, 512-bit on B0); the other hashes take either width. An unknown revision fails.
-# Pre-close mode (proposed, test-only, used by test/okp_pre_close_test.sh): the state a record must show before the step, and the fields it cannot yet hold.
+# Pre-close mode (proposed): the state a record must show before the step, and the fields it cannot yet hold.
 PRE_CLOSE_STATE = "oem open"
 PRE_CLOSE_LATER = ("life_cycle_after", "outcome", "step_times")
 SRK_WIDTH = {"A0": 64, "A1": 64, "B0": 128}
@@ -97,8 +98,12 @@ TIMESTAMP_RE = re.compile(
 
 def usage():
     return (
-        "usage: record-check.py [--pre-close] RECORD.json | --fields   "
-        "(test-only helper; reads one file, touches no device; --fields prints the record field names)"
+        "usage: okp-record-check.py [--pre-close] RECORD.json | --fields\n"
+        "Checks the fields of one provisioning record and that it holds no secret.\n"
+        "It opens one file, touches no device and prints no value of the record.\n"
+        "It does not check the station's signature: a pass is no proof of who wrote the record.\n"
+        "  --pre-close  check a record written before the irreversible step\n"
+        "  --fields     print the record field names and read no file"
     )
 
 

@@ -1,6 +1,6 @@
 # M7 grants and resource identifiers at the pinned imx-sm
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page records, for the Cortex-M7 logical machine (LM1 `M7`), which grants and owned resources the pinned System

@@ -3,15 +3,15 @@
 # no network, no fuse, no life-cycle step.
 #
 # Slice 1: every record item of the row map maps to JSON fields, and the map, the FIELDS table of
-# test/okp/record-check.py (read as text) and the Fields table of record-format.md agree.
+# scripts/okp-record-check.py (read as text) and the Fields table of record-format.md agree.
 #
-# Overrides: OKP_DOCS_DIR (format page), OKP_SCRIPTS_DIR (record-check.py).
+# Overrides: OKP_DOCS_DIR (format page), OKP_SCRIPTS_DIR (okp-record-check.py).
 # Rerun the scratch fixtures: bash test/okp_record_drift_test.sh (they are built in a temp dir
 # each run and never written to the tree).
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 docs=${OKP_DOCS_DIR:-$here/docs/oem-key-provisioning}
-scripts=${OKP_SCRIPTS_DIR:-$here/test/okp}
+scripts=${OKP_SCRIPTS_DIR:-$here/scripts}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fails=0
@@ -24,7 +24,7 @@ import os, re, sys
 
 docs, scripts, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 FORMAT = os.path.join(docs, "record-format.md")
-CHECKER = os.path.join(scripts, "record-check.py")
+CHECKER = os.path.join(scripts, "okp-record-check.py")
 errs = []
 
 
@@ -191,7 +191,7 @@ else bad "the tree has drifted:"; echo "$out"; fi
 mk() { # mk NAME: scratch docs and scripts dirs
   mkdir -p "$work/$1/docs" "$work/$1/scripts"
   cp "$docs/record-format.md" "$work/$1/docs/"
-  cp "$scripts/record-check.py" "$work/$1/scripts/"
+  cp "$scripts/okp-record-check.py" "$work/$1/scripts/"
 }
 # edit NAME FILE 'python statements on s': change one scratch file in place
 edit() {
@@ -206,9 +206,9 @@ open(sys.argv[1], "w").write(s)
 }
 
 mk renamed
-edit renamed scripts/record-check.py 's = s.replace("(\"srk_hash_algorithm\",", "(\"srk_hash_alg\",", 1)'
+edit renamed scripts/okp-record-check.py 's = s.replace("(\"srk_hash_algorithm\",", "(\"srk_hash_alg\",", 1)'
 drift "$work/renamed/docs" "$work/renamed/scripts"
-expect_fail "a renamed FIELDS name fails and is named" "srk_hash_algorithm" "srk_hash_alg" "record-check.py"
+expect_fail "a renamed FIELDS name fails and is named" "srk_hash_algorithm" "srk_hash_alg" "okp-record-check.py"
 
 mk nopage
 # shellcheck disable=SC2016  # backticks in the Python text are literal
@@ -222,7 +222,7 @@ if [ "$rc" = 0 ]; then ok "every never-in-the-record kind has a record the check
 else bad "a never-in-the-record kind is not refused:"; echo "$out"; fi
 
 mk nodeny
-edit nodeny scripts/record-check.py 'import re
+edit nodeny scripts/okp-record-check.py 'import re
 s = re.sub(r"# --- deny list: begin.*?# --- deny list: end", "DENY_KEY_TERMS = ()", s, flags=re.S)'
 drift "$work/nodeny/docs" "$work/nodeny/scripts" refuse
 expect_fail "an emptied deny list fails the credential and key-exchange rows" \

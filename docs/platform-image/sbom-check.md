@@ -21,7 +21,8 @@ receives, so it is checked against the manifest before anyone relies on it.
 
 Each target prints `PASS|FAIL|INFO <check>: <detail>` lines, then
 `SUMMARY sbom: PASS|FAIL`. The exit code is 0 when every target passes, 1 on
-any FAIL, and 2 on a usage error or unreadable input.
+any FAIL, and 2 on a usage error or unreadable input. Unreadable input ends the
+run, so the targets after it are not checked.
 
 | Check | Rule | What a PASS proves |
 | --- | --- | --- |
@@ -115,8 +116,15 @@ the output verification and each target's
 [root file system audit](rootfs-audit.md) and disk layout check. There, a
 missing input is a FAIL.
 
+Nothing else in this repository runs the check on an image: `make platform-image`
+does not, and no CI job does, because CI builds no platform image. Run it by hand
+after a build.
+
 The test, `test/platform_image_sbom_check_test.sh`, builds synthetic manifests
-and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed.
+and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed. It is
+part of `make coverage` and `make integration-test-platform-image`. The unit
+tests of `.github/workflows/ci.yml` run it, except for a change of documentation
+alone.
 
 ## Result on real builds
 

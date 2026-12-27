@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 The three container images of this repository: what each holds, when it is rebuilt, and how to run a command in one.
-Call every target on this page on the host. Each needs Docker with BuildKit. A first build needs the network.
+Call every target on this page on the host. Building an image needs Docker with BuildKit. A first build needs the network.
 
 ## The images
 
@@ -74,6 +74,34 @@ make docker-run CMD='make test'
 - Only the checkout is mounted. In a linked `git worktree` the repository data lies outside it, so targets that need
   git, such as `make build` and `make lint`, fail there. Use a clone.
 
+### Run a command on a copy of the checkout
+
+CI does not use `make docker-run`. It runs a command with
+[scripts/in-toolchain-image.sh](../../scripts/in-toolchain-image.sh), which you can also use on your host:
+
+```sh
+make docker-build-toolchain
+CI_CACHE=off scripts/in-toolchain-image.sh "$(make -s toolchain-image)" 'make lint'
+```
+
+The command runs on a copy of the checkout, and nothing it writes comes back. The container has no capabilities and, by
+default, no network. Set these variables in the environment of the script; `make docker-run` does not read them.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `IN_IMAGE_CPUS` | the CPU limit of the current control group, rounded up; without a limit, the number of processors | CPU limit of the container, a whole number. `GOMAXPROCS` and the `-p` flag of Go get the same number |
+| `IN_IMAGE_MEMORY` | the memory limit of the current control group; without a limit, `8g` | Memory limit of the container, in bytes or with `m` or `g`. The container gets no swap beyond it |
+| `IN_IMAGE_NETWORK` | `none` | `none` or `bridge`. With `bridge` the command can reach the network |
+| `IN_IMAGE_SCRATCH` | `/var/tmp` | Absolute path in the container for temporary files (`TMPDIR` and `GOTMPDIR`), on a volume that is removed at the end. The user of the container must be able to write there |
+| `IN_IMAGE_UID` | `10001` | User and group number that the command runs as; `0` is refused |
+| `CI_CACHE` | `on` | `on` keeps the Go build, `golangci-lint` and Go module caches in Docker volumes between runs; `off` mounts no cache |
+| `CI_CACHE_CLASS` | `pr` | `pr`, `mq` or `main`: which set of cache volumes to use. An empty or nearly empty `pr` or `mq` cache is first filled from the `main` one |
+| `CI_GO_CACHE_DIR` | unset | Absolute path of a directory on the host that holds the caches in place of the volumes. The script changes the owner of the cache directories in it to `IN_IMAGE_UID`. `CI_CACHE=off` turns it off |
+| `CI_STACK_PREFIX` | `<name of the current directory>-ci-` | First part of the names of the container and the cache volumes |
+| `GOPRIVATE` | unset | Passed to the command, only with `IN_IMAGE_NETWORK=bridge`: the Go modules to fetch without the public proxy |
+
+The module cache is mounted only with `IN_IMAGE_NETWORK=bridge`.
+
 ## Run the integration tests
 
 ```sh
@@ -92,7 +120,7 @@ unprivileged user on the copy of the checkout inside the image, not on your file
 
 ## Variables
 
-Set them on the `make` command line or in the environment.
+These are the variables of the make targets. Set them on the `make` command line or in the environment.
 
 | Variable | Default | Meaning |
 |---|---|---|

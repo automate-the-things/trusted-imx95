@@ -84,7 +84,9 @@ In use, the nonce is a fresh one the verifier chose, never a fixed value.
 
 ## make manifest-evidence-capture-check
 
-Run it from the repository root. It needs `python3`.
+Run it from the repository root. It needs `python3`. First copy OUT_DIR from the board to the host and add
+`fuses-before.txt` and `fuses-after.txt` to the copy, as steps M1, M5 and M6 of
+[board-validation.md](board-validation.md#steps) say; without them the check fails.
 
 | Variable | Value | Default | Required |
 |---|---|---|---|

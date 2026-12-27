@@ -111,7 +111,7 @@ the type sends nothing.
 | `ele_client_test.c` | 10 |
 | `ele_hsm_backend_test.c` | 5 |
 
-No file in this repository uses `ahab_commit`, `do_ahab_commit`, `ELE_COMMIT_REQ` or `hsm_commit`.
+No scanned file uses `ahab_commit`, `do_ahab_commit`, `ELE_COMMIT_REQ` or `hsm_commit`.
 
 The scanner reads the environment as follows. `bootcmd` comes from the
 defconfig's `CONFIG_BOOTCOMMAND`. `bootflow scan -l` lists boot flows and
@@ -191,7 +191,7 @@ not name the function.
 | `drivers/misc/imx_ele/ele_api.c` (`ele_commit`) | `drivers/misc/Makefile:50` (`obj-$(CONFIG_IMX_ELE) += imx_ele/`); `drivers/misc/imx_ele/Makefile:3` | `IMX_ELE` (`drivers/misc/Kconfig:374`), selected by `ARCH_IMX9` (`arch/arm/Kconfig:943`, select at line 952) | built in |
 | `arch/arm/mach-imx/imx8/ahab.c` (the i.MX 8 `ahab_commit`) | `arch/arm/mach-imx/Makefile:348` (`obj-$(CONFIG_ARCH_IMX8) += imx8/`); `arch/arm/mach-imx/imx8/Makefile:9` | `ARCH_IMX8` and `AHAB_BOOT` | not built for i.MX 95 |
 
-No file in this repository sets `CONFIG_AHAB_BOOT`.
+No file in this repository sets `CONFIG_AHAB_BOOT` for a build; only a test fixture holds it.
 
 ## 5. Does any path run without an operator?
 
@@ -230,3 +230,29 @@ owner's approval.
   (for example a raw message id number). The scanner matches names.
 - Environment `#ifdef` branches are not evaluated; all are kept, which can only
   add findings.
+- The environment a board really holds. Section 3 reads the default environment
+  in the source. No captured environment has been scanned.
+
+To scan a captured environment, save the output of U-Boot's `printenv` to a
+file, with each variable at the start of its line, and give that file alone to
+the scanner:
+
+```sh
+scripts/ele-commit-scan.py --env printenv.txt
+```
+
+Leave out `--defconfig`: the capture holds its own `bootcmd`. Read the lines
+that name the capture file:
+
+- AUTO: `bootcmd`, `preboot` or `altbootcmd` reaches `ahab_commit`. The check fails.
+- MANUAL: a variable holds `ahab_commit`, but nothing automatic runs it. The
+  check fails too: no variable may hold the command.
+- UNKNOWN: read the variable the line names. The default environment gives one
+  for the boot script (section 5), so `--strict` exits 1 on it.
+
+The scanner does not report `saveenv`. Search the capture for it and for
+`env save` separately:
+
+```sh
+grep -nE 'saveenv|env +save' printenv.txt
+```

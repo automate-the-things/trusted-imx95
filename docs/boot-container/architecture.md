@@ -28,9 +28,11 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
 - The board's serial downloader mode and debug UARTs are described in UM12527 §2.3 and §2.19.
 - The boot ROM loads the container set and has the enclave verify it as IMX95RM §13.5 and §13.12.3
   describe: V1, then O1, whose images follow the order of SPSDK's `mimx9596` boot target (OEI, System Manager,
-  Cortex-M7 image, SPL); SPL then loads and authenticates O2, the Cortex-A55 set
-  ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). The
-  test image's deviations from that layout that are not yet confirmed are named in
+  Cortex-M7 image, SPL); SPL then loads O2, the Cortex-A55 set, and is to have the enclave authenticate it
+  ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). SPL does so only
+  when U-Boot is built with `CONFIG_AHAB_BOOT`, which no file of this repository sets
+  ([ele-commit-path.md](ele-commit-path.md)): the `boot-container-verification` row of [SPEC.md](../SPEC.md) adds
+  it and is planned. The test image's deviations from that layout that are not yet confirmed are named in
   [boot-image.md](boot-image.md#known-deviations-of-the-test-image) (see [Missing](#missing)).
 - The enclave's event log and life cycle, as U-Boot's `ahab_status` prints them, are decoded on the host by
   `scripts/ele-event-decode.py` ([ele-events.md](ele-events.md)); an unknown code is reported raw.
@@ -49,8 +51,8 @@ design of the boot flow, the container, its signing and the anti-rollback floor,
     the OEM key. In CI it is a labelled stand-in signed by a throwaway vendor test key set, so that the OEM anchor
     can never accept it.
   - O1: an OEM container holding OEI, the System Manager, the Cortex-M7 image and SPL; the set the boot ROM loads.
-  - O2: an OEM container holding `bl31.bin` (TF-A), `tee.bin` (OP-TEE) and U-Boot; the set SPL loads and
-    authenticates after O1.
+  - O2: an OEM container holding `bl31.bin` (TF-A), `tee.bin` (OP-TEE) and U-Boot; the set SPL loads
+    after O1. SPL does not authenticate it yet ([Boot flow](#boot-flow)).
 - Which fuse words hold the rollback floor and the key hashes is taken from the i.MX 95 Security Reference
   Manual (see [Missing](#missing)).
 
@@ -145,7 +147,8 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - No test private key is ever committed; test keys are generated per run and deleted with the run's work directory
   ([signing-pipeline.md](signing-pipeline.md#how-to-run)) (proposed, not decided). Every export runs without fuse scripts, and one found
   afterwards fails the run; the ones the parser writes are deleted unread. No fuse script is ever run (proposed, not decided).
-- Test keys and their files carry a test-only marker in their names. A test-only SRK hash is never a value for a
+- Test keys and their files carry a test-only marker in their names: **not implemented yet**, the scripts name the
+  files `srk0` to `srk3`, with `vnd` or `pqc-srk` for the other test sets. A test-only SRK hash is never a value for a
   device's fuses.
 - The build recomputes the SRK table hash from the image it signed. A production build fails if that hash is on the
   deny-list of known test and example SRK hashes, or if it differs from the recorded production hash; a test build
@@ -325,9 +328,9 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).
-- The questions of [plan 376](../plans/376.md#owner-questions), each a decision no host test waits on:
-  writing the signed test-PKI image to an eMMC boot partition of a development board; programming the SRK table
-  hash fuses on one; sending the enclave commit that raises the fuse-version floor; advancing the life cycle;
-  the numbering scheme of the two version fields; where the reviewed policy file lives; taking the licensed NXP
-  enclave firmware container as V1; the loader for a board run; and whether a board run, as observation only,
-  may come before the Security Reference Manual.
+- What a boot in the open life cycle writes: whether starting an image changes a fuse word
+  ([secure-boot-test-plan.md](secure-boot-test-plan.md#8-not-covered-by-a-test)). Slice 2 of
+  [plan 376](../plans/376.md) answers it.
+
+The other questions of the row are answered in [plan 376](../plans/376.md#owner-questions): no image is written to an
+eMMC boot partition by this row, no fuse is programmed, no commit is sent and the life cycle does not move.

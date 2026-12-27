@@ -1,6 +1,6 @@
 # Secure key handling: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists the make targets, the scripts and the client program of the secure-key-handling row, with every option,
@@ -14,7 +14,7 @@ recipe fails, whatever the exit code of the script; run the script directly to r
 
 | Target | What it does | Network | In CI |
 |---|---|---|---|
-| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock` and the toolchain pin it names, then compares the lock with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | yes |
+| `make ele-lib-check` | Checks the form of `secure-key-handling/ele-lib.lock` and the toolchain pin it names, then compares the lock with the platform image's pins inside this repository (`ele-lib-pins-check.py --tree-only`) | no | through `test/ele_lib_pins_check_test.sh`, on a copy of the tree |
 | `make ele-lib` | Fetches the pinned library source, builds the library and `ele_client` for arm64, and writes them to `ELE_OUT` | yes | no |
 | `make ele-client-test` | Fetches the pinned library source, then runs `test/ele_client_test.sh` with the backend tests required | yes | no |
 | `make skh-policy-check SKH_TRACE=<file>` | Checks a trace of enclave operations against the row's rules | no | through the integration test |
@@ -25,12 +25,12 @@ recipe fails, whatever the exit code of the script; run the script directly to r
 
 | Variable | Used by | Default | Meaning |
 |---|---|---|---|
-| `ELE_BASE` | `ele-lib`, `ele-client-test` | `$XDG_CACHE_HOME/trusted-imx95/ele-lib`, or `$HOME/.cache/trusted-imx95/ele-lib` when `XDG_CACHE_HOME` is unset | Work and cache directory. It must be outside the checkout. `ele-lib` uses `work` and `cache` under it, `ele-client-test` uses `src-work` |
+| `ELE_BASE` | `ele-lib`, `ele-client-test` | `$XDG_CACHE_HOME/trusted-imx95/ele-lib`, or `$HOME/.cache/trusted-imx95/ele-lib` when `XDG_CACHE_HOME` is unset or empty | Work and cache directory. It must be outside the checkout. `ele-lib` uses `work` and `cache` under it, `ele-client-test` uses `src-work` |
 | `ELE_OUT` | `ele-lib` | `.ele-lib/out` in the checkout | Output directory. It must be absent or empty, so empty it before a second build |
 | `SKH_TRACE` | `skh-policy-check` | none; unset is an error | The trace file. Its value is expanded into the recipe's shell text, so use a plain path |
 | `SKH_CAPTURE` | `skh-capture-check` | none; unset is an error | The capture directory. It is passed through the environment |
-| `ELE_SRC` | `test/ele_client_test.sh` | unset | The unpacked library source. When it is unset the backend tests are skipped |
-| `REQUIRE_ELE_SRC` | `test/ele_client_test.sh` | unset | `1` makes a missing `ELE_SRC` a failure instead of a skip |
+| `ELE_SRC` | `test/ele_client_test.sh` | unset | The unpacked library source. When it is unset, or has no `include/hsm`, the backend tests are skipped |
+| `REQUIRE_ELE_SRC` | `test/ele_client_test.sh` | unset | `1` makes that skip a failure |
 
 `make ele-client-test` sets `ELE_SRC` and `REQUIRE_ELE_SRC=1` itself.
 
@@ -46,7 +46,7 @@ scripts/ele-lib-build.sh --work DIR --src-only [--lock FILE]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--check-lock` | | Check the lock file and stop. Offline |
+| `--check-lock` | | Check the lock file and the toolchain pin it names, and stop. Offline |
 | `--lock FILE` | `secure-key-handling/ele-lib.lock` | The lock file |
 | `--work DIR` | none | Work directory. It must be outside the checkout and must not contain the checkout. It must be new, empty, or left by an earlier run (marked by the file `.ele-lib-build-work`). Only `src`, `git`, `toolchain` and `stage` under it are removed |
 | `--out DIR` | none | Output directory, absent or empty |
@@ -198,7 +198,8 @@ ele_client [options] attest <challenge-hex> <info-out> <sig-out>
 **With the library that ships, `gen` and `del` never exit 0.** The library exposes no acknowledgement of the
 rollback-protection flags, and the client does not claim one. They exit 1, or 3 when the outcome is unknown, and
 write nothing to standard output. Read standard error: once the update may have run, it gives the commit state. After a
-`gen` the key store may hold a key whose identifier is not printed; after a `del` that ran, the message names the key.
+`gen` the key store may hold a key whose identifier is not printed; after a `del` that ran and exits 1,
+the message names the key. The message of exit 3 names no key.
 
 ### Options
 
@@ -221,7 +222,7 @@ Options come before the command's first argument, in any order.
 | `<msg-fd>` | An open descriptor, at most 1023, not the nonce's and not a terminal, holding 0 to 65536 bytes |
 | `<data-fd>` | An open descriptor, at most 1023, not the nonce's and not a terminal, holding 1 to 2048 bytes |
 | `<challenge-hex>` | 8 or 32 hex digits in either case, with no `0x`: a challenge of 4 or 16 bytes |
-| `<info-out>`, `<sig-out>` | Two different paths for the signed region and the signature. The files are written whole or not at all |
+| `<info-out>`, `<sig-out>` | Two different paths for the signed region and the signature. Each file is written whole or not at all, with mode 0600. A failed second rename also removes an earlier signature file. The lock file `<info-out>.lock` stays beside the first, and neither path may be the other's path with `.lock` added ([client.md](client.md#attestation)) |
 
 ### Exit codes
 

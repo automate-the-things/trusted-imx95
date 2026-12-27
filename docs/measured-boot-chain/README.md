@@ -12,7 +12,9 @@ board is stored as a fixture. The "Today" column below gives the state of each s
 ## The host check
 
 `make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
-TPM. `<dir>` holds six files:
+TPM. No script in this repository writes `<dir>`, and the check cannot read a capture of
+[collect-layers.sh](../manifest-board-layers/cli.md#the-capture-directory), which has other names and formats. `<dir>`
+holds six files:
 
 | File | Content |
 |---|---|

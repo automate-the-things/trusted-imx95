@@ -143,8 +143,8 @@ ships the unit disabled and never names the development file. The development
 recipe depends on the `xkmsd` package for the daemon, fetches only those three local
 files and builds nothing. Its name does not start with `xkmsd`, so
 `make hdp-boundary-check` B5 does not read it. B5 looks for a tagged go-xkms
-release in every `xkmsd*` and `go-xkms*` recipe; a breach prints a notice and
-does not fail the check. B6 of the same check holds the pin to
+release in every `xkmsd*` and `go-xkms*` recipe, and a recipe without one fails
+the check. B6 of the same check holds the pin to
 `public-surface/surfaces.lock`: a new go-xkms release changes the tag, `SRCREV`,
 `PV` and the list in one commit.
 

@@ -1,6 +1,6 @@
 # ftpm — commands and variables
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The make targets, scripts and variables of the `ftpm` row. The design is [README.md](README.md), the image configuration

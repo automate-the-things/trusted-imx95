@@ -62,7 +62,9 @@ says so (`ENOENT` or `ENOTDIR` from the reader's open, `test -e`, `test -d` or
 unknown line name); any other failure to read it is a fault and a `FAIL`. The
 capture script records it as `fault`, the collector exits 1 and so fails the boot unit,
 the reader marks it `unreadable` and the command exits 3, and the capture check prints a
-`FAIL` line. A fault is never read as absent.
+`FAIL` line. The collector leaves no snapshot of an input it could not read, so run
+`hsd-a55-detect` only after the collector exits 0, as the boot unit does: after a fault it
+would record that input as `absent`.
 
 Every field carries the trust level of its row in the design's inputs table:
 
@@ -104,8 +106,8 @@ probe. The detector looks for lines containing
 
     <scope> <kind> reason: <name>, origin: <int>, errid: <int>
 
-The first ` reason: ` of a line decides: the two words before it are read as `<scope>` and
-`<kind>`, and a later one is not looked at. A timestamp or driver prefix before `<scope>`
+Every ` reason: ` of a line is read, from left to right: the two words before it are taken as
+`<scope>` and `<kind>`. A timestamp or driver prefix before `<scope>`
 is allowed. `<scope>` is `SYS` or `LM` preceded by a space or the line start, `<kind>` is `Boot` or `Shutdown` in any
 ASCII case, `<name>` is 1 to 31 of `[A-Za-z0-9_]`, and each `<int>` is a decimal with an
 optional minus sign within the 32-bit signed range (`-1` is the driver's "not valid").
@@ -115,8 +117,8 @@ The text after `errid` must end the line. This gives four slots: `sm.sys_boot`,
 - A line whose `<kind> reason: ` is not preceded by a known scope makes both slots of
   that kind malformed: it is not assigned to a scope by guess.
 - A slot's line that does not match, or is longer than `HSD_LINE_MAX`, makes the slot
-  malformed. A line with no ` reason: `, or whose first one does not follow the word
-  `boot` or `shutdown` (any case), is skipped, whatever its length.
+  malformed. A ` reason: ` that does not follow the word `boot` or `shutdown` (any case)
+  is skipped, and so is a line without one, whatever its length.
 - A repeat of the same slot with equal values is fine; a repeat that disagrees makes it
   malformed, and a malformed slot stays malformed. The caller passes one boot's log.
 

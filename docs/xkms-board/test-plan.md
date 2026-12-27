@@ -35,7 +35,8 @@ The scope test is a text scan of the executable files under `scripts/xkms/` and 
 
 ## On a build host
 
-The deploy installs a binary built on a host. The platform image builds its own `xkmsd` with its recipe:
+The platform image builds its own `xkmsd` with its recipe. The deploy installs a binary built on a host, which these
+checks cover:
 
 | What | How | In CI |
 |---|---|---|

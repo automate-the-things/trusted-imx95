@@ -164,7 +164,8 @@ The file states the build selection, nothing more. It observes nothing at run ti
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
    EK, and the issued certificate no longer matches it. A full-image flash is the only way this repository provides to
-   clear the TPM; it ships no path that runs `TPM2_Clear`. The certificate is then reissued through endorse-01, against
+   clear the TPM; it ships no path that runs `TPM2_Clear`. Under `rpmb` that flash does not reach the NV
+   ([NV storage](#nv-storage)), so the EK stays. The certificate is then reissued through endorse-01, against
    a fresh attestation statement of the enclave.
 
 The EK, and any attestation key derived for device-attest-01, are fTPM keys in OP-TEE storage, not enclave keys.
@@ -264,16 +265,18 @@ checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
 ## Board run
 
 The procedure for the board steps 1 to 4 of [issue #378's plan](../plans/378.md#steps-that-need-the-board). No run
-has taken place; the board result is recorded in [build.md](build.md) after the run.
+has taken place; the board result is recorded in [build.md](build.md) after the run. An image that carries
+`/usr/share/trusted-imx95/ftpm-nv-level` also gives `nv-level.txt`, the plan's step 6, in the same capture.
 
 - **Boot media.** The `reefs` debug image boots from a microSD card
   ([step B3](../platform-image/board-boot.md#the-microsd-card-and-board-step-b3)), or by serial download to RAM
-  ([steps B1 and B2](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The
-  boot-switch position is in UM12527 Rev. 1.0 §2.3. The eMMC, its boot partitions and its RPMB are never written;
+  ([step B2](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The fTPM checks need the
+  card: with the root in RAM, `tee-data-mount` finds no disk that holds `/` and fails, so `tee-supplicant` does not
+  start, `/dev/tpmrm0` does not appear and no EK is created. The boot-switch position is in UM12527 Rev. 1.0 §2.3. The eMMC, its boot partitions and its RPMB are never written;
   no step writes a fuse, changes the life cycle or programs the RPMB key, and the `rpmb` build is never booted on
   the board. With the card, `tee-data-mount` takes the card's `tee-data` partition, so the fTPM NV is created on the
   card.
-- **Step 1 is observation only.** The card carries this build's unsigned `imx-boot`. Step 1 waits
+- **Step 1 is observation only.** Both routes start this build's unsigned `imx-boot`. Step 1 waits
   for the boot-container documentation to state that starting this `imx-boot` on a board in its open life cycle
   changes no fuse word (open), as [board-boot.md](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)
   says. The fuse words are also read before and after the run, below. Steps 2 to 4 follow this boot.
@@ -286,7 +289,9 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
   `ek-before.pub` is read, the board rebooted, and `ek-after.pub` read (the plan's step 3). Without both files
   `ek-stable` is `UNKNOWN` and the other checks stand.
 - **On the host.** `python3 scripts/secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` and
-  `make ftpm-capture-check FTPM_CAPTURE=<dir>`.
+  `make ftpm-capture-check FTPM_CAPTURE=<dir>`, the second from a checkout of the commit the image was built from
+  (`checkout_commit` in the image's `build-info.txt`), as the plan's
+  [slice 7](../plans/378.md#slice-7-board-result) says.
 - **Never committed.** The capture carries the device's EK and fuse words; it is never committed to this
   repository.
 
@@ -294,8 +299,8 @@ has taken place; the board result is recorded in [build.md](build.md) after the 
 
 On main: the image configuration ([build.md](build.md)) with the first-boot EK in the production image,
 its parse under both NV selections ([rpmb-parse.md](rpmb-parse.md)), the capture checker
-([Checking a capture](#checking-a-capture)), and `make integration-test-ftpm`, which drives the EK creation and the
-evidence collector on a TPM double. Left to issue #378: the board test
+([Checking a capture](#checking-a-capture)), and `make integration-test-ftpm`, which runs the
+capture checker on the fixtures, then the EK creation and the evidence collector on a TPM double. Left to issue #378: the board test
 ([plan 378](../plans/378.md#steps-that-need-the-board)), whose capture the checker reads. Provisioning through go-xkms
 waits for a board run of the enclave attestation command of the `secure-key-handling` row. The measured-boot gaps stay
 listed; none is closed. This row needs no redeploy to the eMMC. A write of the eMMC is a separate

@@ -1,6 +1,6 @@
 # Boot image on the test PKI
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-26
 > Conflicts with this document are defects. Fix them here first.
 
 This page describes the layout of the boot image of the `boot-container` row of
@@ -101,10 +101,10 @@ a throwaway vendor test SRK table (`srk_set: nxp`), O1 and O2 with test SRK 0 of
 Container 3's addresses:
 
 - `tee` `0x8C000000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/platform.mk:63` (`BL32_BASE ?= 0x8C000000`) and
-  imx-optee-os `99f4089` `core/arch/arm/plat-imx/conf.mk:729` (`CFG_TZDRAM_START = CFG_DRAM_BASE + 0x0C000000`).
+  imx-optee-os `99f4089` `core/arch/arm/plat-imx/conf.mk:729` (`CFG_TZDRAM_START ?= ($(CFG_DRAM_BASE) + 0x0C000000)`).
   `CFG_DRAM_BASE ?= 0x80000000` for the mx95 flavours is `conf.mk:299` at that commit. The entry is
-  written out in the yaml, because the `tee` shorthand cannot carry an address; its other fields equal what
-  the shorthand produced.
+  written out in the yaml. SPSDK 3.15.0's `tee` shorthand produces the same fields and the same default
+  address, and also accepts a `load_address` and an `entry_point`.
 - `atf` `0x8A200000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/include/platform_def.h:33`
   (`BL31_BASE U(0x8A200000)`). SPSDK 3.15.0's `atf` default is the same address, so the shorthand stays.
 - `uboot` is a stand-in with SPSDK's default address.
@@ -162,12 +162,21 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
 - `uboot_commit` must equal `uboot_commit` of `inputs.lock`: `uboot_commit is <value>,
   boot-container/inputs.lock pins <pin>`.
 - `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
+- `oei_part_oei`, `oei_part_imem`, `oei_part_dmem`, `oei_part_imem_qb` and `oei_part_dmem_qb` must each be
+  `<file name> <offset> <size> <sha256>`: `no oei_part_imem line`, or `oei_part_imem is '<value>', not ...`.
+  They describe `oei.bin` as the OEI joined with its memory training firmware
+  ([layout](../platform-image/build.md#the-oei-and-its-memory-training-firmware)).
+- `oei.bin` must hold those five parts in that layout and nothing else. A plain OEI fails with
+  `the padding after the plain OEI is cut short` or `the memory training firmware is missing`. A changed part
+  fails with `the dmem part has SHA-256 ...`. An offset, a header size, padding or an extra byte that does not
+  fit the layout is named in the same way. The output of an older build has no part lines and is refused.
 - A missing `build-info.txt` fails with `build-info.txt: missing`, a changed byte with
   `u-boot.bin: SHA-256 ...`, a `SHA256SUMS` without a file with `no entry for oei.bin`.
 
 `make platform-image` (`scripts/platform-image-build.sh`) publishes `u-boot.bin`, `u-boot-spl.bin` and
-`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` in its
-`build-info.txt` ([platform-image build](../platform-image/build.md)).
+`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` and the five
+part lines in its `build-info.txt` ([platform-image build](../platform-image/build.md)). A platform build
+has published the joined `oei.bin`; no boot image with it has been started on the board.
 
 ### The Cortex-M7 image
 
@@ -379,8 +388,9 @@ departs from the reference manual rules cited here; a board run or the Security 
 | `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. The manual says otherwise: the load address is a system-map address. No board run has confirmed that the enclave accepts `0x0`. | IMX95RM §3.2, IMX95RM §3.3, IMX95RM §13.5 |
 | `sig-align-4` | unconfirmed | SPSDK 3.15.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block. The manual says otherwise: each part starts on an 8-byte boundary, with zero padding, which is what the layout check wants. `nxpimage ahab verify` accepts the 4-byte form; no board run has confirmed that the enclave does. | IMX95RM §13.6 |
 
-Not deviations: the image carries no DDR firmware, which the layout
-check does not require (IMX95RM §13.5); the order, the vendor container V1 first and then the OEM container O1, is the
+Not deviations: the image has no separate entry for the DDR firmware, which the layout
+check does not require (IMX95RM §13.5): an image with a real `oei.bin` carries that firmware inside the OEI
+entry, and the layout check does not look into that entry; the order, the vendor container V1 first and then the OEM container O1, is the
 ROM's; O1 carries OEI and the M33 System Manager; V1 is on its own SRK set, and the checker fails it on the OEM
 SRK hash (`--nxp-srk-hash` must differ from `--srk-hash`); the headers fit their 16 KB and the OEM container
 is 1 KB aligned. O2 is the A55 set SPL loads (`loader-set`: one A55-only OEM container right after an O1

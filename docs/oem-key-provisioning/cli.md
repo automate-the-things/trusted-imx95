@@ -1,6 +1,6 @@
 # OEM key provisioning — commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists the make targets and scripts of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md): their
@@ -23,6 +23,7 @@ arguments, variables, defaults and exit codes, and whether each can reach a devi
 | `make okp-import-tlv-test` | Build and check a wrapped-key blob on test keys | No |
 | `make okp-chain-test` | Run the chain from exchange to import against a host-only double | No |
 | `make okp-policy-check` | Check the trace of a provisioning run | No |
+| `make okp-record-check` | Check the fields of one station record | No |
 | `make integration-test-oem-key-provisioning` | Run the policy check on good and bad traces | No |
 | `make srk-hash-check` | Compare an SRK table hash with an expected value | No |
 | `scripts/ahab/srk-hash.py` | Print the SRK table hash of an AHAB configuration | No |
@@ -44,7 +45,8 @@ directly when the code matters.
 | `TMPDIR` | the system's temporary directory | Where the scripts make their work directory. It must be outside the clone. The work directory is removed on exit. |
 
 Every command that uses SPSDK calls `scripts/ahab/spsdk-venv.sh` first, except the Python helpers, which are run with
-that environment's `python`. The first call installs SPSDK and needs the network and `python3 -m pip`.
+that environment's `python`. The first call installs SPSDK and needs the network,
+`python3 -m pip` and the flock utility.
 
 ## Exercises on test keys
 
@@ -110,8 +112,8 @@ openssl pkey -in "$KEYS/peer.pem" -pubout -out "$KEYS/peer.pub"
 "$PY" -I scripts/ahab/enclave-double.py <enclave.pem> <msg.bin> <oem.pub> <blob.bin> <key.sha256>
 ```
 
-`scripts/ahab/okp-msg-config.sh` is sourced by the exercises and by `scripts/ahab/okp-fixed-vectors-regen.sh` and
-is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`) for the messages, and
+`scripts/ahab/okp-msg-config.sh` is sourced by the exercises, `scripts/ahab/okp-fixed-vectors-regen.sh`,
+`scripts/ahab/srk-denylist-regen.sh` and `scripts/ahab/srk-hash-check.sh`, and is not a command. It sets `OKP_FAMILY` (`mimx9596`) and `OKP_REVISION` (`b0`) for the messages, and
 `SRK_TABLE_FAMILY` and `SRK_TABLE_REVISION` with the same values for the SRK table. It defines the message configurations
 they share and two byte helpers: `u16` prints a little-endian 16-bit value of a file, and `flip_byte` copies a file with
 one byte changed.
@@ -142,6 +144,35 @@ Output: `ok N` or `FAIL N` for record N, `FAIL end of trace` for an incomplete r
 
 `make integration-test-oem-key-provisioning` takes no variable. It runs the make target on traces that keep the rules
 and traces that break them.
+
+## Station record check
+
+```text
+make okp-record-check OKP_RECORD=<record.json>
+python3 -I scripts/okp-record-check.py <record.json>
+python3 -I scripts/okp-record-check.py --fields
+```
+
+Checks that one station record holds the required fields and no secret.
+[record-format.md](record-format.md#what-the-checker-refuses) gives the rules. It opens that one file and prints no
+value of the record. It does not check the station's signature: a pass is no proof of who wrote the record.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `OKP_RECORD` | yes, for the make target | The record, one JSON object |
+| last argument | yes, for the script, except with `--fields` | The same file |
+| `--fields` | no | Print the field names of a record, one per line, and read no file |
+
+The script also has a mode for a record written before the irreversible step, with
+[its own rules](record-format.md#pre-close-mode). `python3 -I scripts/okp-record-check.py -h` names its option.
+
+| Exit code of the script | Meaning |
+|---|---|
+| 0 | The record is valid, or the field names are printed |
+| 1 | The record is refused |
+| 2 | The file cannot be read or is not JSON, or usage error |
+
+Output: one line with `ok`, or one line per problem with the file and the JSON path.
 
 ## SRK hash check
 
