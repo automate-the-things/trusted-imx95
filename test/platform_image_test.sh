@@ -843,9 +843,8 @@ rm -rf "$nt/bsp"
 # imx-boot deploys the OEI joined with its memory training firmware (#376).
 oei_joined_deployed() { # bbappend
 	[ -f "$1" ] || return 1
-	# shellcheck disable=SC2016 # BitBake variables, matched as text
 	[ "$(sed -n '/^do_deploy:append() {$/,/^}$/p' "$1" |
-		grep -Fxc '    install -m 0644 ${BOOT_STAGING}/m33-oei-ddrfw.bin ${DEPLOYDIR}/${BOOT_TOOLS}')" -eq 1 ]
+		grep -Fxc "    install -m 0644 \${BOOT_STAGING}/m33-oei-ddrfw.bin \${DEPLOYDIR}/\${BOOT_TOOLS}")" -eq 1 ]
 }
 expect "imx-boot deploys m33-oei-ddrfw.bin (bbappend)" oei_joined_deployed "$bsp/imx-mkimage/imx-boot_%.bbappend"
 sed '/m33-oei-ddrfw/d' "$bsp/imx-mkimage/imx-boot_%.bbappend" >"$nt/imx-boot.noinstall"
