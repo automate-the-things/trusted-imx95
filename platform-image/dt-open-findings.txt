@@ -14,4 +14,4 @@
 # stays open until a capture shows whether the collector issues DMA. The capture of the
 # board's stock image shows both collectors bound to the pcieport driver, not whether one
 # issues DMA.
-/soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 open finding: no capture yet shows whether the collector is bound and issues DMA; no stream ID is guessed
+/soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 open finding: no capture yet shows whether the collector issues DMA; no stream ID is guessed
