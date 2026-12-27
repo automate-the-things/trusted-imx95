@@ -180,6 +180,9 @@ def main(argv):
     except OSError as err:
         print(f"skh-policy-check: {err}", file=sys.stderr)
         return 2
+    except UnicodeDecodeError:
+        print(f"skh-policy-check: {argv[1]}: not UTF-8 text", file=sys.stderr)
+        return 2
     records = 0
     failed = 0
     for n, line in enumerate(lines, 1):

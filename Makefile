@@ -74,7 +74,7 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: public-surface-check help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
-	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
+	deps-check pins-check pin-licences-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
@@ -194,6 +194,9 @@ security: check-tracked-cst secret-scan-tree secret-scan-history ## Security sta
 pins-check: ## Offline: scripts/tool-pins.sh and scripts/ahab/requirements.txt are well formed and self-consistent, and no doc or script restates a moved python/alpine version
 	@scripts/pins-check.sh scripts/tool-pins.sh scripts/ahab/requirements.txt
 	@scripts/pins-drift-check.sh scripts/tool-pins.sh .
+
+pin-licences-check: ## Offline: every pinned dependency has one licence row in sbom/pin-licences.txt, read at the pinned value
+	@python3 scripts/pin-licences.py --check
 
 pins-report: ## Offline: print the pins of the tools, the Alpine and Python images, uv, the Debian snapshot and the workflow actions, and the number of requirements in each requirements file, from the files in the tree (not the Go and gosec pins, nor the dependency pins of a source tool)
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows

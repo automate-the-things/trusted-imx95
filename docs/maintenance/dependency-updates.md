@@ -16,6 +16,8 @@ Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps
 
 A bump is done when `make pins-check` passes and `make deps-check` prints `OK` for the pin (or `HELD`, when the pin carries a `_HOLD` reason).
 
+Every bump also moves the pin's row in `sbom/pin-licences.txt`: read the licence file at the new value, then change the row. `make pin-licences-check` fails while a pin and its row disagree. This holds for every kind of pin below, and for a pin in a lock file (`boot-container/inputs.lock`, `secure-world/bsp.lock`, `system-manager/sm.lock`, `secure-key-handling/ele-lib.lock` and `platform-image/manifest.lock`). See [the licences of the pins](../sbom/README.md).
+
 ### What `make deps-check` reports
 
 - It compares the tools of `PINNED_TOOLS` and `SOURCE_TOOLS`, the Alpine base, the packages of `scripts/ahab/requirements.txt` and the workflow actions. It does not compare the Go, gosec, Python, uv or Debian snapshot pins, the dependency pins of a source tool (such as `TRIVY_XNET`), or `scripts/ahab/build-requirements.txt`; look those up by hand.
@@ -39,7 +41,8 @@ The pin file names two kinds of tool, and gosec, which has [its own steps](#go-a
 3. Set `<TOOL>_SHA256` to the digest in the checksum file the release itself publishes, never one computed from a download of unknown origin. It is 64 lowercase hex.
 4. If the new release is not adopted, keep the old pin and put the reason in `<TOOL>_HOLD`, single-quoted; leave it empty otherwise. `<TOOL>_HOLD` must stay defined.
 5. For the Alpine, Python and uv pins (`ALPINE_VERSION`, `ALPINE_DIGEST`, `SW_PYTHON_VERSION`, `SW_PYTHON_DIGEST`, `SW_UV_VERSION`, `SW_UV_SHA256`) and for `SW_DEBIAN_SNAPSHOT`, change the matching `ARG` lines of the Dockerfile in the same commit: `make build` fails when the Dockerfile lacks the `ARG ALPINE_IMAGE=`, `ARG SW_IMAGE=`, `ARG SW_DEBIAN_SNAPSHOT=`, `ARG SW_UV_VERSION=` or `ARG SW_UV_SHA256=` line the pin file implies. The same holds for the Go and gosec lines, [below](#go-and-gosec). A base image digest is `sha256:` plus 64 hex; the snapshot is `YYYYMMDDTHHMMSSZ`.
-6. Run, in order: `make pins-check`, `make build`, `make lint`, `make test`.
+6. Move the row of the tool or the base image in `sbom/pin-licences.txt`. The row of a base image holds the whole `ARG` value.
+7. Run, in order: `make pins-check`, `make pin-licences-check`, `make build`, `make lint`, `make test`.
 
 A new tool also needs its name in `PINNED_TOOLS`, or in `SOURCE_TOOLS` when it is built from source. Add its `fetch` line to `scripts/fetch-tools.sh`, or its `build` line to `scripts/go-tools-build.sh`; without that line the tool is pinned but not installed. `make pins-check` fails (rule f) on a `_URL` whose tool is not in `PINNED_TOOLS`, because `make deps-check` would never compare it.
 
@@ -51,13 +54,15 @@ ACTIONLINT, GITLEAKS and TRIVY (`SOURCE_TOOLS`) are built in the Dockerfile's `g
 2. Set `<TOOL>_SUM` to the module's `h1:` sum: the line for `<module> v<TOOL>_VERSION` in the `go.sum` that `go get <module>@v<TOOL>_VERSION` writes in an empty module, checked against the public Go checksum database.
 3. Build the binary and scan it as the toolchain image scan does (`trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` on a directory holding it). For each module with a fixed HIGH or CRITICAL finding, raise it as a dependency pin, below.
 4. `<TOOL>_HOLD` works as for a release binary.
-5. Run, in order: `make pins-check`, `make tools`, `make build`, `make lint`, `make test`.
+5. Move the tool's row in `sbom/pin-licences.txt`. Its value is the version and the commit.
+6. Run, in order: `make pins-check`, `make pin-licences-check`, `make tools`, `make build`, `make lint`, `make test`.
 
 To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPTO`, `GITLEAKS_XTEXT` and `TRIVY_XNET` do):
 
 1. Add `<TOOL>_<DEP>_VERSION` (with the leading `v`, as the module version) and `<TOOL>_<DEP>_SUM` (its `h1:` sum) to `scripts/tool-pins.sh`.
 2. Add `<TOOL>_<DEP>=<module path>` to the tool's `build` line in `scripts/go-tools-build.sh`; the build then fails closed unless the binary links that module at that version and sum.
-3. Drop a dependency pin once the tool's own `go.mod` requires that version or later.
+3. Add or move the row of `<TOOL>_<DEP>_VERSION` in `sbom/pin-licences.txt`, and run `make pin-licences-check`.
+4. Drop a dependency pin, and its row, once the tool's own `go.mod` requires that version or later.
 
 `make pins-check` fails (rules k and l) when a `SOURCE_TOOLS` tool lacks `_VERSION`, `_REPO`, `_COMMIT`, `_SUM` or `_HOLD`, when a `_SUM` is not an `h1:` sum or has no `_VERSION`, or when a dependency version lacks its `v`.
 
@@ -69,7 +74,8 @@ To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPT
 2. For gosec, set `GOSEC_VERSION`, `GOSEC_COMMIT` (the commit its tag names) and `GOSEC_SUM`. For `golang.org/x/net`, set `GOSEC_XNET_VERSION` (with the leading `v`) and `GOSEC_XNET_SUM`. Both sums are the modules' `h1:` sums in the public Go checksum database.
 3. Change the matching `ARG GO_IMAGE=`, `ARG GOSEC_VERSION=`, `ARG GOSEC_SUM=`, `ARG GOSEC_XNET_VERSION=` and `ARG GOSEC_XNET_SUM=` lines of the Dockerfile in the same commit, or `make build` fails.
 4. `test/pins_check_test.sh` holds gosec at 2.30.0 and `golang.org/x/net` at v0.64.0 or later. A new gosec version changes that test in the same commit.
-5. Run, in order: `make pins-check`, `make build`, `make lint`, `make test`.
+5. Move the rows of `GO_VERSION`, `GO_IMAGE`, `GOSEC_VERSION` and `GOSEC_XNET_VERSION` that changed in `sbom/pin-licences.txt`.
+6. Run, in order: `make pins-check`, `make pin-licences-check`, `make build`, `make lint`, `make test`.
 
 ## The Python closure
 
@@ -80,7 +86,8 @@ To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPT
 3. Every requirement has at least one hash and no name repeats within a file (rule g).
 4. Upgrading SPSDK itself is a reviewed PR, as the header of `requirements.txt` says: re-resolve, re-hash, set `SPSDK_PIN` in `scripts/ahab/spsdk-venv.sh`, and run the `ahab_*` tests, which install the closure into the venv cache with `--require-hashes`.
 5. A pin may override an SPSDK cap only when the capped releases have a fixed vulnerability and no SPSDK release allows the fix; the header of `requirements.txt` names each override (now `cryptography` and `filelock`). `scripts/ahab/spsdk-venv.sh` installs the lock with `--no-deps` and fails unless `pip check` reports nothing but SPSDK's cap on an overridden package, so add the name there too. Remove both when SPSDK allows the fixed version.
-6. Run `make pins-check`, `make build`, `make lint`, `make test`.
+6. Move the row of every changed package in `sbom/pin-licences.txt`, once for each requirements file that names it.
+7. Run `make pins-check`, `make pin-licences-check`, `make build`, `make lint`, `make test`.
 
 ## A workflow action
 
@@ -90,7 +97,8 @@ Every remote `uses:` in `.github/workflows/*.yml` and `*.yaml` is `owner/repo@<4
 2. Move **every** workflow to it in one commit: one action repository (for example `actions/checkout`) names one commit across the directory, or `make pins-check` fails (rule i) naming both places.
 3. A `uses: ./...` local action and an action given as a Docker image are not checked.
 4. Editing `.github/` is a reviewed change of its own; a maintainer makes it by hand.
-5. Run `make pins-check`, `make lint` (actionlint reads the workflows), then `make test`.
+5. Move the action's row in `sbom/pin-licences.txt`.
+6. Run `make pins-check`, `make pin-licences-check`, `make lint` (actionlint reads the workflows), then `make test`.
 
 ## Landing it
 
