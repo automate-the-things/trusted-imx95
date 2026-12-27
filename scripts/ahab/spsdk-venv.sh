@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# spsdk-venv.sh prints the path of a venv holding the pinned SPSDK (SPSDK_VENV, default under the user cache), creating it with hash-checked installs; an existing venv is only checked. Callers take turns through the lock file <venv>.lock.
+# spsdk-venv.sh prints the path of a venv holding the pinned SPSDK (SPSDK_VENV, default under the user cache), creating it with hash-checked installs; a finished venv is only checked, an unfinished one is built again. Callers take turns through the lock file <venv>.lock.
 set -euo pipefail
 
 SPSDK_PIN=3.15.0
@@ -32,14 +32,22 @@ else
 	unlocked="cannot open the lock file $lock"
 fi
 
-if [ ! -x "$venv/bin/nxpimage" ]; then
+# The marker is written last, so a venv without it is not finished.
+marker="$venv/.spsdk-venv-complete"
+if [ ! -x "$venv/bin/nxpimage" ] || [ ! -f "$marker" ]; then
 	[ -z "$unlocked" ] || die "$unlocked"
 	if [ -e "$venv" ]; then
 		entries=$(ls -A "$venv") || die "cannot list $venv; remove it or point SPSDK_VENV elsewhere"
-		[ -z "$entries" ] ||
-			die "$venv exists but holds no nxpimage; remove it or point SPSDK_VENV elsewhere"
+		if [ -n "$entries" ]; then
+			[ -x "$venv/bin/nxpimage" ] ||
+				die "$venv exists but holds no nxpimage; remove it or point SPSDK_VENV elsewhere"
+			[ -f "$venv/pyvenv.cfg" ] ||
+				die "$venv has no ${marker##*/} and is no Python venv; remove it or point SPSDK_VENV elsewhere"
+		fi
 	fi
 	python3 -m pip --version >/dev/null 2>&1 9>&- || die "python3 -m pip is not available; it installs the pinned closure"
+	rm -f "${marker:?}"
+	rm -rf "${venv:?}" || die "cannot remove the unfinished $venv"
 	mkdir -p "$venv"
 	trap 'rm -rf "$venv"' EXIT
 	python3 -m venv --without-pip "$venv" 9>&-
@@ -83,5 +91,6 @@ got=$("$venv/bin/nxpimage" --version 2>/dev/null 9>&-) ||
 	die "$venv/bin/nxpimage --version exited $?; the pin is SPSDK $SPSDK_PIN ($req)"
 [ "$got" = "nxpimage, version $SPSDK_PIN" ] ||
 	die "$venv/bin/nxpimage reports '$got'; the pin is SPSDK $SPSDK_PIN ($req)"
+[ -f "$marker" ] || : >"${marker:?}"
 trap - EXIT
 echo "$venv"

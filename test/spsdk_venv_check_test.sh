@@ -34,6 +34,7 @@ set -eu
 for fd in /proc/$$/fd/*; do
 	[ "$(readlink "$fd")" != "$(realpath -m "$SPSDK_VENV").lock" ] || echo "$1" >>"$FAKE_KEPT"
 done
+[ ! -e "$SPSDK_VENV/.spsdk-venv-complete" ] || echo "$1" >>"$FAKE_LOG.marked"
 [ "${GATE:-}" = "$1" ] || exit 0
 echo "$CALLER at $1" >"$EVENTS"
 read -r _ <"$GO"
@@ -55,6 +56,7 @@ case "$2" in venv) step=venv ;; *) case "$3" in --version) step=pip ;; *) step=$
 [ "$1 $2" = "-m pip" ] || [ "$1 $2" = "-m venv" ] || { echo "fake python3: $*" >&2; exit 2; }
 if [ "$2" = venv ]; then
 	mkdir -p "${!#}/bin"
+	: >"${!#}/pyvenv.cfg"
 	exit 0
 fi
 [ "$3" != --version ] || exit 0
@@ -142,6 +144,15 @@ else
 	bad "the lock's install line lacks --no-deps or --require-hashes: '$reqline'"
 fi
 
+if [ -f "$venv/.spsdk-venv-complete" ] && [ ! -e "$log.marked" ]; then
+	ok "a build writes the marker after every check"
+else
+	bad "a build writes the marker after every check: marker $(ls "$venv/.spsdk-venv-complete" 2>&1), there before: $(cat "$log.marked" 2>&1)"
+fi
+run clean ""
+expect_ok "a finished venv passes again"
+if [ -s "$log" ]; then bad "a finished venv is not built again: $(cat "$log")"; else ok "a finished venv is not built again"; fi
+
 run overrides "$cap_crypto"$'\n'"$cap_filelock"
 expect_ok "SPSDK's caps on cryptography and filelock are the overrides the lock makes"
 
@@ -183,11 +194,17 @@ expect_fail "nxpimage --version exiting nonzero fails and removes the fresh venv
 run nxpother "" "" 0 3.14.0
 expect_fail "nxpimage reporting another version fails and removes the fresh venv" "reports 'nxpimage, version 3.14.0'"
 
-# An existing venv is only checked: a wrong nxpimage is named and the venv stays.
-existing() { # existing NAME VERSION STATUS: a venv whose nxpimage reports VERSION and exits STATUS
+# A finished venv is only checked: a wrong nxpimage is named and the venv stays.
+existing() { # existing NAME VERSION STATUS: a finished venv whose nxpimage reports VERSION and exits STATUS
 	mkdir -p "$work/venv-$1/bin"
 	printf '#!/bin/sh\necho "nxpimage, version %s"\nexit %s\n' "$2" "$3" >"$work/venv-$1/bin/nxpimage"
 	chmod +x "$work/venv-$1/bin/nxpimage"
+	: >"$work/venv-$1/pyvenv.cfg"
+	: >"$work/venv-$1/.spsdk-venv-complete"
+}
+unfinished() { # unfinished NAME: a venv with a working nxpimage and no marker
+	existing "$1" "$pin" 0
+	rm -f "${work:?}/venv-$1/.spsdk-venv-complete"
 }
 existing oldfail "$pin" 4
 run oldfail ""
@@ -196,6 +213,24 @@ existing oldother 3.14.0 0
 run oldother ""
 expect_refused "an existing venv with another SPSDK version is refused and kept" \
 	"reports 'nxpimage, version 3.14.0'" "$venv/bin/nxpimage"
+
+# A venv without the marker is not finished: it is removed and built again.
+unfinished stopped
+: >"$work/venv-stopped/left"
+run stopped ""
+expect_ok "a venv with nxpimage and no marker is built again"
+if [ -s "$log" ] && [ ! -e "$venv/left" ] && [ -f "$venv/.spsdk-venv-complete" ]; then
+	ok "the rebuild starts from an empty directory and writes the marker"
+else
+	bad "the rebuild starts from an empty directory and writes the marker: $(ls -A "$venv") log: $(cat "$log")"
+fi
+unfinished stopfail
+run stopfail "" 137
+expect_fail "a failed rebuild leaves no venv" "exited 137"
+unfinished notvenv
+rm -f "${work:?}/venv-notvenv/pyvenv.cfg"
+run notvenv ""
+expect_refused "a directory with nxpimage that is no Python venv is refused and kept" "is no Python venv" "$venv/bin/nxpimage"
 
 # A directory that is no venv is refused and left as it is.
 mkdir "$work/venv-foreign"
@@ -282,6 +317,9 @@ pair_ok "after a failed build the waiting caller builds"
 mkdir "$work/venv-nolock.lock"
 run nolock ""
 expect_refused "a build whose lock file cannot be opened is refused" "cannot open the lock file $venv.lock" "$venv.lock"
+unfinished nolock
+run nolock ""
+expect_refused "an unfinished venv whose lock file cannot be opened is refused and kept" "cannot open the lock file" "$venv/bin/nxpimage"
 existing nolock "$pin" 0
 run nolock ""
 expect_ok "a finished venv whose lock file cannot be opened passes"

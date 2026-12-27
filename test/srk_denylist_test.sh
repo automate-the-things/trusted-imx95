@@ -102,6 +102,7 @@ exec "$real" "$@"
 EOF
 } >"$shim/bin/nxpcrypto"
 chmod +x "$shim/bin/python" "$shim/bin/nxpimage" "$shim/bin/nxpcrypto"
+: >"$shim/.spsdk-venv-complete"
 
 inputs=$TMP_ROOT/inputs
 "$ROOT/scripts/boot-image-inputs.sh" --collect "$inputs" >/dev/null || fail "boot-image-inputs.sh --collect failed"

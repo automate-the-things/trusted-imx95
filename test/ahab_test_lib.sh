@@ -34,4 +34,5 @@ exec "$real" "$@"
 EOF
 	} >"$2/bin/nxpimage"
 	chmod +x "$2/bin/python" "$2/bin/nxpcrypto" "$2/bin/nxpimage"
+	: >"$2/.spsdk-venv-complete"
 }

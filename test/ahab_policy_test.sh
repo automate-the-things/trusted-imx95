@@ -131,6 +131,7 @@ exit "$(cat "$c.rc")"
 EOF
 } >"$shim/bin/python"
 chmod +x "$shim/bin/nxpimage" "$shim/bin/python"
+: >"$shim/.spsdk-venv-complete"
 export SPSDK_VENV="$shim"
 mkdir "$TMP_ROOT/parsed"
 (cd "$TMP_ROOT" && "$shim/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$bin" -o parsed) >"$TMP_ROOT/parse.log" 2>&1 ||
@@ -847,6 +848,7 @@ eval "$HASH_EDIT"
 EOF
 	} >"$edit/bin/nxpimage"
 	chmod +x "$edit/bin/nxpimage"
+	: >"$edit/.spsdk-venv-complete"
 	ln -s "$shim/bin/python" "$edit/bin/python"
 	# hashedit <label> <edit> <text>: that run fails, saying <text>.
 	hashedit() {
