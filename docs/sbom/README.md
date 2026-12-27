@@ -6,7 +6,7 @@
 [`sbom/pin-licences.txt`](../../sbom/pin-licences.txt) holds one reviewed licence row for every dependency that this
 repository pins. `make pin-licences-check` compares the table with the pins. It works offline and needs only `python3`.
 
-The table records what a licence file says. It does not say whether a licence is allowed, and nothing checks that yet.
+The table records what a licence file says. It does not say whether a licence is allowed: [the check](#the-check) does.
 
 ## What counts as a pin
 
@@ -132,6 +132,47 @@ A pin that fails the check, a recipe without one readable `LICENSE` line, an ent
 an entry are errors. The script then prints all errors and no list, and exits 1.
 
 The inventory does not say whether a licence is allowed.
+
+## The check
+
+`make licence-check` compares every entry of the inventory with [`docs/licence-allowlist`](../licence-allowlist). It works
+offline and needs only `python3`. [`scripts/licence-check.py`](../../scripts/licence-check.py) holds the rule.
+
+An entry passes when one of these is true:
+
+- Every identifier of its licence expression is on the list, as exact text. `OR` gives no choice, so both sides must be
+  on the list. For `WITH`, the licence and the exception identifier must both be on it.
+- An `except` line names the same dependency and the same licence expression.
+
+An entry in scope `environment` has no single licence and is not compared.
+
+The list has two kinds of lines. Lines that start with `#` are comments.
+
+| Line | Fields |
+|---|---|
+| `allow <identifier>` | One SPDX licence or exception identifier, after one space |
+| `except` | Six fields, with one tab before each: the dependency, the licence expression, the scope, where it is linked, the owner's approval and the reason |
+
+The check compares the dependency and the expression of an `except` line. The other four fields are a record for the
+reader. Each exception needs the owner's approval, and the list has none yet.
+
+These fail:
+
+- an identifier that is not on the list, also when it differs only in letter case
+- an identifier that starts with `LicenseRef-` and has no exception
+- an empty licence, an expression that does not parse, and the words `NONE`, `NOASSERTION`, `CLOSED` and `UNREAD`. No line
+  of the list can admit one of these words
+- a source that is still `pending`
+- an exception that matches no entry
+- a line of the list with an unknown word, a missing, extra or empty field, or a second line for the same thing
+- a missing list
+- an inventory that fails or prints nothing. A pin without a row and a row read at another value are such failures
+
+The check prints all failures and then exits 1. Each entry that fails is one line with its name, version, licence, scope,
+source and reason. The lines are sorted, with one tab between the columns.
+
+This repository does not pass the check yet: two sources are `pending`, and some licences are not on the list. No CI job
+runs the check yet, and `make lint` does not run it.
 
 ## What the table leaves out
 
