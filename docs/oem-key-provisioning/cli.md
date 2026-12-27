@@ -45,7 +45,7 @@ directly when the code matters.
 
 Every command that uses SPSDK calls `scripts/ahab/spsdk-venv.sh` first, except the Python helpers, which are run with
 that environment's `python`. The first call installs SPSDK and needs the network,
-`python3 -m pip` and `flock`.
+`python3 -m pip` and the flock utility.
 
 ## Exercises on test keys
 
