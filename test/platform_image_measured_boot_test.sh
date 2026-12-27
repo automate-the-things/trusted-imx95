@@ -140,6 +140,16 @@ def case_options():
              f"the append refuses the selection of {name}")
 
 
+def case_hashes():
+    """Each digest option selects its SPL hash; lib/sha512.c builds SHA-384 only with CONFIG_SHA384."""
+    for digest in DIGESTS:
+        name = digest.upper()
+        block = one(rf"^\+config SPL_IMX_EVENT_LOG_{name}\n((?:\+\t.*\n)+)", patch_text(), name)
+        have = set(re.findall(r"^\+\tselect (\w+)", block, re.M))
+        want = {"SPL_" + name} | ({name} if digest == "sha384" else set())
+        need(have == want, f"the option of {digest} selects {sorted(have)}, want {sorted(want)}")
+
+
 def case_place():
     base = configs()
     start, size = (int(base[f"{PREFIX}_{key}"], 16) for key in ("ADDR", "SIZE"))
@@ -392,6 +402,12 @@ check "a digest that the base fragment sets is refused" 1 "measured-boot.cfg set
 broken fragment "$U/files/measured-boot-sha256-sha512.cfg" "_SHA512=y" "_SHA384=y"
 on "$T" options
 check "a fragment with another digest than its name is refused" 1 "the digest fragments are"
+
+on "$ROOT" hashes
+check "each digest option selects the hash code it calls" 0
+broken hashes "$PATCH" "+	select SHA384 " "+	select SHA512 "
+on "$T" hashes
+check "a SHA-384 option without SHA384 is refused" 1 "the option of sha384 selects"
 
 on "$ROOT" place
 check "the log's place is OP-TEE's, in the secure window and outside BL31 and OP-TEE" 0

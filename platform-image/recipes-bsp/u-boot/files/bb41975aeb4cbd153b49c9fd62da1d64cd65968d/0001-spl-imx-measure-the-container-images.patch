@@ -29,10 +29,10 @@ index a047b46..578bf04 100644
  }
  
 diff --git a/common/spl/Kconfig b/common/spl/Kconfig
-index dfd07c7..d3bcc69 100644
+index dfd07c7..0b5fbd4 100644
 --- a/common/spl/Kconfig
 +++ b/common/spl/Kconfig
-@@ -373,6 +373,48 @@ config SPL_IMX_CONTAINER_USE_TRAMPOLINE
+@@ -373,6 +373,49 @@ config SPL_IMX_CONTAINER_USE_TRAMPOLINE
  	help
  	  Enable SPL load reader to load data to a trampoline buffer.
  
@@ -70,6 +70,7 @@ index dfd07c7..d3bcc69 100644
 +
 +config SPL_IMX_EVENT_LOG_SHA384
 +	bool "Write SHA-384 digests into the event log"
++	select SHA384 # lib/sha512.c tests CONFIG_SHA384 in SPL too
 +	select SPL_SHA384
 +
 +config SPL_IMX_EVENT_LOG_SHA512

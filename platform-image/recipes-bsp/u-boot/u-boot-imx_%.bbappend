@@ -15,7 +15,7 @@ SRC_URI += "file://measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"
 OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS') in ('sha256', 'sha384', 'sha512', 'sha256-sha384', 'sha256-sha512', 'sha384-sha512', 'sha256-sha384-sha512') else bb.fatal('TRUSTED_IMX95_MEASURED_BOOT_ALGS: %r is not a selection of sha256, sha384 and sha512' % d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS'))}"
 
 # The SHA-256 of the patches of the commit's directory, concatenated in name order.
-TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "8eeb9fd3a0f7139ffffefcead227438fc6038b50a4eaebc70a9d537e40d6748a"
+TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "a3fd6ce711931b11b293da552537e22bb6413fbb9f04700b1a2f33f15d23a0cb"
 TRUSTED_IMX95_UBOOT_FILES := "${THISDIR}/files"
 trusted_imx95_uboot_patch_check() {
 	dir="${TRUSTED_IMX95_UBOOT_FILES}/${SRCREV}"
