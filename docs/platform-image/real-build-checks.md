@@ -1,6 +1,6 @@
 # Platform image: the checkers on a real build
 
-> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Provisional. Records three real `--repro` builds and what the image checkers said about their outputs. It decides nothing.
 
 Results and digests are those of the commit each run names, not of the current tree. Each finding below says whether
