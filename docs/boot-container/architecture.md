@@ -325,9 +325,9 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).
-- The questions of [plan 376](../plans/376.md#owner-questions), each a decision no host test waits on:
-  writing the signed test-PKI image to an eMMC boot partition of a development board; programming the SRK table
-  hash fuses on one; sending the enclave commit that raises the fuse-version floor; advancing the life cycle;
-  the numbering scheme of the two version fields; where the reviewed policy file lives; taking the licensed NXP
-  enclave firmware container as V1; the loader for a board run; and whether a board run, as observation only,
-  may come before the Security Reference Manual.
+- What a boot in the open life cycle writes: whether starting an image changes a fuse word
+  ([secure-boot-test-plan.md](secure-boot-test-plan.md#8-not-covered-by-a-test)). Slice 2 of
+  [plan 376](../plans/376.md) answers it.
+
+The other questions of the row are answered in [plan 376](../plans/376.md#owner-questions): no image is written to an
+eMMC boot partition by this row, no fuse is programmed, no commit is sent and the life cycle does not move.

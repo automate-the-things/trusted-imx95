@@ -20,9 +20,9 @@ None.
 
 ## Now
 
-- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — open
+- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — open: the pinned Cortex-M7 image, the memory training firmware in the OEI, the statement on what a boot writes, the board observations and the signature through go-xkms remain ([plan](docs/plans/376.md))
 - **system-manager-config** — NXP's System Manager configured for the Cortex-M7 over SCMI — issue #379 — open: the record of the serial consoles and its check, the proof in every build that the Cortex-M7 is closed to the Cortex-A55 (#914), and the board steps remain ([build record](docs/system-manager-config/build.md))
-- **xkms-board** — xkmsd from go-xkms on the board's Linux side, with a deploy, automatic rollback, a burn-in suite and an eMMC rescue path — issue #382 — open: the burn-in run on the board remains
+- **xkms-board** — xkmsd from go-xkms on the board's Linux side, with a deploy, automatic rollback, a burn-in suite and an eMMC rescue path — issue #382 — open: the build at go-xkms's present tag set, the deploy of a build without the console and the board run remain ([plan](docs/plans/382.md))
 - **platform-image** — the board's Linux image, booting from the eMMC and running xkmsd — issue #204 — open: the update in the field is not built; the production boot medium and the eMMC writes wait for the owner's approval, and the RAM boot and the on-target checks have not run on a board ([board-boot.md](docs/platform-image/board-boot.md))
 - **secure-world** — BL31 and OP-TEE with the PKCS#11 TA for the Cortex-A55, built here — issue #377 — blocked: the i.MX 95 Security Reference Manual and the choice of BSP baseline (#14); the parts that do not need them continue, and nothing has run on the board ([docs/secure-world/](docs/secure-world/architecture.md))
 - **ftpm** — the board's firmware TPM 2.0, from the OP-TEE TA to measured boot — issue #378 — open: the board test, the provisioning and the measured boot remain ([docs/ftpm/](docs/ftpm/README.md))
