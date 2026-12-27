@@ -1,6 +1,6 @@
 # Platform image: command reference
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page lists every `make` target and script of the platform image. For the order in which to use them, read
@@ -501,7 +501,7 @@ Audits one root file system archive. The checks are in [rootfs-audit.md](rootfs-
 |---|---|---|---|
 | `--tar` | file | required | `.tar`, `.tar.gz`, `.tar.xz`, `.tar.bz2`, or `.tar.zst` with `zstd` installed |
 | `--profile` | `production`, `debug` | `production` | `debug` accepts debug tools and requires the development xkmsd profile |
-| `--repo` | directory | the script's checkout | The checkout to compare the xkmsd unit with |
+| `--repo` | directory | none | The checkout to compare the xkmsd unit with. Without it the unit is not compared |
 
 ```sh
 python3 scripts/platform-image-rootfs-audit.py --tar <archive> --profile debug
@@ -549,7 +549,8 @@ python3 scripts/platform-image-recipe-check.py
 ### `platform-image-repro-compare.sh`
 
 `platform-image-repro-compare.sh OUT_A OUT_B` compares two **output** directories. `make platform-image ARGS=--repro`
-runs it. Every artefact must have the same hash; only the order inside an SBOM may differ. Last line of a pass:
+runs it. Every artefact must have the same hash; an SBOM may differ only in its order, its node numbers and its per-build
+values, such as task hashes. Last line of a pass:
 `platform-image-repro: OK, <n> artefacts identical`.
 
 ```sh
