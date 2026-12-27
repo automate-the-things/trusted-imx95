@@ -1400,8 +1400,8 @@ def main(argv):
         if not os.path.isfile(os.path.join(args.tree, "Makefile")):
             raise Fatal("no Makefile in tree %s" % args.tree)
         lock = read_lock(args.lock)
-        # The command line of scripts/secure-world-build.sh:470-471 (the bl31
-        # step): PLAT, SPD=opteed, BL32_BASE, BL32_SIZE; no DEBUG.
+        # The command line of the bl31 step of scripts/secure-world-build.sh
+        # (bl31_args): PLAT, SPD=opteed, BL32_BASE, BL32_SIZE; no DEBUG.
         cmdline = [("PLAT", lock["TFA_PLAT"]), ("SPD", "opteed"),
                    ("BL32_BASE", lock["BL32_BASE"]), ("BL32_SIZE", lock["BL32_SIZE"])]
         for s in args.set:
