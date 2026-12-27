@@ -81,9 +81,11 @@ who wrote the record.
 
 The checker reads one record and touches no device. It prints one line: `ok` for a valid record, or that the file is
 not readable JSON. For a refused record it prints one line per problem, with the file and the JSON path and never the
-value. The exit codes are 0 for a valid record, 1 for a refused one and 2 for a file that
-is not readable JSON or a usage error. It refuses:
+value. The script's exit codes are 0 for a valid record, 1 for a refused one and 2 for a file that
+is not readable JSON or a usage error. The make target exits 2 for a refused record too, so run the script itself when
+the code matters. It refuses:
 
+- a file whose JSON is not an object;
 - a missing required field, or a value of the wrong type (a field the table does not name is accepted, and the secret
   checks below still read it);
 - a silicon revision other than those in the table (case and surrounding whitespace are ignored);
@@ -102,7 +104,8 @@ is not readable JSON or a usage error. It refuses:
   not lowercase hex of 64 or 128 characters. Each is named by its path; the member's name and value are
   not printed.
 
-It does not refuse a non-empty `ahab_events` list outside pre-close mode, or a `pqc_srk_hash` on A0 or A1.
+It does not refuse a non-empty `ahab_events` list outside pre-close mode, a `pqc_srk_hash` on A0 or A1, or an item of
+`secure_object_ids` that is not a string.
 
 ## Device evidence in a record
 
@@ -119,8 +122,8 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 ## Pre-close mode
 
 The script's pre-close mode (`-h` names its option) reads one JSON file and runs nothing against a device. It checks a
-record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
-ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
+record written before the irreversible step: `life_cycle_before` is OEM open (case and extra
+spaces are ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
 `spsdk_version`, `public_keys`, `soc_revision` and `boot_image_digest` are present. `life_cycle_after`, `outcome` and
 `step_times` are not required, since such a record cannot hold them. Every other required field of the table is
 still required, and the ordinary field, hash-width and secret checks still run.
