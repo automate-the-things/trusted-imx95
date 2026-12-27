@@ -351,7 +351,7 @@ Proxy variables in the environment are ignored. With `board-ctl.sh` as the
 | `--rest-port <n>` | `8443` | 1 to 65535 |
 | `--grpc-port <n>` | `9443` | 1 to 65535 |
 | `--addr <host>` | the host of `--server`, else of `<board>` | address to connect to |
-| `--tls-ca <file>` | the one in `--ctl-args` | CA of the server certificate |
+| `--tls-ca <file>` | the one in `--ctl-args` | CA of the server certificate; the `rest`, `grpc` and `flood` phases need it in one of the two places |
 | `--routes <file>` | the list in the script | one `METHOD /path auth\|public` per line |
 | `--phases <list>` | `inventory,rest,grpc,flood` | phases to run, separated by commas |
 | `--flood-conns <n>` | `128` | held connections per port, 1 to 1024 |
