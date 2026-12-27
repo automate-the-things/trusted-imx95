@@ -98,8 +98,9 @@ a09269b (`secure-world/bsp.lock`).
 
 What follows, also from source:
 
-- IMA runs in TPM-bypass for the whole boot. The extend paths return before
-  `tpm_pcr_extend` when `ima_tpm_chip` is NULL (`ima_queue.c:149`, `:269`).
+- IMA runs in TPM-bypass for the whole boot. `ima_pcr_extend`, the only caller
+  of `tpm_pcr_extend` in IMA, returns before that call when `ima_tpm_chip` is
+  NULL (`ima_queue.c:149`).
   **PCR 10 is never extended.**
 - The `boot_aggregate` entry, which should hash the boot PCRs, is all zeros
   (`ima_init.c:74`, `ima_add_boot_aggregate` computes it only with a chip).
