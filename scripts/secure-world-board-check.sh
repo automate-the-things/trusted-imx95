@@ -20,9 +20,11 @@
 #   - board-fit, with build-info.txt: dtb-secure-window-check.py --board-fit
 #     on devicetree/, the live /memory size and the console stdout-path names
 #     against the optee-board: line; SKIP without it.
-# The last line is 'SUMMARY secure-world-board: PASS|FAIL; <part>=<verdict>...'.
-# Exit 0 with no FAIL, 1 with one, 2 on a usage error or a missing or
-# malformed input.
+# The last line is
+# 'SUMMARY secure-world-board: PASS|FAIL|ERROR; <part>=<verdict> ...'.
+# Exit 0 on PASS, 1 on FAIL, 2 on ERROR (a part's checker exited above 1, which
+# outranks a FAIL). A usage error or a missing or malformed input of this script
+# also exits 2, with no SUMMARY line.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
