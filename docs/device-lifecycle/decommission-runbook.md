@@ -1,6 +1,6 @@
 # Decommission runbook for an i.MX 95 board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle` (#177); a PROPOSED procedure, documentation only: nothing here is scripted, and no step is run on a development board · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle` (#177); a PROPOSED procedure, documentation only: nothing here is scripted, and no step is run on a development board · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This runbook orders the decommission steps of a board and says who does what. It is not scripted until the owner approves.
