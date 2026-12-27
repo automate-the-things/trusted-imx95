@@ -1,6 +1,6 @@
 # device-lifecycle: board validation
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional (#25); no step has a recorded board run · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional (#25); no step has a recorded board run · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The steps that only the board can settle for this row, each with the command that is run, the file it writes into
