@@ -260,6 +260,38 @@ fresh
 add "$XKMSD" "SRCREV:frdm = \"$HEX40\""
 add "$HOSTTOOLS" "version=1"
 refuses "a second assignment" "$XKMSD:SRCREV: set twice" "$HOSTTOOLS:version: set twice"
+# second <name> <assignment> <line>: another value in a second line is refused, the first line stays.
+second() {
+	fresh
+	add "$XKMSD" "$3"
+	refuses "$1" "$XKMSD:$2: set twice"
+}
+for name in SRCREV 'SRC_URI[go.sha256sum]'; do
+	value=$HEX64
+	[ "$name" != SRCREV ] || value=$HEX40
+	second "a second $name that is indented" "$name" "  $name = \"$value\""
+	second "a second $name that is exported" "$name" "export $name = \"$value\""
+	second "a second $name over two lines" "$name" "$name = \\"$'\n'"    \"$value\""
+	second "a second $name that is a default" "$name" "$name ??= \"$value\""
+	second "a second $name after a function" "$name" $'do_x() {\n    true \\\n}\n'"$name = \"$value\""
+	for line in "unset $name" "\${NAME} = \"$value\""; do
+		fresh
+		add "$XKMSD" "$line"
+		refuses "$name beside the line ${line%% =*}" "$XKMSD:$name: the value cannot be read because of the line: $line"
+	done
+done
+fresh
+swap "$XKMSD" 'SRCREV = "' 'SRCREV ?= "'
+refuses "a SRCREV that is only a default" "$XKMSD:SRCREV: the value cannot be read because of the line: SRCREV ?="
+fresh
+add "$XKMSD" "do_x() {"$'\n'"    SRCREV = \"$HEX40\""$'\n'"}"
+add "$XKMSD" "SRC_URI[other.sha256sum] = \"$HEX64\""
+run python3 "$SCRIPT" --check "$T"
+check "a function body and another flag set no pin" 0 "pin-licences: OK"
+fresh
+add "$HOSTTOOLS" "  export version=1"
+add "$HOSTTOOLS" $'\tsha256='"$HEX64"
+refuses "a second assignment in the script that is indented" "$HOSTTOOLS:version: set twice" "$HOSTTOOLS:sha256: set twice"
 fresh
 swap "$XKMSD" 'SRCREV = "' 'SRCREV = "main'
 swap "$XKMSD" 'XKMS_GO_VERSION = "' "XKMS_GO_VERSION = \"\${OTHER}"

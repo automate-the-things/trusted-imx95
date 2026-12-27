@@ -261,7 +261,9 @@ The checker walks the boot commands as text. It runs nothing.
   (`kboot=booti`). It boots nothing itself; a variable that uses it as a command name (`${kboot} ${loadaddr}`) is
   listed. With an argument, the value is read as any other. The other is a value that is not followed.
 - `env:raw-boot` does not count a `booti`, `bootz` or `bootm` of `${cntr_addr}`, or a `run` of another variable: the
-  variable that holds the boot command is listed, not the one that runs it.
+  variable that holds the boot command is listed, not the one that runs it. It does not count `bootflow`, `source`,
+  `sysboot`, `bootefi` or `pxe` either: only `env:bootcmd-order`, where the boot path reaches them, and
+  `BOOTCOMMAND` report those.
 - `BOOTCOMMAND`, read from the `.config` alone, is OPEN when it names an unauthenticated command or a `booti`,
   `bootz` or `bootm` not on `${cntr_addr}`. It is CLOSED only when the AHAB path is reached and every branch ends
   at it or at `reset` or `poweroff`. Otherwise it is UNKNOWN: it is unset, has a `run` target or a `${var}`

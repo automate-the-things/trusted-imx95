@@ -867,7 +867,8 @@ expect "ci: system-manager-build does not call docker-run" \
 # does (`sh -c "$guard; $*"`), and run them where sm-toolchain-check.sh is a
 # stub that records SM_OUT and fails. The old `sh -c 'SM_OUT=...' script` form
 # ran only the assignment, exited 0 and never ran the script.
-step_line=$(grep -F 'scripts/in-toolchain-image.sh' <<<"$job" | head -n1)
+step_line=$(grep -F 'scripts/in-toolchain-image.sh' <<<"$job")
+step_line=${step_line%%$'\n'*}
 expect "ci: system-manager-build has one in-toolchain-image.sh call" [ -n "$step_line" ]
 wrapper_guard=$(awk '/^guard=/' "$ROOT/scripts/in-toolchain-image.sh")
 # shellcheck disable=SC2016 # the literal text of the wrapper

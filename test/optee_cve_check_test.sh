@@ -278,7 +278,8 @@ want=$(arch_cves | sort -u)
 expect "architecture.md names OP-TEE CVEs" test -n "$want"
 expect "table lists exactly the CVEs architecture.md names" same_set "$TABLE"
 S="$TMP_ROOT/scratch.txt"
-first=$(table_cves "$TABLE" | sort -u | head -n 1)
+have=$(table_cves "$TABLE" | sort -u)
+first=${have%%$'\n'*}
 while IFS= read -r l; do
 	[[ "$l" == "$first "* ]] || printf '%s\n' "$l"
 done <"$TABLE" >"$S"
