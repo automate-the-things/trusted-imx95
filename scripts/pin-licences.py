@@ -112,6 +112,66 @@ IMAGE_ARG = re.compile(r"ARG\s+(\w+_IMAGE)=(\S+)\s*", re.IGNORECASE)
 FROM = re.compile(r"FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*", re.IGNORECASE)
 EXPRESSION = re.compile(r"[A-Za-z0-9.+() -]+")
 
+# BitBake: an assignment, the start of a shell or python function, and the start of a python def.
+RECIPE_ASSIGN = re.compile(
+    r"(?:export\s+)?(?P<var>[A-Za-z0-9_${}/.+~-]+?)(?P<override>(?::[A-Za-z0-9_${}/.+~-]+)*)"
+    r"(?:\[(?P<flag>[^\]]+)\])?\s*(?P<operator>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*(?P<value>.*)"
+)
+RECIPE_FUNCTION = re.compile(r"(?:(?:python|fakeroot)\s+)*[A-Za-z0-9_${}.:+-]*\s*\(\s*\)\s*\{")
+RECIPE_DEF = re.compile(r"def\s+\w+.*:")
+RECIPE_UNSET = re.compile(r"unset\s+(\S+)")
+
+
+def recipe_statements(lines):
+    """The logical lines of a recipe, without comments and without the bodies of functions."""
+    statements, buffer, function, define = [], "", False, False
+    for line in (raw.rstrip() for raw in lines):
+        if function:
+            function = line != "}"
+            continue
+        if define and (not line or line[0] in " \t#"):
+            continue
+        define = False
+        buffer += line.removesuffix("\\")
+        if line.endswith("\\"):
+            continue
+        line, buffer = buffer, ""
+        if RECIPE_FUNCTION.fullmatch(line):
+            function = True
+        elif RECIPE_DEF.fullmatch(line):
+            define = True
+        elif line.strip() and not line.lstrip().startswith("#"):
+            statements.append(line.strip())
+    if buffer.strip():
+        statements.append(buffer.strip())
+    return statements
+
+
+def recipe_values(lines, name):
+    """The values that a recipe assigns to a variable or to <variable>[<flag>], and the first line that leaves
+    the value open: one with an override, an operator other than = and :=, a ${...} name, or an unset."""
+    wanted, _, flag = name.rstrip("]").partition("[")
+    values, unclear = [], ""
+    for line in recipe_statements(lines):
+        unset = RECIPE_UNSET.fullmatch(line)
+        match = RECIPE_ASSIGN.fullmatch(line)
+        if unset:
+            target = unset[1]
+            variable = re.split(r"[:\[]", target)[0]
+            open_value = "${" in variable or (variable == wanted and ("[" not in target or target == name))
+        elif match:
+            named = match["var"] == wanted and (match["flag"] or "") == flag
+            if named:
+                values.append(match["value"])
+            open_value = "${" in match["var"] or (
+                named and (bool(match["override"]) or match["operator"] not in ("=", ":="))
+            )
+        else:
+            continue
+        if open_value and not unclear:
+            unclear = line
+    return values, unclear
+
 
 class Pins:
     """The pins read so far, and the errors met."""
@@ -292,10 +352,19 @@ def read_named(pins, source):
         return
     found = {}
     for name in dict.fromkeys(name for names in NAMED[source].values() for name in names):
-        assign = re.compile(re.escape(name) + r"(?::[\w:-]+)?\s*(?:\?\?|[?:+.])?=\s*(.*?)\s*")
-        values = [match[1] for _, line in lines if (match := assign.fullmatch(line))]
-        if len(values) != 1:
-            pins.error(source, name, "set twice" if values else "the assignment is missing")
+        if source.endswith(".bb"):
+            values, unclear = recipe_values([line for _, line in lines], name)
+        else:
+            assign = re.compile(r"\s*(?:(?:export|readonly|local|declare)\s+)?" + re.escape(name) + r"\+?=\s*(.*?)\s*")
+            values, unclear = [match[1] for _, line in lines if (match := assign.fullmatch(line))], ""
+        if len(values) > 1:
+            pins.error(source, name, "set twice")
+            continue
+        if unclear:
+            pins.error(source, name, f"the value cannot be read because of the line: {unclear}")
+            continue
+        if not values:
+            pins.error(source, name, "the assignment is missing")
             continue
         value = values[0].strip("'\"")
         default = SHELL_DEFAULT.fullmatch(value)
