@@ -205,6 +205,16 @@ printf '#!/bin/sh\ncc -o /tmp/q hsm-self-defence/a55/quarantine.c\n' >"$b/script
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: an unrelated script that compiles an A55 source fails" 1 "$MSG" "named by scripts/pack.sh"
 
+b=$(fixture pycache)
+mkdir -p "$b/scripts/lib/__pycache__"
+printf 'build:\n\t@true\n' >"$b/Makefile"
+printf '/clone/hsm-self-defence/a55/quarantine.c\n' >"$b/scripts/lib/__pycache__/x.cpython-312.pyc"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a byte-code file with the name of an A55 source passes" 0
+cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/x.py"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a script with the content of that byte-code file fails" 1 "$MSG" "named by scripts/lib/x.py"
+
 b=$(fixture bbappend)
 mkdir -p "$b/platform-image/meta/recipes"
 printf 'SRC_URI += "file://hsm-self-defence/a55/tamper_event.c"\n' >"$b/platform-image/meta/recipes/x.bbappend"

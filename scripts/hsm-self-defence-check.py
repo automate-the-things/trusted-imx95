@@ -186,9 +186,9 @@ def make_includes(root, rel, seen, variables, unresolved):
 
 def compiling_files(root):
     """The build files that name the A55 sources: the Makefile and what it
-    includes, every script under scripts/ but this checker, and the BitBake
-    recipes, appends, classes, configuration files, includes, scripts and
-    systemd units under platform-image/."""
+    includes, every script under scripts/ but this checker and __pycache__
+    directories, and the BitBake recipes, appends, classes, configuration
+    files, includes, scripts and systemd units under platform-image/."""
     files = set()
     unresolved = []
     make_includes(root, "Makefile", files, {"CURDIR": root}, unresolved)
@@ -201,7 +201,10 @@ def compiling_files(root):
         top = os.path.join(root, sub)
         if not os.path.isdir(top):
             continue
-        for d, _, fs in os.walk(top, onerror=fail):
+        for d, ds, fs in os.walk(top, onerror=fail):
+            if sub == "scripts":
+                # Byte-code files hold the path of the clone, not a build step.
+                ds[:] = [x for x in ds if x != "__pycache__"]
             for f in fs:
                 p = os.path.join(d, f)
                 if keep(f) and os.path.isfile(p):
