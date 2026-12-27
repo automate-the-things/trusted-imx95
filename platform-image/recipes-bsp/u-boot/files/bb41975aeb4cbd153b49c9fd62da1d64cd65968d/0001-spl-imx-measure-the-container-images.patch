@@ -1,0 +1,493 @@
+From: trusted-imx95 <noreply@example.invalid>
+Subject: [PATCH] spl: imx: write an event log of the container images
+
+SPL hashes TF-A BL31, OP-TEE and U-Boot proper after it has loaded the
+container that holds them, and writes a TCG crypto-agile event log to a
+fixed address. The images are not started without a complete log.
+
+Upstream-Status: Inappropriate [board integration]
+---
+diff --git a/arch/arm/mach-imx/imx9/scmi/soc.c b/arch/arm/mach-imx/imx9/scmi/soc.c
+index a047b46..578bf04 100644
+--- a/arch/arm/mach-imx/imx9/scmi/soc.c
++++ b/arch/arm/mach-imx/imx9/scmi/soc.c
+@@ -28,6 +28,7 @@
+ #include <fdt_support.h>
+ #include <scmi_agent.h>
+ #include <scmi_nxp_protocols.h>
++#include <spl_event_log.h>
+ #include "common.h"
+ #include <time.h>
+ #include <fdt_support.h>
+@@ -596,6 +597,8 @@ static void spl_enable_caches(void)
+ 
+ void spl_board_prepare_for_boot(void)
+ {
++	if (IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG))
++		spl_imx_measure_check();
+ 	dcache_disable();
+ }
+ 
+diff --git a/common/spl/Kconfig b/common/spl/Kconfig
+index dfd07c7..d3bcc69 100644
+--- a/common/spl/Kconfig
++++ b/common/spl/Kconfig
+@@ -373,6 +373,48 @@ config SPL_IMX_CONTAINER_USE_TRAMPOLINE
+ 	help
+ 	  Enable SPL load reader to load data to a trampoline buffer.
+ 
++config SPL_IMX_EVENT_LOG
++	bool "Measure the images of the i.MX container into an event log"
++	depends on SPL_LOAD_IMX_CONTAINER && IMX95
++	help
++	  SPL hashes TF-A BL31, OP-TEE and U-Boot proper after it has loaded
++	  them, and writes a TCG crypto-agile event log to a fixed address. SPL
++	  does not start the images when the log cannot be written, or when the
++	  container does not hold exactly these three images.
++
++if SPL_IMX_EVENT_LOG
++
++config SPL_IMX_EVENT_LOG_ADDR
++	hex "Address of the event log"
++	help
++	  Memory that only the secure world can write once BL31 runs.
++
++config SPL_IMX_EVENT_LOG_SIZE
++	hex "Size of the event log"
++	default 0x1000
++	help
++	  Bytes at the address of the event log, a multiple of 16.
++
++config SPL_IMX_EVENT_LOG_BL31_ADDR
++	hex "Load address of TF-A BL31"
++
++config SPL_IMX_EVENT_LOG_BL32_ADDR
++	hex "Load address of OP-TEE"
++
++config SPL_IMX_EVENT_LOG_SHA256
++	bool "Write SHA-256 digests into the event log"
++	select SPL_SHA256
++
++config SPL_IMX_EVENT_LOG_SHA384
++	bool "Write SHA-384 digests into the event log"
++	select SPL_SHA384
++
++config SPL_IMX_EVENT_LOG_SHA512
++	bool "Write SHA-512 digests into the event log"
++	select SPL_SHA512
++
++endif
++
+ config IMX_PQC_SUPPORT
+ 	bool "Enable to support i.MX ROM PQC Container"
+ 	depends on SPL && SPL_LOAD_IMX_CONTAINER
+diff --git a/common/spl/Makefile b/common/spl/Makefile
+index 4c9482b..90224fc 100644
+--- a/common/spl/Makefile
++++ b/common/spl/Makefile
+@@ -30,6 +30,7 @@ obj-$(CONFIG_$(PHASE_)USB_STORAGE) += spl_usb.o
+ obj-$(CONFIG_$(PHASE_)FS_FAT) += spl_fat.o
+ obj-$(CONFIG_$(PHASE_)FS_EXT4) += spl_ext.o
+ obj-$(CONFIG_$(PHASE_)LOAD_IMX_CONTAINER) += spl_imx_container.o
++obj-$(CONFIG_$(PHASE_)IMX_EVENT_LOG) += spl_event_log.o spl_imx_measure.o
+ obj-$(CONFIG_$(PHASE_)SATA) += spl_sata.o
+ obj-$(CONFIG_$(PHASE_)NVME) += spl_nvme.o
+ obj-$(CONFIG_$(PHASE_)SEMIHOSTING) += spl_semihosting.o
+diff --git b/common/spl/spl_event_log.c b/common/spl/spl_event_log.c
+new file mode 100644
+index 0000000..b8f538d
+--- /dev/null
++++ b/common/spl/spl_event_log.c
+@@ -0,0 +1,180 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Writer of a TCG crypto-agile event log
++ */
++
++#include <errno.h>
++#include <spl_event_log.h>
++#include <tpm_tcg2.h>
++#include <asm/unaligned.h>
++#include <linux/kconfig.h>
++#include <linux/kernel.h>
++#include <linux/string.h>
++#include <u-boot/sha256.h>
++#include <u-boot/sha512.h>
++
++/* Bytes before the event data of the header, a record with a SHA-1 digest. */
++#define HEADER_FIXED		(4 + 4 + TPM2_SHA1_DIGEST_SIZE + 4)
++/* Offset of the event data's size in the header. */
++#define HEADER_DATA_SIZE	(HEADER_FIXED - 4)
++#define SIGNATURE_SIZE		16
++#define RECORD_ALIGN		16
++
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA256)
++static void digest_sha256(const void *in, u32 len, u8 *out)
++{
++	sha256_csum_wd(in, len, out, CHUNKSZ_SHA256);
++}
++#endif
++
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA384)
++static void digest_sha384(const void *in, u32 len, u8 *out)
++{
++	sha384_csum_wd(in, len, out, CHUNKSZ_SHA384);
++}
++#endif
++
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA512)
++static void digest_sha512(const void *in, u32 len, u8 *out)
++{
++	sha512_csum_wd(in, len, out, CHUNKSZ_SHA512);
++}
++#endif
++
++#if !IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA256) && \
++	!IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA384) && \
++	!IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA512)
++#error "SPL_IMX_EVENT_LOG needs at least one digest algorithm"
++#endif
++
++static const struct {
++	u16 id;
++	u16 len;
++	void (*digest)(const void *in, u32 len, u8 *out);
++} algs[] = {
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA256)
++	{ TPM2_ALG_SHA256, SHA256_SUM_LEN, digest_sha256 },
++#endif
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA384)
++	{ TPM2_ALG_SHA384, SHA384_SUM_LEN, digest_sha384 },
++#endif
++#if IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG_SHA512)
++	{ TPM2_ALG_SHA512, SHA512_SUM_LEN, digest_sha512 },
++#endif
++};
++
++static u8 *put16(u8 *p, u16 val)
++{
++	put_unaligned_le16(val, p);
++	return p + 2;
++}
++
++static u8 *put32(u8 *p, u32 val)
++{
++	put_unaligned_le32(val, p);
++	return p + 4;
++}
++
++static u8 *reserve(struct spl_event_log *log, u32 len)
++{
++	u8 *p = log->base + log->used;
++
++	if (len > log->size - log->used)
++		return NULL;
++	log->used += len;
++
++	return p;
++}
++
++/* Bytes of the header without vendor information. */
++static u32 header_size(void)
++{
++	return HEADER_FIXED + SIGNATURE_SIZE + 4 + 4 + 4 +
++	       ARRAY_SIZE(algs) * 4 + 1;
++}
++
++int spl_event_log_start(struct spl_event_log *log, void *base, u32 size)
++{
++	u8 *p;
++	int i;
++
++	log->base = base;
++	log->size = size;
++	log->used = 0;
++	if (!size || size % RECORD_ALIGN)
++		return -EINVAL;
++	memset(base, 0, size);
++
++	p = reserve(log, header_size());
++	if (!p)
++		return -ENOSPC;
++
++	p = put32(p, 0);
++	p = put32(p, EV_NO_ACTION);
++	p += TPM2_SHA1_DIGEST_SIZE;
++	p = put32(p, header_size() - HEADER_FIXED);
++
++	memcpy(p, TCG_EFI_SPEC_ID_EVENT_SIGNATURE_03,
++	       sizeof(TCG_EFI_SPEC_ID_EVENT_SIGNATURE_03));
++	p += SIGNATURE_SIZE;
++	p = put32(p, 0);
++	*p++ = TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_MINOR_TPM2;
++	*p++ = TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_MAJOR_TPM2;
++	*p++ = TCG_EFI_SPEC_ID_EVENT_SPEC_VERSION_ERRATA_TPM2;
++	*p++ = sizeof(size_t) / sizeof(u32);
++	p = put32(p, ARRAY_SIZE(algs));
++	for (i = 0; i < ARRAY_SIZE(algs); i++) {
++		p = put16(p, algs[i].id);
++		p = put16(p, algs[i].len);
++	}
++	*p = 0;
++
++	return 0;
++}
++
++int spl_event_log_add(struct spl_event_log *log, u32 pcr, const char *name,
++		      const void *image, u32 len)
++{
++	u32 name_len = strlen(name) + 1;
++	u32 size = 4 + 4 + 4 + 4 + name_len;
++	u8 *p;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(algs); i++)
++		size += 2 + algs[i].len;
++
++	p = reserve(log, size);
++	if (!p)
++		return -ENOSPC;
++
++	p = put32(p, pcr);
++	p = put32(p, EV_POST_CODE);
++	p = put32(p, ARRAY_SIZE(algs));
++	for (i = 0; i < ARRAY_SIZE(algs); i++) {
++		p = put16(p, algs[i].id);
++		algs[i].digest(image, len, p);
++		p += algs[i].len;
++	}
++	p = put32(p, name_len);
++	memcpy(p, name, name_len);
++
++	return 0;
++}
++
++int spl_event_log_finish(struct spl_event_log *log)
++{
++	u32 header = header_size();
++	u32 end = log->used;
++	u32 pad = -end % RECORD_ALIGN;
++
++	if (!reserve(log, pad))
++		return -ENOSPC;
++
++	memmove(log->base + header + pad, log->base + header, end - header);
++	memset(log->base + header, 0, pad);
++	log->base[header - 1] = pad;
++	put_unaligned_le32(header - HEADER_FIXED + pad,
++			   log->base + HEADER_DATA_SIZE);
++
++	return 0;
++}
+diff --git a/common/spl/spl_imx_container.c b/common/spl/spl_imx_container.c
+index 2ff1705..b9ef243 100644
+--- a/common/spl/spl_imx_container.c
++++ b/common/spl/spl_imx_container.c
+@@ -10,6 +10,7 @@
+ #include <log.h>
+ #include <mapmem.h>
+ #include <spl.h>
++#include <spl_event_log.h>
+ #include <cpu_func.h>
+ #ifdef CONFIG_AHAB_BOOT
+ #include <asm/mach-imx/ahab.h>
+@@ -213,6 +214,13 @@ static int read_auth_container(struct spl_image_info *spl_image,
+ 		}
+ 	}
+ 
++	if (IS_ENABLED(CONFIG_SPL_IMX_EVENT_LOG)) {
++		ret = spl_imx_measure_container(authhdr,
++						spl_image->entry_point);
++		if (ret)
++			goto end_auth;
++	}
++
+ #if defined(CONFIG_SPL_BUILD) && defined(CONFIG_IMX_TRUSTY_OS)
+ 	/* Everything checks out, get the sw_version now. */
+ 	spl_image->rbindex = (uint64_t)container->sw_version;
+diff --git b/common/spl/spl_imx_measure.c b/common/spl/spl_imx_measure.c
+new file mode 100644
+index 0000000..1ea4ceb
+--- /dev/null
++++ b/common/spl/spl_imx_measure.c
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Measurement of the images of an i.MX container that SPL starts
++ */
++
++#include <cpu_func.h>
++#include <errno.h>
++#include <hang.h>
++#include <imx_container.h>
++#include <spl_event_log.h>
++#include <stdio.h>
++#include <linux/bitops.h>
++#include <linux/kernel.h>
++
++#define LOG_ADDR	((ulong)CONFIG_SPL_IMX_EVENT_LOG_ADDR)
++#define LOG_SIZE	((ulong)CONFIG_SPL_IMX_EVENT_LOG_SIZE)
++#define LOG_PCR		0
++
++/* The event data are the names TF-A's measured boot gives the same images. */
++static const struct {
++	ulong dst;
++	const char *name;
++} stages[] = {
++	{ CONFIG_SPL_IMX_EVENT_LOG_BL31_ADDR, "SECURE_RT_EL3" },
++	{ CONFIG_SPL_IMX_EVENT_LOG_BL32_ADDR, "SECURE_RT_EL1_OPTEE" },
++	{ CONFIG_TEXT_BASE, "BL_33" },
++};
++
++static bool complete;
++
++static int measure_image(struct spl_event_log *log,
++			 const struct boot_img_t *image, ulong entry,
++			 u32 *seen)
++{
++	u64 dst = image->dst;
++	u32 size = image->size;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(stages); i++) {
++		if (dst == stages[i].dst)
++			break;
++	}
++	if (i == ARRAY_SIZE(stages)) {
++		printf("Event log: unknown image at 0x%llx\n", dst);
++		return -EINVAL;
++	}
++	if (!size || *seen & BIT(i)) {
++		printf("Event log: %s is empty or not alone\n", stages[i].name);
++		return -EINVAL;
++	}
++	if (dst < LOG_ADDR + LOG_SIZE && dst + size > LOG_ADDR) {
++		printf("Event log: %s overlaps the log\n", stages[i].name);
++		return -EINVAL;
++	}
++	if (!i && (entry < dst || entry >= dst + size)) {
++		printf("Event log: the entry point is not in %s\n",
++		       stages[i].name);
++		return -EINVAL;
++	}
++	*seen |= BIT(i);
++
++	return spl_event_log_add(log, LOG_PCR, stages[i].name,
++				 (const void *)(ulong)dst, size);
++}
++
++int spl_imx_measure_container(const struct container_hdr *hdr, ulong entry)
++{
++	const struct boot_img_t *images = (const void *)(hdr + 1);
++	struct spl_event_log log;
++	u32 seen = 0;
++	int i, ret;
++
++	complete = false;
++
++	ret = spl_event_log_start(&log, (void *)LOG_ADDR, LOG_SIZE);
++	for (i = 0; !ret && i < hdr->num_images; i++)
++		ret = measure_image(&log, &images[i], entry, &seen);
++	if (!ret && seen != BIT(ARRAY_SIZE(stages)) - 1) {
++		printf("Event log: an image is missing (0x%x)\n", seen);
++		ret = -EINVAL;
++	}
++	if (!ret)
++		ret = spl_event_log_finish(&log);
++	if (ret) {
++		printf("Event log: not written (err=%d)\n", ret);
++		return ret;
++	}
++	flush_dcache_range(LOG_ADDR, LOG_ADDR + LOG_SIZE);
++	complete = true;
++
++	return 0;
++}
++
++void spl_imx_measure_check(void)
++{
++	if (!complete) {
++		puts("Event log: the images were not measured\n");
++		hang();
++	}
++}
+diff --git b/include/spl_event_log.h b/include/spl_event_log.h
+new file mode 100644
+index 0000000..39fc6c9
+--- /dev/null
++++ b/include/spl_event_log.h
+@@ -0,0 +1,74 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * TCG crypto-agile event log of the images SPL loads
++ */
++
++#ifndef _SPL_EVENT_LOG_H
++#define _SPL_EVENT_LOG_H
++
++#include <linux/types.h>
++
++struct container_hdr;
++
++/**
++ * struct spl_event_log - a log under construction
++ * @base:	first byte of the log's memory
++ * @size:	bytes of memory at @base
++ * @used:	bytes written so far
++ */
++struct spl_event_log {
++	u8 *base;
++	u32 size;
++	u32 used;
++};
++
++/**
++ * spl_event_log_start() - clear the memory and write the header event
++ *
++ * @log:	the log to start
++ * @base:	first byte of the log's memory
++ * @size:	bytes of memory at @base, a multiple of 16
++ * Return: 0, or a negative error when the header cannot be written
++ */
++int spl_event_log_start(struct spl_event_log *log, void *base, u32 size);
++
++/**
++ * spl_event_log_add() - append the event of one image
++ *
++ * @log:	a started log
++ * @pcr:	PCR the event belongs to
++ * @name:	event data, written with its terminating NUL
++ * @image:	first byte of the image
++ * @len:	bytes of the image
++ * Return: 0, or -ENOSPC when the event does not fit
++ */
++int spl_event_log_add(struct spl_event_log *log, u32 pcr, const char *name,
++		      const void *image, u32 len);
++
++/**
++ * spl_event_log_finish() - make the length of the log a multiple of 16
++ *
++ * A reader that takes the whole memory reads the zeros after the last event as
++ * records of 16 bytes. The header's vendor information holds the padding, so
++ * the zeros end with the memory.
++ *
++ * @log:	a started log
++ * Return: 0, or -ENOSPC when the padding does not fit
++ */
++int spl_event_log_finish(struct spl_event_log *log);
++
++/**
++ * spl_imx_measure_container() - write the event log of a loaded container
++ *
++ * @hdr:	header of the container, every image of which is in memory
++ * @entry:	address SPL jumps to
++ * Return: 0 when the log holds every image, or a negative error
++ */
++int spl_imx_measure_container(const struct container_hdr *hdr, ulong entry);
++
++/**
++ * spl_imx_measure_check() - stop the boot when no complete log was written
++ */
++void spl_imx_measure_check(void);
++
++#endif /* _SPL_EVENT_LOG_H */
