@@ -1,6 +1,6 @@
 # System Manager debug monitor: the offline build check
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) reads the output of a System Manager (SM) build

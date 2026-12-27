@@ -1,6 +1,6 @@
 # System Manager fault posture: the patched PRO configuration, fault by fault
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page reads the System Manager (SM) board configuration this repository builds, and sets each fault reaction,
@@ -74,8 +74,9 @@ check and before `make`, and any exit but 0 stops the build ([build.md](build.md
 `sm-fault-posture-check.py configs/other/mx95frdm-pro.cfg` on the patched
 file, in table form. "Closing value" is the value the checker holds as the
 secure setting; INFO rows have none. The rule behind every row is in
-[architecture.md, "Fault reactions"](architecture.md#fault-reactions); for some rows the checker's own output names an
-entry of [owner-questions.md](../owner-questions.md) instead. Line numbers are of the patched file.
+[architecture.md, "Fault reactions"](architecture.md#fault-reactions). The checker's own output also names an entry of
+[owner-questions.md](../owner-questions.md) for the M7, DRAM and NoC faults, and names only such an entry for
+`FAULT_WDOG3` and `FAULT_WDOG4`. Line numbers are of the patched file.
 
 | Verdict | Item | Got | Closing value | Source |
 |---------|------|-----|---------------|--------|
@@ -185,8 +186,9 @@ delayed reaction signals stay unconfirmed (section 6).
 - **`sm/lmm/lmm_sys.h`** and the configtool's accepted `FAULT_` names
   (the i.MX 95 device headers): not read. `configs/configtool.pl` was read
   only for how it loads, expands and reads fault and LM lines (section 1). Reaction
-  names come from config.md 412-428 and 809; fault numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
-  FCCU fault number is therefore not confirmed here.
+  names come from config.md 412-428 and 809; fault numbers from debug.md 109-160. For the five
+  faults listed under the M7, [m7-scmi.txt](../../system-manager/m7-scmi.txt) holds the numbers of the pinned headers,
+  and they agree with debug.md. The mapping of every other `FAULT_` name to an FCCU fault number is not confirmed here.
 - **What the SM does with a NoC mission fault that has no `FAULT_` line**, as in the
   pinned file: the configuration file does not say. The patched file lists
   all three (patch 0004), so the build does not depend on it. That the SM resets the system
