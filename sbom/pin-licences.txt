@@ -1,0 +1,133 @@
+# The licence of every pinned dependency, one row per pin. docs/sbom/README.md; checked by make pin-licences-check.
+# Columns, separated by one tab:
+#   1 source file and key, as <file>:<key>; <file>:<key>#<part> is a part that the pin brings in
+#   2 component name
+#   3 pin value the licence was read at
+#   4 SPDX licence expression (NOASSERTION: the pinned tree has no licence file; -: a base image)
+#   5 licence file in the pinned tree (- for none)
+#   6 scope: shipped, build, test or environment
+#   7 artifact it is linked into (- for none)
+.github/workflows:actions/cache/restore	actions/cache/restore	55cc8345863c7cc4c66a329aec7e433d2d1c52a9	MIT	LICENSE	build	-
+.github/workflows:actions/cache/save	actions/cache/save	55cc8345863c7cc4c66a329aec7e433d2d1c52a9	MIT	LICENSE	build	-
+.github/workflows:actions/checkout	actions/checkout	3d3c42e5aac5ba805825da76410c181273ba90b1	MIT	LICENSE	build	-
+.github/workflows:actions/download-artifact	actions/download-artifact	9000827ccba6bdab643e8b6fd33ac0654aef8333	MIT	LICENSE	build	-
+.github/workflows:actions/upload-artifact	actions/upload-artifact	cf430e030ddbb5b0abf93d22962f4752f3646cd9	MIT	LICENSE	build	-
+.github/workflows:github/codeql-action/analyze	github/codeql-action/analyze	107d1bed955603d0450c957e04541fd3660ec063	MIT	LICENSE	build	-
+.github/workflows:github/codeql-action/init	github/codeql-action/init	107d1bed955603d0450c957e04541fd3660ec063	MIT	LICENSE	build	-
+boot-container/inputs.lock:ele_version	firmware-ele-imx	2.0.7 0758418cea02b4e284c005330ea4ee8312bf81cdbf81b3ac624085b5cd433d58	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	shipped	boot container (ELE firmware container)
+boot-container/inputs.lock:meta_imx_commit	meta-imx	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	build	-
+boot-container/inputs.lock:uboot_commit	uboot-imx	bb41975aeb4cbd153b49c9fd62da1d64cd65968d	GPL-2.0-only	Licenses/README	shipped	boot container (SPL and U-Boot)
+build/docker/devcontainer/Dockerfile:ALPINE_IMAGE	alpine:3.25.1	alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e	-	-	environment	-
+build/docker/devcontainer/Dockerfile:GO_IMAGE	golang:1.27.5-alpine3.25	golang:1.27.5-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1	-	-	environment	-
+build/docker/devcontainer/Dockerfile:SW_IMAGE	python:3.13-slim-bookworm	python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72	-	-	environment	-
+platform-image/manifest.lock:kernel_commit	linux-imx	6e694eda40aabd6671fca82b5416dbd76beeebb9	GPL-2.0-only WITH Linux-syscall-note	COPYING	shipped	Linux image
+platform-image/manifest.lock:layer_bitbake_commit	bitbake	acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd	GPL-2.0-only AND MIT AND OFL-1.1 AND Zlib AND LicenseRef-BSD-unspecified	LICENSE	build	-
+platform-image/manifest.lock:layer_fsl_community_bsp_base_commit	fsl-community-bsp-base	1d8c41be87979d063b34a98044cc5f8e1279eb2c	GPL-2.0-only	LICENSE	build	-
+platform-image/manifest.lock:layer_meta_arm_commit	meta-arm	0979b80429099f1a42dc0026c8c466cee780bc74	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_browser_commit	meta-browser	407e3ac990f5ed466cb76e5002f918860503799c	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_clang_commit	meta-clang	ef0d22f21910a0c30c967eeb17d8f209806e2d81	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_freescale_3rdparty_commit	meta-freescale-3rdparty	26d8b36a72acf1458a2520e4e9f4d654a4ba77e4	BSD-2-Clause AND BSD-3-Clause AND GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.0-only AND LGPL-2.1-only AND MIT AND LicenseRef-BSD-unspecified AND LicenseRef-Proprietary	LICENSE	build	-
+platform-image/manifest.lock:layer_meta_freescale_commit	meta-freescale	ca31f33c5b5e433939c5f8442d2de56925d638bd	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_freescale_distro_commit	meta-freescale-distro	4464f38b4aa618b5942f5e35dd25cff590f410a6	MIT	LICENSE	build	-
+platform-image/manifest.lock:layer_meta_freescale_ml_commit	meta-freescale-ml	1330790bc6cdd3808260a16383d928e05a0e0eeb	NOASSERTION	-	build	-
+platform-image/manifest.lock:layer_meta_imx_commit	meta-imx	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	build	-
+platform-image/manifest.lock:layer_meta_imx_commit#imx-oei	imx-oei	2eb758f42cfb96042344815b7dd7755b06ba1e3b	BSD-3-Clause AND Apache-2.0	LICENSE.txt	shipped	OEI
+platform-image/manifest.lock:layer_meta_imx_commit#lpddr5_dmem_qb_v202409.bin	firmware-imx lpddr5_dmem_qb_v202409.bin	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	shipped	OEI
+platform-image/manifest.lock:layer_meta_imx_commit#lpddr5_dmem_v202409.bin	firmware-imx lpddr5_dmem_v202409.bin	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	shipped	OEI
+platform-image/manifest.lock:layer_meta_imx_commit#lpddr5_imem_qb_v202409.bin	firmware-imx lpddr5_imem_qb_v202409.bin	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	shipped	OEI
+platform-image/manifest.lock:layer_meta_imx_commit#lpddr5_imem_v202409.bin	firmware-imx lpddr5_imem_v202409.bin	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	shipped	OEI
+platform-image/manifest.lock:layer_meta_nxp_connectivity_commit	meta-nxp-connectivity	12e139aa362660e2a7545b2924076038958e5144	LicenseRef-meta-nxp-connectivity	LICENSE	build	-
+platform-image/manifest.lock:layer_meta_nxp_demo_experience_commit	meta-nxp-demo-experience	dd4e742a339c51f90dec8ea59c62add1f7f157fa	LicenseRef-LA-OPT-Online-Code-Hosting-NXP-Software-License	LICENSE.txt	build	-
+platform-image/manifest.lock:layer_meta_openembedded_commit	meta-openembedded	6bf0d8ad57b33950bab4c7f6c037e1ccb6f6e2eb	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_qt6_commit	meta-qt6	302c4fab8d230f5cb7b21e4304c728831a0658cb	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_security_commit	meta-security	c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_timesys_commit	meta-timesys	bf4ff1bb4c85bb7a1c65bc6f2cc6188ff5b76ef2	NOASSERTION	-	build	-
+platform-image/manifest.lock:layer_meta_virtualization_commit	meta-virtualization	30f1a9d7e5ef1b41c64ff4c3c40951133d548ed8	MIT	COPYING.MIT	build	-
+platform-image/manifest.lock:layer_meta_yocto_commit	meta-yocto	24c24cef5d1523fefe43a3e3d34667b37ae551f3	GPL-2.0-only AND MIT	LICENSE	build	-
+platform-image/manifest.lock:layer_openembedded_core_commit	openembedded-core	5d1aa5c806c061a2994f4decb59016610f093213	GPL-2.0-only AND MIT	LICENSE	build	-
+platform-image/manifest.lock:manifest_commit	imx-manifest	0c44ab18abe471b4326037b61893f4e69b6fc182	MIT	LICENSE.txt	build	-
+scripts/ahab/build-requirements.txt:packaging	packaging	26.4	Apache-2.0 OR BSD-2-Clause	packaging-26.4.dist-info/licenses/LICENSE	build	-
+scripts/ahab/build-requirements.txt:setuptools	setuptools	83.0.0	MIT AND Apache-2.0 AND (Apache-2.0 OR BSD-2-Clause) AND LGPL-3.0-only AND MPL-2.0 AND BSD-3-Clause	setuptools-83.0.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/build-requirements.txt:setuptools-scm	setuptools-scm	9.2.2	MIT	setuptools_scm-9.2.2.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:argparse-addons	argparse-addons	0.12.0	MIT	argparse_addons-0.12.0.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:asn1crypto	asn1crypto	1.5.1	MIT	asn1crypto-1.5.1.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:bincopy	bincopy	20.1.1	MIT	bincopy-20.1.1.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:bitarray	bitarray	3.13.0	PSF-2.0	bitarray-3.13.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:bitstring	bitstring	4.4.0	MIT	bitstring-4.4.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:certifi	certifi	2026.11.20	MPL-2.0	certifi-2026.11.20.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:cffi	cffi	2.1.1	MIT-0	cffi-2.1.1.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:chardet	chardet	5.2.0	LGPL-2.1-only	chardet-5.2.0.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:charset-normalizer	charset-normalizer	3.5.3	MIT	charset_normalizer-3.5.3.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:click	click	8.5.1	BSD-3-Clause	click-8.5.1.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:click-command-tree	click-command-tree	1.2.0	MIT	click_command_tree-1.2.0.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:click-option-group	click-option-group	0.5.10	BSD-3-Clause	click_option_group-0.5.10.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:colorama	colorama	0.4.6	BSD-3-Clause	colorama-0.4.6.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:crcmod-plus	crcmod-plus	2.3.7	MIT	crcmod_plus-2.3.7.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:cryptography	cryptography	51.0.1	Apache-2.0 OR BSD-3-Clause	cryptography-51.0.1.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:deepmerge	deepmerge	2.1.0	MIT	deepmerge-2.1.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:fastjsonschema	fastjsonschema	2.22.3	BSD-3-Clause	fastjsonschema-2.22.3.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:filelock	filelock	4.7.0	MIT	filelock-4.7.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:hexdump	hexdump	3.3	LicenseRef-public-domain	README.txt	build	-
+scripts/ahab/requirements.txt:hidapi	hidapi	0.15.0	GPL-3.0-only OR BSD-3-Clause OR LicenseRef-cython-hidapi	hidapi-0.15.0.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:humanfriendly	humanfriendly	10.1	MIT	humanfriendly-10.1.dist-info/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:idna	idna	3.22	BSD-3-Clause	idna-3.22.dist-info/licenses/LICENSE.md	build	-
+scripts/ahab/requirements.txt:importlib-metadata	importlib-metadata	8.9.0	Apache-2.0	importlib_metadata-8.9.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:importlib-resources	importlib-resources	7.1.0	Apache-2.0	importlib_resources-7.1.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:libusb-package	libusb-package	1.0.30.1	Apache-2.0	libusb_package-1.0.30.1.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:libusbsio	libusbsio	2.2.1	BSD-3-Clause	libusbsio-2.2.1.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:libuuu	libuuu	1.5.243	BSD-3-Clause	libuuu-1.5.243.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:oscrypto	oscrypto	1.3.0	MIT	oscrypto-1.3.0.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:packaging	packaging	26.4	Apache-2.0 OR BSD-2-Clause	packaging-26.4.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:platformdirs	platformdirs	4.16.0	MIT	platformdirs-4.16.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:prettytable	prettytable	3.19.0	BSD-3-Clause	prettytable-3.19.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:pyasn1	pyasn1	0.6.5	BSD-2-Clause	pyasn1-0.6.5.dist-info/licenses/LICENSE.rst	build	-
+scripts/ahab/requirements.txt:pycparser	pycparser	3.12	BSD-3-Clause	pycparser-3.12.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:pyelftools	pyelftools	0.33	Unlicense	pyelftools-0.33.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:pyjson5	pyjson5	2.1.0	Apache-2.0 AND MIT	pyjson5-2.1.0.dist-info/licenses/LICENSE.Apache	build	-
+scripts/ahab/requirements.txt:pyserial	pyserial	3.5	BSD-3-Clause	LICENSE.txt	build	-
+scripts/ahab/requirements.txt:pyusb	pyusb	1.3.1	BSD-3-Clause	pyusb-1.3.1.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:pyyaml	pyyaml	6.0.5	MIT	pyyaml-6.0.5.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:requests	requests	2.34.2	Apache-2.0	requests-2.34.2.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:ruamel-yaml	ruamel-yaml	0.19.1	MIT	ruamel_yaml-0.19.1.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:ruamel-yaml-clib	ruamel-yaml-clib	0.2.14	MIT	LICENSE	build	-
+scripts/ahab/requirements.txt:setuptools	setuptools	83.0.0	MIT AND Apache-2.0 AND (Apache-2.0 OR BSD-2-Clause) AND LGPL-3.0-only AND MPL-2.0 AND BSD-3-Clause	setuptools-83.0.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:setuptools-scm	setuptools-scm	9.2.2	MIT	setuptools_scm-9.2.2.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:sly	sly	0.5	BSD-3-Clause	sly-0.5.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:spsdk	spsdk	3.15.0	BSD-3-Clause	spsdk-3.15.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:spsdk-mcu-link	spsdk-mcu-link	0.6.19	BSD-3-Clause	spsdk_mcu_link-0.6.19.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:t61codec	t61codec	1.0.1	MIT	t61codec-1.0.1.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:tibs	tibs	0.5.7	MIT	tibs-0.5.7.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:typing-extensions	typing-extensions	4.16.0	PSF-2.0	typing_extensions-4.16.0.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:urllib3	urllib3	2.8.1	MIT	urllib3-2.8.1.dist-info/licenses/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:wasmtime	wasmtime	24.0.0	Apache-2.0 WITH LLVM-exception	wasmtime-24.0.0.dist-info/LICENSE	build	-
+scripts/ahab/requirements.txt:wcwidth	wcwidth	0.9.6	MIT AND HPND-Markus-Kuhn	wcwidth-0.9.6.dist-info/licenses/LICENSE	build	-
+scripts/ahab/requirements.txt:x690	x690	1.0.0.post1	MIT	x690-1.0.0.post1.dist-info/LICENSE.txt	build	-
+scripts/ahab/requirements.txt:zipp	zipp	4.1.2	MIT	zipp-4.1.2.dist-info/licenses/LICENSE	build	-
+scripts/tool-pins.sh:ACTIONLINT_VERSION	actionlint	1.7.12 914e7df21a07ef503a81201c76d2b11c789d3fca	MIT	LICENSE.txt	build	-
+scripts/tool-pins.sh:GITLEAKS_COMPRESS_VERSION	github.com/klauspost/compress	v1.20.5	Apache-2.0 AND BSD-3-Clause AND MIT	LICENSE	build	-
+scripts/tool-pins.sh:GITLEAKS_VERSION	gitleaks	8.30.1 83d9cd684c87d95d656c1458ef04895a7f1cbd8e	MIT	LICENSE	build	-
+scripts/tool-pins.sh:GITLEAKS_XCRYPTO_VERSION	golang.org/x/crypto	v0.55.0	BSD-3-Clause	LICENSE	build	-
+scripts/tool-pins.sh:GITLEAKS_XTEXT_VERSION	golang.org/x/text	v0.41.0	BSD-3-Clause	LICENSE	build	-
+scripts/tool-pins.sh:GOSEC_VERSION	gosec	2.30.0 5eb1d104ef85ff2c905c877eb600e8c1dee33a22	Apache-2.0	LICENSE.txt	build	-
+scripts/tool-pins.sh:GOSEC_XNET_VERSION	golang.org/x/net	v0.64.0	BSD-3-Clause	LICENSE	build	-
+scripts/tool-pins.sh:GO_VERSION	go	1.27.5	BSD-3-Clause	LICENSE	build	-
+scripts/tool-pins.sh:SHELLCHECK_VERSION	shellcheck	0.12.0	GPL-3.0-only	shellcheck-v0.12.0/LICENSE.txt	build	-
+scripts/tool-pins.sh:SW_UV_VERSION	uv	0.13.9	Apache-2.0 AND MIT	uv-0.13.9.dist-info/licenses/LICENSE-APACHE	build	-
+scripts/tool-pins.sh:TRIVY_VERSION	trivy	0.77.0 4443afacf0ed5869ea54462418ba06d9aaecdc0d	Apache-2.0	LICENSE	build	-
+scripts/tool-pins.sh:TRIVY_XNET_VERSION	golang.org/x/net	v0.64.0	BSD-3-Clause	LICENSE	build	-
+secure-key-handling/ele-lib.lock:ELE_COMMIT	imx-secure-enclave	463845060a79dd9a6d39db3b3d8dff60225b9dfd	BSD-3-Clause	LICENSE	shipped	enclave client
+secure-world/bsp.lock:FTPM_COMMIT	optee_ftpm	a09269b15de635e1816fe832e26adfbfb44c5455	BSD-2-Clause	LICENSE	shipped	fTPM trusted application
+secure-world/bsp.lock:MANIFEST_COMMIT	imx-manifest	0c44ab18abe471b4326037b61893f4e69b6fc182	MIT	LICENSE.txt	build	-
+secure-world/bsp.lock:META_IMX_COMMIT	meta-imx	2eb758f42cfb96042344815b7dd7755b06ba1e3b	LicenseRef-LA-OPT-NXP-Software-License	LICENSE.txt	build	-
+secure-world/bsp.lock:MSTPM_COMMIT	ms-tpm-20-ref	98b60a44aba79b15fcce1c0d1e46cf5918400f6a	BSD-2-Clause	LICENSE	shipped	fTPM trusted application
+secure-world/bsp.lock:OPTEE_COMMIT	imx-optee-os	99f40897dd1fc28b4c792773b167e3db629db2ff	BSD-2-Clause AND BSD-3-Clause AND (GPL-2.0-or-later OR BSD-2-Clause) AND (Apache-2.0 OR GPL-2.0-or-later) AND Apache-2.0 WITH LLVM-exception	LICENSE	shipped	OP-TEE BL32
+secure-world/bsp.lock:PYWHEEL cffi	cffi	2.1.1	MIT-0	cffi-2.1.1.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL cryptography	cryptography	50.0.2	Apache-2.0 OR BSD-3-Clause	cryptography-50.0.2.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL pycparser	pycparser	3.12	BSD-3-Clause	pycparser-3.12.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:PYWHEEL pyelftools	pyelftools	0.33	Unlicense	pyelftools-0.33.dist-info/licenses/LICENSE	build	-
+secure-world/bsp.lock:TFA_COMMIT	imx-atf	af9eb2c1748ee3abc0ead7dc76e462f50c573036	BSD-3-Clause AND BSD-2-Clause AND (GPL-2.0-or-later OR BSD-2-Clause) AND (NCSA OR MIT) AND Zlib AND (GPL-2.0-or-later OR BSD-3-Clause) AND (GPL-2.0-only OR MIT) AND Apache-2.0	docs/license.rst	shipped	TF-A BL31
+secure-world/bsp.lock:TOOLCHAIN_VERSION	arm-gnu-toolchain aarch64-none-linux-gnu	15.2.rel1 9a685b335bd709d683a8c782253c37e8c36c10e6924e59e39d4769b02132eb43	GPL-3.0-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1 AND GPL-2.0-only AND LGPL-3.0-only AND LGPL-2.1-only AND LGPL-2.0-only AND MIT AND Zlib AND LicenseRef-newlib	license.txt	build	-
+system-manager/sm.lock:sm_commit	imx-sm	eec232878ab7dd460f5a8f3767d39dc7e9412efa	BSD-3-Clause AND Apache-2.0	LICENSE.txt	shipped	System Manager
+system-manager/sm.lock:toolchain_version	arm-gnu-toolchain arm-none-eabi	15.2.rel1 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16	GPL-3.0-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1 AND GPL-2.0-only AND LGPL-3.0-only AND LGPL-2.1-only AND LGPL-2.0-only AND MIT AND Zlib AND LicenseRef-newlib	license.txt	build	-
+system-manager/sm.lock:toolchain_version#libgcc	libgcc	15.2.rel1 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16	GPL-3.0-or-later WITH GCC-exception-3.1	license.txt	shipped	System Manager
+system-manager/sm.lock:toolchain_version#newlib	newlib	15.2.rel1 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16	LicenseRef-newlib	license.txt	shipped	System Manager
