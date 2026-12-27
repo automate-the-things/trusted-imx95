@@ -1,6 +1,6 @@
 # xkmsd on the board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
@@ -257,8 +257,8 @@ To put the whole eMMC back to a stock backup,
 into a rescue initramfs that writes the eMMC from the backup; the protocol is in
 [the rescue README](../../scripts/board-rescue/README.md#rescue-protocol).
 The rescue port is open to the network, so everything on it after the
-board's nonce is authenticated under a per-session key that never crosses
-the network: the command line, each 1 MiB chunk of a write's image (the
+board's nonce is authenticated under a per-session key that the board returns
+only over the ssh session, never over the rescue port: the command line, each 1 MiB chunk of a write's image (the
 board checks a chunk's MAC before it writes a byte of it, and the first bad,
 missing or short chunk aborts the write) and every reply (`restore.sh`
 takes no reply without a MAC good for that connection's nonce). The

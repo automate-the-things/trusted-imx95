@@ -1,6 +1,6 @@
 # manifest-board-layers — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, in progress · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `manifest-board-layers`, in progress · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **Not complete.** This page is the target of the `manifest-board-layers` row of [SPEC.md](../SPEC.md); the slices are in
@@ -24,7 +24,7 @@ evidence travels in is the one go-xkms and go-trusted-platform define, to which
 | Manifest layer | Evidence the board is to supply | Source |
 |---|---|---|
 | hardware | the enclave's device attestation: chip identity, lifecycle, enclave firmware digest, root-key hash | the EdgeLock enclave, requested by the Cortex-A55 ([secure-key-handling](../secure-key-handling/architecture.md)) |
-| firmware | the events of the secure monitor, the secure OS and the firmware TPM's trusted application, and the stages named as covered by the enclave's report | `measured-boot-chain` |
+| firmware | the events of the secure monitor and the secure OS, the firmware TPM's trusted application named as covered by the secure OS's event, and the stages named as covered by the enclave's report | `measured-boot-chain` |
 | boot | the events of the boot loader, the kernel, its command line and initrd | `measured-boot-chain` |
 | os | the IMA measurement list | `measured-boot-chain`, [ima.md](../hsm-self-defence/ima.md) |
 | binding | the firmware TPM quote over the registers, and the certificate that ties the TPM's endorsement key to the enclave's report | `ftpm`, go-xkms endorse-01 |

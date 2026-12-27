@@ -1,13 +1,14 @@
 # Threat model: the FRDM-IMX95-PRO device
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This document does not change [SPEC.md](SPEC.md). Where the two conflict, SPEC.md holds.
 
 Scope: the device that [SPEC.md](SPEC.md) describes, the NXP FRDM-IMX95-PRO. The rows used
 here are `platform-image`, `boot-container`, `system-manager-config`, `secure-world`, `ftpm`, `secure-key-handling`,
-`oem-key-provisioning`, `hsm-device-protocol`, `device-lifecycle` and `hsm-self-defence`. For each threat, this
+`oem-key-provisioning`, `hsm-device-protocol`, `device-lifecycle`, `hsm-self-defence` and
+`debug-port-pin-ownership`. For each threat, this
 document names the SPEC row that mitigates it and what this repository builds or checks for it. It marks a threat, or
 the part that is left, **open, owner** when no row covers it or when the owner still has to decide.
 A row named here is a requirement. Its status in SPEC.md says whether it is met.

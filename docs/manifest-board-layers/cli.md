@@ -1,6 +1,6 @@
 # manifest-board-layers: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The commands of the `manifest-board-layers` row. One runs on the board: it reads the enclave, the firmware TPM and the
@@ -71,7 +71,7 @@ No image recipe installs the collector.
 
 **Example.** `/run/m3` stands for a directory on a tmpfs of the board that already holds the two collectors, the client, a
 context file of the quoting key and the EK certificate. The key, the registers and the certificate are placeholders:
-[board-validation.md](board-validation.md) names what is still open about them.
+[board-validation.md](board-validation.md#steps) says what a board run uses for each.
 
 ```bash
 ELE_ATTEST_CMD="/run/m3/ele_client attest" COLLECT_EVIDENCE_CMD="/run/m3/collect-evidence.sh" \
