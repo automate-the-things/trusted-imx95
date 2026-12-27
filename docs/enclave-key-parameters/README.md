@@ -19,7 +19,7 @@ The caller names the key type on the `ele_client` command line, in `gen <key-par
 | any other name | | | usage error, exit 2 |
 
 - The table of names is `ele_key_table` in `secure-key-handling/client/ele_client.c`.
-- The refusal is in `main` of `secure-key-handling/client/ele_client_cli.c`. It comes before any call to the enclave.
+- The refusal is in `run_command` of `secure-key-handling/client/ele_client_cli.c`. It comes before any call to the enclave.
 - The mapping to the enclave library's size, permitted algorithm and signature scheme is `gen_key_params` and `sign_key_params` in `secure-key-handling/client/ele_hsm_backend.c`.
 
 `gen` also needs `--split-confirmed`; without it the client refuses to generate any key.
