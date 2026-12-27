@@ -658,9 +658,12 @@ apns_cfg apns-edge "" 'OCRAM EXEC, begin=0x020480000, size=256K'$'\nOCRAM DATA, 
 "$gc" --ap-ns --print "$g/apns-edge.cfg" >"$g/apns-edge.txt"
 run "$gc" --ap-ns "$g/apns-edge.cfg" "$g/apns-edge.txt"
 check "grants --ap-ns: OCRAM beside the M7's memory and LMM_1 GET are not refused" 0 "grants: OK (6 lines)"
-# shellcheck disable=SC2016 # expands in the child shell
+# lmm_notify_only <list>: its one machine grant is LMM_1 at notify.
+lmm_notify_only() {
+	[ "$(grep -E '^LMM_' "$1")" = "LMM_1 NOTIFY" ]
+}
 expect "grants: the committed AP-NS allowlist is non-empty and gives LMM_1 at notify only" \
-	bash -c '[ -s "$1" ] && [ "$(grep -Ec "^LMM_" "$1")" = 1 ] && grep -Fqx "LMM_1 NOTIFY" "$1"' _ "$ROOT/system-manager/ap-ns-grants.txt"
+	lmm_notify_only "$ROOT/system-manager/ap-ns-grants.txt"
 
 # --secure-window: no DDR grant but AP-S's may overlap [base, end] (end inclusive).
 # win_cfg <name> <AP-NS DDR line>: a configuration whose AP-S agent holds the

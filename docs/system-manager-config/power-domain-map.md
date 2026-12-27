@@ -1,6 +1,6 @@
 # The power-domain slice map
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The design maps the i.MX 95's 23 power-domain (mix) slices (IMX95RM §19.3.1), indices 0 to 22
@@ -14,8 +14,9 @@ The design maps the i.MX 95's 23 power-domain (mix) slices (IMX95RM §19.3.1), i
 
 The machine-readable form is [`system-manager/power-domains.txt`](../../system-manager/power-domains.txt).
 [`scripts/sm-pd-map-check.sh`](../../scripts/sm-pd-map-check.sh) checks it in every `make system-manager` run, right
-after the grants checks ([build.md](build.md)), and fails the build when the map and the patched configuration
-disagree. `scripts/sm-pd-map-check.sh --print system-manager/power-domains.txt` prints it as a table.
+after the grants checks, and fails the build when the map and the patched configuration disagree. The build checks a
+copy of the map, in `out/system-manager/pd-map/`, beside copies of the M7 and `AP-S` lists alone
+([build.md](build.md), section 7a says why). `scripts/sm-pd-map-check.sh --print system-manager/power-domains.txt` prints it as a table.
 
 This page states facts only. What the Cortex-M7 does to the network on tamper is in
 [architecture.md](architecture.md): it shuts the AP LM down, and holds no grant on `PD_NETC` or on a PHY.
