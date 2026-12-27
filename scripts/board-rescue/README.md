@@ -70,7 +70,7 @@ key:
    system. The key is never printed, logged or put on a command line.
 2. On each connection the board sends `nonce <64 hex>`, fresh per connection.
    The client answers `auth <mac> <command line>`, `<mac>` being the SHA-256
-   of `<key>:<nonce>:<command line>`. The key never crosses the network, and a
+   of `<key>:<nonce>:<command line>`. The key never goes over the rescue port, and a
    captured MAC is good for no other connection or command.
 3. Without `/rescue.key`, or with a missing or wrong MAC, the board answers
    `ERR no session key` or `ERR auth refused` and runs nothing.
