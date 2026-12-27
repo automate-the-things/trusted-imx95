@@ -1,6 +1,6 @@
 # System Manager recipe pins check
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/sm-recipe-pins-check.py` checks, offline, that the platform image's System Manager recipe
@@ -71,14 +71,16 @@ The parser covers the part of BitBake syntax these files use:
   missing file is UNKNOWN too, since the check cannot tell that the file is absent from every layer.
   A statement the check does not interpret (`addfragments`, for example) and an assignment whose
   variable name is an expansion are UNKNOWN as well. The check never skips them silently.
-- Values are resolved lazily, as BitBake does. A later plain `=` replaces an earlier value the check
-  could not evaluate, so the machine conf's `SYSTEM_MANAGER_CONFIG` hides the inline python default
-  of the include it requires.
+- Values are resolved lazily, as BitBake does. A later plain `=` replaces an earlier value that holds
+  inline python, so the machine conf's `SYSTEM_MANAGER_CONFIG` hides the inline python default of
+  the include it requires. It does not hide an earlier unquoted value, or a `:=` value that does not
+  expand: those still count as unresolved.
 - It never guesses. A pin whose value holds inline python (`${@...}`), has an override-qualified
   assignment (`SRCREV:mx95`, `...:append`), is not quoted or refers to a variable no file read sets
   stops it with exit 2, naming file:line. A pin that no file read sets at all is a FAIL of its
   check. `SRC_URI` and `EXTRA_OEMAKE` do not stop it: a value that does not resolve there gives the
-  UNKNOWN or INFO described under [Checks](#checks).
+  UNKNOWN or INFO described under [Checks](#checks). The one exception is a recipe with no
+  `SRCBRANCH`: the branch check then reads `SRC_URI`, and exits 2 when it does not resolve.
 
 Conf files go in this order: every `conf/layer.conf` of the given trees and of `platform-image/`,
 read as if all were in `BBLAYERS` (BitBake reads them before the machine and distro confs, so a
@@ -132,12 +134,13 @@ In-tree checks (always run):
     `?=`, `:remove`, an override such as `SRC_URI:<machine>`) or through an override variable
     (`SRC_URI:pn-imx-system-manager:append`); a `SRC_URI` addition that joins onto an existing item
     (an `:append` or `.=` whose value does not start with a space, a `:prepend` or `=.` whose value
-    does not end with one); a `SRC_URI` addition carrying anything other than local files (the
+    does not end with one; `:append +=` and `:prepend =+` add the space themselves); a `SRC_URI` addition carrying anything other than local files (the
     `file` fetcher), or an item holding a `${...}` the check does not expand there (a `file` item
     whose path is `${X}` can expand to several items); an `unset` of any of these variables; an
     anonymous python function;
-  - the old override syntax (`SRC_URI_append`, `SRCREV_append`) on any variable named above, in an
-    `imx-system-manager` file or on a line that names the recipe. Elsewhere, for example
+  - the old override syntax (`SRC_URI_append`, `SRCREV_append`) on any variable named above but the
+    `PREFERRED_VERSION` and `PREFERRED_PROVIDER` ones (INFO only), in an `imx-system-manager` file
+    or on a line that names the recipe. Elsewhere, for example
     `SYSTEM_MANAGER_CONFIG_append` in the distro conf, the check does not report it.
 
   The same rules hold for the files the layer's `imx-system-manager` files include or inherit, and
@@ -160,8 +163,8 @@ In-tree checks (always run):
   unexpanded `${...}` or is a `?=`/`??=` default with no plain assignment before it; a different
   copy in a subdirectory of a search directory (BitBake looks in `<dir>/<override>/` for each
   `FILESOVERRIDES` entry first); or different copies in the directories of two bbappends that both
-  set the variable, or two that set it where one does so other than by `:prepend`, since the check
-  does not establish their parse order. The operations in a file a bbappend includes count where the
+  set the variable, or two that set it where one does more than put directories ahead of the
+  earlier value (as `:prepend` and `=.` do), since the check does not establish their parse order. The operations in a file a bbappend includes count where the
   include sits, with `${THISDIR}` the included file's directory, as BitBake parses it. That holds
   for `:=` only, which expands `${THISDIR}` while the file is read: any other operator keeps the
   reference, which BitBake expands later for another file, so a `${THISDIR}` in a deferred
@@ -172,7 +175,7 @@ In-tree checks (always run):
   deferred class sets either variable after every bbappend. For the search path, the bbappends of
   every given tree count, meta-imx's among them, not only the layer's. When every search path
   resolves, a patch file that is in no directory the bbappends name, nor in `files/` or
-  `imx-system-manager/` beside the bbappend, is exit 2. Only a bbappend that BitBake reads
+  `imx-system-manager/` beside the bbappend, nor in a direct subdirectory of one of these, is exit 2. Only a bbappend that BitBake reads
   (`BBFILES`, `BBFILES_DYNAMIC`, `BBMASK`, above) and that applies to the recipe the image builds
   counts: `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
   name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
@@ -240,8 +243,8 @@ Recipe checks (with `--meta-imx`):
   or `CONFIG` with any assignment operator, or a reference, fails layer-override. make can also get
   arguments outside `EXTRA_OEMAKE`: a bbappend that defines, extends, unsets, deletes, exports or
   flags `do_compile`, `oe_runmake` or `oe_runmake_call`, or any `MAKEFLAGS`, `MFLAGS`,
-  `GNUMAKEFLAGS`, `MAKEOVERRIDES` or exported `M` or `CONFIG`, makes both `EXTRA_OEMAKE` verdicts
-  UNKNOWN, and fails layer-override in this layer's System Manager files.
+  `GNUMAKEFLAGS`, `MAKEOVERRIDES` or exported `M` or `CONFIG`, turns an `EXTRA_OEMAKE` verdict
+  that would pass into UNKNOWN (a wrong or missing value still fails), and fails layer-override in this layer's System Manager files.
 - **parse**: FAIL, naming file:line, for each anonymous python function, event handler, `:=` inline
   python or other python that runs at parse time (listed above) in the recipe, the files it
   requires, the classes it, its bbappends or the configuration inherit, the configuration files, or

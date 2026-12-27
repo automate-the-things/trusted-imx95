@@ -1,6 +1,6 @@
 # hsm-device-protocol: the board as an xkmsd node, the device-side design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-11-24
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The HSM is an xkmsd node, and the A55 calls the enclave key API. Each other requirement below is proposed, pending owner approval, unless its status says decided.
@@ -32,7 +32,7 @@ The enclave HSM API caller is the A55 Linux user space. OP-TEE and the M7 do not
 - the transports: the board's two 1 GbE ports now, and the 10 GbE card on the Slim-SAS connector, which is not in the kit and whose documentation is missing (SPEC row `hsm-device-protocol`);
 - the hardening of the node (threat model TH15, TH17, TH23).
 
-**How xkmsd is consumed:** as a tagged go-xkms release only. No copied code, no `replace` directive, no branch pin. The recipe [xkmsd_git.bb](../../platform-image/recipes-security/xkmsd/xkmsd_git.bb) pins a tag, with the commit it peels to. A new go-xkms release changes the tag, `SRCREV`, `PV` and the surface list (`public-surface/surfaces.lock`) in one commit; check B6 of `make hdp-boundary-check` fails when the list and the recipe differ. The board can also run an xkmsd built from a go-xkms commit, outside the image ([xkms-board](../xkms-board/README.md)); the rule here is for the image recipe.
+**How xkmsd is consumed:** as a tagged go-xkms release only. No copied code, no `replace` directive, no branch pin. This rule is decided, and check B5 of `make hdp-boundary-check` fails when a recipe breaks it. The recipe [xkmsd_git.bb](../../platform-image/recipes-security/xkmsd/xkmsd_git.bb) pins a tag, with the commit it peels to. A new go-xkms release changes the tag, `SRCREV`, `PV` and the surface list (`public-surface/surfaces.lock`) in one commit; check B6 of the same target fails when the list and the recipe differ. The board can also run an xkmsd built from a go-xkms commit, outside the image ([xkms-board](../xkms-board/README.md)); the rule here is for the image recipe.
 
 ## 3. Requirements
 
@@ -76,7 +76,7 @@ For the owner, or for this repository:
 6. The form of enforced runtime integrity (R9; threat model TH17). The IMA log is in the image and only measures.
 7. The 10 GbE card: its availability and documentation, and the DMA protection its port needs.
 
-The SE051 is not part of this design: it stays unused and holds no key ([architecture.md](../secure-key-handling/architecture.md#the-se051-secure-element)).
+The SE051 is not part of this design, which leaves it unused and puts no key in it. Its role is an open question for the owner ([architecture.md](../secure-key-handling/architecture.md#the-se051-secure-element)).
 
 What the board itself must confirm (the enclave node of question 5, the port paths, the access rule and the listener posture) is the read-only and RAM-only list in [board-validation.md](board-validation.md).
 

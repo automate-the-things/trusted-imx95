@@ -11,7 +11,8 @@ Every hardware design cites the vendor documents in [docs/references/](docs/refe
 
 ## Milestones
 
-None yet: a milestone opens once the owner approves this file and docs/SPEC.md.
+- Dev complete — RC
+- v0.5.0-rc, release candidate — RC
 
 ## Complete
 
@@ -19,10 +20,10 @@ None.
 
 ## Now
 
-- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — open
-- **system-manager-config** — NXP's System Manager configured for the Cortex-M7 over SCMI — issue #379 — open: the board steps remain ([build record](docs/system-manager-config/build.md))
-- **xkms-board** — xkmsd from go-xkms on the board's Linux side, with a deploy, automatic rollback, a burn-in suite and an eMMC rescue path — issue #382 — open: the burn-in run on the board remains
-- **platform-image** — the board's Linux image, booting from the eMMC and running xkmsd — issue #204 — blocked: owner approval of the production boot medium and the eMMC writes; the RAM boot and the on-target checks have not run on a board ([board-boot.md](docs/platform-image/board-boot.md))
+- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #376 — open: the pinned Cortex-M7 image, the memory training firmware in the OEI, the statement on what a boot writes, the board observations and the signature through go-xkms remain ([plan](docs/plans/376.md))
+- **system-manager-config** — NXP's System Manager configured for the Cortex-M7 over SCMI — issue #379 — open: the record of the serial consoles and its check, the proof in every build that the Cortex-M7 is closed to the Cortex-A55 (#914), and the board steps remain ([build record](docs/system-manager-config/build.md))
+- **xkms-board** — xkmsd from go-xkms on the board's Linux side, with a deploy, automatic rollback, a burn-in suite and an eMMC rescue path — issue #382 — open: the build at go-xkms's present tag set, the deploy of a build without the console and the board run remain ([plan](docs/plans/382.md))
+- **platform-image** — the board's Linux image, booting from the eMMC and running xkmsd — issue #204 — open: the update in the field is not built; the production boot medium and the eMMC writes wait for the owner's approval, and the RAM boot and the on-target checks have not run on a board ([board-boot.md](docs/platform-image/board-boot.md))
 - **secure-world** — BL31 and OP-TEE with the PKCS#11 TA for the Cortex-A55, built here — issue #377 — blocked: the i.MX 95 Security Reference Manual and the choice of BSP baseline (#14); the parts that do not need them continue, and nothing has run on the board ([docs/secure-world/](docs/secure-world/architecture.md))
 - **ftpm** — the board's firmware TPM 2.0, from the OP-TEE TA to measured boot — issue #378 — open: the board test, the provisioning and the measured boot remain ([docs/ftpm/](docs/ftpm/README.md))
 - **maintenance** — dependency updates and CI-configuration changes; gates no release — issue #178 — open
@@ -40,13 +41,13 @@ None.
 - **measured-boot-chain** — every boot stage after the boot ROM measured into the firmware TPM, with an event log the kernel reads — issue #761 — blocked: needs `ftpm`, `secure-world` and `platform-image`; the parts that do not need them continue
 - **manifest-board-layers** — the board's evidence for every attestation-manifest layer, for one nonce — issue #762 — blocked: needs `measured-boot-chain`, `device-lifecycle` and go-xkms's `hardware-root-endorsement`; the parts that do not need them continue
 - **docs-match-main** — the SPEC statuses, the feature folders, the README, the reference and the operator guides describe what main does today — issue #894 — open
+- **pq-ahab** — hybrid SRK signing of AHAB containers — issue #763 — open: the test signing, the layout check and the policy check take a hybrid set; blocked: the release signing with go-xkms and the board acceptance, on the PQC SRK hash fuse, deferred to the v1 release candidate
+- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` — issue #885 — open: the licence rows of the pins and the dependency inventory are built; the SBOM, its signature, the allowlist and the check remain
 
 ## Later
 
 - **boot-container-verification** — the second container verified before any of it runs, held by a build check and a board check — issue #900 — open
 - **debug-port-pin-ownership** — the debug-port pins kept with the System Manager or unowned in production, held by a build check — issue #901 — open
-- **pq-ahab** — hybrid SRK signing of AHAB containers — issue #763 — blocked: the PQC SRK hash fuse, deferred to the v1 release candidate
-- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` — issue #885 — open
 
 ## Future
 

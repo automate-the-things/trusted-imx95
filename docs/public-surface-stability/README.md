@@ -1,6 +1,6 @@
 # public-surface-stability
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Scope
@@ -97,7 +97,8 @@ checks and prints no `pre-freeze`.
 there is no list, or `hdp_device_side_release` or `hdp_device_side_commit` differs
 from the tag or `SRCREV` of the xkmsd recipe (`none` for both when the recipe
 names no tag or the tree holds no recipe). A new go-xkms release changes the tag,
-`SRCREV`, `PV` and the list in one commit.
+`SRCREV`, `PV` and the list in one commit. B5 of the same check fails when an xkmsd
+recipe does not fetch go-xkms at a release tag.
 
 ## Golden evidence bundles
 
@@ -115,7 +116,7 @@ the list in one commit.
 `test/fixtures/golden/station-record/v1/` holds three synthetic records:
 `after-a1`, `after-b0` and `before-a1`. Their hashes are patterned and of
 the width the silicon revision gives; they hold no key and no signature made with
-one. The record checker (`test/okp/record-check.py`) accepts each (`--pre-close`
+one. The record checker (`scripts/okp-record-check.py`) accepts each (`--pre-close`
 for the last), and every top-level key of each is in the output of its
 `--fields` mode.
 

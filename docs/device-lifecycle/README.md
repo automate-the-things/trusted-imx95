@@ -1,6 +1,6 @@
 # device-lifecycle: feature folder index
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional (#25, #177) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional (#25, #177) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Purpose

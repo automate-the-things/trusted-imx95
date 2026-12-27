@@ -1,6 +1,6 @@
 # Offline IMA policy check
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/ima-policy-check.py` reads the image's IMA policy,

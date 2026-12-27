@@ -74,14 +74,14 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: public-surface-check help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
-	deps-check pins-check pin-licences-check licence-inventory pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
+	deps-check pins-check pin-licences-check licence-inventory licence-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
-	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
+	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager sm-console-capture integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
-	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
+	okp-policy-check okp-record-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	measured-boot-check integration-test-measured-boot \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
@@ -201,6 +201,9 @@ pin-licences-check: ## Offline: every pinned dependency has one licence row in s
 licence-inventory: ## Offline: print every resolved dependency with its version, licence, scope, source and the artifact it is linked into, sorted, one per line
 	@python3 scripts/licence-inventory.py
 
+licence-check: ## Offline: compare the licence of every resolved dependency with docs/licence-allowlist and print each one that is not allowed (no other target runs it)
+	@python3 scripts/licence-check.py
+
 pins-report: ## Offline: print the pins of the tools, the Alpine and Python images, uv, the Debian snapshot and the workflow actions, and the number of requirements in each requirements file, from the files in the tree (not the Go and gosec pins, nor the dependency pins of a source tool)
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows
 
@@ -283,6 +286,14 @@ integration-test-system-manager-config: ## The system-manager-config row end to 
 
 sm-toolchain-check: ## In the devcontainer image: build the System Manager with the pinned Arm toolchain, then run its real arm-none-eabi-gcc --version (needs Docker and network)
 	@$(MAKE) docker-run CMD='scripts/sm-toolchain-check.sh'
+
+# The SM_CONSOLE_* and SM_AP_CONSOLE_* variables reach the script through the environment, never expanded into its
+# shell source.
+export SM_CONSOLE_DEV SM_AP_CONSOLE_DEV SM_CONSOLE_BAUD SM_AP_CONSOLE_BAUD SM_CONSOLE_SECONDS SM_CONSOLE_STEP SM_CONSOLE_ROUTE SM_CONSOLE_CAPTURE
+
+sm-console-capture: ## Record the board's System Manager and Cortex-A55 serial consoles for a bounded time (SM_CONSOLE_DEV=, SM_AP_CONSOLE_DEV=, SM_CONSOLE_SECONDS=1..3600, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media, SM_CONSOLE_CAPTURE=<new dir>; SM_CONSOLE_BAUD=, SM_AP_CONSOLE_BAUD= optional); only receives, sends no byte to a console; an operator command, not in CI
+	@[ -n "$$SM_CONSOLE_DEV" ] && [ -n "$$SM_AP_CONSOLE_DEV" ] && [ -n "$$SM_CONSOLE_SECONDS" ] && [ -n "$$SM_CONSOLE_STEP" ] && [ -n "$$SM_CONSOLE_ROUTE" ] && [ -n "$$SM_CONSOLE_CAPTURE" ] || { echo "sm-console-capture: set SM_CONSOLE_DEV=<device>, SM_AP_CONSOLE_DEV=<device>, SM_CONSOLE_SECONDS=<1..3600>, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media and SM_CONSOLE_CAPTURE=<new dir>"; exit 2; }
+	@scripts/sm-console-capture.sh
 
 ## --- The Cortex-A secure world (docs/secure-world/build.md) ---
 
@@ -670,6 +681,13 @@ export OKP_TRACE
 okp-policy-check: ## Check the trace of a provisioning run against the oem-key-provisioning row (OKP_TRACE=<file.jsonl>; key exchange then wrapped-key import with both rollback flags, fuses and the close recorded once and owner-approved; host-side, no enclave)
 	@[ -n "$$OKP_TRACE" ] || { echo "okp-policy-check: set OKP_TRACE=<file.jsonl>"; exit 2; }
 	@python3 scripts/okp-policy-check.py "$$OKP_TRACE"
+
+# OKP_RECORD reaches the recipe through the environment, never expanded into its shell source.
+export OKP_RECORD
+
+okp-record-check: ## Check the fields of one provisioning record and that it holds no secret (OKP_RECORD=<file.json>; docs/oem-key-provisioning/record-format.md; the station's signature is not checked, so a pass is no proof of who wrote the record; host-side, no device)
+	@[ -n "$$OKP_RECORD" ] || { echo "okp-record-check: set OKP_RECORD=<file.json>"; exit 2; }
+	@python3 -I scripts/okp-record-check.py "$$OKP_RECORD"
 
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh

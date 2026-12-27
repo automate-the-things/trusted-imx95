@@ -1,6 +1,6 @@
 # measured-boot-chain — design
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, in progress · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, in progress · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **Built: the host check of a captured event log and quote. Not built: the measuring.** This page is the target of the
@@ -11,7 +11,9 @@ capture of the board is stored as a fixture. The "Today" column below gives the 
 ## The host check
 
 `make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
-TPM. `<dir>` holds six files:
+TPM. No script in this repository writes `<dir>`, and the check cannot read a capture of
+[collect-layers.sh](../manifest-board-layers/cli.md#the-capture-directory), which has other names and formats. `<dir>`
+holds six files:
 
 | File | Content |
 |---|---|
@@ -61,6 +63,9 @@ checks then judge what is left.
 - seven `event` stages: BL31, OP-TEE, the firmware TPM's trusted application, U-Boot proper, the kernel, its command
   line and the initrd;
 - one `ima-list` stage, IMA, which is recorded in the kernel's IMA list and not in this log.
+
+The stage table names the firmware TPM's trusted application with no event of its own. The file still lists it as an event
+stage; slice 10 of [plan 761](../plans/761.md) changes that.
 
 The seven event stages have no register, event type or event data yet. So with this list `stage-events` is `UNKNOWN`,
 and the check fails on every capture. The comments of the file give its format.
@@ -147,4 +152,4 @@ Blocked on the decision to program the replay-protected storage key, deferred to
 the v1 release candidate: with the firmware TPM's storage in replay-protected
 memory, a boot stage extends the firmware TPM directly, and a rolled-back copy of
 the TPM's storage is refused at boot. It is shown on the first board provisioned
-at the station, with one event for every stage of the table.
+at the station, with one event for every stage of the table that is measured.

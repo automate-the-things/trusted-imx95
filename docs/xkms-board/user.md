@@ -1,6 +1,6 @@
 # Run xkmsd on the board
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide is for the operator who builds, installs and maintains xkmsd, the
@@ -40,7 +40,8 @@ comes with a new image; see
 
 Build host:
 
-- bash, git and network access to the go-xkms repository;
+- bash, git and network access to the go-xkms repository and to the Go module
+  proxy and checksum database (`proxy.golang.org`, `sum.golang.org`);
 - the Go release named by `go_pin` in `scripts/xkms/xkmsd-build.sh`; the build
   refuses any other;
 - ssh key login to the board as root. The scripts never ask for a password.
@@ -277,7 +278,14 @@ contacts nothing:
 
     scripts/xkms/burnin/suite.sh --dry-run <board>
 
-[burn-in.md](burn-in.md) gives the full run.
+The full run uses the board's own `xkmsctl`, by default
+`/usr/local/bin/xkmsctl`. The deploy does not install it. If the board has none,
+copy the one from the build directory:
+
+    scp build/xkms/<commit>/xkmsctl <board>:/usr/local/bin/xkmsctl
+    ssh <board> chmod 755 /usr/local/bin/xkmsctl
+
+[burn-in.md](burn-in.md#board-client) gives the full run.
 
 ### Put the whole eMMC back
 

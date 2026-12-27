@@ -1,6 +1,6 @@
 # hsm-self-defence: an independent check of the tamper-event test vectors
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The check runs on the host. It reads the design note and, when given their paths, the
@@ -33,7 +33,7 @@ It then prints one line per check:
 | Fields | the rows are contiguous from offset 0 and add up to the record length the note gives (28); the length value is 28; the CRC row is the reflected `0xedb88320` rule over bytes 0 to 23, which `zlib.crc32` computes |
 | Validation order | numbered 1 to 11; the 11 reject names the oracle has a rule for, each once; the version-1 size test runs right after check 3, which is `bad-version` |
 | State machine | a row for each event code and one for an unknown code |
-| Count | the vector ids run V1 to V6 and R1 to R12 with no gap |
+| Count | the V ids and the R ids each run from 1 with no gap (today V1 to V6 and R1 to R12); the totals are printed, not compared with a fixed number |
 | Each vector | the recomputed result (accepted, or the first failing check in the note's order) equals the note's; for a rejected vector whose result differs, the line names which check comes first |
 | Accepted vectors | the code is the row's name (or unassigned); the state and last sequence equal the note's "State after" |
 | Rejected vectors | "CRC valid" in the note holds; R6's CRC does not match; a stated byte count holds; the state and last sequence are unchanged |
@@ -45,7 +45,8 @@ It then prints one line per check:
 Output lines are `OK|FAIL|INFO <check> (<note heading:line> or <file:line>)`, then
 `SUMMARY tamper-event-vectors: <n> ok, <f> fail, <i> info`. Exit 0 when nothing fails, 1
 on any FAIL, 2 on a usage error or an unreadable file. A missing section, a missing table
-or a row it cannot read is a FAIL naming the heading and line, never skipped. When the note's
+or a row it cannot read is a FAIL naming the heading and line, never skipped; for a missing
+contract or state machine section the place is `(note)`, with no line. When the note's
 contract cannot be read, the vectors, the header and the source are not checked, and
 `FAIL vectors: not checked, the note's contract could not be read (note)` says so. It writes
 nothing and fetches nothing.
@@ -82,8 +83,9 @@ checks the script stays outside that scan.
 ## Result on the current note and parser
 
 On the note, header and source: 86 OK, 0 FAIL, 2 INFO (the note alone:
-67 OK, 0 FAIL, 0 INFO). Every one of the 18 vectors' CRCs, results, states and last
-sequences agrees with the oracle, and so do the three sequence claims. The two INFO lines:
+67 OK, 0 FAIL, 0 INFO). The results, states and last sequences of all 18 vectors agree
+with the oracle, and so do the three sequence claims. The CRCs of all vectors but R1 and R4
+are recomputed; those two are rejected for their size before the CRC check. The two INFO lines:
 
 - `replay` is not a parser string: the header's comment (line 28) says the replay check
   needs the last accepted sequence, so it belongs to the state machine

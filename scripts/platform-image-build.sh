@@ -50,13 +50,104 @@ BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
 # each: the name published in OUT (the names scripts/boot-image-inputs.sh
 # --platform-image reads), then the deploy-directory file it is copied from by
 # content. These are the files imx-boot packs into imx-boot.tagged: its
-# imx-boot-tools/ copies, named by the machine and the "sd" U-Boot
-# configuration. One fixed name each, never a glob; a deploy directory that
-# lacks one fails the build, as for BOOT_FILES.
+# imx-boot-tools/ copies, U-Boot and SPL named by the machine and the "sd"
+# U-Boot configuration, the OEI joined with its memory training firmware
+# (check_oei). One fixed name each, never a glob; a deploy directory that lacks
+# one fails the build, as for BOOT_FILES.
 container_inputs() {
 	printf '%s\n' "u-boot.bin imx-boot-tools/u-boot-$1.bin-sd" \
 		"u-boot-spl.bin imx-boot-tools/u-boot-spl.bin-$1-sd" \
-		"oei.bin imx-boot-tools/oei-m33-ddr.bin"
+		"oei.bin imx-boot-tools/m33-oei-ddrfw.bin"
+}
+
+# The parts of the joined OEI in their order, and the imx-boot-tools/ file of
+# each; oei_training_files adds the four training files.
+OEI_PARTS="oei imem dmem imem_qb dmem_qb"
+declare -A oei_file=([oei]=oei-m33-ddr.bin)
+# oei_training_files NAMES: the one file of each training part among NAMES, the
+# value of DDR_FIRMWARE_NAME; a name of no part is left out.
+oei_training_files() {
+	local f part names
+	read -r -d '' -a names <<<"$1" || :
+	for f in ${names[@]+"${names[@]}"}; do
+		case $f in
+		*_imem_qb*) part=imem_qb ;;
+		*_dmem_qb*) part=dmem_qb ;;
+		*_imem*) part=imem ;;
+		*_dmem*) part=dmem ;;
+		*) continue ;;
+		esac
+		[[ $f =~ ^[A-Za-z0-9._+-]+$ ]] || die "bitbake -e u-boot-imx: DDR_FIRMWARE_NAME holds '$f', not a plain file name"
+		[ -z "${oei_file[$part]:-}" ] ||
+			die "bitbake -e u-boot-imx: DDR_FIRMWARE_NAME names more than one $part file (${oei_file[$part]}, $f)"
+		oei_file[$part]=$f
+	done
+	for part in $OEI_PARTS; do
+		[ -n "${oei_file[$part]:-}" ] || die "bitbake -e u-boot-imx: DDR_FIRMWARE_NAME is '$1', with no $part file"
+	done
+}
+# oei_bytes FILE OFFSET SIZE: that range of FILE.
+oei_bytes() { tail -c "+$(($2 + 1))" "$1" | { head -c "$3"; cat >/dev/null; }; }
+# oei_hex FILE OFFSET SIZE: that range as hex digits, without spaces.
+oei_hex() {
+	local h
+	h=$(oei_bytes "$@" | od -An -v -tx1)
+	printf '%s' "${h//[[:space:]]/}"
+}
+# oei_size FILE: its size in decimal.
+oei_size() { echo $(($(wc -c <"$1"))); }
+# check_oei JOINED DIR: JOINED is the parts of DIR in the layout of iMX95/soc.mak
+# (append_ddrfw_v3) of the pinned imx-mkimage: the plain OEI, zeros to 4 bytes;
+# two little-endian 32-bit sizes, imem, dmem; two sizes, imem_qb, dmem_qb; zeros
+# to 8 bytes. Sets oei_part_lines, one build-info.txt line for each part.
+check_oei() {
+	local joined=$1 dir=$2 total at=0 part f size pair psize hex want got
+	oei_part_lines=
+	for part in $OEI_PARTS; do
+		f=${oei_file[$part]}
+		[ -s "$dir/$f" ] || die "the deploy directory has no imx-boot-tools/$f, the $part part of oei.bin, or it is empty ($dir)"
+	done
+	total=$(oei_size "$joined")
+	for part in $OEI_PARTS; do
+		f=${oei_file[$part]}
+		size=$(oei_size "$dir/$f")
+		case $part in imem*)
+			pair=dmem${part#imem}
+			psize=$(oei_size "$dir/${oei_file[$pair]}")
+			[ $((at + 8)) -le "$total" ] ||
+				die "oei.bin: no header of the $part and $pair sizes at offset $at: the file ends at $total"
+			hex=$(oei_hex "$joined" "$at" 8)
+			got=$((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
+			[ "$got" -eq "$size" ] || die "oei.bin: the header at offset $at gives $part $got bytes, $f has $size"
+			got=$((16#${hex:14:2}${hex:12:2}${hex:10:2}${hex:8:2}))
+			[ "$got" -eq "$psize" ] ||
+				die "oei.bin: the header at offset $at gives $pair $got bytes, ${oei_file[$pair]} has $psize"
+			at=$((at + 8))
+			;;
+		esac
+		[ $((at + size)) -le "$total" ] || die "oei.bin: the $part part ($f) is cut short: the file ends at $total"
+		want=$(sha256sum <"$dir/$f")
+		got=$(oei_bytes "$joined" "$at" "$size" | sha256sum)
+		[ "$got" = "$want" ] || die "oei.bin: the $part part at offset $at differs from imx-boot-tools/$f"
+		oei_part_lines+="oei_part_$part=$f $at $size ${want%% *}"$'\n'
+		at=$((at + size))
+		case $part in
+		oei) oei_padding "$joined" "$total" "$at" 4 "the plain OEI" ;;
+		dmem_qb) oei_padding "$joined" "$total" "$at" 8 "the $part part" ;;
+		*) continue ;;
+		esac
+		at=$oei_next
+	done
+	[ "$at" -eq "$total" ] || die "oei.bin: $((total - at)) bytes after the last part and its padding"
+}
+# oei_padding JOINED TOTAL AT ALIGN WHAT: zeros from AT to the next multiple of
+# ALIGN, which oei_next is set to.
+oei_padding() {
+	local hex
+	oei_next=$((($3 + $4 - 1) / $4 * $4))
+	[ "$oei_next" -le "$2" ] || die "oei.bin: the padding after $5 is cut short: the file ends at $2"
+	hex=$(oei_hex "$1" "$3" $((oei_next - $3)))
+	[ -z "${hex//0/}" ] || die "oei.bin: the padding after $5 is not zero"
 }
 
 check=0
@@ -392,9 +483,12 @@ distro=$effective_distro
 # --platform-image compares it with boot-container/inputs.lock. Anything but a
 # 40-digit lower-case commit (none, AUTOREV, a short or a tag value) fails
 # here, before bitbake builds.
-uboot_commit=$(bbval "$(bitbake -e u-boot-imx)" SRCREV)
+uboot_env=$(bitbake -e u-boot-imx)
+uboot_commit=$(bbval "$uboot_env" SRCREV)
 [[ $uboot_commit =~ ^[0-9a-f]{40}$ ]] ||
 	die "bitbake -e u-boot-imx: SRCREV is '$uboot_commit', not a 40-digit lower-case commit"
+# The machine configuration sets DDR_FIRMWARE_NAME, so every recipe shows it.
+oei_training_files "$(bbval "$uboot_env" DDR_FIRMWARE_NAME)"
 
 # PLATFORM_IMAGE_REPRO_STAMP (14 digits, set by --repro for its second build):
 # bitbake's build stamp (DATETIME, and so IMAGE_VERSION_SUFFIX and the deployed
@@ -494,6 +588,7 @@ while read -r f src; do
 	cp -L "$deploy/$src" "$out/$f"
 	n=$((n + 1))
 done < <(container_inputs "$machine")
+check_oei "$out/oei.bin" "$deploy/imx-boot-tools"
 (cd "$out" && sha256sum -- * >SHA256SUMS)
 {
 	echo "# platform-image build-info (provisional, pending #14)"
@@ -506,6 +601,7 @@ done < <(container_inputs "$machine")
 	echo "platform_image_dirty=$inputs_dirty"
 	echo "platform_image_dirty_sha256=$inputs_sha"
 	echo "uboot_commit=$uboot_commit"
+	printf '%s' "$oei_part_lines"
 	[ -z "$extra_conf" ] || printf '%s\n' "$extra_conf"
 	echo "manifest_commit=$(sed -n 's/^manifest_commit=//p' "$lock")"
 	sed -n 's/^\(layer_[A-Za-z0-9_]*_commit=.*\)$/\1/p' "$lock"

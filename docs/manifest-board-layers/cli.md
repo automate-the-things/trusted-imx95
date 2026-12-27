@@ -1,6 +1,6 @@
 # manifest-board-layers: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The commands of the `manifest-board-layers` row. One runs on the board: it reads the enclave, the firmware TPM and the
@@ -71,7 +71,7 @@ No image recipe installs the collector.
 
 **Example.** `/run/m3` stands for a directory on a tmpfs of the board that already holds the two collectors, the client, a
 context file of the quoting key and the EK certificate. The key, the registers and the certificate are placeholders:
-[board-validation.md](board-validation.md) names what is still open about them.
+[board-validation.md](board-validation.md#steps) says what a board run uses for each.
 
 ```bash
 ELE_ATTEST_CMD="/run/m3/ele_client attest" COLLECT_EVIDENCE_CMD="/run/m3/collect-evidence.sh" \
@@ -84,7 +84,9 @@ In use, the nonce is a fresh one the verifier chose, never a fixed value.
 
 ## make manifest-evidence-capture-check
 
-Run it from the repository root. It needs `python3`.
+Run it from the repository root. It needs `python3`. First copy OUT_DIR from the board to the host and add
+`fuses-before.txt` and `fuses-after.txt` to the copy, as steps M1, M5 and M6 of
+[board-validation.md](board-validation.md#steps) say; without them the check fails.
 
 | Variable | Value | Default | Required |
 |---|---|---|---|

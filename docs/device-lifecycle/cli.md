@@ -1,6 +1,6 @@
 # device-lifecycle: commands
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The commands of the `device-lifecycle` row. One runs on the board and only reads; the others run on a host. None writes a fuse, the RPMB, the TPM or the chip's life cycle.

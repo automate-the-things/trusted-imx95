@@ -86,7 +86,7 @@ recipe's default, `reefs`. Places that disagree are refused.
 Exit 0; 1 on a refusal; 2 on a usage error.
 
 ```sh
-scripts/ftpm-nv-select.sh . /path/to/build/conf
+bash scripts/ftpm-nv-select.sh . /path/to/build/conf
 ```
 
 ## Board check
@@ -97,7 +97,7 @@ Runs on the board, reads only, and writes one tar stream to standard output. It 
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--root DIR` | `/` | Prefix of every path it reads |
+| `--root DIR` | `/` | Prefix of the paths it reads, the mount table included. Not a prefix for `--work` and `--tee-storage`, which are used as given |
 | `--work DIR` | `/run` | Working directory; must be on tmpfs |
 | `--ta` | off | Also query the PKCS#11 and fTPM trusted applications. Refused unless the storage directory is on tmpfs and the build record says `ftpm-nv: reefs` |
 | `--tee-storage DIR` | `/data/tee` | tee-supplicant's storage directory |
