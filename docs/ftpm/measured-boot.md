@@ -99,8 +99,8 @@ This repository patches it. The patch and its options are in `platform-image/rec
   event for each into a TCG crypto-agile log at `0x8A300000`. The events are in the order of the container.
 - Each event has PCR 0 and the type `EV_POST_CODE`. The data are the names `SECURE_RT_EL3` (BL31),
   `SECURE_RT_EL1_OPTEE` (OP-TEE) and `BL_33` (U-Boot proper), each with one NUL byte.
-- `TRUSTED_IMX95_MEASURED_BOOT_ALGS` selects the digests, one or more of `sha256`, `sha384` and `sha512`. The default
-  is `sha256`.
+- `TRUSTED_IMX95_MEASURED_BOOT_ALGS` selects the digests: `sha256`, `sha384`, `sha512`, or two or three of them in this
+  order with a hyphen between them. The default is `sha256`; another value stops the parse.
 - An unknown, missing, second or empty image, an image over the log, an entry point outside BL31, or a log that does not
   fit is an error, and SPL does not start the images. `spl_board_prepare_for_boot`
   (`arch/arm/mach-imx/imx9/scmi/soc.c:597`) stops the boot when no complete log was written.

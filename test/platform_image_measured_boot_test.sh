@@ -14,6 +14,7 @@ CHECKS="$TMP_ROOT/checks.py"
 cat >"${CHECKS:?}" <<'EOF'
 """checks.py TREE CASE [ARG...]: one rule on the files of TREE."""
 import importlib.util
+import itertools
 import os
 import re
 import subprocess
@@ -95,15 +96,14 @@ def case_pin(rev=None):
 
 def case_sources():
     base = re.findall(r'^SRC_URI \+= "file://(\S+)"$', APPEND, re.M)
-    patches = ["${SRCREV}/" + p.name for p in sorted((FILES / commit()).iterdir())]
-    need(base == patches + ["measured-boot.cfg"], f"SRC_URI += has {base}")
-    late = re.findall(r'^SRC_URI:append:measured-boot-(\w+) = " file://(\S+)"$', APPEND, re.M)
-    need(late == [(d, f"measured-boot-{d}.cfg") for d in DIGESTS], f"SRC_URI:append has {late}")
-    need(len(re.findall(r"^SRC_URI", APPEND, re.M)) == len(base) + len(late), "another SRC_URI line")
+    patches = [commit() + "/" + p.name for p in sorted((FILES / commit()).iterdir())]
+    need(base == patches + ["measured-boot.cfg", "measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"],
+         f"SRC_URI += has {base}")
+    need(len(re.findall(r"^SRC_URI", APPEND, re.M)) == len(base), "another SRC_URI line")
 
 
 def case_digests(value=None):
-    """Prints the overrides the append sets for a value of the build variable."""
+    """The append's check of a value of the build variable; prints the options of its fragment."""
     if value is None:
         value = one(r'^TRUSTED_IMX95_MEASURED_BOOT_ALGS \?= "(.*)"$', APPEND, "the default")
     expression = one(r'^OVERRIDES \.= "\$\{@(.*)\}"$', APPEND, "OVERRIDES")
@@ -119,7 +119,8 @@ def case_digests(value=None):
         def fatal(text):
             sys.exit("fatal: " + text)
 
-    print("overrides " + eval(expression, {"d": Data, "bb": Bb}) + ";")
+    need(eval(expression, {"d": Data, "bb": Bb}) == "", "the check adds an override")
+    print("digests " + " ".join((FILES / f"measured-boot-{value}.cfg").read_text().split()) + ";")
 
 
 def case_options():
@@ -130,8 +131,13 @@ def case_options():
     for digest in DIGESTS:
         option = f"{PREFIX}_{digest.upper()}"
         need(base[option] is None, f"measured-boot.cfg sets {option}")
-        text = (FILES / f"measured-boot-{digest}.cfg").read_text()
-        need(text == option + "=y\n", f"measured-boot-{digest}.cfg has {text!r}")
+    want = {"measured-boot-" + "-".join(chosen) + ".cfg": "".join(f"{PREFIX}_{d.upper()}=y\n" for d in chosen)
+            for count in (1, 2, 3) for chosen in itertools.combinations(DIGESTS, count)}
+    have = {p.name: p.read_text() for p in FILES.glob("measured-boot-*.cfg")}
+    need(have == want, f"the digest fragments are {have}")
+    for name in want:
+        need(f"'{name[len('measured-boot-'):-len('.cfg')]}'" in one(r"^OVERRIDES .*$", APPEND, "OVERRIDES"),
+             f"the append refuses the selection of {name}")
 
 
 def case_place():
@@ -357,19 +363,23 @@ on "$T" sources
 check "a patch file that SRC_URI does not name is refused" 1 "SRC_URI += has"
 
 on "$ROOT" sources
-check "SRC_URI has every patch, then the base fragment, then the digest fragments" 0
-broken order "$APPEND" "SRC_URI:append:measured-boot-sha256 = \" " "SRC_URI:prepend:measured-boot-sha256 = \" "
+check "SRC_URI has every patch, then the base fragment, then the digest fragment" 0
+broken order "$APPEND" "SRC_URI += \"file://measured-boot-" "SRC_URI =+ \"file://measured-boot-"
 on "$T" sources
-check "a digest fragment before the base fragment is refused" 1 "SRC_URI:append has"
+check "a digest fragment before the base fragment is refused" 1 "SRC_URI += has"
 
 on "$ROOT" digests
-check "the default digest is SHA-256" 0 "overrides :measured-boot-sha256;"
-on "$ROOT" digests "sha256 sha384  sha512"
-check "all three digests can be on" 0 "overrides :measured-boot-sha256:measured-boot-sha384:measured-boot-sha512;"
-on "$ROOT" digests "sha256 sha1"
-check "an unknown digest name stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS: sha1 is not"
-on "$ROOT" digests " "
-check "an empty list of digests stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS names no digest"
+check "the default digest is SHA-256" 0 "digests CONFIG_SPL_IMX_EVENT_LOG_SHA256=y;"
+on "$ROOT" digests sha256-sha384-sha512
+check "all three digests can be on" 0 "digests CONFIG_SPL_IMX_EVENT_LOG_SHA256=y CONFIG_SPL_IMX_EVENT_LOG_SHA384=y CONFIG_SPL_IMX_EVENT_LOG_SHA512=y;"
+on "$ROOT" digests sha256-sha1
+check "an unknown digest name stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS: 'sha256-sha1' is not"
+for value in "" " "; do
+	on "$ROOT" digests "$value"
+	check "an empty list of digests ('$value') stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS: '$value' is not"
+done
+on "$ROOT" digests "sha256 sha384"
+check "a list with a space stops the parse" 1 "fatal: TRUSTED_IMX95_MEASURED_BOOT_ALGS: 'sha256 sha384' is not"
 
 on "$ROOT" options
 check "the fragments set every option of the patch and no other" 0
@@ -379,6 +389,9 @@ check "an option the patch does not have is refused" 1 "options of one side only
 broken digest-on "$U/files/measured-boot.cfg" "# CONFIG_SPL_IMX_EVENT_LOG_SHA512 is not set" "CONFIG_SPL_IMX_EVENT_LOG_SHA512=y"
 on "$T" options
 check "a digest that the base fragment sets is refused" 1 "measured-boot.cfg sets"
+broken fragment "$U/files/measured-boot-sha256-sha512.cfg" "_SHA512=y" "_SHA384=y"
+on "$T" options
+check "a fragment with another digest than its name is refused" 1 "the digest fragments are"
 
 on "$ROOT" place
 check "the log's place is OP-TEE's, in the secure window and outside BL31 and OP-TEE" 0

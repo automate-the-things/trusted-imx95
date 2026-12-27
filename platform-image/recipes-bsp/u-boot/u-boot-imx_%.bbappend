@@ -5,15 +5,14 @@
 # stops the build of any other commit. It is no parse error, because meta-freescale has a
 # u-boot-imx of another commit, which is parsed and not built.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-SRC_URI += "file://${SRCREV}/0001-spl-imx-measure-the-container-images.patch"
+SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0001-spl-imx-measure-the-container-images.patch"
 SRC_URI += "file://measured-boot.cfg"
 
-# The digests of the log: one or more of sha256, sha384 and sha512, separated by spaces.
+# The digests of the log: sha256, sha384, sha512, or two or three of them in this order
+# with a hyphen between them. Each selection has its fragment; another value stops the parse.
 TRUSTED_IMX95_MEASURED_BOOT_ALGS ?= "sha256"
-OVERRIDES .= "${@''.join(':measured-boot-' + a if a in ('sha256', 'sha384', 'sha512') else bb.fatal('TRUSTED_IMX95_MEASURED_BOOT_ALGS: %s is not sha256, sha384 or sha512' % a) for a in (d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS') or '').split()) or bb.fatal('TRUSTED_IMX95_MEASURED_BOOT_ALGS names no digest')}"
-SRC_URI:append:measured-boot-sha256 = " file://measured-boot-sha256.cfg"
-SRC_URI:append:measured-boot-sha384 = " file://measured-boot-sha384.cfg"
-SRC_URI:append:measured-boot-sha512 = " file://measured-boot-sha512.cfg"
+SRC_URI += "file://measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"
+OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS') in ('sha256', 'sha384', 'sha512', 'sha256-sha384', 'sha256-sha512', 'sha384-sha512', 'sha256-sha384-sha512') else bb.fatal('TRUSTED_IMX95_MEASURED_BOOT_ALGS: %r is not a selection of sha256, sha384 and sha512' % d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS'))}"
 
 # The SHA-256 of the patches of the commit's directory, concatenated in name order.
 TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "8eeb9fd3a0f7139ffffefcead227438fc6038b50a4eaebc70a9d537e40d6748a"
