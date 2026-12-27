@@ -64,7 +64,7 @@ same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothin
 | Argument | Verdict | Why |
 |---|---|---|
 | `iommu.passthrough=1` (`on`, `y`, any value the kernel reads as true) | FAIL | the default domain becomes passthrough |
-| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU. The pinned kernel reads `iommu=` on x86 (`arch/x86/kernel/pci-dma.c:169`) and powerpc (`arch/powerpc/kernel/prom_init.c:802`), and neither `arch/arm64` nor `drivers/iommu` reads it, so on this SoC the argument sets nothing; the check still refuses a command line that asks for it |
+| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU. The pinned kernel reads `iommu=` on x86 (`arch/x86/kernel/pci-dma.c:170`) and powerpc (`arch/powerpc/kernel/prom_init.c:803`), and neither `arch/arm64` nor `drivers/iommu` reads it, so on this SoC the argument sets nothing; the check still refuses a command line that asks for it |
 | `iommu.strict=0` (any false value) | FAIL | lazy invalidation: a device keeps reaching unmapped pages until the next flush |
 | `arm-smmu-v3.disable_bypass=0`, `arm_smmu_v3.disable_bypass=0` (any false value, either spelling) | FAIL | it asks the driver to let unconfigured stream IDs bypass translation. The SMMUv3 driver of the pinned kernel has no such parameter, so it sets nothing there; the check still refuses it |
 | any other argument naming `iommu`, `smmu`, `swiotlb` or `dma` | INFO | |
