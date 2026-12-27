@@ -1,6 +1,6 @@
 # Image SBOM check
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 [`scripts/platform-image-sbom-check.py`](../../scripts/platform-image-sbom-check.py)
@@ -21,15 +21,16 @@ receives, so it is checked against the manifest before anyone relies on it.
 
 Each target prints `PASS|FAIL|INFO <check>: <detail>` lines, then
 `SUMMARY sbom: PASS|FAIL`. The exit code is 0 when every target passes, 1 on
-any FAIL, and 2 on a usage error or unreadable input.
+any FAIL, and 2 on a usage error or unreadable input. Unreadable input ends the
+run, so the targets after it are not checked.
 
 | Check | Rule | What a PASS proves |
 | --- | --- | --- |
-| `manifest-in-sbom` | Every manifest package is an installed package of the SBOM (see below) with the same name and version. A miss, a package present in the SBOM but not installed, or a version mismatch FAILs, naming the package and both versions. More than one installed record with the package's name FAILs too, listing their versions: the rootfs installs one package per name, so one matching record must not hide another. | The SBOM records every package the image installs, at the version installed. |
+| `manifest-in-sbom` | Every manifest package is an installed package of the SBOM (see below) with the same name and version. A miss, a package present in the SBOM but not installed, or a version mismatch FAILs, naming the package and its manifest version, and for a mismatch the SBOM version too. More than one installed record with the package's name FAILs too, listing their versions: the rootfs installs one package per name, so one matching record must not hide another. | The SBOM records every package the image installs, at the version installed. |
 | `sbom-in-manifest` | Every installed package of the SBOM is in the manifest. An extra one FAILs. An SBOM with no rootfs build FAILs. | The SBOM claims no package the image does not install. |
-| `declared-licence` | Every installed record of every manifest package has a `hasDeclaredLicense` relationship to a licence expression that is neither empty nor `NOASSERTION`. | Every installed package names a declared licence. |
+| `declared-licence` | Every installed record of every manifest package has a `hasDeclaredLicense` relationship to a licence expression that is not empty and does not hold `NOASSERTION`. A manifest package with no installed record is left to `manifest-in-sbom`. | Every manifest package that the SBOM records as installed names a declared licence. |
 | `licence-summary` | INFO only: the count of packages per licence expression; every package whose expression holds a `GPL-3.0`, `LGPL-3.0` or `AGPL` identifier (`gpl3:`); every `CLOSED` or `NONE` package (`closed:`); every `LicenseRef-` package (`licenseref:`); the count of packages with a concluded licence. | Nothing: it reports facts for the owner. |
-| `json` | An SBOM that is not JSON, or has no `@graph` list, exits 2. A manifest line that is not `<package> <arch> <version>` exits 2 too. | The input is readable. |
+| `json` | An SBOM that is not JSON, or has no `@graph` list, exits 2. A manifest line that is not `<package> <arch> <version>` exits 2 too. The reason is an `ERROR` line on standard error; there is no `PASS json` line, and no `SUMMARY` for that target. | The input is readable. |
 
 ### Version rule
 
@@ -42,7 +43,7 @@ The manifest holds the package manager's version, the SBOM the recipe's. The pla
 - the manifest version equals the SBOM version once its epoch, or its epoch and
   its last `-<release>`, is dropped;
 - the SBOM version holds a `+`, as a recipe built from git has it, and the
-  manifest version is that version followed by a source revision suffix: a count, `+`, and one or
+  manifest version, without its epoch and release, is that version followed by a source revision suffix: a count, `+`, and one or
   more 10-character revisions joined by `_`. Every revision must be the start
   of a commit that the SBOM records for the package's own source, in a
   `git+<url>@<commit>` download location. The package's own source is found
@@ -57,8 +58,12 @@ between the two records, not a checker fault.
 Which licences the device may ship (for example GPL-3.0 code on a device whose
 boot chain is locked) is an open question for the owner, for the
 platform-image row of the specification's [Features](../SPEC.md#features)
-table. The check never FAILs on a licence identifier; it lists the facts that
-answer needs.
+table. [`docs/licence-allowlist`](../licence-allowlist) now holds the allowed
+identifiers, and [`make licence-check`](../sbom/README.md#the-check) compares
+them with the licences of the dependencies. It cannot read the packages of the
+images yet, and lists them as `pending`. An exception still needs the owner.
+The check on this page never FAILs on a licence identifier; it lists the facts
+that answer needs.
 
 ## OE-core graph shape
 
@@ -111,8 +116,15 @@ the output verification and each target's
 [root file system audit](rootfs-audit.md) and disk layout check. There, a
 missing input is a FAIL.
 
+Nothing else in this repository runs the check on an image: `make platform-image`
+does not, and no CI job does, because CI builds no platform image. Run it by hand
+after a build.
+
 The test, `test/platform_image_sbom_check_test.sh`, builds synthetic manifests
-and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed.
+and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed. It is
+part of `make coverage` and `make integration-test-platform-image`. The unit
+tests of `.github/workflows/ci.yml` run it, except for a change of documentation
+alone.
 
 ## Result on real builds
 

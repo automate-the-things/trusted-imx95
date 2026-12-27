@@ -2,9 +2,9 @@
 # The hsm-device-protocol row end to end through make: make hdp-boundary-check
 # on the repository (the row holds: go-xkms defines the wire protocol and
 # xkmsd, this repository defines neither) and on a copy that breaks the
-# boundary with a protocol schema. Runs offline on a read-only root (make
-# integration-test, make integration-test-hsm-device-protocol); writes only
-# under $TMP_ROOT.
+# boundary with a protocol schema or an untagged go-xkms fetch. Runs
+# offline on a read-only root (make integration-test, make
+# integration-test-hsm-device-protocol); writes only under $TMP_ROOT.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -28,6 +28,15 @@ printf 'syntax = "proto3";\n' >"$t/docs/hsm-device-protocol/wire.proto"
 run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
 check "make hdp-boundary-check: a tree that defines a wire protocol breaks the row" nonzero \
 	"FAIL B3 no-protocol" "wire.proto defines a wire protocol"
+
+t="$TMP_ROOT/untagged"
+hdp_tree "$t"
+mkdir -p "$t/platform-image"
+printf 'SRC_URI = "git://example.invalid/go-xkms;protocol=https;nobranch=1"\nSRCREV = "0123"\n' \
+	>"$t/platform-image/xkmsd_git.bb"
+run make -s -C "$ROOT" hdp-boundary-check HDP_TREE="$t"
+check "make hdp-boundary-check: a recipe that fetches go-xkms without a tag breaks the row" nonzero \
+	"FAIL B5 release" "no tag= in the go-xkms SRC_URI entry" "1 of 6 checks break"
 
 # HDP_TREE is a path, never shell source: a directory whose name holds a
 # backtick command, a $( ) command and a space reaches the check literally and

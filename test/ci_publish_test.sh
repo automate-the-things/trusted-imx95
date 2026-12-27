@@ -203,7 +203,9 @@ expect "Makefile: TOOLCHAIN_REAP_LABEL is ci.reap.repository=<the toolchain imag
 # Publish, then reap: the image the successful publish left (untagged, labelled
 # as the build labelled it) is removed by the real reaper once it is old
 # enough; an unlabelled image of the same age and a young labelled one stay.
-label=$(grep -oE -- '--label [^ ]+' "$d/log" | head -1 | cut -d' ' -f2)
+label=$(grep -oE -- '--label [^ ]+' "$d/log")
+label=${label%%$'\n'*}
+label=${label#--label }
 rp="$TMP_ROOT/pubreap"
 mkdir -p "$rp/bin"
 cat > "$rp/bin/docker" <<'EOF'

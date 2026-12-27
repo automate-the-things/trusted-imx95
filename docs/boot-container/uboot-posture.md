@@ -1,6 +1,6 @@
 # boot-container: the pinned U-Boot's closed-device posture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-03
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). It gives where the pinned U-Boot
@@ -54,8 +54,11 @@ This resolves the configuration only. It does not build U-Boot.
 ## Result
 
 `SUMMARY uboot-posture: 1 closed, 25 open, 0 unknown` (exit 0 in report mode,
-1 with `--strict`). The checker printed no WARN line: every `#ifdef` in the
-environment resolved against the `.config`, and the one `#include` was read.
+1 with `--strict`). Every `#ifdef` in the environment resolves against the
+`.config`, and the one `#include` is read. The checker prints four WARN lines, for
+the `CONFIG_` symbols used in the values of `dom0fdt_file`, `fdtfile`,
+`kernel_addr_r` and `mmcdev`. While these are there, no environment item can be
+CLOSED (see [How the checker reads the environment](#how-the-checker-reads-the-environment)).
 
 | Item | Got | Closing value | Section | State |
 | --- | --- | --- | --- | --- |
@@ -261,7 +264,9 @@ The checker walks the boot commands as text. It runs nothing.
   (`kboot=booti`). It boots nothing itself; a variable that uses it as a command name (`${kboot} ${loadaddr}`) is
   listed. With an argument, the value is read as any other. The other is a value that is not followed.
 - `env:raw-boot` does not count a `booti`, `bootz` or `bootm` of `${cntr_addr}`, or a `run` of another variable: the
-  variable that holds the boot command is listed, not the one that runs it.
+  variable that holds the boot command is listed, not the one that runs it. It does not count `bootflow`, `source`,
+  `sysboot`, `bootefi` or `pxe` either: only `env:bootcmd-order`, where the boot path reaches them, and
+  `BOOTCOMMAND` report those.
 - `BOOTCOMMAND`, read from the `.config` alone, is OPEN when it names an unauthenticated command or a `booti`,
   `bootz` or `bootm` not on `${cntr_addr}`. It is CLOSED only when the AHAB path is reached and every branch ends
   at it or at `reset` or `poweroff`. Otherwise it is UNKNOWN: it is unset, has a `run` target or a `${var}`

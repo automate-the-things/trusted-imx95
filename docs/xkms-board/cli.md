@@ -295,7 +295,7 @@ running script has ended, and no further script starts. The record then has no
 | `functional.sh` | `--prefix <id>` | `bi-func-<pid>` | prefix of the key and certificate names; it must not be in use on the server, and the script stops when a name it would make is already there |
 | `concurrency.sh` | `--clients <n>` | `8` | parallel clients |
 | | `--rounds <n>` | `10` | rounds |
-| `durability.sh` | `--keys <n>` | `20` | keys to write |
+| `durability.sh` | `--keys <n>` | `20` | keys to write in each of its three sets |
 | `restart-load.sh` | `--writers <n>` | `4` | background writers |
 | | `--cycles <n>` | `6` | restarts |
 | | `--gap-secs <n>` | `5` | seconds between restarts |
@@ -303,7 +303,7 @@ running script has ended, and no further script starts. The record then has no
 | | `--seconds <n>` | none | length in seconds, instead of `--hours` |
 | | `--workers <n>` | `4` | parallel clients |
 | | `--sample-secs <n>` | `60` | time between board samples |
-| | `--max-error-pct <n>` | `0.5` | allowed error rate, in percent |
+| | `--max-error-pct <n>` | `0.5` | allowed error rate, in percent, with at most two decimals |
 | | `--max-rss-growth-pct <n>` | `20` | allowed memory growth, in percent |
 | | `--max-fd-growth <n>` | `20` | allowed growth in open descriptors |
 | `diskfull.sh` | `--state-dir <dir>` | `/var/lib/xkms` | absolute path on the disk to fill |
@@ -351,7 +351,7 @@ Proxy variables in the environment are ignored. With `board-ctl.sh` as the
 | `--rest-port <n>` | `8443` | 1 to 65535 |
 | `--grpc-port <n>` | `9443` | 1 to 65535 |
 | `--addr <host>` | the host of `--server`, else of `<board>` | address to connect to |
-| `--tls-ca <file>` | the one in `--ctl-args` | CA of the server certificate |
+| `--tls-ca <file>` | the one in `--ctl-args` | CA of the server certificate; the `rest`, `grpc` and `flood` phases need it in one of the two places |
 | `--routes <file>` | the list in the script | one `METHOD /path auth\|public` per line |
 | `--phases <list>` | `inventory,rest,grpc,flood` | phases to run, separated by commas |
 | `--flood-conns <n>` | `128` | held connections per port, 1 to 1024 |

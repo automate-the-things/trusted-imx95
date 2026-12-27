@@ -1,6 +1,6 @@
 # Repository checks
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What the general checks test, what a failure means, and what to do when you add a script, a test or a page. The
@@ -32,6 +32,27 @@ need git, and `security` refuses a shallow clone. [Toolchain images](toolchain-i
 `make ci` always runs the integration tests. The CI of a pull request runs them only when the pull request has the
 `ci:full` label and changes a path that `INTEGRATION_PATTERN` in [ci.yml](../../.github/workflows/ci.yml) matches. The
 merge queue runs them whatever the change touches.
+
+### Scripts for CI
+
+The workflows in `.github/workflows/` run these scripts from `scripts/`. No make target runs them, and you do not need
+them for a check on your host.
+
+| Script | What it does | Run by |
+|---|---|---|
+| `ci-budget.py` | Measures the longest chain of dependent jobs in a CI run, without the waits, against the time budget | `ci-budget.yml` |
+| `ci-free-disk.sh` | Deletes unused tools from a GitHub-hosted runner in the background when its disk is short, and waits for that to end | `ci.yml` |
+| `ci-image-cache.sh` | Pulls the CI images from the registry, saves them for the other jobs of a run, and publishes them from `main` | `ci.yml`, `scans.yml`, `toolchain-image.yml` |
+| `ci-image-history.sh` | Fails when the history or settings of an image hold a private address, an internal host name or the form of a credential | `ci.yml`, `ci-image-cache.sh` |
+| `ci-mask-lan.sh` | Hides the internal addresses of the runner's environment in the CI log | `ci.yml` |
+| `reap-stale-ci-stacks.sh` | Removes old containers and images that earlier CI runs left on a runner | `ci.yml` |
+| `trim-ci-caches.sh` | Removes the largest unused cache volumes while their total is over a limit, 32 GiB by default | `ci.yml` |
+| `apk-index-sum.sh` | Prints a checksum of the Alpine package indexes, so that a new package release changes the integration image tag | `ci.yml`, `scans.yml` |
+| `assert-build-tags.sh` | Fails when a Go build tag in `GO_BUILD_TAGS` selects no file | `ci.yml`, which skips it while `GO_BUILD_TAGS` is empty, as it is now |
+| `ci-affected.py` | Selects the Go packages that a change can reach | no workflow; only its unit test runs it |
+
+CI also runs most checks through `in-toolchain-image.sh`; see
+[toolchain images](toolchain-images.md#run-a-command-on-a-copy-of-the-checkout).
 
 ### clean
 
@@ -150,6 +171,22 @@ bash scripts/check-script-tests.sh --plan 7
 
 Each line is `<part> <seconds> <test>`; the planned time of each part goes to standard error.
 `test/check_script_tests_test.sh` fails when, in this split, the longest part is more than 20 % above the shortest.
+
+### Options of check-script-tests.sh
+
+[scripts/check-script-tests.sh](../../scripts/check-script-tests.sh) does the work of the coverage targets. With a
+percentage alone it runs every unit test and applies that threshold, as `make coverage` does. Its other forms:
+
+| Option | What it does | Target |
+|---|---|---|
+| `--report` | Runs every unit test, then prints each project script as `tested` or `untested`. It has no threshold; a failing test still fails it | `make coverage-report` |
+| `--plan <N>` | Prints the split into `<N>` parts and runs no test | none |
+| `--shard <i>/<N>` | Runs part `<i>` of `<N>`. When every test of the part passes, it ends its output with the list of the tests it ran and the scripts they ran | `make coverage-shard SHARD=<i>/<N>` |
+| `--fan-in <percent> <N> <log>...` | Reads the saved output of all `<N>` parts and runs no test. It fails when a part is missing or a test did not run in exactly one part, then applies the threshold to all parts together | `make coverage-fan-in SHARD_COUNT=<N> SHARD_LOGS="<log>..."` |
+
+`CHECK_SCRIPT_TESTS_SPSDK_VENV` is the path of the program that `--shard` runs once before its tests, when one of them has
+the `spsdk` tag. The default is `scripts/ahab/spsdk-venv.sh`, which prepares the SPSDK environment. The other forms do
+not read the variable.
 
 ## security
 

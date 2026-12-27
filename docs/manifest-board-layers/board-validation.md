@@ -1,11 +1,12 @@
 # manifest-board-layers: board validation
 
-> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762) · Last verified: 2026-12-24
+> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Scope: trusted-imx95 `manifest-board-layers`, in progress (#762) · Last verified: 2026-12-27
 
 **Not run, and not ready to run.** No step has been run on the board, and the steps are pending owner approval.
 One question of the [plan](../plans/762.md) is open and holds the run back: where the capture that the row's
 acceptance needs is stored (Q1). The key that signs the quote is the attestation key that go-xkms's enroll-01
-certifies, and the board holds the EK certificate in the TPM, at the NV index for EK certificates.
+certifies, and the EK certificate is the one that its endorse-01 stores in the TPM, at the NV index for EK certificates.
+Neither exists yet: both wait for a go-xkms release ([plan](../plans/762.md), "Waits on other rows and projects").
 
 The steps that take one capture of the evidence of every attestation-manifest layer on the reference board, and a
 second capture under another nonce ([plan](../plans/762.md), "Board steps"). An operator runs them by hand; CI runs

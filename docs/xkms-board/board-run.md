@@ -1,6 +1,6 @@
 # The xkmsd board run
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The host and board steps of row 382's plan (`docs/plans/382.md`, "Host and
@@ -16,7 +16,9 @@ commits and files are placeholders:
 | `<passphrase file>` | the unseal passphrase file, mode 0600, on the host |
 | `<stamp>` | a backup name the deploy printed |
 | `<stock backup>` | the board's stock eMMC backup directory |
+| `<unused port>` | a TCP port that nothing on the board listens on |
 | `<work>` | the burn-in suite's work directory on the host |
+| `<hours>` | the length of the soak, in whole hours |
 | `<rehearsal dir>` | B7's rehearsal backup directory on the host; it must not exist or be empty |
 
 No step burns a fuse, changes the life cycle, writes RPMB or a boot
@@ -110,7 +112,15 @@ then B2 again.
 
 ## B5: burn-in suite, destructive
 
-As in `docs/xkms-board/burn-in.md`:
+The suite runs the board's own `xkmsctl`, by default
+`/usr/local/bin/xkmsctl`. The deploy does not install it. If the board has
+none, copy the one H1 built:
+
+    scp <dir>/repro-1/<commit>/xkmsctl <target>:/usr/local/bin/xkmsctl
+    ssh <target> chmod 755 /usr/local/bin/xkmsctl
+
+If it is in another place on the board, set `XKMS_BOARD_CTL` to its path. Then,
+as in `docs/xkms-board/burn-in.md`:
 
     XKMS_BOARD=<target> XKMS_WORK=<work> scripts/xkms/burnin/suite.sh \
         --ctl scripts/xkms/burnin/board-ctl.sh --server /run/xkms/xkms.sock \
@@ -143,13 +153,21 @@ contents into a log.
 - Proves: every acknowledged write survives a restart, `kill -9`, a sysrq
   reboot, a full disk and concurrent clients; the record is checked.
 - Leaves on the board: the `bi-*` test keys and certificates in the daemon; a
-  temporary filler file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); one
-  reboot.
+  temporary filler file under `/var/lib/xkms` while `diskfull.sh` runs (it removes it); the
+  `xkmsctl` you copied, if any; one reboot.
 - Put back: the suite unseals xkmsd after each restart and the reboot; unseal
   as in B2 only if that failed. The `bi-*` keys and certificates stay (they are
-  test data and name themselves so).
+  test data and name themselves so). A rollback does not remove a copied
+  `xkmsctl`; delete it by hand if the board had none.
 
 ## B6: rescue boot, verify only (board, RAM only)
+
+On the host, build the rescue initramfs. B6 and B7 upload it from
+`build/board-rescue/rescue.cpio.gz` and stop if it is not there:
+
+    scripts/board-rescue/build-initramfs.sh
+
+Then:
 
     scripts/board-rescue/restore.sh <target> <stock backup> --verify-only
 

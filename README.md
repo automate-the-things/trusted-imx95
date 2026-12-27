@@ -1,6 +1,6 @@
 # trusted-imx95
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 trusted-imx95 is the device repository for the NXP FRDM-IMX95-PRO board. It holds the board's firmware configuration,
@@ -49,7 +49,12 @@ Some commands do change things you own:
 
 - `make platform-image-write-sd` overwrites the removable medium you name.
 - The deploy and burn-in scripts of [xkms-board](docs/xkms-board/README.md) change the board you name.
-- The [board rescue](scripts/board-rescue/README.md) script rewrites the board's eMMC.
+- The [board rescue](scripts/board-rescue/README.md) script stops xkmsd and reboots the board in every mode. A restore
+  rewrites the board's eMMC.
+- `make platform-image-xkmsd-target-check` stops and starts xkmsd on the board you name, and mounts its state partition
+  read-only for a moment. `make platform-image-target-check` runs that check when the image enables xkmsd. Its options
+  `--bounded-restart` and `--persist` start xkmsd and write test files. See the
+  [command reference](docs/platform-image/cli.md).
 
 Read the linked guide before you run a command that takes a device or an SSH destination.
 
@@ -60,7 +65,9 @@ Read the linked guide before you run a command that takes a device or an SSH des
 | Feature | Documentation |
 |---|---|
 | `boot-container` | [architecture](docs/boot-container/architecture.md) |
+| `boot-container-verification` | [SPEC](docs/SPEC.md) |
 | `system-manager-config` | [architecture](docs/system-manager-config/architecture.md), [build](docs/system-manager-config/build.md) |
+| `debug-port-pin-ownership` | [architecture](docs/system-manager-config/architecture.md) |
 | `hsm-self-defence` | [overview](docs/hsm-self-defence/README.md) |
 | `xkms-board` | [overview](docs/xkms-board/README.md) |
 | `platform-image` | [architecture](docs/platform-image/architecture.md), [build](docs/platform-image/build.md) |
@@ -143,7 +150,7 @@ You do not need a board, an NXP account or a signing key. The other tools are in
 
 | Symptom | Cause and fix |
 |---|---|
-| `make docker-run` stops at once and asks for `CMD` | Pass the command: `CMD='make build'` |
+| `make docker-run` runs no command and asks for `CMD` | Pass the command: `CMD='make build'` |
 | The image build cannot fetch files | The first image build needs the network |
 | The image build rejects `--mount` | Docker is not using BuildKit; enable it |
 | A tool is missing when you run a target on the host | Run it through `make docker-run`, or see below |
@@ -187,7 +194,7 @@ NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
 | `SHARD_COUNT`, `SHARD_LOGS` | none | The number of parts and their logs, for `make coverage-fan-in` |
 | `IT_IMAGE_ID` | empty | Runs `make integration-test` in this image, given as `sha256:` and 64 hex digits, without a build |
 | `SPSDK_VENV` | under the user cache directory; `/opt/spsdk` in the toolchain image | Where the signing targets install SPSDK; it must be outside the clone |
-| `GO_BUILD_PROXY` | empty | Go module proxy for the image build |
+| `GO_BUILD_PROXY` | empty | Go module proxy for the toolchain image build |
 | `APT_PROXY` | empty | Package proxy for the secure-world image build |
 | `CST_PATH` | unset | Your own copy of NXP's Code Signing Tool; only `make cst-check` and `make docker-run` read it |
 | `SW_OUT` | `.secure-world/out` | Output directory of `make secure-world` |
@@ -203,7 +210,7 @@ NXP's EULA for the i.MX packages (`ACCEPT_FSL_EULA`), so read NXP's terms first.
 
 ## Development
 
-`make help` lists every target, the feature targets included. Run these through `make docker-run CMD='make <target>'`
+`make help` lists the targets, those of the features included. Run these through `make docker-run CMD='make <target>'`
 unless the table says otherwise. [Toolchain images](docs/maintenance/toolchain-images.md) explains the images, what
 `docker-run` mounts and how the integration tests run. [Repository checks](docs/maintenance/checks.md) gives the rules
 behind the lint, documentation, coverage and secret checks, and what to do when one fails.
@@ -211,9 +218,13 @@ behind the lint, documentation, coverage and secret checks, and what to do when 
 | Target | What it does |
 |---|---|
 | `help` | Lists the targets; the default when you run `make` alone |
+| `all` | Runs `build`, `lint` and `test`, in this order |
+| `ci` | Runs the pull request checks that need no image build: the SPEC and roadmap check, `lint`, `security`, `build`, `coverage` and `integration-test-local` |
+| `clean` | Removes the default build output and `.tools/bin`; call it on the host. It keeps `out/boot-image` |
 | `build` | Parses every script, and checks the Dockerfile against the version pins |
 | `test` | Runs the unit tests |
 | `coverage` | Runs the unit tests once and checks the share of project scripts they run |
+| `coverage-report` | Runs the unit tests once and lists each project script as tested or untested; has no threshold |
 | `coverage-shard`, `coverage-fan-in` | Run one part of `coverage`, and combine the logs of all parts; CI uses them |
 | `integration-test` | Runs the integration tests; call it on the host, it starts its own container without a network |
 | `integration-test-local` | Runs the same tests in the current environment |
@@ -221,13 +232,16 @@ behind the lint, documentation, coverage and secret checks, and what to do when 
 | `gosec` | The same without the history scan |
 | `lint` | Runs `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` and `docs-check` |
 | `lint-shell`, `lint-python`, `lint-workflows`, `lint-docs` | Run one part of `lint` |
-| `references-check` | Checks that every vendor document cited in `docs/` and `README.md` is in the references list |
+| `lint-files` | Prints the files that `lint-shell` and `lint-python` check |
+| `references-check` | Checks that every NXP document cited in `docs/` and `README.md` is in the references list, at the cited revision |
 | `check-tracked-cst` | Checks that no Code Signing Tool file is tracked |
 | `cst-check` | Checks that `CST_PATH` names an extracted Code Signing Tool |
 | `docs-check` | Checks the documentation's links, wording and vendor references; needs only `python3` |
 | `pins-check` | Checks that the version pins are well formed and agree; works offline |
 | `pin-licences-check` | Checks that every pinned dependency has its licence row; works offline |
-| `pins-report` | Prints every pinned version; works offline |
+| `licence-inventory` | Prints every resolved dependency with its licence; works offline |
+| `licence-check` | Compares those licences with `docs/licence-allowlist`; works offline. See [the check](docs/sbom/README.md#the-check) |
+| `pins-report` | Prints the pinned versions, except those of Go, gosec and the dependencies of a tool built from source; works offline |
 | `deps-check` | Compares the pins with the latest releases; needs the network |
 | `tools` | Installs the pinned tools on the host; see [Without Docker](#without-docker) |
 | `docker-build` | Builds the toolchain and integration images, each only if it is missing; call it on the host |

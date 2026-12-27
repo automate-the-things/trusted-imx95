@@ -1,6 +1,6 @@
 # Build-host check of the platform image metadata
 
-> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Provisional. Records one BitBake run of the metadata in `platform-image/`, and how to repeat it.
 
 The run parsed the metadata and configured the kernel; it built no image. Its
@@ -122,6 +122,10 @@ absent):
 | `PANIC_TIMEOUT` | `-1` | `-1` |
 | `MAGIC_SYSRQ_DEFAULT_ENABLE` | `0xb0` | `0xb0` |
 
+The target now also runs `scripts/platform-image-dt-check.sh --kconfig-only`
+on the same `.config` and fails when that check fails
+([build.md](build.md#what-is-in-the-tree)).
+
 ## Not covered
 
 This run built no image, compiled no kernel (it only configured one) and did
@@ -133,13 +137,19 @@ added to `kernel-required.txt` since. CI does not run these targets.
 On an x86_64 Linux host with the network, a non-root user and `curl`,
 `apt-get`, `dpkg` and `sha256sum`. The parse of the debug image also needs an
 SSH public key file, passed as `TRUSTED_IMX95_DEBUG_SSH_PUBKEY`
-([build.md](build.md#reaching-the-debug-image) has the command); without it
-`make platform-image-parse` stops at the debug image.
+([build.md](build.md#reaching-the-debug-image) says how to make one); without it
+`make platform-image-parse` stops at the debug image. In the commands,
+`<key>.pub` is the absolute path of that file, outside the repository. Source
+the `env.sh` that the last line of `make platform-image-hosttools` names; the
+path below is the default one.
 
 ```sh
 make platform-image-hosttools        # buildtools + host tools into a cache directory (HOSTTOOLS_DIR overrides it)
-. "$HOME/.cache/trusted-imx95/hosttools/env.sh"
-make platform-image-parse            # fetch the pins, bitbake -p, bitbake -e for both images
+. "${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/hosttools/env.sh"
+# fetch the pins, bitbake -p, bitbake -e for both images
+TRUSTED_IMX95_DEBUG_SSH_PUBKEY=<key>.pub \
+BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} TRUSTED_IMX95_DEBUG_SSH_PUBKEY" \
+	make platform-image-parse
 make platform-image-kernel-config    # bitbake linux-imx -c configure, then the .config check
 ```
 

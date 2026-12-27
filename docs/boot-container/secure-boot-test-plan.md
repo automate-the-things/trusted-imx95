@@ -1,6 +1,6 @@
 # Secure-boot test plan
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What is tested for the `boot-container` row, where, and what no test covers. The design is in
@@ -10,7 +10,8 @@ the board's eMMC.
 
 ## 1. Acceptance
 
-`scripts/ahab/accept.sh` takes an image and a policy file and runs three stages:
+`scripts/ahab/accept.sh` takes an image, a policy file and optionally a manifest, by default
+`scripts/ahab/boot-image-manifest.yaml`, and runs three stages:
 
 | Stage | Question |
 |---|---|
@@ -64,7 +65,7 @@ All of these run in the coverage job.
 | Only read commands reach the enclave tool | `test/nxpele_ro_test.sh` |
 | Decoding the enclave's events, against stand-in sources | `test/ele_event_decode_test.sh` |
 | U-Boot: the scan for a commit path and the posture check, on synthetic trees | `test/ele_commit_scan_test.sh`, `test/uboot_posture_check_test.sh` |
-| No life-cycle or fuse command in the repository's files: a text scan with a list of files it skips | `test/no_lifecycle_close_test.sh` |
+| No life-cycle or fuse command in the repository's files: a text scan that skips `docs/`, every Markdown file and the files it lists | `test/no_lifecycle_close_test.sh` |
 | The signing tool's own pins and guards | `test/spsdk_venv_check_test.sh`, `test/cst_guard_test.sh` |
 
 ## 4. On a host only
@@ -79,15 +80,16 @@ pinned SPSDK.
 | `boot-image-test`, `boot-image-sign-test`, `ahab-wic-place-test` | the whole image, the external signer, placing it |
 | `ele-event-codes-check` | the decoder's code tables against the pinned U-Boot source, which it fetches |
 
-Only the last one checks something CI does not. The other tests of section 3 are not in this target: run their files
-directly.
+Only the last one checks something CI does not. `ahab-sign-test`, `ahab-m7-test`, `ahab-hsm-test` and `boot-image-test`
+run the signing and build scripts, not the test files of section 3. Start a test file that no target here runs directly,
+as in `bash test/ahab_sign_test.sh`.
 
 ## 5. In the image build
 
 | What | How | In CI |
 |---|---|---|
 | The unsigned container | the platform image's build | no |
-| The signed image from real inputs; stand-ins are refused | `make boot-image` with `BI_SIGNER`, `BI_SRK_PUBKEYS` and `BI_POLICY` | no: tests use stand-ins |
+| The signed image from real inputs; stand-ins are refused | `make boot-image` with `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` and the [inputs](boot-image.md#inputs-and-their-pins) | no: tests use stand-ins |
 | The signed image in the disk image file, accepted before and after the write | `make boot-image-place` with `BI_WIC`, `BI_CONTAINER` and `BI_POLICY` | no: tests use synthetic images |
 
 ## 6. On the board
@@ -98,7 +100,7 @@ The steps are "Board steps" in [plans/376.md](../plans/376.md#board-steps). The 
 |---|---|---|---|
 | B1 | Load an image signed with test keys over the serial downloader and run it from RAM | the image first passes `accept.sh`; download only, no writing script. A power cycle brings back the installed boot chain | `test/boot_image_test.sh`, `test/ahab_accept_test.sh` |
 | B2 | Read the enclave's information, life cycle and events | `scripts/ahab/nxpele-ro.sh` only: it lets `get-info`, `get-events`, `read-common-fuse` and `read-shadow-fuse` through and refuses the rest | `test/ele_event_decode_test.sh` |
-| B3 | Capture `printenv` and scan it for a commit path, as in [ele-commit-path.md](ele-commit-path.md) | no `saveenv`, no `ahab_commit` | `test/ele_commit_scan_test.sh` |
+| B3 | Capture `printenv` and scan it for a commit path with [`scripts/ele-commit-scan.py --env`](cli.md#ele-commit-scanpy); [ele-commit-path.md](ele-commit-path.md) explains the output | no `saveenv`, no `ahab_commit` | `test/ele_commit_scan_test.sh` |
 
 B1 also depends on the first open point of section 8.
 

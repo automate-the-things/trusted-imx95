@@ -1,6 +1,6 @@
 # Platform image: the checkers on a real build
 
-> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Provisional. Records three real `--repro` builds and what the image checkers said about their outputs. It decides nothing.
 
 Results and digests are those of the commit each run names, not of the current tree. Each finding below says whether
@@ -188,7 +188,11 @@ allowlist stays empty. Every other check passes:
 | wic layout | PASS |
 | SBOM | PASS: 149 manifest packages, all in the SBOM, all with a declared licence (production: 98) |
 
-Unlike the production image, the debug image's root password is not locked; the debug profile does not require it.
+The audit requires a locked root password in the production profile only. In the debug profile a usable root password is
+an `INFO` line, not a `FAIL`, and this run recorded no such line.
+
+At this checkout the debug image had no ssh server and did not start xkmsd. It has both now
+([build.md](build.md#reaching-the-debug-image)), and no audit of a debug image built since is recorded.
 
 ### Reproducibility check of the first debug run
 

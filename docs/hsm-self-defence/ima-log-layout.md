@@ -1,6 +1,6 @@
 # IMA measurement-list record layout
 
-> **Status: REFERENCE** · Scope: the measurement-list code of the pinned linux-imx kernel, not trusted-imx95 code · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: the measurement-list code of the pinned linux-imx kernel, not trusted-imx95 code · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page records the measurement-list layout that `scripts/ima-log-check.py`

@@ -48,19 +48,19 @@ The interface keeps no lock of its own. Use one context from one thread.
 
 | Member | Type | Meaning |
 |---|---|---|
-| `strict_acked` | `bool` | The strict-operation flag was acknowledged |
+| `strict_acked` | `bool` | The strict-operation flag counts as acknowledged. The shipped backend infers it: true when the flag was sent and the library returned success. The library gives no separate answer for the flag |
 | `counter_acked` | `bool` | The monotonic-counter flag was acknowledged |
-| `counter_warning` | `bool` | The enclave gave a counter warning |
+| `counter_warning` | `bool` | The enclave gave a counter warning. The shipped backend never sets it to true: a warning that the library returns as an error gives `ELE_OUTCOME_UNKNOWN`, and one that it returns as success is not visible |
 | `split_configured` | `bool` | The counter split is configured |
 
 `enum ele_commit`: the outcome of an update.
 
 | Value | `ele_commit_name` | Meaning |
 |---|---|---|
-| `ELE_NOT_COMMITTED` (0) | `not-committed` | The strict-operation flag was not sent or not acknowledged, or the call was refused or failed with a known result |
+| `ELE_NOT_COMMITTED` (0) | `not-committed` | On a generate or a delete, the strict-operation flag was not sent or not acknowledged. On any update, the call was refused or failed before the update started |
 | `ELE_COMMITTED_UNPROTECTED` | `committed-not-rollback-protected` | Committed, but an old key-store state may be replayable |
 | `ELE_ROLLBACK_PROTECTED` | `rollback-protected` | Both flags were sent and acknowledged, there was no counter warning, and the split is configured |
-| `ELE_OUTCOME_UNKNOWN` | `outcome-unknown` | The update may have run and its result is lost. Check the key store before any retry |
+| `ELE_OUTCOME_UNKNOWN` | `outcome-unknown` | The update started, and its result is lost or is an error, whatever the error code. The update may have run. Check the key store before any retry |
 
 `enum ele_key_alg`: `ELE_KEY_ECDSA_P256`, `ELE_KEY_ECDSA_P384`.
 

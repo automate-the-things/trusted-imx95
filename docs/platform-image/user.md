@@ -1,6 +1,6 @@
 # Platform image: operator guide
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide takes you from a fresh checkout to an image on a microSD card and a checked boot log. The board is the
@@ -84,7 +84,7 @@ platform-image-verify: FAIL: <file>.manifest: debug package tpm2-tools is in the
 ```
 
 The production image uses `tpm2-tools` for the firmware TPM's endorsement key. The check still counts it as a
-debug package, so the command exits 1. Continue only when this is the only `FAIL` line. **Any other `FAIL` line is a
+debug package, so the script exits 1 and `make` 2. Continue only when this is the only `FAIL` line. **Any other `FAIL` line is a
 real failure: stop, and do not write the image.** Without a failure, the last line is
 `platform-image-verify: OK, <n> artefacts, pins match <lock>`.
 
@@ -121,7 +121,7 @@ make platform-image-write-sd OUT=.platform-image/out PI_SD_DEVICE=/dev/<disk>
 ```
 
 The command checks the image against `SHA256SUMS`, writes it and reads it back. It refuses an eMMC, a mounted disk
-and any disk that is not removable. The last line must be `SUMMARY platform-image-write-sd: PASS`. After a `FAIL`
+and any other disk that is neither removable nor an SD card. The last line must be `SUMMARY platform-image-write-sd: PASS`. After a `FAIL`
 during the write, do not boot the card.
 
 This command does not repeat the checks of step 4. It checks only the hashes.
@@ -255,7 +255,7 @@ Save what you need first. No command in this repository replaces only the system
 
 ### Start xkmsd over on a debug image
 
-**This erases the node's development CA and keys.** On the board:
+**This erases the node's development CA, its admin certificate and xkmsd's datastore.** On the board:
 
 ```sh
 systemctl stop xkmsd
@@ -263,7 +263,9 @@ rm -r /var/lib/xkms/storage
 systemctl start xkmsd
 ```
 
-The next start makes a new CA and new keys. See [xkmsd.md](xkmsd.md#the-development-profile).
+The next start makes a new PIN and runs `xkmsd init` again, which makes a new CA. The development configuration also
+names two key directories outside `storage`: `keys/software` and `keys/pkcs8` under `/var/lib/xkms`. These commands do
+not remove them, so do not count on them to erase every key. See [xkmsd.md](xkmsd.md#the-development-profile).
 
 ## Settings
 
@@ -303,7 +305,7 @@ Starting the image from RAM is not a first-run route. The bundle and its open po
 | `--check` names missing tools | `env.sh` is not sourced, or the host lacks a compiler or a base tool | Source `env.sh`, then install what is still named |
 | The build says a conf file differs | The build's `local.conf` or `bblayers.conf` was edited, or the template changed | Set `PLATFORM_IMAGE_BUILD_FORCE=1` for one build. **This overwrites your edits** |
 | The build refuses the output directory | It holds files and was not written by this build script, or its place is not allowed | Choose an empty directory with `PLATFORM_IMAGE_OUT` |
-| The debug build stops and names `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` | The variable is unset, not passed on, not an absolute path, or points into the repository | Use both variables as in [Build the debug image](#build-the-debug-image) |
+| The debug build stops and names `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` | The variable is unset, not passed on, not an absolute path, or points into the repository, or it does not name a readable public key file | Use both variables as in [Build the debug image](#build-the-debug-image) |
 | Verify fails on `tpm2-tools` | Known, see step 4 | Continue if it is the only `FAIL` |
 | Verify fails on a dirty build | Files under `platform-image/` have uncommitted changes, or are untracked or ignored by git | Build from a clean checkout |
 | Verify fails on a hash or an unlisted file | The output directory was changed after the build | Build again |

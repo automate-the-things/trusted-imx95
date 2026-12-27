@@ -95,8 +95,9 @@ in full. Generate, delete and sign are not in the library's list for its newer e
 - A lost reply, a driver failure or a wrong length (`src/plat/ele/ele_utils.c:198-209`) returns rating 0x00
   (`sab_msg/sab_process_msg.c:271-278`). That is not the success tag and maps to `HSM_GENERAL_ERROR`
   (`src/plat/ele/include/plat_err_def.h:14`).
-- A cancelled wait returns 0xDC (`sab_msg/sab_process_msg.c:280-289`; `include/sab_msg_def.h:199`). A long reply that
-  fails its CRC returns rating 0x00 (`sab_msg/sab_process_msg.c:292-302`). Both are errors.
+- A cancelled wait returns 0xDC (`sab_msg/sab_process_msg.c:280-289`;
+  `src/common/include/sab_msg_def.h:199`). A long reply that fails its CRC returns rating 0x00
+  (`sab_msg/sab_process_msg.c:292-302`). Both are errors.
 - A reply shorter than expected, whose length matches its own header, is accepted (`src/plat/ele/ele_utils.c:202-211`).
   The reply buffer was zeroed first (`sab_msg/sab_process_msg.c:175`), so missing fields read as zero. A one-word reply
   gives status 0, an error. A short reply that carries the success tag returns `HSM_NO_ERROR` with zero fields: the
@@ -284,9 +285,10 @@ straight into the locked slot, and the slot, the library argument's copy and the
 
 **One child per operation.** The library keeps an unwiped copy of the nonce on its stack: `process_sab_msg` declares the
 command buffer (`src/common/sab_msg/sab_process_msg.c:170`), the key-store builder copies the nonce into it
-(`src/common/sab_msg/sab_key_store.c:32`), the message is sent (`:268`) and the function returns (`:368`) without a
-wipe. So each command runs in one forked child: open the session, open the key store with the nonce, do the operation,
-close everything, write one fixed-size result and exit. The parent holds no handle and never calls the library.
+(`src/common/sab_msg/sab_key_store.c:32`), the message is sent (`sab_process_msg.c:268`) and the function returns
+(`sab_process_msg.c:368`) without a wipe. So each command runs in one forked child: open the session, open the key store
+with the nonce, do the operation, close everything, write one fixed-size result and exit. The parent holds no handle and
+never calls the library.
 
 - The parent locks its memory and holds the nonce in a page that is zero in the child. The child makes itself
   non-dumpable, locks its own memory and only then tells the parent, which sends the nonce over a pipe and wipes its
@@ -344,8 +346,8 @@ Paths are in the pinned tree, under `src/common/` unless they start with `src/` 
 | A success-tagged reply with a warning rating maps to `HSM_NO_ERROR`, and the warning is only logged | `hsm_api/hsm_utils.c:223-224`, `:24-48`; success rating 0x10 is `HSM_KEY_STORE_COUNTER` in `src/plat/ele/include/plat_err_def.h:289` | source |
 | `HSM_KEY_STORE_COUNTER` reaches the caller only from an error-tagged reply | `hsm_api/hsm_utils.c:226`, `:54`, `:118`; returned at `:228` | source |
 | `HSM_NO_ERROR` acknowledges the strict flag that was sent | no field shows it (next row) | **provisional** |
-| No reply field or delete flag carries the counter acknowledgement for one operation | `include/hsm/internal/hsm_delete_key.h:29-34`, `:54`; `include/hsm/internal/hsm_key_generate.h:28-31` (the counter flag is a request); `include/common/get_info.h:26` and `sab_msg/sab_get_info.c:57` (`chip_monotonic_counter` is a value of the device, not of a call); `include/hsm/mainpage.h:72`, `:149` (the exhausted-counter warning comes on the export to the NVM) and `sab_msg/sab_storage_export_finish.c:43-52` (the NVM manager handles the export status) | source |
-| Generate writes the key identifier into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95`; the handler runs at `sab_msg/sab_process_msg.c:333` | source |
+| No dedicated reply field and no delete flag carries the counter acknowledgement for one operation | `include/hsm/internal/hsm_delete_key.h:29-34`, `:54`; `include/hsm/internal/hsm_key_generate.h:28-31` (the counter flag is a request); `include/common/get_info.h:26` and `sab_msg/sab_get_info.c:57` (`chip_monotonic_counter` is a value of the device, not of a call); `include/hsm/mainpage.h:72` (the exhausted-counter warning comes on the export to the NVM; the text names i.MX8ULP and i.MX93, not i.MX 95) and `sab_msg/sab_storage_export_finish.c:48-54` (the NVM manager handles the export status) | source |
+| Generate writes the key identifier into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95`; the handler runs at `sab_msg/sab_process_msg.c:333`, but not after a send failure, a cancel or a CRC failure (`:271-302`) | source |
 | Sign stores the reply's size in `exp_signature_size`, not in `signature_size` | `sab_msg/sab_sign_gen.c:178`; `include/hsm/internal/hsm_sign_gen.h:222` | source |
 | The signature is 64 bytes for P-256 and 96 bytes for P-384 | the reply carries a 16-bit size (`sab_msg/include/sab_sign_gen.h:75-82`); the library does not fix it | **provisional** |
 | The library keeps an unwiped stack copy of the nonce | `sab_msg/sab_process_msg.c:170, 216, 268, 368`; `sab_msg/sab_key_store.c:32` | source |

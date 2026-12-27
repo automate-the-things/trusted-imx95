@@ -1,6 +1,6 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The design is **provisional** while the go-xkms and trusted-firmware `hsm-self-defence` rows,
@@ -44,11 +44,13 @@ the board.
 | dm-verity events | A hash mismatch on a verified block as an I/O error, a rate-limited log line and a `change` uevent of the mapped device | Tampering with data never read; a kernel that disables the check; storage state before setup | A55-self-reported |
 | Lockdown mode | The current mode (none, integrity, confidentiality) and denied operations | Whether the reporting kernel is intact; changes made before it started | A55-self-reported |
 | Audit | Policy denials and configuration changes, as a log a daemon can ship; the image has no such daemon | Events from a compromised kernel or one that disables auditing | A55-self-reported |
-| IMA | Measurement list for selected files ([ima.md](ima.md)) | Without a TPM anchor, whether the list was altered by a compromised kernel; not confirmed from source | A55-self-reported |
+| IMA | Measurement list for selected files ([ima.md](ima.md)) | Whether a compromised kernel altered the list: IMA starts before the firmware TPM exists, so PCR 10 is never extended and the list has no TPM anchor ([read from source](ima.md#init-order-ima-starts-before-the-firmware-tpm-exists), not confirmed on the board) | A55-self-reported |
 
 The first three rows, and the path of the lockdown mode, are read from the NXP kernel source
 ([a55-input-paths.md](a55-input-paths.md)); so is the dm-verity row (`drivers/md/dm-verity-target.c`,
-`verity_handle_err`). For audit the kernel option is on (`CONFIG_AUDIT=y` in `imx_v8_defconfig`), and
+`verity_handle_err`). The missing TPM anchor of the IMA row is read from the kernel, OP-TEE and firmware TPM
+sources ([ima.md](ima.md#init-order-ima-starts-before-the-firmware-tpm-exists)).
+For audit the kernel option is on (`CONFIG_AUDIT=y` in `imx_v8_defconfig`), and
 the table states general kernel knowledge that is **not confirmed** for this kernel. What the dm-verity, lockdown,
 audit and IMA rows say is **not confirmed** on the board. A fact an answer rests on stays **unconfirmed** until a
 board run shows it. On the image as
@@ -118,6 +120,8 @@ A55-self-reported and stay at Rung 1.
 
 - Rung 1: **Log only.** Write the observation to the kernel log and the audit log, with the
    input name from the table. This is local to the A55, so a compromised A55 may drop it.
+   The detector built here ([a55-detector.md](a55-detector.md)) writes to neither log: it writes a record file,
+   `/run/hsd-a55/record`, and one summary line on stderr. No image installs it by default.
 - Rung 2: **Report to the M7 or to go-xkms over an existing channel.** The channel is **not
    decided** (see [Open questions](#open-questions)). The report is a hint; the M7 decides what to do with it.
 - Rung 3: **LM reset of the A55, by the M7.** The A55 only reports; it never requests the reset.

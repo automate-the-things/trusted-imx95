@@ -1,6 +1,6 @@
 # device-lifecycle: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional until go-xkms and go-trusted-platform fix the format (#177) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 `device-lifecycle`, provisional until go-xkms and go-trusted-platform fix the format (#177) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Decision

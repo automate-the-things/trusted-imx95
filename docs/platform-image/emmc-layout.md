@@ -1,6 +1,6 @@
 # Platform image: eMMC layout
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-27
 
 Layout status: proposed, pending owner approval. The layout is part of the image build system (#14).
 
@@ -61,9 +61,9 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 | `flash.bin`: wks line 51, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); a real build's is 3197992 bytes ([real-build-checks.md](real-build-checks.md#checks-on-each-build)), and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | M, B, U, M1, P (W3) |
 | The U-Boot environment (16 KiB) | 7 MiB (`0x700000`, byte 7340032) to byte 7356416 | U-Boot at run time, in the user area (hardware partition 0) of the device the boot ROM booted from; **unconfirmed:** how the ROM's device instance maps to U-Boot's MMC index | U, U1 |
 | p1 `/boot` (vfat, label and GPT name `boot`, 256 MiB fixed, aligned to 8192 KiB) | 8 MiB (byte 8388608) to 264 MiB (byte 276824064) | wic | W line 52, P (W3, W6, W8) |
-| p2 `/` (ext4, label and GPT name `root`, 1024 MiB fixed, 4096-byte blocks) | 264 MiB (byte 276824064) to 1288 MiB (byte 1350565888) | wic | W line 53, P (W3, W6) |
+| p2 `/` (ext4, label and GPT name `root`, 1024 MiB fixed, aligned to 8192 KiB, 4096-byte blocks) | 264 MiB (byte 276824064) to 1288 MiB (byte 1350565888) | wic | W line 53, P (W3, W6) |
 | p3 `xkms-state` (ext4, label and GPT name `xkms-state`, 256 MiB fixed, aligned to 8192 KiB; xkmsd's state on `/var/lib/xkms`) | 1288 MiB (byte 1350565888) to 1544 MiB (byte 1619001344) | wic; xkmsd at run time; recreated empty when the whole image is written | W line 54, P (W3, W6) |
-| p4 `tee-data` (ext4, GPT name `tee-data`, 64 MiB, no alignment; the fTPM NV under REE FS storage) | 1544 MiB (byte 1619001344) to 1608 MiB (byte 1686110208) | wic; `tee-supplicant` at run time; recreated empty when the whole image is written | W line 55, P (W5, W6), F (REE FS row) |
+| p4 `tee-data` (ext4, label and GPT name `tee-data`, 64 MiB fixed, no alignment; the fTPM NV under REE FS storage) | 1544 MiB (byte 1619001344) to 1608 MiB (byte 1686110208) | wic; `tee-supplicant` at run time; recreated empty when the whole image is written | W line 55, P (W5, W6), F (REE FS row) |
 | Backup GPT: 128 entries and header (33 sectors), after one free sector | byte 1686110720 to the end of the image, byte 1686127616 | wic | P (W7) |
 
 Rows p1 to p4 are the GPT partitions in wks order. Offsets are bytes from the start of the user area, start
