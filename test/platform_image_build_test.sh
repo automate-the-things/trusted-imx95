@@ -530,6 +530,43 @@ oei_fails "a byte in the padding of the plain OEI" pad4 "oei.bin: the padding af
 oei_fails "a byte in the last padding" pad8 "oei.bin: the padding after the dmem_qb part is not zero"
 oei_fails "the last padding cut short" short "oei.bin: the padding after the dmem_qb part is cut short"
 oei_fails "a trailing byte" trailing "oei.bin: 1 bytes after the last part and its padding"
+# A range of oei.bin that cannot be read. A tail first on PATH fails, or gives
+# only READ_KEEP bytes, for the range at READ_AT; an od first on PATH gives its
+# digits and fails.
+readbin=$tmp/readbin
+mkdir -p "$readbin"
+cat >"$readbin/tail" <<'SH'
+#!/bin/bash
+if [ "${2:-}" = "+$((READ_AT + 1))" ]; then
+	case "$READ_CASE" in
+	fail) exit 1 ;;
+	short) "$REAL_TAIL" "$@" | { head -c "$READ_KEEP"; cat >/dev/null; }; exit 0 ;;
+	esac
+fi
+exec "$REAL_TAIL" "$@"
+SH
+cat >"$readbin/od" <<'SH'
+#!/bin/bash
+"$REAL_OD" "$@" || exit 1
+[ "$READ_CASE" != od ]
+SH
+chmod +x "$readbin/tail" "$readbin/od"
+# read_refused <what> <READ_CASE> <READ_AT> <READ_KEEP> <message>
+read_refused() {
+	rm -rf "${tmp:?}/d" "${tmp:?}/out"
+	READ_CASE=$2 READ_AT=$3 READ_KEEP=$4 REAL_TAIL=$(command -v tail) REAL_OD=$(command -v od) \
+		brun "$readbin:$stub:$tools"
+	check "oei.bin, $1: fails" nonzero "oei.bin: $5"
+	expect "oei.bin, $1: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+}
+read_refused "a failed read of the padding of the plain OEI" fail 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a failed read of the first header" fail 12 0 "the header at offset 12 could not be read"
+read_refused "a failed read of the last padding" fail 74 0 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an empty read of the padding of the plain OEI" short 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a short read of the first header" short 12 4 "the header at offset 12 could not be read"
+read_refused "a short read of the second header" short 43 7 "the header at offset 43 could not be read"
+read_refused "a short read of the last padding" short 74 3 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an od that fails after its digits" od 0 0 "the padding after the plain OEI at offset 11 could not be read"
 # DDR_FIRMWARE_NAME names one file for each part, else nothing is built.
 ddr_fails() { # <what> <BB_DDR> <message>
 	rm -rf "${tmp:?}/d" "${tmp:?}/out"

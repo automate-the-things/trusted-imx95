@@ -88,11 +88,14 @@ oei_training_files() {
 }
 # oei_bytes FILE OFFSET SIZE: that range of FILE.
 oei_bytes() { tail -c "+$(($2 + 1))" "$1" | { head -c "$3"; cat >/dev/null; }; }
-# oei_hex FILE OFFSET SIZE: that range as hex digits, without spaces.
+# oei_hex FILE OFFSET SIZE: that range as hex digits, without spaces; fails
+# when the read fails or does not give SIZE bytes.
 oei_hex() {
 	local h
-	h=$(oei_bytes "$@" | od -An -v -tx1)
-	printf '%s' "${h//[[:space:]]/}"
+	h=$(oei_bytes "$@" | od -An -v -tx1) || return 1
+	h=${h//[[:space:]]/}
+	[ "${#h}" -eq $((2 * $3)) ] || return 1
+	printf '%s' "$h"
 }
 # oei_size FILE: its size in decimal.
 oei_size() { echo $(($(wc -c <"$1"))); }
@@ -116,7 +119,7 @@ check_oei() {
 			psize=$(oei_size "$dir/${oei_file[$pair]}")
 			[ $((at + 8)) -le "$total" ] ||
 				die "oei.bin: no header of the $part and $pair sizes at offset $at: the file ends at $total"
-			hex=$(oei_hex "$joined" "$at" 8)
+			hex=$(oei_hex "$joined" "$at" 8) || die "oei.bin: the header at offset $at could not be read"
 			got=$((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
 			[ "$got" -eq "$size" ] || die "oei.bin: the header at offset $at gives $part $got bytes, $f has $size"
 			got=$((16#${hex:14:2}${hex:12:2}${hex:10:2}${hex:8:2}))
@@ -146,7 +149,8 @@ oei_padding() {
 	local hex
 	oei_next=$((($3 + $4 - 1) / $4 * $4))
 	[ "$oei_next" -le "$2" ] || die "oei.bin: the padding after $5 is cut short: the file ends at $2"
-	hex=$(oei_hex "$1" "$3" $((oei_next - $3)))
+	hex=$(oei_hex "$1" "$3" $((oei_next - $3))) ||
+		die "oei.bin: the padding after $5 at offset $3 could not be read"
 	[ -z "${hex//0/}" ] || die "oei.bin: the padding after $5 is not zero"
 }
 
