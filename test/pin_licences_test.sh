@@ -14,6 +14,9 @@ MANIFEST=platform-image/manifest.lock
 REQS=scripts/ahab/requirements.txt
 TOOLS=scripts/tool-pins.sh
 DOCKERFILE=build/docker/devcontainer/Dockerfile
+XKMSD=platform-image/recipes-security/xkmsd/xkmsd_git.bb
+HOSTTOOLS=scripts/platform-image-hosttools.sh
+NAMED=("$XKMSD" "$HOSTTOOLS")
 SOURCES=(boot-container/inputs.lock "$BSP" system-manager/sm.lock secure-key-handling/ele-lib.lock "$MANIFEST"
 	"$REQS" scripts/ahab/build-requirements.txt "$TOOLS" "$DOCKERFILE")
 HEX40=1111111111111111111111111111111111111111
@@ -25,7 +28,7 @@ T="$TMP_ROOT/tree"
 fresh() {
 	local f
 	rm -rf "${TMP_ROOT:?}/tree"
-	for f in "${SOURCES[@]}" "$TABLE"; do
+	for f in "${SOURCES[@]}" "${NAMED[@]}" "$TABLE"; do
 		mkdir -p "$T/${f%/*}"
 		cp "$ROOT/$f" "$T/$f"
 	done
@@ -107,7 +110,7 @@ add "$MANIFEST" "layer_meta_new_commit=$HEX40"
 refuses "a new layer" "$MANIFEST:layer_meta_new_commit: pinned at $HEX40, but has no row"
 fresh
 add "$BSP" "PYWHEEL=newwheel==1.0@sha256:$HEX64"
-refuses "a new PYWHEEL line" "$BSP:PYWHEEL newwheel: pinned at 1.0, but has no row"
+refuses "a new PYWHEEL line" "$BSP:PYWHEEL newwheel: pinned at 1.0 $HEX64, but has no row"
 fresh
 add "$REQS" "newpackage==1.0 \\"
 add "$REQS" "    --hash=sha256:$HEX64"
@@ -137,6 +140,22 @@ fresh
 swap system-manager/sm.lock toolchain_sha256= "toolchain_sha256=0"
 refuses "a moved toolchain digest" "system-manager/sm.lock:toolchain_version: pinned at" \
 	"system-manager/sm.lock:toolchain_version#newlib: pinned at"
+# moved <name> <file> <text before the digest> <key>: another digest or commit of the same length fails.
+moved() {
+	local text digest new
+	fresh
+	text=$(<"$T/$2")
+	[[ "$text" == *"$3"* ]] || fail "$1" "no '$3' in $2"
+	digest=${text#*"$3"}
+	digest=${digest%%[!0-9a-f]*}
+	new=${HEX64:0:${#digest}}
+	swap "$2" "$3$digest" "$3$new"
+	refuses "$1" "$2:$4: pinned at " " $new, but its licence was read at " " $digest"
+}
+moved "a changed go-xkms commit" "$XKMSD" 'SRCREV = "' SRCREV
+moved "a changed Go digest" "$XKMSD" 'SRC_URI[go.sha256sum] = "' XKMS_GO_VERSION
+moved "a changed build-tools digest" "$HOSTTOOLS" 'BUILDTOOLS_SHA256:-' version
+moved "a changed PYWHEEL digest at the same version" "$BSP" 'PYWHEEL=pycparser==3.12@sha256:' "PYWHEEL pycparser"
 fresh
 add "$TABLE" "$BSP:GONE_COMMIT${TAB}gone${TAB}1${TAB}MIT${TAB}LICENSE${TAB}build${TAB}-"
 refuses "an extra row" "$BSP:GONE_COMMIT: $TABLE has a row, but the tree has no such pin"
@@ -214,5 +233,69 @@ refuses "a missing workflow directory" ".github/workflows: cannot be read"
 fresh
 rm -f "${T:?}/${TABLE:?}"
 refuses "a missing table" "$TABLE: cannot be read"
+
+# The recipe and the script of which only named assignments are read.
+missed=
+for f in "${NAMED[@]}"; do
+	fresh
+	rm -f "${T:?}/${f:?}"
+	run python3 "$SCRIPT" --check "$T"
+	if [ "$RC" -ne 1 ] || [[ "$OUT" != *"pin-licences: $f: cannot be read"* ]]; then missed+=" $f"; fi
+	: >"${T:?}/${f:?}"
+	run python3 "$SCRIPT" --check "$T"
+	if [ "$RC" -ne 1 ] || [[ "$OUT" != *"pin-licences: $f: yields no pin"* ]]; then missed+=" $f (empty)"; fi
+done
+expect "a missing or empty recipe or script${missed:+:$missed}" test -z "$missed"
+for name in XKMS_TAG SRCREV XKMS_GO_VERSION 'SRC_URI[go.sha256sum]'; do
+	fresh
+	swap "$XKMSD" $'\n'"$name = " $'\n'"# $name = "
+	refuses "the recipe without $name" "$XKMSD:$name: the assignment is missing"
+done
+for name in version sha256; do
+	fresh
+	swap "$HOSTTOOLS" $'\n'"$name=" $'\n'"# $name="
+	refuses "the script without $name" "$HOSTTOOLS:$name: the assignment is missing"
+done
+fresh
+add "$XKMSD" "SRCREV:frdm = \"$HEX40\""
+add "$HOSTTOOLS" "version=1"
+refuses "a second assignment" "$XKMSD:SRCREV: set twice" "$HOSTTOOLS:version: set twice"
+# second <name> <assignment> <line>: another value in a second line is refused, the first line stays.
+second() {
+	fresh
+	add "$XKMSD" "$3"
+	refuses "$1" "$XKMSD:$2: set twice"
+}
+for name in SRCREV 'SRC_URI[go.sha256sum]'; do
+	value=$HEX64
+	[ "$name" != SRCREV ] || value=$HEX40
+	second "a second $name that is indented" "$name" "  $name = \"$value\""
+	second "a second $name that is exported" "$name" "export $name = \"$value\""
+	second "a second $name over two lines" "$name" "$name = \\"$'\n'"    \"$value\""
+	second "a second $name that is a default" "$name" "$name ??= \"$value\""
+	second "a second $name after a function" "$name" $'do_x() {\n    true \\\n}\n'"$name = \"$value\""
+	for line in "unset $name" "\${NAME} = \"$value\""; do
+		fresh
+		add "$XKMSD" "$line"
+		refuses "$name beside the line ${line%% =*}" "$XKMSD:$name: the value cannot be read because of the line: $line"
+	done
+done
+fresh
+swap "$XKMSD" 'SRCREV = "' 'SRCREV ?= "'
+refuses "a SRCREV that is only a default" "$XKMSD:SRCREV: the value cannot be read because of the line: SRCREV ?="
+fresh
+add "$XKMSD" "do_x() {"$'\n'"    SRCREV = \"$HEX40\""$'\n'"}"
+add "$XKMSD" "SRC_URI[other.sha256sum] = \"$HEX64\""
+run python3 "$SCRIPT" --check "$T"
+check "a function body and another flag set no pin" 0 "pin-licences: OK"
+fresh
+add "$HOSTTOOLS" "  export version=1"
+add "$HOSTTOOLS" $'\tsha256='"$HEX64"
+refuses "a second assignment in the script that is indented" "$HOSTTOOLS:version: set twice" "$HOSTTOOLS:sha256: set twice"
+fresh
+swap "$XKMSD" 'SRCREV = "' 'SRCREV = "main'
+swap "$XKMSD" 'XKMS_GO_VERSION = "' "XKMS_GO_VERSION = \"\${OTHER}"
+refuses "a value that pins nothing" "$XKMSD:SRCREV: not a full lower-case digest or commit" \
+	"$XKMSD:XKMS_GO_VERSION: not a plain value"
 
 finish

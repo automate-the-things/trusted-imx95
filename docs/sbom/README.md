@@ -6,21 +6,27 @@
 [`sbom/pin-licences.txt`](../../sbom/pin-licences.txt) holds one reviewed licence row for every dependency that this
 repository pins. `make pin-licences-check` compares the table with the pins. It works offline and needs only `python3`.
 
-The table records what a licence file says. It does not say whether a licence is allowed, and nothing checks that yet.
+The table records what a licence file says. It does not say whether a licence is allowed: [the check](#the-check) does.
 
 ## What counts as a pin
 
 | Source | Pins |
 |---|---|
-| `boot-container/inputs.lock`, `secure-world/bsp.lock`, `system-manager/sm.lock`, `secure-key-handling/ele-lib.lock` | Each repository at its commit, each toolchain and firmware file at its version and SHA-256, each `PYWHEEL` line |
+| `boot-container/inputs.lock`, `secure-world/bsp.lock`, `system-manager/sm.lock`, `secure-key-handling/ele-lib.lock` | Each repository at its commit, each toolchain and firmware file at its version and SHA-256, each `PYWHEEL` line at its version and SHA-256 |
 | `platform-image/manifest.lock` | The manifest, the kernel and each layer, at its commit |
 | `scripts/ahab/requirements.txt`, `scripts/ahab/build-requirements.txt` | Each requirement |
 | `scripts/tool-pins.sh` | Each tool, and each Go module raised to a pinned version |
 | `build/docker/devcontainer/Dockerfile` | Each base image |
 | `.github/workflows/` | Each remote action |
+| `platform-image/recipes-security/xkmsd/xkmsd_git.bb` | go-xkms at its tag and commit, and the Go archive that builds it at its version and SHA-256 |
+| `scripts/platform-image-hosttools.sh` | The archive of the Yocto build tools at its version and its default SHA-256 |
 
 A dependency that two files pin has a row for each file. The other keys of these files describe a pin, such as its
 address or tag, or set an option. [`scripts/pin-licences.py`](../../scripts/pin-licences.py) lists them by name.
+
+The recipe and the build tools script hold more than pins, so the check reads only the assignments it knows by name. One
+that is missing, set twice or not a plain value is an error. The licences of the Go runtime and the Go modules inside
+xkmsd have no row yet.
 
 ## The columns
 
@@ -37,7 +43,8 @@ One tab separates the columns. Lines that start with `#` are comments.
 | 7 | The artifact the component is linked into, or `-` |
 
 - **Scope.** `shipped` is code or firmware that goes into an artifact for the device. `build` is a tool, a layer or a
-  package that the build uses. `test` is used by tests alone. `environment` is a base image.
+  package that the build uses. `test` is used by tests alone. `environment` is a base image or the archive of the Yocto
+  build tools.
 - **Parts.** A row `<file>:<key>#<part>` is for something that a pin brings in and that has no pin of its own. The
   memory training files and OEI hang on the pin of the `meta-imx` layer. The runtime libraries `libgcc` and `newlib`
   hang on the System Manager's toolchain. A part has the value of its pin and does not replace the pin's own row.
@@ -50,7 +57,10 @@ One tab separates the columns. Lines that start with `#` are comments.
 - When the tree offers a choice, join the licences with `OR`. When it holds several licences and does not offer a
   choice, join them with `AND`.
 - When the tree holds only the text of a GNU licence and nothing says "or any later version", use the `-only` form.
-- A base image has `-` as licence and as path. It holds many packages, each with its own licence.
+- A base image has `-` as licence and as path. It holds many packages, each with its own licence. So does the archive
+  of the Yocto build tools.
+- go-xkms offers a commercial licence beside the AGPL. Its row names only `AGPL-3.0-only`, the licence under which the
+  recipe takes it.
 
 Two words stand for a missing licence:
 
@@ -86,6 +96,83 @@ that describes one. A new layer or tool that follows the naming of the others do
 - a source file that is missing, cannot be read or holds no pin
 
 Each error names the source file and the key. The check prints all errors and then exits 1.
+
+## The inventory
+
+`make licence-inventory` prints every dependency that the tree resolves, with its licence. It works offline and needs only
+`python3`. [`scripts/licence-inventory.py`](../../scripts/licence-inventory.py) makes the list: one line per dependency,
+sorted, with one tab between the columns.
+
+| Column | Content |
+|---|---|
+| 1 | The name |
+| 2 | The version. For a pin it is the whole pin value, with its digest or commit. It is `-` when there is none |
+| 3 | The SPDX licence expression, `-` in scope `environment`, or `pending` |
+| 4 | The scope |
+| 5 | The source file, or several joined with a comma |
+| 6 | The artifact it is linked into, or `-` |
+
+The sources are:
+
+- **The pins.** Every row of the table, after the check above has passed. Pins of several files that agree in every other
+  column are one line. A package that one file pins by version and another by version and digest has two lines.
+- **The recipes of this repository**, `platform-image/recipes-*/**/*.bb`. The name and version come from the file name, the
+  licence from the `LICENSE` line. The column for the artifact says `Linux image`, but not which image installs the
+  recipe. For `optee-ftpm` it says `OP-TEE BL32`: optee-os links that trusted application into its own binary. A recipe
+  that sets `do_install[noexec]` and has no artifact named in the script is an error, and so is a recipe that the script
+  names and the tree does not have. xkmsd is listed as the pin go-xkms, and its `LICENSE` must equal the licence of that row.
+  The two image recipes are left out: they install no code of their own.
+
+Two sources cannot be read yet. Each has one line with the word `pending` as licence:
+
+- the Go modules and the Go runtime that are linked into xkmsd
+- the packages of the Linux images
+
+A pin that fails the check, a recipe without one readable `LICENSE` line, an entry without a licence and a source without
+an entry are errors. The script then prints all errors and no list, and exits 1.
+
+The inventory does not say whether a licence is allowed.
+
+## The check
+
+`make licence-check` compares every entry of the inventory with [`docs/licence-allowlist`](../licence-allowlist). It works
+offline and needs only `python3`. [`scripts/licence-check.py`](../../scripts/licence-check.py) holds the rule.
+
+An entry passes when one of these is true:
+
+- Every identifier of its licence expression is on the list, as exact text. `OR` gives no choice, so both sides must be
+  on the list. For `WITH`, the licence and the exception identifier must both be on it.
+- An `except` line names the same dependency and the same licence expression.
+
+An entry in scope `environment` has no single licence and is not compared.
+
+The list has two kinds of lines. Lines that start with `#` are comments.
+
+| Line | Fields |
+|---|---|
+| `allow <identifier>` | One SPDX licence or exception identifier, after one space |
+| `except` | Six fields, with one tab before each: the dependency, the licence expression, the scope, where it is linked, the owner's approval and the reason |
+
+The check compares the dependency and the expression of an `except` line. The other four fields are a record for the
+reader. Each exception needs the owner's approval, and the list has none yet.
+
+These fail:
+
+- an identifier that is not on the list, also when it differs only in letter case
+- an identifier that starts with `LicenseRef-` and has no exception
+- an empty licence, an expression that does not parse, and the words `NONE`, `NOASSERTION`, `CLOSED` and `UNREAD`. No line
+  of the list can admit one of these words
+- a source that is still `pending`
+- an exception that matches no entry
+- a line of the list with an unknown word, a missing, extra or empty field, or a second line for the same thing
+- a missing list
+- an inventory that fails or prints nothing. A pin without a row and a row read at another value are such failures
+
+The check prints all failures and then exits 1. Each entry that fails is one line with its name, version, licence, scope,
+source and reason. The lines are sorted, with one tab between the columns.
+
+This repository does not pass the check yet: two sources are `pending`, and some licences are not on the list. No CI job
+runs the check yet, and `make lint` does not run it.
 
 ## What the table leaves out
 

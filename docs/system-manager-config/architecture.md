@@ -131,8 +131,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - Only the owner of an M7 or System Manager resource holds power, clock, CPU, pin, reset or performance rights on it
   (the M7's power domain, clocks, CPU and watchdog clock; the PMIC I2C pins; the M7's pins).
 - In a production configuration AP-NS does not own the debug-port pins (`PIN_DAP_*`), since it could remux them;
-  they go to the System Manager or stay unowned. A development configuration may leave them with Linux. The pinned
-  file's owner of these pins is not yet checked (proposed, pending owner question 289).
+  they go to the System Manager or stay unowned. A development configuration may leave them with Linux. Row
+  `debug-port-pin-ownership` of [SPEC.md](../SPEC.md) holds this rule and its build check.
 - AP-NS holds no voltage-protocol grant, and cannot move the trip points of, or switch off, a sensor the M7 watches
   (*proposed*).
 - No agent holds a base-protocol grant over another agent.

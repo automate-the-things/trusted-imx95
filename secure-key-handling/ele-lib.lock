@@ -1,7 +1,7 @@
 # secure-key-handling/ele-lib.lock: the pinned source of NXP's public
 # secure-enclave user library, read by scripts/ele-lib-build.sh. Documented in
-# docs/secure-key-handling/client.md. PROVISIONAL: the Linux A55 side as the
-# caller of the HSM API is a default pending the owner (architecture.md).
+# docs/secure-key-handling/client.md. The Linux side on the Cortex-A55 calls the
+# HSM API (docs/SPEC.md, the secure-key-handling row).
 #
 # The library behaviour the client relies on, with file:line in this pinned
 # tree, is the contract table in docs/secure-key-handling/client.md.

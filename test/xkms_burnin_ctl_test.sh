@@ -201,7 +201,8 @@ FAKE_SSH_FAIL_ON="cat >" run cert save id "$tmp/work/u.crt"
 ok "failed upload exits non-zero" [ "$RC" != 0 ]
 ok "failed upload says so" has "$tmp/err" "cannot upload"
 ok "failed upload still sends the cleanup" has "$FAKE_SSH_LOG" "rm -rf '/tmp/xkms-burnin."
-rd=$(grep -o "rm -rf '/tmp/xkms-burnin\.[A-Za-z0-9]*" "$FAKE_SSH_LOG" | head -n 1)
+rd=$(grep -o "rm -rf '/tmp/xkms-burnin\.[A-Za-z0-9]*" "$FAKE_SSH_LOG")
+rd=${rd%%$'\n'*}
 rd=${rd#"rm -rf '"}
 # shellcheck disable=SC2016 # the inner script expands its own $1
 ok "failed upload removes the temp dir" bash -c '[ -n "$1" ] && [ ! -e "$1" ]' _ "$rd"

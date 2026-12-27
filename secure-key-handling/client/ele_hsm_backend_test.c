@@ -708,7 +708,8 @@ static void nonce_order(void)
 
 /* Fail closed: through the shipped backend no generate or delete
  * returns success or reports ELE_ROLLBACK_PROTECTED, for any vendor return code,
- * before and after the started marker. */
+ * before and after the started marker. Which evidence of the acknowledgement
+ * can count later is open: Q1 of docs/plans/380.md. */
 static void fail_closed_default(void)
 {
 	static const uint32_t codes[] = { HSM_NO_ERROR, HSM_KEY_STORE_COUNTER, HSM_NVM_ERROR, HSM_GENERAL_ERROR,

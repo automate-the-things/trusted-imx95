@@ -2,7 +2,8 @@
 """scripts/pin-licences.py: every pinned dependency has one reviewed licence row.
 
 Reads the pins from the lock files, the requirements files, the tool pins, the
-Dockerfile and the workflows, and joins them with sbom/pin-licences.txt.
+Dockerfile, the workflows, the xkmsd recipe and the build host script, and joins
+them with sbom/pin-licences.txt.
 Offline, standard library only. docs/sbom/README.md.
 
 Usage: pin-licences.py --check | --list [<tree root>]
@@ -19,6 +20,8 @@ TOOL_PINS = "scripts/tool-pins.sh"
 WORKFLOWS = ".github/workflows"
 MANIFEST = "platform-image/manifest.lock"
 REQUIREMENTS = ("scripts/ahab/requirements.txt", "scripts/ahab/build-requirements.txt")
+XKMSD = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
+HOSTTOOLS = "scripts/platform-image-hosttools.sh"
 
 FIELDS = ("key", "component", "value", "licence", "path", "scope", "artifact")
 SCOPES = ("shipped", "build", "test", "environment")
@@ -79,19 +82,95 @@ PARTS = {
 REPEATABLE = {"m7_sha256", "ele_container_sha256"}
 OPTIONAL = {"m7_sha256"}
 
+# NAMED: for each file that is no list of pins, its pins with the assignments that make up the value.
+NAMED = {
+    XKMSD: {
+        "SRCREV": ("XKMS_TAG", "SRCREV"),
+        "XKMS_GO_VERSION": ("XKMS_GO_VERSION", "SRC_URI[go.sha256sum]"),
+    },
+    HOSTTOOLS: {"version": ("version", "sha256")},
+}
+# The assignments whose value must be a digest or a commit.
+HEX_VALUE = {
+    "SRCREV": re.compile(r"[0-9a-f]{40}"),
+    "SRC_URI[go.sha256sum]": re.compile(r"[0-9a-f]{64}"),
+    "sha256": re.compile(r"[0-9a-f]{64}"),
+}
+SHELL_DEFAULT = re.compile(r"\$\{\w+:-([^{}]*)\}")
+
 # Tool pins that are no pin here: the base images are read from the Dockerfile,
 # the snapshot is a date and the last two are lists of tool names.
 TOOL_NO_PIN = {"ALPINE_VERSION", "SW_PYTHON_VERSION", "SW_DEBIAN_SNAPSHOT", "PINNED_TOOLS", "SOURCE_TOOLS"}
 TOOL_SUFFIX = re.compile(r"(.+)_(REPO|URL|SHA256|HOLD|DIGEST|COMMIT|SUM)")
 LAYER_SUFFIX = re.compile(r"(layer_.+)_(repo|path|ref)")
 ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)")
-WHEEL = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^@\s]+)@sha256:[0-9a-f]{64}")
+WHEEL = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^@\s]+)@sha256:([0-9a-f]{64})")
 REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)(?:\s*;[^\\]*)?\s*\\?")
 HASH_LINE = re.compile(r"\s+--hash=sha256:[0-9a-f]{64}\s*\\?")
 USES = re.compile(r"\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(?:#.*)?")
 IMAGE_ARG = re.compile(r"ARG\s+(\w+_IMAGE)=(\S+)\s*", re.IGNORECASE)
 FROM = re.compile(r"FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*", re.IGNORECASE)
 EXPRESSION = re.compile(r"[A-Za-z0-9.+() -]+")
+
+# BitBake: an assignment, the start of a shell or python function, and the start of a python def.
+RECIPE_ASSIGN = re.compile(
+    r"(?:export\s+)?(?P<var>[A-Za-z0-9_${}/.+~-]+?)(?P<override>(?::[A-Za-z0-9_${}/.+~-]+)*)"
+    r"(?:\[(?P<flag>[^\]]+)\])?\s*(?P<operator>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*(?P<value>.*)"
+)
+RECIPE_FUNCTION = re.compile(r"(?:(?:python|fakeroot)\s+)*[A-Za-z0-9_${}.:+-]*\s*\(\s*\)\s*\{")
+RECIPE_DEF = re.compile(r"def\s+\w+.*:")
+RECIPE_UNSET = re.compile(r"unset\s+(\S+)")
+
+
+def recipe_statements(lines):
+    """The logical lines of a recipe, without comments and without the bodies of functions."""
+    statements, buffer, function, define = [], "", False, False
+    for line in (raw.rstrip() for raw in lines):
+        if function:
+            function = line != "}"
+            continue
+        if define and (not line or line[0] in " \t#"):
+            continue
+        define = False
+        buffer += line.removesuffix("\\")
+        if line.endswith("\\"):
+            continue
+        line, buffer = buffer, ""
+        if RECIPE_FUNCTION.fullmatch(line):
+            function = True
+        elif RECIPE_DEF.fullmatch(line):
+            define = True
+        elif line.strip() and not line.lstrip().startswith("#"):
+            statements.append(line.strip())
+    if buffer.strip():
+        statements.append(buffer.strip())
+    return statements
+
+
+def recipe_values(lines, name):
+    """The values that a recipe assigns to a variable or to <variable>[<flag>], and the first line that leaves
+    the value open: one with an override, an operator other than = and :=, a ${...} name, or an unset."""
+    wanted, _, flag = name.rstrip("]").partition("[")
+    values, unclear = [], ""
+    for line in recipe_statements(lines):
+        unset = RECIPE_UNSET.fullmatch(line)
+        match = RECIPE_ASSIGN.fullmatch(line)
+        if unset:
+            target = unset[1]
+            variable = re.split(r"[:\[]", target)[0]
+            open_value = "${" in variable or (variable == wanted and ("[" not in target or target == name))
+        elif match:
+            named = match["var"] == wanted and (match["flag"] or "") == flag
+            if named:
+                values.append(match["value"])
+            open_value = "${" in match["var"] or (
+                named and (bool(match["override"]) or match["operator"] not in ("=", ":="))
+            )
+        else:
+            continue
+        if open_value and not unclear:
+            unclear = line
+    return values, unclear
 
 
 class Pins:
@@ -185,7 +264,7 @@ def read_wheels(pins, source, values):
     for value in values:
         match = WHEEL.fullmatch(value)
         if match:
-            pins.add(source, f"PYWHEEL {match[1].lower()}", match[2])
+            pins.add(source, f"PYWHEEL {match[1].lower()}", f"{match[2]} {match[3]}")
         else:
             pins.error(source, "PYWHEEL", f"not <name>==<version>@sha256:<digest>: {value}")
 
@@ -266,11 +345,47 @@ def read_actions(pins):
                 pins.error(source, action, f"pinned at {ref}, and at {seen[action][0]} in {seen[action][1]}")
 
 
+def read_named(pins, source):
+    """The pins of a file that is no list of pins: only the assignments NAMED gives are read."""
+    lines = pins.lines(source)
+    if not lines:
+        return
+    found = {}
+    for name in dict.fromkeys(name for names in NAMED[source].values() for name in names):
+        if source.endswith(".bb"):
+            values, unclear = recipe_values([line for _, line in lines], name)
+        else:
+            assign = re.compile(r"\s*(?:(?:export|readonly|local|declare)\s+)?" + re.escape(name) + r"\+?=\s*(.*?)\s*")
+            values, unclear = [match[1] for _, line in lines if (match := assign.fullmatch(line))], ""
+        if len(values) > 1:
+            pins.error(source, name, "set twice")
+            continue
+        if unclear:
+            pins.error(source, name, f"the value cannot be read because of the line: {unclear}")
+            continue
+        if not values:
+            pins.error(source, name, "the assignment is missing")
+            continue
+        value = values[0].strip("'\"")
+        default = SHELL_DEFAULT.fullmatch(value)
+        value = default[1] if default else value
+        if name in HEX_VALUE and not HEX_VALUE[name].fullmatch(value):
+            pins.error(source, name, f"not a full lower-case digest or commit: {value!r}")
+        elif not value or re.search(r"[\s$]", value):
+            pins.error(source, name, f"not a plain value: {value!r}")
+        else:
+            found[name] = value
+    for key, names in NAMED[source].items():
+        if all(name in found for name in names):
+            pins.add(source, key, " ".join(found[name] for name in names))
+
+
 def read_pins(root):
     """Every pin of the tree: a Pins object with {"<source file>:<key>": value} and the errors."""
     pins = Pins(root)
     readers = [(source, lambda s=source: read_lock(pins, s)) for source in LOCKS]
     readers += [(source, lambda s=source: read_requirements(pins, s)) for source in REQUIREMENTS]
+    readers += [(source, lambda s=source: read_named(pins, s)) for source in NAMED]
     readers += [
         (TOOL_PINS, lambda: read_tools(pins)),
         (DOCKERFILE, lambda: read_images(pins)),
