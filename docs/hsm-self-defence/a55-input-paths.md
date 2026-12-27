@@ -224,4 +224,4 @@ other text, a number included, is `malformed`.
   `run/hsd-a55/case-switch`, the file the collector writes from `gpioget`; the record
   keeps the raw level.
 - SM reset reason: arrives through the kernel log path; the line shape matches the
-  documented grammar apart from the capitalised boot kind.
+  documented grammar, which takes the kind in any ASCII case.
