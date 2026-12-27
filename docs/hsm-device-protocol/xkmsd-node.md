@@ -76,7 +76,7 @@ For the owner, or for this repository:
 6. The form of enforced runtime integrity (R9; threat model TH17). The IMA log is in the image and only measures.
 7. The 10 GbE card: its availability and documentation, and the DMA protection its port needs.
 
-The SE051 is not part of this design: it stays unused and holds no key ([architecture.md](../secure-key-handling/architecture.md#the-se051-secure-element)).
+The SE051 is not part of this design, which leaves it unused and puts no key in it. Its role is an open question for the owner ([architecture.md](../secure-key-handling/architecture.md#the-se051-secure-element)).
 
 What the board itself must confirm (the enclave node of question 5, the port paths, the access rule and the listener posture) is the read-only and RAM-only list in [board-validation.md](board-validation.md).
 
