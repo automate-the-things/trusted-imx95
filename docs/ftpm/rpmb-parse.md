@@ -1,6 +1,6 @@
 # ftpm — the image parse under `rpmb`
 
-> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-23
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-27
 
 How the image parse takes the NV selector. The configuration is [build.md](build.md); the design is
 [README.md](README.md), which also lists [what is not decided](README.md#open-questions-for-the-owner). The variables
