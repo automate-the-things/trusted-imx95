@@ -10,6 +10,7 @@ SCRIPT="$ROOT/scripts/licence-inventory.py"
 TABLE=sbom/pin-licences.txt
 XKMSD=platform-image/recipes-security/xkmsd/xkmsd_git.bb
 GBE=platform-image/recipes-security/gbe-network/gbe-network.bb
+FTPM=platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb
 HOSTTOOLS=scripts/platform-image-hosttools.sh
 WORKFLOWS=.github/workflows
 SOURCES=(boot-container/inputs.lock secure-world/bsp.lock system-manager/sm.lock secure-key-handling/ele-lib.lock
@@ -105,8 +106,9 @@ has_line "an action is build" "actions/checkout$TAB" "${TAB}build$TAB$WORKFLOWS$
 has_line "the build tools are environment" "buildtools-extended$TAB" "$TAB-${TAB}environment$TAB$HOSTTOOLS$TAB-"
 has_line "xkmsd is listed once, as go-xkms" "go-xkms$TAB" "${TAB}AGPL-3.0-only${TAB}shipped$TAB$XKMSD${TAB}Linux image"
 expect "the xkmsd recipe has no line of its own" test "$(count_lines "xkmsd$TAB")" = 0
-has_line "a recipe with a version" "optee-ftpm${TAB}4.10.0${TAB}BSD-2-Clause${TAB}shipped$TAB" "_4.10.0.bb${TAB}Linux image"
-has_line "a recipe without a version" "gbe-network$TAB-${TAB}AGPL-3.0-only${TAB}shipped" "$TAB$GBE${TAB}Linux image"
+has_line "a recipe with a version, linked into OP-TEE" "optee-ftpm${TAB}4.10.0${TAB}BSD-2-Clause${TAB}shipped" \
+	"$TAB$FTPM${TAB}OP-TEE BL32"
+has_line "a recipe without a version, in the Linux image" "gbe-network$TAB-${TAB}AGPL-3.0-only${TAB}shipped" "$TAB$GBE${TAB}Linux image"
 has_line "equal pins of three files give one line" "meta-imx$TAB" \
 	"${TAB}build${TAB}boot-container/inputs.lock,platform-image/manifest.lock,secure-world/bsp.lock$TAB-"
 expect "two lines are pending" test "$(count_lines "" "${TAB}pending$TAB")" = 2
@@ -141,6 +143,14 @@ refuses "a second LICENSE" "$GBE: LICENSE is set more than once"
 fresh
 swap "$XKMSD" 'LICENSE = "AGPL-3.0-only"' 'LICENSE = "MIT"'
 refuses "an xkmsd LICENSE that differs from its row" "$XKMSD: LICENSE is MIT, but the row $XKMSD:SRCREV says AGPL-3.0-only"
+fresh
+printf 'do_install[noexec] = "1"\n' >>"$T/$GBE"
+refuses "a recipe that installs nothing and has no named artifact" "$GBE: sets do_install[noexec]"
+for f in "$FTPM" "$IMAGES/trusted-imx95-image.bb" "$IMAGES/trusted-imx95-image-debug.bb"; do
+	fresh
+	mv "${T:?}/${f:?}" "${T:?}/${f%/*}/renamed.bb" </dev/null
+	refuses "a named recipe that is renamed: ${f##*/}" "$f: named in licence-inventory.py, but there is no such recipe"
+done
 fresh
 for f in "${RECIPES[@]}"; do [ "$f" = "$XKMSD" ] || rm -f "${T:?}/${f:?}"; done
 refuses "no recipe" "platform-image/recipes-*/**/*.bb: yields no entry"

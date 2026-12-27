@@ -117,8 +117,10 @@ The sources are:
 - **The pins.** Every row of the table, after the check above has passed. Pins of several files that agree in every other
   column are one line. A package that one file pins by version and another by version and digest has two lines.
 - **The recipes of this repository**, `platform-image/recipes-*/**/*.bb`. The name and version come from the file name, the
-  licence from the `LICENSE` line. The column for the artifact says `Linux image` for each of them; it does not say which
-  image installs the recipe. xkmsd is listed as the pin go-xkms, and its `LICENSE` must equal the licence of that row.
+  licence from the `LICENSE` line. The column for the artifact says `Linux image`, but not which image installs the
+  recipe. For `optee-ftpm` it says `OP-TEE BL32`: optee-os links that trusted application into its own binary. A recipe
+  that sets `do_install[noexec]` and has no artifact named in the script is an error, and so is a recipe that the script
+  names and the tree does not have. xkmsd is listed as the pin go-xkms, and its `LICENSE` must equal the licence of that row.
   The two image recipes are left out: they install no code of their own.
 
 Two sources cannot be read yet. Each has one line with the word `pending` as licence:

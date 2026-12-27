@@ -33,11 +33,15 @@ IMAGE_RECIPES = (
     "platform-image/recipes-core/images/trusted-imx95-image.bb",
     "platform-image/recipes-core/images/trusted-imx95-image-debug.bb",
 )
+# This recipe installs nothing in an image: optee-os links what it deploys into its own binary.
+OTHER_ARTIFACTS = {"platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb": "OP-TEE BL32"}
 # The recipe that is listed through its pin, and the key of that pin.
 PINNED_RECIPE = pin_licences.XKMSD
 PINNED_KEY = f"{PINNED_RECIPE}:SRCREV"
 # Any assignment to LICENSE, also one for a single package or with an operator such as :append.
 LICENSE = re.compile(r"LICENSE(?::[^\s=]+)?\s*(?:\?\?|[?:+.])?=\s*(.*?)\s*")
+# BitBake skips the task for any value of the flag that is not empty.
+NO_INSTALL = re.compile(r"do_install\[noexec\]\s*(?:\?\?|[?:+.])?=")
 QUOTED = re.compile(r"\"([^\"]*)\"|'([^']*)'")
 
 # The licence column of a source that the inventory cannot read yet.
@@ -82,13 +86,8 @@ def pin_entries(root):
     return entries, (rows.get(PINNED_KEY) or {}).get("licence"), errors
 
 
-def recipe_licence(root, source):
-    """The licence a recipe states, and what is wrong with it."""
-    try:
-        with open(os.path.join(root, source), encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except (OSError, UnicodeDecodeError) as err:
-        return "", f"cannot be read: {getattr(err, 'strerror', None) or err}"
+def recipe_licence(lines):
+    """The licence that the lines of a recipe state, and what is wrong with it."""
     values = [match[1] for line in lines if (match := LICENSE.fullmatch(line))]
     if len(values) != 1:
         return "", "LICENSE is set more than once" if values else "no LICENSE line"
@@ -102,10 +101,19 @@ def recipe_licence(root, source):
 def recipe_entries(root, pinned_licence):
     """The entries of the own recipes, and the errors."""
     entries, errors = [], []
-    for source in sorted(glob.glob(RECIPES, root_dir=root, recursive=True)):
+    recipes = sorted(glob.glob(RECIPES, root_dir=root, recursive=True))
+    for source in recipes:
         if source in IMAGE_RECIPES:
             continue
-        licence, error = recipe_licence(root, source)
+        try:
+            with open(os.path.join(root, source), encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except (OSError, UnicodeDecodeError) as err:
+            errors.append(f"{source}: cannot be read: {getattr(err, 'strerror', None) or err}")
+            continue
+        if source not in OTHER_ARTIFACTS and any(NO_INSTALL.match(line) for line in lines):
+            errors.append(f"{source}: sets do_install[noexec], and OTHER_ARTIFACTS does not name its artifact")
+        licence, error = recipe_licence(lines)
         if error:
             errors.append(f"{source}: {error}")
         elif source == PINNED_RECIPE:
@@ -113,9 +121,13 @@ def recipe_entries(root, pinned_licence):
                 errors.append(f"{source}: LICENSE is {licence}, but the row {PINNED_KEY} says {pinned_licence}")
         else:
             name, _, version = os.path.basename(source)[: -len(".bb")].partition("_")
-            entries.append(Entry(name, version or "-", licence, "shipped", source, LINUX_IMAGE))
+            artifact = OTHER_ARTIFACTS.get(source, LINUX_IMAGE)
+            entries.append(Entry(name, version or "-", licence, "shipped", source, artifact))
     if not entries and not errors:
         errors.append(f"{RECIPES}: yields no entry")
+    for source in (*IMAGE_RECIPES, *OTHER_ARTIFACTS):
+        if source not in recipes:
+            errors.append(f"{source}: named in licence-inventory.py, but there is no such recipe")
     return entries, errors
 
 
