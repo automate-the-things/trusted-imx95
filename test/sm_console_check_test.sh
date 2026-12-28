@@ -10,7 +10,7 @@ shopt -s lastpipe
 
 T=$TMP_ROOT
 CHK=$ROOT/scripts/sm-console-check.py
-unset SM_CONSOLE_STEP SM_CONSOLE_CAPTURE SM_CONSOLE_IMAGE_OUT SM_CONSOLE_PROOF
+unset SM_CONSOLE_STEP SM_CONSOLE_CAPTURE SM_CONSOLE_IMAGE_OUT SM_CONSOLE_PROOF SM_CONSOLE_TRANSCRIPT SM_CONSOLE_CONFIG
 BEFORE=$(git -C "$ROOT" status --porcelain) || fail "git status of the work tree"
 
 # --- copies of the scripts ----------------------------------------------------
@@ -405,6 +405,199 @@ capture noboot b6 ram </dev/null
 real b6 --proof "$T/proof"
 unknown "b6 without a boot in the Cortex-A55 log" "UNKNOWN b6-no-monitor: ap-console.log holds no"
 
+# --- step b2 ----------------------------------------------------------------------
+
+STEP=b2
+LIST=$ROOT/system-manager/monitor-readonly-commands.txt
+scripts_copy "$T/mon"
+mkdir -p "$T/mon/system-manager" "$T/mon/out/system-manager/pd-map"
+cp "$LIST" "$ROOT/system-manager/sm.lock" "$T/mon/system-manager/"
+MAP=$T/mon/out/system-manager/pd-map
+cp "$ROOT/system-manager/power-domains.txt" "$MAP/"
+printf '%s\n' 'PD_M7 start=1, stop=2' 'M7P OWNER' >"$MAP/m7-grants.txt"
+printf '%s\n' 'A55C0 OWNER' 'A55C1 OWNER' 'A55C2 OWNER' 'A55C3 OWNER' 'A55C4 OWNER' 'A55C5 OWNER' 'A55P OWNER' \
+	>"$MAP/ap-s-grants.txt"
+
+# A made-up configuration that both reference checkers accept.
+cat >"$T/unit.cfg" <<'EOF'
+OWNER: perm=sec_rw, api=all
+M7P: PD_M7
+A55P: PD_A55P
+ISP: PD_CAMERA
+DC: PD_DISPLAY
+GPU: PD_GPU
+USB1: PD_HSIO_TOP
+NETC0: PD_NETC
+NPU: PD_NPU
+VPU: PD_VPU
+LM0 name="SM", rpc=none, did=2, safe=feenv
+WDOG1 OWNER
+WDOG2 OWNER
+FAULT_SW3 OWNER, reaction=grp_reset
+FAULT_SW4 OWNER, reaction=sys_reset
+FAULT_DRAM OWNER, reaction=sys_reset
+FAULT_MAIN_NOC OWNER, reaction=sys_reset
+FAULT_MEGA_NOC OWNER, reaction=sys_reset
+FAULT_CENTRAL_NOC OWNER, reaction=sys_reset
+LM1 name="M7", rpc=scmi, boot=2, did=4, safe=seenv
+PD_M7 start=1, stop=2
+WDOG5 OWNER
+FAULT_M7_LOCKUP OWNER, reaction=sys_reset
+FAULT_M7_RESET OWNER, reaction=sys_reset
+FAULT_SW0 OWNER, reaction=fusa
+FAULT_SW1 OWNER, reaction=sys_reset
+FAULT_WDOG5 OWNER, reaction=sys_reset
+SCMI_AGENT0 name="M7"
+M7P OWNER
+LM2 name="AP", rpc=scmi, boot=3, did=3, default
+PD_A55P start=2, stop=8
+PD_A55C0 stop=7
+PD_A55C1 stop=6
+PD_A55C2 stop=5
+PD_A55C3 stop=4
+PD_A55C4 stop=3
+PD_A55C5 stop=2
+WDOG3 OWNER
+WDOG4 OWNER
+FAULT_SW2 OWNER, reaction=lm_reset
+FAULT_WDOG3 OWNER, reaction=lm_reset
+FAULT_WDOG4 OWNER, reaction=lm_reset
+SCMI_AGENT1 name="AP-S", secure
+A55P OWNER
+SCMI_AGENT2 name="AP-NS"
+ISP OWNER
+DC OWNER
+GPU OWNER
+USB1 OWNER
+NETC0 OWNER
+NPU OWNER
+VPU OWNER
+EOF
+
+# The committed list, read here without the script's own reader.
+listed=()
+bad=
+while IFS= read -r line; do
+	case "$line" in '' | '#'*) continue ;; esac
+	listed+=("${line%% | *}")
+	[[ $line =~ ^[^\|]+\ \|\ [A-Za-z0-9_./-]+:[0-9]+-[0-9]+ ]] || bad+="no source: $line; "
+	case "${line%% *}" in
+	*.w | clock.reset | ctrl.action | ctrl.notify | md.b | mm.b | fuse.r | sfuse.r) bad+="never listed: $line; " ;;
+	esac
+done <"$LIST"
+expect "the committed list holds a command" [ "${#listed[@]}" -gt 0 ]
+if [ -z "$bad" ]; then pass "every listed command has a source and may be listed"; else fail "the committed list" "$bad"; fi
+
+# The form of the monitor: a prompt, the echo of the command, its answer.
+typed=
+for command in "${listed[@]}"; do
+	typed+=$'\r\n>$ '"$command"$'\r\r\n'
+	case "$command" in
+	'lm info') typed+=$'000: SM = on\r\n001: M7 = off, err = -5\r\n002: AP = on (default)\r\n' ;;
+	*) fail "the test has no answer for a listed command" "$command" ;;
+	esac
+done
+typed+=$'\r\n>$ '
+printf '%s' "$typed" >"$T/typed.log"
+proof monitor
+MONITOR=$C
+
+# monitor [argument]...: step b2 of the copy.
+monitor() { run python3 -I "$T/mon/scripts/sm-console-check.py" --capture "$C" --step b2 "$@"; }
+# typed <text>: step b2 on that transcript.
+typed() {
+	printf '%s' "$1" >"$T/case.log"
+	monitor --transcript "$T/case.log" --config "$T/unit.cfg"
+}
+# swap <name> <old> <new> <check>...: the good transcript with one text replaced, UNKNOWN.
+swap() {
+	local text=${typed/"$2"/"$3"}
+	[ "$text" != "$typed" ] || fail "$1: the transcript holds the text"
+	typed "$text"
+	unknown "$1" "${@:4}"
+}
+
+monitor --transcript "$T/typed.log" --config "$T/unit.cfg"
+unknown "a transcript of the list passes each check a listed command answers" "PASS capture: " \
+	"PASS fuses-unchanged: " "PASS b2-monitor: " "PASS b2-reference: " "PASS b2-commands: " "PASS b2-lm-list: 3 LMs" \
+	"UNKNOWN b2-fault-reactions: no command of system-manager/monitor-readonly-commands.txt prints" \
+	"UNKNOWN b2-pd-owners: no command of system-manager/monitor-readonly-commands.txt prints"
+
+swap "a changed character in an echo" '>$ lm info' '>$ lm inf0' "UNKNOWN b2-commands: a command line that is not" \
+	"UNKNOWN b2-lm-list: the transcript holds no"
+swap "another case in an echo" '>$ lm' '>$ LM' "UNKNOWN b2-commands: a command line that is not"
+swap "a space after the command" 'lm info' 'lm info ' "UNKNOWN b2-commands: a command line that is not"
+swap "a corrected typing error" 'lm info' $'lm inn\b \bfo' "UNKNOWN b2-commands: a command line that is not"
+swap "a damaged prompt" '>$ lm' '>S lm' "UNKNOWN b2-commands: the transcript holds no command line"
+swap "a changed character in an answer" 'SM = on' 'SM = 0n' "PASS b2-commands: " "UNKNOWN b2-lm-list: a line of the answer"
+swap "a damaged byte in an answer" 'M7 =' $'M\377 =' "UNKNOWN b2-commands: the transcript is not clean" \
+	"UNKNOWN b2-lm-list: a line of the answer"
+swap "a lost line in an answer" $'001: M7 = off, err = -5\r\n' '' "UNKNOWN b2-lm-list: a line of the answer"
+swap "a lost end of an answer" $'002: AP = on (default)\r\n' '' "UNKNOWN b2-lm-list: the answer of 'lm info' does not have"
+swap "a lost LM in an answer that parses" $'on\r\n001: M7 = off, err = -5\r\n002: AP = on (default)' 'on (default)' \
+	"UNKNOWN b2-lm-list: an answer of 'lm info' has fewer than the 3 LMs"
+typed "${typed%$'\r\n>$ '}"
+unknown "an answer cut short" "PASS b2-commands: " "UNKNOWN b2-lm-list: the answer of 'lm info' is cut short"
+typed "$typed"$'\r\r\n\r\n>$ '
+unknown "an empty command line" "UNKNOWN b2-commands: a command line that is not"
+typed "$typed"$'lm'
+unknown "a last command line that is cut short" "UNKNOWN b2-commands: a command line that is not"
+typed $'S power.w 1\r\n'"$typed"
+unknown "a never-listed command after a damaged prompt" "UNKNOWN b2-commands: a prompt or a command outside"
+typed 'nothing typed'
+unknown "no command line" "UNKNOWN b2-commands: the transcript holds no command line"
+
+for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fuse.r 0'; do
+	typed "$typed$command"$'\r\r\n\r\n>$ '
+	failed "the typed command '$command'" "FAIL b2-commands: a command that is never listed: "
+done
+typed "${typed/M7 =/M4 =}"
+failed "an LM name that differs" "FAIL b2-lm-list: not the LMs of --config: LM1 is 'M4'"
+typed "${typed/$' (default)\r\n'/$' (default)\r\n003: XX = off\r\n'}"
+failed "an LM too many" "FAIL b2-lm-list: not the LMs of --config: LM3 is 'XX'"
+
+# reference <name> <text>...: no comparison is made without the reference.
+reference() {
+	unknown "$1" "UNKNOWN b2-reference: " "UNKNOWN b2-lm-list: the b2-reference line is not PASS" \
+		"UNKNOWN b2-fault-reactions: the b2-reference" "UNKNOWN b2-pd-owners: the b2-reference" "${@:2}"
+}
+# config_case <old> <new>: the good transcript with a changed configuration.
+config_case() {
+	cp "$T/unit.cfg" "$T/case.cfg"
+	edit "$T/case.cfg" "$1" "$2"
+	monitor --transcript "$T/typed.log" --config "$T/case.cfg"
+}
+config_case 'FAULT_M7_LOCKUP OWNER, reaction=sys_reset' 'FAULT_M7_LOCKUP OWNER, reaction=lm_reset'
+reference "a configuration that fails the strict fault-posture check" "sm-fault-posture-check.py exit 1"
+config_case $'NPU OWNER\n' ''
+reference "a configuration with another power-domain owner" "sm-pd-map-check.sh exit 1"
+monitor --transcript "$T/typed.log"
+reference "no --config" "UNKNOWN b2-reference: no --config" "PASS b2-commands: "
+monitor --transcript "$T/typed.log" --config "$T"
+reference "a --config that is not a file" "--config is not a regular file"
+monitor --config "$T/unit.cfg"
+unknown "no --transcript" "PASS b2-reference: " "UNKNOWN b2-commands: no --transcript" "UNKNOWN b2-lm-list: no --transcript"
+mv "${MAP:?}/power-domains.txt" "${MAP:?}/kept"
+monitor --transcript "$T/typed.log" --config "$T/unit.cfg"
+reference "no map copy of a build" "make system-manager"
+mv "${MAP:?}/kept" "${MAP:?}/power-domains.txt"
+again monitor-quiet
+echo 'nothing here' >"$C/sm-console.log"
+typed "$typed"
+unknown "a capture without a monitor string" "UNKNOWN b2-monitor: sm-console.log holds no monitor string"
+
+C=$MONITOR
+# list_case <name> <list line> <text>...: the list of the copy holds this line instead.
+list_case() {
+	printf '%s\n' "$2" >"$T/mon/system-manager/${LIST##*/}"
+	typed "$typed"
+	unknown "$1" "${@:3}"
+}
+list_case "a never-listed command on the list" 'fuse.r | a/b.c:1-2' "UNKNOWN b2-commands: " "holds a command that is never listed"
+list_case "a list line without a source" 'lm info' "UNKNOWN b2-commands: " "without a command and its source"
+list_case "a list without the command of the LM list" 'help | a/b.c:1-2' "UNKNOWN b2-commands: a command line that is not" \
+	"UNKNOWN b2-lm-list: 'lm info' is not on the list"
+
 # --- the names loaded from the other scripts ----------------------------------------
 
 expect "BL31_RE is loaded" [ "$(table "$CHK" 'type(m.bl31_re()).__name__')" = Pattern ]
@@ -461,7 +654,7 @@ check "the directory it wrote passes with them" 0 "SUMMARY sm-console b1: PASS"
 # --- arguments and the make target --------------------------------------------------
 
 C=$GOOD
-judge b2
+judge b3
 check "a step the script does not judge" 2 "invalid choice"
 run python3 -I "$CHK" --step b1
 check "no --capture" 2 "--capture"
@@ -479,6 +672,11 @@ run env SM_CONSOLE_STEP=b1 SM_CONSOLE_CAPTURE="$GOOD" SM_CONSOLE_IMAGE_OUT="$T/o
 expect_out "make hands on SM_CONSOLE_IMAGE_OUT" "PASS b1-linux: " && pass "make hands on SM_CONSOLE_IMAGE_OUT"
 run env SM_CONSOLE_STEP=b6 SM_CONSOLE_CAPTURE="$QUIET" SM_CONSOLE_PROOF="$T/proof" "${make_it[@]}"
 check "make hands on SM_CONSOLE_PROOF" 0 "SUMMARY sm-console b6: PASS"
+run env SM_CONSOLE_STEP=b2 SM_CONSOLE_CAPTURE="$MONITOR" SM_CONSOLE_TRANSCRIPT="$T/typed.log" "${make_it[@]}"
+check "make hands on SM_CONSOLE_TRANSCRIPT" 2 "PASS b2-commands: " "UNKNOWN b2-reference: no --config"
+run env SM_CONSOLE_STEP=b2 SM_CONSOLE_CAPTURE="$MONITOR" SM_CONSOLE_CONFIG="$T/no-such.cfg" "${make_it[@]}"
+check "make hands on SM_CONSOLE_CONFIG" 2 "UNKNOWN b2-commands: no --transcript" \
+	"UNKNOWN b2-reference: --config: No such file"
 
 # The scratch copies run the same code, and no other test writes there.
 CACHES=$(find "$T" -name __pycache__)

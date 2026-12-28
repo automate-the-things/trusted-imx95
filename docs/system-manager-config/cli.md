@@ -13,7 +13,7 @@ record the board's two serial consoles and judge the record: arguments, flags, e
 | [`make sm-toolchain-check`](#make-sm-toolchain-check) | The same build in the devcontainer image, plus toolchain checks | yes |
 | [`make integration-test-system-manager-config`](#make-integration-test-system-manager-config) | Test the row end to end on a fake source tree | no |
 | [`make sm-console-capture`](#make-sm-console-capture) | Record the board's two serial consoles; receives only | no |
-| [`make sm-console-check`](#make-sm-console-check) | Judge such a record for board step B1, B4 or B6 | no |
+| [`make sm-console-check`](#make-sm-console-check) | Judge such a record for board step B1, B2, B4 or B6 | no |
 | [`scripts/sm-build.sh`](#scriptssm-buildsh) | The script behind `make system-manager` | yes, except `--check` |
 | [`scripts/sm-toolchain-check.sh`](#scriptssm-toolchain-checksh) | The script behind `make sm-toolchain-check` | yes |
 | [`scripts/sm-grants-check.sh`](#scriptssm-grants-checksh) | Compare an agent's grants with its allowlist; check the secure window | no |
@@ -63,6 +63,8 @@ Runs `scripts/sm-console-check.py` on the host; it opens no device.
 | `SM_CONSOLE_CAPTURE` | none, required | `--capture` |
 | `SM_CONSOLE_IMAGE_OUT` | not passed on | `--image-out` |
 | `SM_CONSOLE_PROOF` | not passed on | `--proof` |
+| `SM_CONSOLE_TRANSCRIPT` | not passed on | `--transcript` |
+| `SM_CONSOLE_CONFIG` | not passed on | `--config` |
 
 `make` exits 2 for every verdict but `PASS`, and for a usage error. The `SUMMARY` line tells them apart.
 
@@ -348,18 +350,21 @@ SM_CONSOLE_DEV=/dev/ttyUSB0 SM_AP_CONSOLE_DEV=/dev/ttyUSB1 SM_CONSOLE_SECONDS=12
 ### `scripts/sm-console-check.py`
 
 ```sh
-python3 -I scripts/sm-console-check.py --step <step> --capture <dir> [--image-out <dir>] [--proof <dir>]
+python3 -I scripts/sm-console-check.py --step <step> --capture <dir> [--image-out <dir>] [--proof <dir>] \
+  [--transcript <file>] [--config <file>]
 ```
 
-Judges one capture directory of `scripts/sm-console-capture.sh`. It reads files on the host, opens no device, reads no
-fuse and writes no file. It has judged no capture of a board. [board-steps.md](board-steps.md) says how a step is run.
+Judges one capture directory of `scripts/sm-console-capture.sh`. It reads files on the host, opens no device, sends no
+byte to a console, reads no fuse and writes no file. It has judged no capture of a board. [board-steps.md](board-steps.md) says how a step is run.
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `--step` | none, required | `b1`, `b4-wdog`, `b4-lockup` or `b6` |
+| `--step` | none, required | `b1`, `b2`, `b4-wdog`, `b4-lockup` or `b6` |
 | `--capture` | none, required | The capture directory, with `fuses-before.txt` and `fuses-after.txt` added |
 | `--image-out` | none | The image build's output directory. Step `b1` needs it; the other steps do not read it |
 | `--proof` | none | A capture directory of step `b2`. Step `b6` needs it; the other steps do not read it |
+| `--transcript` | none | The log of the terminal program in which a person typed the monitor commands. Step `b2` needs it; the other steps do not read it |
+| `--config` | none | The patched board file of a `make system-manager` build. Step `b2` needs it, and `out/system-manager/pd-map/` of that build; the other steps do not read it |
 
 It prints one line per check, `PASS`, `FAIL` or `UNKNOWN`, the check's name and a detail. `PASS` needs evidence that is
 in the record; a check that could not be made is `UNKNOWN`. A log is clean when it holds only tab, line feed, carriage
@@ -373,12 +378,22 @@ return, escape and the bytes 0x20 to 0x7e.
 | `b1-secure-world` | `b1` | `scripts/secure-world-bootlog-check.py` prints `PASS` for `bl31-version`, `optee-version` and `optee-driver` on the last boot, and the log is clean. The detail names the checks that script skipped | It prints a `FAIL` line |
 | `b1-linux` | `b1` | `scripts/platform-image-bootlog-check.py` passes on the last boot for the capture's route, and the log is clean | It fails |
 | `b1-ele-error`, `b1-v2x-error` | `b1` | No line names the component with an error word, and the log is clean | Such a line is in the last boot, or in a log with one boot or none |
+| `b2-monitor` | `b2` | The System Manager log of the capture holds a monitor string | never |
+| `b2-reference` | `b2` | `scripts/sm-fault-posture-check.py --strict` with `system-manager/sm.lock`, and `scripts/sm-pd-map-check.sh` with the map copy in `out/system-manager/pd-map/`, both exit 0 on `--config`. Otherwise the three lines after `b2-commands` are `UNKNOWN` | never |
+| `b2-commands` | `b2` | Every command line of the transcript is, byte for byte, a command of `system-manager/monitor-readonly-commands.txt`, and the transcript is clean and holds no escape | A command that is never listed is typed: one that ends in `.w`, or `clock.reset`, `ctrl.action`, `ctrl.notify`, `md.b`, `mm.b`, `fuse.r` or `sfuse.r` |
+| `b2-lm-list` | `b2` | Every answer of `lm info` parses in full and holds the LMs of `--config`, by number and name | An answer that parses holds another LM name, or an LM too many |
+| `b2-fault-reactions` | `b2` | never: no listed command prints the fault reactions | never |
+| `b2-pd-owners` | `b2` | never: no listed command prints the power-domain owners | never |
 | `b4-system-reset` | `b4-wdog`, `b4-lockup` | The log holds two boots or more, and the second gives the expected reset reason | The second gives another reason |
 | `b6-no-monitor` | `b6` | No monitor string on the System Manager console, its log is clean, the Cortex-A55 log holds a boot, and the proof shows a monitor string on the same device and rate. The device is named under `/dev/serial/by-id/` or `/dev/serial/by-path/` | A monitor string is found |
 
 The script has no expected reset reason and no word list for the ELE and the V2X yet: these values are not yet read
 from the pinned sources. Until they are, `b4-system-reset`, `b1-ele-error` and `b1-v2x-error` are `UNKNOWN`, and steps
-`b1`, `b4-wdog` and `b4-lockup` cannot pass.
+`b1`, `b4-wdog` and `b4-lockup` cannot pass. Step `b2` cannot pass either, because two of its checks are always `UNKNOWN`.
+
+In a transcript, a line that starts with the monitor's prompt `>$ ` is a command line, and the lines up to the next prompt
+are its answer. An answer with no prompt after it is cut short, and `b2-lm-list` is `UNKNOWN`. The script repairs no
+damaged character and guesses none.
 
 The last line is `SUMMARY sm-console <step>: <verdict>`: `FAIL` when a line is `FAIL`, else `UNKNOWN` when a line is
 `UNKNOWN`, else `PASS` for a `route=ram` capture and `OBSERVED` for a `route=media` one.
@@ -387,4 +402,6 @@ Exit codes: 0 `PASS`; 1 `FAIL` or `UNKNOWN`; 2 a usage error; 3 `OBSERVED`.
 
 ```sh
 SM_CONSOLE_STEP=b1 SM_CONSOLE_CAPTURE=/tmp/sm-b1 SM_CONSOLE_IMAGE_OUT=<image output directory> make sm-console-check
+SM_CONSOLE_STEP=b2 SM_CONSOLE_CAPTURE=/tmp/sm-b2 SM_CONSOLE_TRANSCRIPT=/tmp/sm-b2-typed.log \
+  SM_CONSOLE_CONFIG=out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg make sm-console-check
 ```
