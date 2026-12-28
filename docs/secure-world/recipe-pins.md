@@ -66,7 +66,7 @@ It also fails on another recipe put in a family recipe's place: a `PREFERRED_PRO
 `PREFERRED_PROVIDER_virtual/*` line whose value is not one of those recipes, a `PROVIDES` or `RPROVIDES` naming one, or a
 layer `.bb` with one of their names. Every other line of a family bbappend, and of the files it requires, is listed as
 `INFO`, so a reader sees what the layer does change (today the TF-A release set, and the storage,
-hardening and early-TA flags and the event log setting of OP-TEE, which is `off` by default) without the check judging
+hardening and early-TA flags and the event log setting of OP-TEE, which is `on`) without the check judging
 it. Shell task code is not read: a task that edits the fetched tree is listed as `INFO` only.
 
 `ftpm-srcrev` and `mstpm-srcrev` count, in an optee-ftpm bbappend (wildcards included) or a configuration file or class,
@@ -153,5 +153,5 @@ The script ran against a blobless clone of `https://github.com/nxp-imx/meta-imx.
 printed `SUMMARY bsp-recipe-pins: PASS` (exit 0). The `INFO` lines listed the release set this layer's `imx-atf` bbappend
 adds, the storage, hardening and early-TA flags its `optee-os` and `optee-os-tadevkit` bbappends add, and the two
 `SRCBRANCH` values (`lf_v2.14` for imx-atf, `lf-6.18.37_2.1.0` for OP-TEE). That run did not cover the OP-TEE event
-log setting, `TRUSTED_IMX95_OPTEE_EVENT_LOG`, `off` by default. The check also lists it as `INFO`, for both OP-TEE
+log setting, `TRUSTED_IMX95_OPTEE_EVENT_LOG`, now `on`. The check also lists it as `INFO`, for both OP-TEE
 recipes.

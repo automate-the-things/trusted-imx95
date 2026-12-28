@@ -36,7 +36,7 @@ in `make test`. They cover:
 - the System Manager grant: the secure window equals the one `DDR EXEC` line of `system-manager/ap-s-grants.txt`;
 - the boot container (`scripts/ahab/boot-image.yaml`): `tee.bin` is loaded and entered at `BL32_BASE`, and `bl31.bin`
   at `BL31_BASE`;
-- the fTPM NV selection, the OP-TEE hardening set and the TF-A release set read from `platform-image/`.
+- the fTPM NV selection, the OP-TEE hardening set, the event-log setting and the TF-A release set read from `platform-image/`.
 
 The output directory holds:
 
@@ -145,6 +145,7 @@ OP-TEE, set on each OP-TEE make:
 | `CFG_TA_MBEDTLS_SELF_TEST=n` | No mbedTLS self-test functions in the TA library. `mk/config.mk:774` defaults it to `y`, and `CFG_ENABLE_EMBEDDED_TESTS` does not turn it off |
 | `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated: the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration) |
 | `CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n` | The enclave ECC and RSA drivers off, in both NV selections: OP-TEE's own ECC and RSA code is used |
+| `CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000` | OP-TEE takes the event log of the boot at this address and hands it to the fTPM TA ([measured-boot.md](../ftpm/measured-boot.md#the-build-time-address-of-the-log)). From `TRUSTED_IMX95_OPTEE_EVENT_LOG`, which is `on`; `off` adds none of them |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA |
 | `CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee` | The PKCS#11 TA as an early TA too, so `tee.bin` carries both and neither depends on the root file system |
@@ -152,7 +153,8 @@ OP-TEE, set on each OP-TEE make:
 The fTPM TA is built against the TA dev kit of a first OP-TEE build with the same flags. The NV
 selection sets its `CFG_FTPM_TA_TEE_STORAGE_ID`: `TEE_STORAGE_PRIVATE_REE` for `reefs`, `TEE_STORAGE_PRIVATE_RPMB` for
 `rpmb`.
-`CFG_TA_MEASURED_BOOT` stays off, the TA's default ([ftpm/README.md](../ftpm/README.md#measured-boot)).
+The event-log setting adds `CFG_TA_MEASURED_BOOT=y CFG_TA_EVENT_LOG_SIZE=4096` to the TA, which then extends the events of
+the log into its PCRs ([ftpm/README.md](../ftpm/README.md#measured-boot)). This has not run on the board.
 
 The release's BSP installs the PKCS#11 TA as a file under `/lib/optee_armtz` on the root file system. Here it is
 early instead. If an image also ships that file, which copy OP-TEE loads is to be checked in step (c).
@@ -224,9 +226,10 @@ for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG
 `conf.mk` and publishes nothing unless it shows `CFG_IMX_ELE_ECC_DRV=n`, `CFG_IMX_ELE_RSA_DRV=n`, `CFG_ENABLE_EMBEDDED_TESTS=n`,
 `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n` and `CFG_TA_MBEDTLS_SELF_TEST=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
 `CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
-`CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. `CFG_TZDRAM_START` and
+`CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. While the event log is on, it must also show
+`CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000`. `CFG_TZDRAM_START` and
 `CFG_TZDRAM_SIZE` must equal the lock's `BL32_BASE` and `BL32_SIZE`. A pin or platform default that changes one stops
-the build. For `reefs` it prints
+the build. For `reefs` it prints the line below, which does not list the event-log flags:
 `secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
 `build-info.txt` lists the hardening flags on its `optee-hardening:` line and the selection's flags on its `ftpm-nv:`
 line. `test/secure_world_build_test.sh` covers a passing `conf.mk` fixture per selection and fixtures with a test flag
@@ -286,15 +289,15 @@ has one row per fTPM NV selection (`TRUSTED_IMX95_FTPM_NV=reefs`, the default, a
 that printed `reproducible, two clean builds identical`. The generated `conf.mk` of both OP-TEE builds
 (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads `CFG_IMX_ELE_ECC_DRV=n`,
 `CFG_IMX_ELE_RSA_DRV=n`, `CFG_ENABLE_EMBEDDED_TESTS=n`,
-`CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with `CFG_REE_FS_INTEGRITY_RPMB=n`
+`CFG_TA_MBEDTLS_SELF_TEST=n`, `CFG_WITH_SOFTWARE_PRNG=y` and the four event-log flags, and `CFG_INSECURE=y` with `CFG_REE_FS_INTEGRITY_RPMB=n`
 for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
 ([Production configuration](#production-configuration)). The build trees hold no `ecc.o` or `rsa.o` under
 `core/drivers/crypto/ele/acipher/`.
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
-| `reefs` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `2ab5581aa824279ca47c72b71aec7246647e80fc8c55bcbd8245ba8cfa3d11f3` |
-| `rpmb` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `5e81163156204346adde63d1d5e28170624eb8ba9b5b4a0d69130221c8b10ccb` |
+| `reefs` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `fd6eea8c161a833e45be6e87a02cd57af029f6b3c7f1f79c7a9706fbfa740386` |
+| `rpmb` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `2b82f58b58fa2aa3e161848059708313ec595c14d56ea18216d1e238a7551f72` |
 
 `bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
@@ -305,7 +308,8 @@ and `bl31_args` arrays, the `vmake` environment allow-list and every `vmake` bui
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
-storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, and the `TRUSTED_IMX95_TFA_RELEASE` line of
+storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, its event-log lines while the log is on
+(`TRUSTED_IMX95_OPTEE_EVENT_LOG` and `TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS`), and the `TRUSTED_IMX95_TFA_RELEASE` line of
 `platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries.
 [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built) lists the effective OP-TEE flags of the `rpmb`
 build; the hashes are only in the table above.
@@ -313,7 +317,7 @@ The test fails when any pin, toolchain or wheel line of the lock, or any build a
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `372a64a51e3563547e14e0e4b2f37752822c5fc787f474890270a1f2de3606c5`
+Build configuration digest: `43134cd86e06b408d0081fadaf5af23081d64ed40089fe0e0c89f865a73fe8b4`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 

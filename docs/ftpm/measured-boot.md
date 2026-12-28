@@ -3,13 +3,15 @@
 > **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-12-27
 
 This page gives the source findings behind the [README's measured-boot table](README.md#measured-boot).
-It reads code only: nothing here is a board result, and it changes no flag and closes no gap. A finding that only the board can settle is
+It reads code only: nothing here is a board result. A finding that only the board can settle is
 marked **unconfirmed (board)**. On development boards every gap before Linux
 user space is accepted as listed ([README](README.md#measured-boot)); each
 "closing it" below is an option, not decided and not planned work, unless it names a slice of
-[plan 761](../plans/761.md). `CFG_CORE_TPM_EVENT_LOG` and `CFG_TA_MEASURED_BOOT` are off
-([build.md](build.md#measured-boot-gaps)): U-Boot SPL has a patch that writes an event log ([below](#u-boot-spl)), and
-nothing reads that log yet.
+[plan 761](../plans/761.md). `CFG_CORE_TPM_EVENT_LOG` and `CFG_TA_MEASURED_BOOT` are on
+([build.md](build.md#measured-boot-gaps)): the patched U-Boot SPL writes an event log ([below](#u-boot-spl)), OP-TEE
+forwards it and the fTPM TA extends its events. No image has been built with these settings and nothing of them has run
+on the board. A new image is checked with `make ftpm-capture-check FTPM_MEASURED_BOOT=on`
+([README](README.md#checking-a-capture)).
 
 ## Sources
 
@@ -105,8 +107,8 @@ This repository patches it. The patch and its options are in `platform-image/rec
   fit is an error, and SPL does not start the images. `spl_board_prepare_for_boot`
   (`arch/arm/mach-imx/imx9/scmi/soc.c:597`) stops the boot when no complete log was written.
 
-SPL extends no PCR: it writes the log only. Nothing reads the log until OP-TEE is built with
-`TRUSTED_IMX95_OPTEE_EVENT_LOG` on ([below](#the-build-time-address-of-the-log)).
+SPL extends no PCR: it writes the log only. OP-TEE reads the log at the address that
+`TRUSTED_IMX95_OPTEE_EVENT_LOG` sets ([below](#the-build-time-address-of-the-log)).
 
 What has been built with the patch:
 
@@ -138,16 +140,15 @@ The patched [SPL](#u-boot-spl) records BL31 as `SECURE_RT_EL3`.
 TF-A code of this repository's own, which [SPEC.md](../SPEC.md#boundaries)
 excludes. BL31 passes an empty overlay on, and this repository patches neither
 TF-A nor OP-TEE. OP-TEE takes the log at a build-time address
-(`CFG_TPM_LOG_BASE_ADDR`) when it is built with `CFG_DT=n`. That setting builds on
-this platform and is off; one point of it is not checked
+(`CFG_TPM_LOG_BASE_ADDR`) when it is built with `CFG_DT=n`, as it is here
 ([below](#the-build-time-address-of-the-log)).
 
 ## OP-TEE OS and early TAs
 
-**Finding:** imx-optee-os `99f4089` can only forward a log, and does not here.
+**Finding:** imx-optee-os `99f4089` can only forward a log.
 `mk/config.mk:829` sets `CFG_CORE_TPM_EVENT_LOG ?= n` and nothing in `plat-imx`
-sets it; `core/kernel/sub.mk:33` builds `tpm.c` only with it. When on,
-`core/kernel/tpm.c:27-82` reads the log's address and `tpm_event_log_size` from
+sets it, so the recipe does; `core/kernel/sub.mk:33` builds `tpm.c` only with it. With device-tree
+support, `core/kernel/tpm.c:27-82` reads the log's address and `tpm_event_log_size` from
 an `arm,tpm_event_log` node. The address property is `tpm_event_log_sm_addr`
 here, because `CFG_MAP_EXT_DT_SECURE` is off by default (`mk/config.mk:539`);
 with it on, it is `tpm_event_log_addr` (`tpm.c:35-39`).
@@ -158,22 +159,26 @@ extends no PCR and logs neither itself nor its early TAs. Its attestation PTA
 `core/arch/arm/plat-imx/conf.mk:745`) hashes a TA or the OP-TEE image only when
 a caller asks, and the result does not go to the fTPM.
 
-**Closing it:** `CFG_CORE_TPM_EVENT_LOG=y` with the build-time address below. OP-TEE then
-hands out the whole region, not only the bytes the log uses
+**Closed in the configuration:** `CFG_CORE_TPM_EVENT_LOG=y` with the build-time address below, not run on the
+board. OP-TEE hands out the whole region, not only the bytes the log uses
 (`core/kernel/tpm.c:103`, `:116`), and refuses a smaller buffer (`:118-121`); the
-[fTPM TA](#ftpm-ta) has to bring one that is large enough. The measurement of OP-TEE
+[fTPM TA](#ftpm-ta) brings one that is large enough. The measurement of OP-TEE
 itself is SPL's, with the event `SECURE_RT_EL1_OPTEE`. It covers the early TAs, whose
 bytes are inside `tee.bin`.
 
 ### The build-time address of the log
 
 `TRUSTED_IMX95_OPTEE_EVENT_LOG` in `platform-image/recipes-security/optee/optee-ftpm-flags.inc` selects it, for the
-image recipe and for `scripts/secure-world-build.sh`. It is `off`, and `off` adds no flag. `on` adds four words:
-`CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000`.
+image recipes and for `scripts/secure-world-build.sh`. It is `on`, which adds four words to OP-TEE's flags:
+`CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000`. The
+[fTPM TA](#ftpm-ta) takes two words of its own. `off` adds no flag to either. The build of OP-TEE stops when the
+configuration it generated lacks one of the four, or when the TA was built with the other setting.
 
-The points below compare two builds of the pins of `secure-world/bsp.lock`, one `off` and one `on`. Nothing of this
-was run on the board. OP-TEE's `.c` lines come from the debug information and the symbols of the two builds. The text of
-its C files was read only for `tpm.c` and for `ele.c:615-629`.
+The points below compare two builds of the pins of `secure-world/bsp.lock`, one `off` and one `on`. Both have the fTPM
+TA without its two words. `tee.bin` has since been built with them for both NV selections
+([build.md](../secure-world/build.md#reproducibility)), but not compared here. Nothing of this was run on the board. OP-TEE's `.c`
+lines come from the debug information and the symbols of the two builds. The text of its C files was read only for
+`tpm.c`, for `ele.c:615-629` and for the static shared memory in (d).
 
 | Point | Result |
 |-------|--------|
@@ -184,7 +189,7 @@ its C files was read only for `tpm.c` and for `ele.c:615-629`.
 | (c) What the configuration loses | Holds: no setting is lost |
 | (d) Console, interrupt controller, enclave driver, random source, TAs, RPMB | Holds |
 | (d) The OP-TEE node that Linux gets | Holds in the sources |
-| (d) The reservation of the static shared memory | **Not checked** |
+| (d) The static shared memory without a reservation | Holds in the sources: no driver uses it |
 
 **(a) The build.** `scripts/secure-world-build.sh` passes with the setting off and on, and each time its two clean
 builds are identical. `bl31.bin` is the same file in both. With the setting on, `tee.bin` maps `0x1000` bytes at
@@ -207,6 +212,25 @@ builds are identical. `bl31.bin` is the same file in both. With the setting on, 
   (`soc.c:588-592`), so they end below BL31. U-Boot proper is loaded at `0x90200000` (`iMX95/soc.mak:44`), and SPL's
   heap is at `0x93200000` (`configs/imx95_19x19_frdm_pro_defconfig`).
 
+**Who can change the log before the replay.** The fTPM TA replays the log after U-Boot proper and Linux have started,
+so the log must be out of their reach from the moment SPL starts them.
+
+- U-Boot proper and Linux run in the normal world. Its System Manager agent has two DDR grants, `0x88000000` to
+  `0x89FFFFFF` and from `0x8E000000` up (`system-manager/ap-ns-grants.txt:375`, `:379`). The M7's grant ends at
+  `0x89FFFFFF` (`system-manager/m7-grants.txt:19`). None of them reaches the log.
+- The only grant over the log is the secure agent's (`system-manager/ap-s-grants.txt:59`), and its rights are
+  secure-only (`sec_rwx`, `:12`). A non-secure write to the log is therefore outside every grant of the configuration.
+- `scripts/secure-world-build.sh` refuses a log address outside the window (`:390-391`) or over BL31 or BL32
+  (`:392-397`).
+- `scripts/sm-build.sh` compares the grant lists with the configuration it builds (`:194-199`), and refuses a DDR grant
+  of any other agent that overlaps the window (`:200-201`).
+- `test/platform_image_optee_flags_test.sh` compares the log's address and size with these grants.
+- BL31 and OP-TEE lie in the same grant (`system-manager/ap-s-grants.txt:57`) and can still write the log, as SPL can.
+  The log measures both of them. The replayed values therefore rest on these three stages.
+- The TA's event-log parser therefore reads bytes that only SPL, BL31 or OP-TEE can write.
+
+This is the configuration as built. That the normal world is refused at this address was not tried on the board.
+
 **(c) The configuration.** `scripts/optee-dt-diff.py` on the two generated `conf.mk` lists `CFG_DT` and
 `CFG_EXTERNAL_DT` from `y` to `n`, `CFG_CORE_TPM_EVENT_LOG` from `n` to `y`, and the address and the size as added.
 Nothing is lost. `CFG_EXTERNAL_DT` follows `CFG_DT` (`mk/config.mk:538`), and `plat-imx` sets `CFG_DT` only as a
@@ -225,17 +249,26 @@ default (`core/arch/arm/plat-imx/conf.mk:718`). Two objects leave the core, `dt.
   device-tree function in either build, so the driver's start needs no node (`imx_ele_global_init`,
   `core/drivers/crypto/ele/ele.c:615-627`, registered at `:629`).
   Both builds seed the random generator there (`ele.c:898-909`, called at `core/tee/tee_cryp_utl.c:220`).
-- **PKCS#11 and firmware TPM TAs: hold.** Each stripped TA is the same file in both builds.
+- **PKCS#11 and firmware TPM TAs: hold.** Each stripped TA is the same file in both builds, which leave out the
+  firmware TPM TA's two words for the log.
 - **RPMB: holds for this image.** Its `reefs` selection sets `CFG_RPMB_FS=n`, so neither build has the RPMB code
-  (`core/tee/sub.mk:41`). The `rpmb` selection was not built with this setting.
-- **OP-TEE node: holds in the sources. Reserved memory: one part is not checked.** With device-tree support OP-TEE adds nodes to the overlay BL31
+  (`core/tee/sub.mk:41`). The `rpmb` selection builds with this setting
+  ([build.md](../secure-world/build.md#reproducibility)); its RPMB code was not compared.
+- **OP-TEE node and reserved memory: hold in the sources.** With device-tree support OP-TEE adds nodes to the overlay BL31
   passes, among them the reservations of its secure memory and of the static shared memory
   (`core/arch/arm/kernel/boot.c:812`, `:830`). With the setting on it writes none.
     - The secure window stays reserved: the image's own device tree has a `no-map` node over it
       ([linux-reservations.md](../secure-world/linux-reservations.md#the-images-device-tree)).
-    - The static shared memory, `0x8E000000` to `0x8E1FFFFF`, has no node in the image's device tree. Dynamic shared
-      memory stays on in both builds (`mk/config.mk:751`). Whether Linux uses the static range is open
-      ([build.md](../secure-world/build.md#board-fit-of-the-mx95evk-flavour)).
+    - The static shared memory, `0x8E000000` to `0x8E1FFFFF`, has no node in the image's device tree, and
+      neither OP-TEE driver uses it. Dynamic shared memory stays on in both builds (`mk/config.mk:751`). Without a device
+      tree OP-TEE takes the non-secure memory from the platform's own list (`core/kernel/boot.c:178-203`,
+      `core/arch/arm/plat-imx/main.c:98`, `:101`), and so it still announces dynamic shared memory
+      (`core/arch/arm/tee/entry_fast.c:117-120`). The Linux driver then takes its pool from the kernel's own pages
+      (linux-imx `drivers/tee/optee/smc_abi.c:1788`, `:1807`). It maps the static range only when it has no such pool
+      (`:1813`, `:1828`): OP-TEE announced no dynamic shared memory, or the allocation of the pool's small descriptor
+      failed. The pinned U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
+    - Linux can therefore use the static range as ordinary memory. OP-TEE accepts pages from it as shared memory like
+      any other non-secure page (`core/arch/arm/mm/core_mmu.c:90-94`, `:1740-1742`).
     - The image's device tree has no OP-TEE node either (linux-imx `imx95.dtsi:368`). U-Boot adds one at boot, also
       without an overlay: when the overlay's header is not valid (uboot-imx `arch/arm/mach-imx/dt_optee.c:33-38`), it
       adds the node itself (`:62-78`). It then reserves the region whose base and size BL31 passes on (`:80-101`,
@@ -250,16 +283,19 @@ system PTA for the log (`:99-120`), and `process_event`
 `process_eventlog` (`:357-393`) runs the replay once per TA instance: it returns
 at once when `log_extended` (`:24`) is set (`:362-367`), and sets it (`:369`)
 before it reads the log's header (`:370`). A log whose header is rejected is
-therefore not tried again by that instance. Off, as here, every PCR starts at
-its reset value.
+therefore not tried again by that instance. With the setting off, every PCR starts
+at its reset value.
 
-**Closing it:** set `CFG_TA_MEASURED_BOOT=y` after OP-TEE forwards a log; on
-its own it replays nothing. It also replays nothing while the TA's buffer is smaller
-than the log region: the buffer is 1024 bytes by default (`sub.mk:102`), OP-TEE
-refuses a buffer below `CFG_TPM_MAX_LOG_SIZE` (OP-TEE `core/kernel/tpm.c:118-121`), and
-the TA goes on without the log (`fTPM.c:235`). So the slice that turns it on must set
-`CFG_TA_EVENT_LOG_SIZE` to at least `CFG_TPM_MAX_LOG_SIZE`. The TA has no event of its own: it is named as covered
-by OP-TEE's measurement.
+**Closed in the configuration:** `TRUSTED_IMX95_OPTEE_EVENT_LOG` `on` builds the TA with
+`CFG_TA_MEASURED_BOOT=y CFG_TA_EVENT_LOG_SIZE=4096`, not run on the board. The size is at least OP-TEE's
+`CFG_TPM_MAX_LOG_SIZE`, and `scripts/secure-world-build.sh` refuses a smaller one. With a smaller buffer the TA replays
+nothing: the buffer is 1024 bytes by default (`sub.mk:102`), OP-TEE refuses one below `CFG_TPM_MAX_LOG_SIZE` (OP-TEE
+`core/kernel/tpm.c:118-121`), and the TA goes on without the log (`fTPM.c:235`). The TA has no event of its own: it is
+named as covered by OP-TEE's measurement.
+
+**The log until its replay.** The replay is late: it runs when the TA instance first starts, with the NV on REE FS when
+Linux first opens the TA ([plan 761](../plans/761.md#risks)). Who can change the log until then is stated
+[beside its address](#the-build-time-address-of-the-log).
 
 ## U-Boot proper
 
@@ -317,10 +353,10 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | OEI | No | As the System Manager | Vendor |
 | System Manager | No | A later stage logs it; vendor work | Vendor |
 | Cortex-M7 image | No | As SM, or drop M7 (`flash_a55`) | Yes |
-| U-Boot SPL | No; the patched SPL writes the log and extends nothing | A reader of the log: the OP-TEE and fTPM TA rows below | No: decided, plan 761 Q1 |
-| TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event, once the log is read; no patch on TF-A | No: decided, plan 761 Q3 |
-| OP-TEE OS, early TAs | No; forwarding off | `TRUSTED_IMX95_OPTEE_EVENT_LOG` on, after its open point is checked | No: plan 761, slice 9 |
-| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` and a large enough buffer after the above; named, covered by OP-TEE's measurement | No: plan 761, slice 9 |
+| U-Boot SPL | No; the patched SPL writes the log and extends nothing | Nothing measures SPL itself; OP-TEE and the fTPM TA read its log | No: decided, plan 761 Q1 |
+| TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event covers it; no patch on TF-A | No: decided, plan 761 Q3 |
+| OP-TEE OS, early TAs | No; forwards SPL's log to the TA | On in the configuration; the board run is open | No: plan 761, slice 9 |
+| fTPM TA | Yes: extends the events of SPL's log | On in the configuration; the board run is open. Named, covered by OP-TEE's measurement | No: plan 761, slice 9 |
 | U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |

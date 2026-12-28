@@ -17,8 +17,8 @@ variables are in [cli.md](cli.md).
 |---|---|---|
 | Kernel driver | `platform-image/recipes-kernel/linux/files/ftpm.cfg`, listed in the `linux-imx` bbappend | `CONFIG_TCG_TPM=y` and `CONFIG_TCG_FTPM_TEE=y`, built in, so `/dev/tpmrm0` exists once `tee-supplicant` has started. Both symbols are in `platform-image/kernel-required.txt` |
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
-| OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | In `optee-os` alone, `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`. In both, the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`, `CFG_INSECURE=y`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n`, `CFG_INSECURE=n`. Under both selections: `CFG_REE_FS_TA=n`, `CFG_SECSTOR_TA_MGMT_PTA=n` and the hardening flags of `TRUSTED_IMX95_OPTEE_HARDENING` ([why each](../secure-world/build.md#the-flags)). After `do_compile`, `trusted_imx95_optee_conf_check` stops the build when the generated `conf.mk` is missing or does not show the production flags and the selection's storage flags. Before it, `trusted_imx95_ftpm_nv_match` stops `optee-os` when the TA was built with another selection |
-| NV storage on the board | `trusted-imx95-tee-nv_1.0.bb` | `tee-data-mount.service`, which mounts the `tee-data` partition on `/data`; the `tee-supplicant` drop-in that requires it; `/etc/default/tee-supplicant`, which sets `--fs-parent-path=/data/tee`; `/usr/share/trusted-imx95/ftpm-nv-level` |
+| OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | In `optee-os` alone, `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`. In both, the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`, `CFG_INSECURE=y`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n`, `CFG_INSECURE=n`. Under both selections: `CFG_REE_FS_TA=n`, `CFG_SECSTOR_TA_MGMT_PTA=n` and the hardening flags of `TRUSTED_IMX95_OPTEE_HARDENING` ([why each](../secure-world/build.md#the-flags)), and the event-log flags of `TRUSTED_IMX95_OPTEE_EVENT_LOG`, which is `on`. After `do_compile`, `trusted_imx95_optee_conf_check` stops the build when the generated `conf.mk` is missing or does not show the production flags, the selection's storage flags and the event-log flags, and stops `optee-os` when the TA was built with the other event-log setting. Before `do_compile`, `trusted_imx95_ftpm_nv_match` stops `optee-os` when the TA was built with another NV selection |
+| NV storage on the board | `trusted-imx95-tee-nv_1.0.bb` | `tee-data-mount.service`, which mounts the `tee-data` partition on `/data`; the `tee-supplicant` drop-in that requires it; `/etc/default/tee-supplicant`, which sets `--fs-parent-path=/data/tee`; `/usr/share/trusted-imx95/ftpm-nv-level` and `/usr/share/trusted-imx95/ftpm-measured-boot`, the two settings the TA was built with |
 | Endorsement key | `platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb` | The `trusted-imx95-ftpm-ek` unit, which creates an RSA 2048 EK at 0x81010001 on first boot ([EK lifecycle](README.md#ek-lifecycle)); in the production image, with tpm2-tools |
 | TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=tpm2.target sysinit.target`, in imx-optee-client `0a2b1e95ba33` `tee-supplicant/tee-supplicant@.service.in`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
 | Debug image | `trusted-imx95-image-debug.bb` | Everything of the production image, the EK unit and tpm2-tools included, and tpm2-tools named again |
@@ -51,16 +51,19 @@ variables are in [cli.md](cli.md).
 
 ## Measured-boot gaps
 
-None is closed by this configuration; `CFG_TA_MEASURED_BOOT` stays off. The gaps listed in
-[README.md](README.md#measured-boot) all stand, read at the pinned sources in
-[measured-boot.md](measured-boot.md):
+This configuration turns on the event log: `CFG_CORE_TPM_EVENT_LOG` in OP-TEE and `CFG_TA_MEASURED_BOOT` in the TA. It
+has not run on the board, and a new image is checked with `make ftpm-capture-check FTPM_MEASURED_BOOT=on`. For each
+stage, read at the pinned sources in [measured-boot.md](measured-boot.md):
 
 - Boot ROM and enclave (AHAB): no event log known; verification is not a measurement. **unconfirmed (board)**.
 - System Manager (M33): no event log at the pinned imx-sm; nothing measures it.
 - Cortex-M7 image: loaded by the ROM and enclave flow; no stage measures it.
-- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs nothing; there is no BL2.
-- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2).
-- OP-TEE OS and early TAs: not measured by any stage; `CFG_CORE_TPM_EVENT_LOG` is off, so no log is forwarded.
+- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs one event for each, with this
+  repository's patch. Nothing measures SPL itself; there is no BL2.
+- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2);
+  SPL's event covers BL31.
+- OP-TEE OS and early TAs: SPL's event for `tee.bin` covers them. OP-TEE forwards the log and the fTPM TA extends its
+  events.
 - U-Boot proper: the BSP's defconfig does not build `CONFIG_TPM2_FTPM_TEE`, and with REE FS it has no NV path.
 - Linux kernel and initramfs: measured only once `/dev/tpmrm0` exists, so anything before `tee-supplicant` is
   measured only if U-Boot extended it; no firmware event log reaches the kernel.
@@ -165,9 +168,12 @@ Effective OP-TEE configuration of the `rpmb` build, read from the generated `con
 | `CFG_REE_FS_INTEGRITY_RPMB` | `y` (follows `CFG_RPMB_FS`) |
 | `CFG_REE_FS_TA`, `CFG_SECSTOR_TA_MGMT_PTA` | `n`, `n` |
 | `CFG_RPMB_FS_DEV_ID`, `CFG_RPMB_RESET_FAT`, `CFG_REE_FS_ALLOW_RESET` | `0`, `n`, `n` |
+| `CFG_CORE_TPM_EVENT_LOG`, `CFG_DT` | `y`, `n` |
+| `CFG_TPM_LOG_BASE_ADDR`, `CFG_TPM_MAX_LOG_SIZE` | `0x8A300000`, `0x1000` |
 
 The fTPM TA as built: the compile line of `platform/NVMem.c`, the TA's NV file, carries
-`-DCFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_RPMB` (from the build's `.NVMem.o.cmd`). The `reefs`
+`-DCFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_RPMB` (from the build's `.NVMem.o.cmd`). Under both
+selections every compile line of the TA carries `-DCFG_TA_MEASURED_BOOT=1` and `-DCFG_TA_EVENT_LOG_SIZE='4096'`. The `reefs`
 build's `conf.mk` has `CFG_RPMB_FS=n`, `CFG_REE_FS_INTEGRITY_RPMB=n` and `CFG_INSECURE=y` instead; it too has
 `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n`. So under `rpmb` OP-TEE cannot program the RPMB key, neither from a key
 of its own nor from the test key.

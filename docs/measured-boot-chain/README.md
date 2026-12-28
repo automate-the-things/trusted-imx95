@@ -5,9 +5,9 @@
 
 **Built: the host check of a captured event log and quote. In the tree but not booted: a U-Boot patch that makes SPL
 measure BL31, OP-TEE and U-Boot proper.** This page is the target of the
-`measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). No image with the
-patch has been built. OP-TEE does not forward an event log, the firmware TPM does not replay one, and no capture of the
-board is stored as a fixture. The "Today" column below gives the state of each stage.
+`measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). OP-TEE is
+built to forward that log and the firmware TPM to replay it. No image with these parts has been built, nothing of them
+has run on a board, and no capture of the board is stored as a fixture. The "Today" column below gives the state of each stage.
 
 ## The host check
 
@@ -122,16 +122,17 @@ initrd is three stages, with one event each. IMA records in its own list, not in
 | System Manager | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#system-manager) |
 | Cortex-M7 image | nothing in this tree | named, with the reason: in the first container, loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#cortex-m7-image) |
 | First boot loader (U-Boot SPL) | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow, and no earlier stage in this tree measures it | a patch makes it write the event log of BL31, OP-TEE and U-Boot proper; not built into an image and not booted yet ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
-| Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | SPL's patch writes its event, `SECURE_RT_EL3`; nothing reads the log |
-| Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | SPL's patch writes its event, `SECURE_RT_EL1_OPTEE`; forwarding off |
-| Firmware TPM trusted application | its loader, inside the OP-TEE image | named, with the reason: an early application, whose bytes are part of the measured `tee.bin`; it replays the handed log into its registers at start | replay off |
-| Boot loader (U-Boot proper) | its loader | its digest | SPL's patch writes its event, `BL_33`; nothing reads the log |
+| Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | SPL's patch writes its event, `SECURE_RT_EL3`; OP-TEE is built to forward the log, not run on a board |
+| Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | SPL's patch writes its event, `SECURE_RT_EL1_OPTEE`; forwarding is built in, not run on a board |
+| Firmware TPM trusted application | its loader, inside the OP-TEE image | named, with the reason: an early application, whose bytes are part of the measured `tee.bin`; it replays the handed log into its registers at start | replay is built in, not run on a board |
+| Boot loader (U-Boot proper) | its loader | its digest | SPL's patch writes its event, `BL_33`; OP-TEE is built to forward the log, not run on a board |
 | Kernel, command line, initrd | the boot loader, on a board whose firmware TPM storage is in replay-protected memory | one event each, extended into the firmware TPM and appended to the log the kernel reads; on any other board the three are stated as not measured | no log; the boot loader has no firmware TPM driver, and reaching the TPM from it needs the TPM's storage outside the REE file system |
 | User space (IMA) | the kernel | the IMA list, extended into the firmware TPM once the TPM is present when IMA starts | TPM-bypass: the list is a log checked against the built image ([ima.md](../hsm-self-defence/ima.md)) |
 
 The first OEM container holds the OEI, the System Manager, the Cortex-M7 image and U-Boot SPL
-([boot-image.yaml](../../scripts/ahab/boot-image.yaml)). Nothing reads SPL's log until OP-TEE is built with
-`TRUSTED_IMX95_OPTEE_EVENT_LOG` on. No image with the patch has been built or booted yet.
+([boot-image.yaml](../../scripts/ahab/boot-image.yaml)). OP-TEE is built with
+`TRUSTED_IMX95_OPTEE_EVENT_LOG` `on`: it hands SPL's log to the firmware TPM, which extends its events. No image with
+these parts has been built or booted yet.
 
 ## Event log
 

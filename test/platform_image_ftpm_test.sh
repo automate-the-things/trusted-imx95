@@ -306,7 +306,8 @@ conf_check() {
 		# shellcheck disable=SC2329
 		bbfatal() { echo "bbfatal: $*"; exit 1; }
 		# shellcheck disable=SC2034
-		B=$1 TRUSTED_IMX95_OPTEE_CONF_REQUIRED=$gate TRUSTED_IMX95_FTPM_NV=${2:-reefs}
+		B=$1 TRUSTED_IMX95_OPTEE_CONF_REQUIRED=$gate TRUSTED_IMX95_FTPM_NV=${2:-reefs} \
+			PN=optee-os-tadevkit TRUSTED_IMX95_OPTEE_EVENT_LOG_CONF=$ev_conf
 		# shellcheck disable=SC2034
 		TRUSTED_IMX95_OPTEE_NV_CONF=$(incval "${sel}_CONF[${2:-reefs}]" || true)
 		eval "$body"
@@ -323,6 +324,8 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
 gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n"
+ev_conf=$(incval 'TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on]' || true)
+gate_ok+=" $ev_conf"
 # shellcheck disable=SC2086
 {
 	mkconf ok $reefs_conf $gate_ok
@@ -381,7 +384,7 @@ expect "the NV recipe stops when optee-ftpm deployed no level" ncstr "$nv" \
 	'[ -f ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ] || bbfatal'
 expect "the NV recipe's do_install waits for optee-ftpm's deploy" nc "$nv" '^do_install\[depends\] \+= "optee-ftpm:do_deploy"$'
 expect "the NV recipe is the machine's package" nc "$nv" '^PACKAGE_ARCH = "\$\{MACHINE_ARCH\}"$'
-expect "the NV recipe packages the level" nc "$nv" '^FILES:\$\{PN\} \+= "\$\{datadir\}/trusted-imx95/ftpm-nv-level"$'
+expect "the NV recipe packages the level" nc "$nv" '^FILES:\$\{PN\} \+= "\$\{datadir\}/trusted-imx95/ftpm-nv-level \$\{datadir\}/trusted-imx95/ftpm-measured-boot"$'
 expect "the NV recipe sets no NV selector of its own" none 'TRUSTED_IMX95_FTPM_NV' "$nv"
 expect "the NV recipe installs no generator" none 'UNPACKDIR}/ftpm-nv-level' "$nv"
 expect "README: the image states the level at its path" has "$ROOT/docs/ftpm/README.md" '/usr/share/trusted-imx95/ftpm-nv-level'
@@ -389,6 +392,44 @@ expect "README: the development line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-l
 expect "README: the production line" has "$ROOT/docs/ftpm/README.md" 'ftpm-nv-level: RPMB'
 expect "README: the level is bound to no evidence" has "$ROOT/docs/ftpm/README.md" 'is bound to no evidence'
 expect "README: the level is given to no appraiser" has "$ROOT/docs/ftpm/README.md" 'is given to no appraiser'
+
+# The measured-boot statement: the TA build writes it, the image installs it.
+# Both recipes' own lines run here, with their bitbake variables as shell ones.
+mb=$(mktemp -d)
+mb_lines() { # mb_lines FILE: the recipe lines that name the statement's file
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in "    "[!#]*ftpm-measured-boot*) printf '%s\n' "$l" ;; esac
+	done <"$1"
+}
+mb_deploy() ( # mb_deploy SEL DIR: do_deploy's line for the selection SEL
+	mkdir -p "$2/optee-ftpm"
+	export DEPLOYDIR=$2 TRUSTED_IMX95_OPTEE_EVENT_LOG=$1
+	bash -euc "$(mb_lines "$ftpm_bb")"
+)
+mb_install() ( # mb_install DEPLOY DIR: do_install's lines
+	mkdir -p "$2/usr/share/trusted-imx95"
+	export DEPLOY_DIR_IMAGE=$1 D=$2 datadir=/usr/share
+	bash -euc "bbfatal() { echo \"bbfatal: \$*\"; exit 1; }
+$(mb_lines "$nv")"
+)
+mb_states() { # mb_states SEL: the image's file is the one line, mode 0444
+	local f=$mb/image-$1/usr/share/trusted-imx95/ftpm-measured-boot
+	mb_deploy "$1" "$mb/deploy-$1" && mb_install "$mb/deploy-$1" "$mb/image-$1" || return 1
+	printf 'ftpm-measured-boot: %s\n' "$1" | cmp - "$f" && [ "$(stat -c %a "$f")" = 444 ]
+}
+mb_missing() {
+	local o r=0
+	mkdir -p "$mb/deploy-none/optee-ftpm"
+	o=$(mb_install "$mb/deploy-none" "$mb/image-none") || r=$?
+	[ "$r" = 1 ] && [[ $o == "bbfatal: "*"/ftpm-measured-boot: optee-ftpm deployed no measured-boot statement" ]]
+}
+expect "event log on: the image states ftpm-measured-boot: on, mode 0444" mb_states on
+expect "event log off: the image states ftpm-measured-boot: off, mode 0444" mb_states off
+expect "the NV recipe stops when optee-ftpm deployed no measured-boot statement" mb_missing
+expect "the NV recipe sets no event-log selector of its own" none 'EVENT_LOG' "$nv"
+rm -rf "${mb:?}"
+expect "README: the image states measured boot at its path" has "$ROOT/docs/ftpm/README.md" '/usr/share/trusted-imx95/ftpm-measured-boot'
 
 # nv_match TA OS: optee-os's trusted_imx95_ftpm_nv_match with the TA's deployed
 # selection TA ("-" for no file) and OP-TEE's TRUSTED_IMX95_FTPM_NV OS.
@@ -429,7 +470,8 @@ expect "optee-os's NV match stops a reefs TA under rpmb, naming both values" \
 	nv_match_refused reefs rpmb 'TRUSTED_IMX95_FTPM_NV=reefs' 'TRUSTED_IMX95_FTPM_NV=rpmb'
 expect "optee-os's NV match stops when the TA deployed no selection" nv_match_refused - reefs 'deployed no NV selection'
 rm -rf "$ck"
-expect "measured boot stays off" none CFG_TA_MEASURED_BOOT=y "$ftpm_bb" "$os_app" "$flags"
+expect "the TA's measured-boot flag is set in the shared inc" ncstr "$flags" 'TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[on] = "CFG_TA_MEASURED_BOOT=y '
+expect "the recipes set no measured-boot flag of their own" none CFG_TA_MEASURED_BOOT= "$ftpm_bb" "$os_app"
 
 # No RPMB key option is assigned anything but n, in the layer or its docs: OP-TEE
 # never programs the key, so RPMB writes fail until the provisioning station has.
