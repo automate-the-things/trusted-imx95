@@ -185,6 +185,34 @@ else
 	pass "(f) a run that found a fuse script hands back nothing"
 fi
 
+# (i) A parse output with more after the first line of a field than a pipe
+# holds: the M7 fields are still the first lines. The shim's nxpimage runs the
+# real one and adds comment lines that name every field to the parsed file.
+long=$TMP_ROOT/long-shim
+fuse_shim "$venv" "$long" "$TMP_ROOT/long-args"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\nsize=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/long-size"
+	cat <<'EOF'
+"$real" "$@"
+[ "${1:-} ${2:-}" = "ahab parse" ] || exit 0
+while [ "$1" != -o ]; do shift; done
+for f in "$2"/*.yaml; do
+	for ((i = 0; i < 4000; i++)); do
+		echo "# core_id: load_address: entry_point: image_type: hash_type: later line"
+	done >"$size"
+	cat "$size" >>"$f"
+done
+EOF
+} >"$long/bin/nxpimage"
+run env SPSDK_VENV="$long" "$SIGN" m7
+check "(i) sign-test.sh m7 reads the first line of each field of a long parse output" 0 \
+	"core_id: $(yaml_val core_id)" "hash_type: sha384" "ahab-m7-test: OK"
+if [ -s "$TMP_ROOT/long-size" ] && [ "$(stat -c %s "$TMP_ROOT/long-size")" -ge 200000 ] && [[ "$OUT" != *"later line"* ]]; then
+	pass "(i) at least 200 kB followed the first lines, and none of it was printed"
+else
+	fail "(i) at least 200 kB followed the first lines, and none of it was printed" "$OUT"
+fi
+
 # (c) nothing in the clone is new or changed, and no file git would track
 # (tracked, or untracked and not ignored) holds a private key in text form.
 # Ignored tool directories such as .tools/ hold binaries whose strings
