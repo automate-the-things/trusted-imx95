@@ -289,15 +289,15 @@ sm-toolchain-check: ## In the devcontainer image: build the System Manager with 
 
 # The SM_CONSOLE_* and SM_AP_CONSOLE_* variables reach the script through the environment, never expanded into its
 # shell source.
-export SM_CONSOLE_DEV SM_AP_CONSOLE_DEV SM_CONSOLE_BAUD SM_AP_CONSOLE_BAUD SM_CONSOLE_SECONDS SM_CONSOLE_STEP SM_CONSOLE_ROUTE SM_CONSOLE_CAPTURE SM_CONSOLE_IMAGE_OUT SM_CONSOLE_PROOF
+export SM_CONSOLE_DEV SM_AP_CONSOLE_DEV SM_CONSOLE_BAUD SM_AP_CONSOLE_BAUD SM_CONSOLE_SECONDS SM_CONSOLE_STEP SM_CONSOLE_ROUTE SM_CONSOLE_CAPTURE SM_CONSOLE_IMAGE_OUT SM_CONSOLE_PROOF SM_CONSOLE_TRANSCRIPT SM_CONSOLE_CONFIG
 
 sm-console-capture: ## Record the board's System Manager and Cortex-A55 serial consoles for a bounded time (SM_CONSOLE_DEV=, SM_AP_CONSOLE_DEV=, SM_CONSOLE_SECONDS=1..3600, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media, SM_CONSOLE_CAPTURE=<new dir>; SM_CONSOLE_BAUD=, SM_AP_CONSOLE_BAUD= optional); only receives, sends no byte to a console; an operator command, not in CI
 	@[ -n "$$SM_CONSOLE_DEV" ] && [ -n "$$SM_AP_CONSOLE_DEV" ] && [ -n "$$SM_CONSOLE_SECONDS" ] && [ -n "$$SM_CONSOLE_STEP" ] && [ -n "$$SM_CONSOLE_ROUTE" ] && [ -n "$$SM_CONSOLE_CAPTURE" ] || { echo "sm-console-capture: set SM_CONSOLE_DEV=<device>, SM_AP_CONSOLE_DEV=<device>, SM_CONSOLE_SECONDS=<1..3600>, SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_ROUTE=ram|media and SM_CONSOLE_CAPTURE=<new dir>"; exit 2; }
 	@scripts/sm-console-capture.sh
 
-sm-console-check: ## Judge a capture of sm-console-capture for board step B1, B4 or B6, PASS, FAIL or UNKNOWN per check (SM_CONSOLE_STEP=b1|b4-wdog|b4-lockup|b6, SM_CONSOLE_CAPTURE=<dir>; SM_CONSOLE_IMAGE_OUT=<image output dir> for b1 and SM_CONSOLE_PROOF=<b2 capture dir> for b6); host-side, opens no device
-	@[ -n "$$SM_CONSOLE_STEP" ] && [ -n "$$SM_CONSOLE_CAPTURE" ] || { echo "sm-console-check: set SM_CONSOLE_STEP=b1|b4-wdog|b4-lockup|b6 and SM_CONSOLE_CAPTURE=<dir>"; exit 2; }
-	@set --; [ -z "$$SM_CONSOLE_IMAGE_OUT" ] || set -- "$$@" --image-out "$$SM_CONSOLE_IMAGE_OUT"; [ -z "$$SM_CONSOLE_PROOF" ] || set -- "$$@" --proof "$$SM_CONSOLE_PROOF"; python3 -I scripts/sm-console-check.py --step "$$SM_CONSOLE_STEP" --capture "$$SM_CONSOLE_CAPTURE" "$$@"
+sm-console-check: ## Judge a capture of sm-console-capture for board step B1, B2, B4 or B6, PASS, FAIL or UNKNOWN per check (SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6, SM_CONSOLE_CAPTURE=<dir>; SM_CONSOLE_IMAGE_OUT=<image output dir> for b1, SM_CONSOLE_TRANSCRIPT=<terminal log> and SM_CONSOLE_CONFIG=<patched board file> for b2, SM_CONSOLE_PROOF=<b2 capture dir> for b6); host-side, opens no device
+	@[ -n "$$SM_CONSOLE_STEP" ] && [ -n "$$SM_CONSOLE_CAPTURE" ] || { echo "sm-console-check: set SM_CONSOLE_STEP=b1|b2|b4-wdog|b4-lockup|b6 and SM_CONSOLE_CAPTURE=<dir>"; exit 2; }
+	@set --; [ -z "$$SM_CONSOLE_IMAGE_OUT" ] || set -- "$$@" --image-out "$$SM_CONSOLE_IMAGE_OUT"; [ -z "$$SM_CONSOLE_PROOF" ] || set -- "$$@" --proof "$$SM_CONSOLE_PROOF"; [ -z "$$SM_CONSOLE_TRANSCRIPT" ] || set -- "$$@" --transcript "$$SM_CONSOLE_TRANSCRIPT"; [ -z "$$SM_CONSOLE_CONFIG" ] || set -- "$$@" --config "$$SM_CONSOLE_CONFIG"; python3 -I scripts/sm-console-check.py --step "$$SM_CONSOLE_STEP" --capture "$$SM_CONSOLE_CAPTURE" "$$@"
 
 ## --- The Cortex-A secure world (docs/secure-world/build.md) ---
 

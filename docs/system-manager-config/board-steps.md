@@ -50,10 +50,12 @@ the next time, and step `b6` does not accept it.
 | `SM_CONSOLE_BAUD`, `SM_AP_CONSOLE_BAUD` | capture | Their line rates, default 115200 |
 | `SM_CONSOLE_SECONDS` | capture | How long to record, 1 to 3600 |
 | `SM_CONSOLE_ROUTE` | capture | `ram` or `media` |
-| `SM_CONSOLE_STEP` | both | Capture: `b1`, `b2`, `b4-wdog`, `b4-lockup` or `b6`. Check: the same without `b2` |
+| `SM_CONSOLE_STEP` | both | Capture: `b1`, `b2`, `b4-wdog`, `b4-lockup` or `b6` |
 | `SM_CONSOLE_CAPTURE` | both | The capture directory |
 | `SM_CONSOLE_IMAGE_OUT` | check, step `b1` | The image build's output directory |
 | `SM_CONSOLE_PROOF` | check, step `b6` | The capture directory of step `b2` |
+| `SM_CONSOLE_TRANSCRIPT` | check, step `b2` | The log of the terminal program in which the monitor commands were typed |
+| `SM_CONSOLE_CONFIG` | check, step `b2` | The patched board file of a `make system-manager` build |
 
 [cli.md](cli.md#record-of-the-serial-consoles) describes both commands in full.
 
@@ -67,9 +69,42 @@ the next time, and step `b6` does not accept it.
    between, while the capture keeps running.
 3. **B2**, once it is decided that a person may type the monitor commands: a capture with label `b2` of the mode 2
    development image, with nothing typed. B6 needs this capture as proof. The commands come after that capture has
-   ended. `make sm-console-check` has no step `b2`.
+   ended: [The typed commands of B2](#the-typed-commands-of-b2).
 4. **B6**: step `b6` on the capture of B1, with the capture of B2 as `SM_CONSOLE_PROOF`.
 5. **B3, B5 and B7**, by hand, with the M7 firmware of trusted-firmware's `imx95` row.
+
+## The typed commands of B2
+
+Whether a person may type on this console, and on which mode 2 development image, is not decided
+([plan](../plans/379.md), question Q10). Until it is, type nothing. This step has not been run on a board.
+
+A person types; no script does. Only the commands of
+[`system-manager/monitor-readonly-commands.txt`](../../system-manager/monitor-readonly-commands.txt) are allowed, exactly
+as they stand there. Today that is one command, `lm info`. Another monitor command may change the board.
+
+1. Take the capture with label `b2` and both fuse readings as above, and wait until it has ended. Two readers of one device split its bytes, so
+   the terminal program must not be open while the capture runs. Leave the board powered: the commands belong to the same
+   boot.
+2. Open the System Manager console in your terminal program with its log switched on. The log file is the transcript.
+   Keep it outside this repository; it is never committed.
+3. Type a command of the list and press Enter. Do not correct a typing error in the line: a corrected line does not
+   match the list.
+4. Wait for the next prompt, `>$ `, before you stop the log. An answer with no prompt after it counts as cut short, and
+   so does one after which the terminal program writes a closing line of its own.
+5. Judge the step, with the board file of the build that the image was made from:
+
+   ```sh
+   SM_CONSOLE_STEP=b2 SM_CONSOLE_CAPTURE=<directory> SM_CONSOLE_TRANSCRIPT=<terminal log> \
+     SM_CONSOLE_CONFIG=out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg make sm-console-check
+   ```
+
+[board-check.md](../secure-world/board-check.md) records the console's transmit as unreliable and does not say in which
+direction, so neither direction is trusted. A damaged echo or answer is `UNKNOWN`: the check repairs and guesses nothing.
+Type the command again with a new log file, and judge that log.
+
+No command of the list prints two of the three things B2 compares: the fault reactions and the power-domain owners. So
+`b2-fault-reactions` and `b2-pd-owners` are always `UNKNOWN`, and the summary of `b2` is never `PASS`: it is `UNKNOWN`, or
+`FAIL` when a line fails. Read the other lines one by one.
 
 ## Verdict lines
 
@@ -83,6 +118,11 @@ Each line is `PASS`, `FAIL` or `UNKNOWN`. `UNKNOWN` means that the check could n
 | `b1-secure-world` | `b1` | BL31, OP-TEE and the kernel's OP-TEE driver are those of `secure-world/bsp.lock`. The detail names what was not judged |
 | `b1-linux` | `b1` | Linux of the named build started on the route of the capture |
 | `b1-ele-error`, `b1-v2x-error` | `b1` | No line matched the word lists. Another form of error can exist: read the lines the detail counts |
+| `b2-monitor` | `b2` | The capture, with nothing typed, shows a monitor string on the System Manager console |
+| `b2-reference` | `b2` | The board file passes the fault-posture check and the power-domain check. If not, the next lines but `b2-commands` are `UNKNOWN` |
+| `b2-commands` | `b2` | Every command line of the transcript is on the list. `FAIL`: a command that must never be typed is in it |
+| `b2-lm-list` | `b2` | The monitor lists the LMs of the board file, with the same numbers and names |
+| `b2-fault-reactions`, `b2-pd-owners` | `b2` | Never `PASS`: no listed command prints them |
 | `b4-system-reset` | `b4-wdog`, `b4-lockup` | A second boot followed, and its reset reason is the expected one |
 | `b6-no-monitor` | `b6` | No monitor string on the System Manager console, with proof that this console was the one read |
 | `SUMMARY sm-console <step>` | all | Every line passed on the RAM route. `OBSERVED`: every line passed on a microSD boot |
@@ -90,7 +130,7 @@ Each line is `PASS`, `FAIL` or `UNKNOWN`. `UNKNOWN` means that the check could n
 The check has no expected reset reason and no ELE or V2X word list yet, because these values are not yet read from the
 pinned sources. Until they are, `b4-system-reset`, `b1-ele-error` and `b1-v2x-error` are `UNKNOWN`, and B1 and B4 cannot
 pass. It is also not yet read from the pinned source whether a mode 2 build prints a monitor string before it receives a
-byte. If it prints none, `b6-no-monitor` cannot pass. Settle both before the steps are run.
+byte. If it prints none, `b2-monitor` and `b6-no-monitor` cannot pass. Settle both before the steps are run.
 
 ## Not scripted
 
@@ -115,3 +155,4 @@ byte. If it prints none, `b6-no-monitor` cannot pass. Settle both before the ste
   second boot on each route.
 - The reset reasons B4 expects, and the form of an ELE or V2X error line.
 - That the read-only fuse reading works on each route.
+- That the echo and the answer of a typed monitor command have the form that the list records from the source.

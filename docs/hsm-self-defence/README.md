@@ -28,8 +28,9 @@ NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `h
 measurement-only IMA log be built. It fails on:
 
 - a build file that names `tamper_event`, `quarantine` or any other path under `hsm-self-defence/`. Build files are the
-  Makefile and its includes, every file under `scripts/` but the check itself, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` and
-  `.sh` files under `platform-image/`;
+  Makefile and its includes, every file under `scripts/` but the check itself and the byte-code that Python keeps in
+  `__pycache__` of a script beside that folder, and the `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`,
+  `.service` and `.sh` files under `platform-image/`;
 - a Makefile include that it cannot resolve;
 - a missing `.c` or `.h` file of the parser, the state machine, the detector (`detector_main.c` included) or the
   reader, a missing `detector-collect.sh`, or a new file under `hsm-self-defence/` other than `a55/detector*` and

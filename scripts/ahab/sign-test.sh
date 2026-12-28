@@ -148,7 +148,7 @@ if [ "$mode" = m7 ]; then
 	[ -n "$pcfg" ] || die "nxpimage ahab parse wrote no yaml configuration"
 	echo "M7 image entry (nxpimage ahab parse):"
 	for f in core_id load_address entry_point image_type hash_type; do
-		line=$(tr -d '\r' <"$pcfg" | while IFS= read -r l; do case "$l" in *"$f:"*) echo "$l" ;; esac; done | head -n 1)
+		line=$(tr -d '\r' <"$pcfg" | while IFS= read -r l; do case "$l" in *"$f:"*) echo "$l" ;; esac; done | sed -n 1p)
 		[ -n "$line" ] || die "nxpimage ahab parse reports no $f"
 		echo "  $f: $(echo "${line#*:}" | tr -d " '\"")"
 	done

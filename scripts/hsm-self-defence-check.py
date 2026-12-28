@@ -78,6 +78,9 @@ DETECTOR = ("a55/detector*", "a55/reader*")
 # hsm-self-defence/ but the detector's or the reader's.
 BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/(?:detector|reader))")
 
+# <script>.<interpreter tag>[.opt-<level>].pyc, the names Python writes in __pycache__.
+BYTE_CODE = re.compile(r"(.+?)\.[^.]+(?:\.opt-[^.]+)?\.pyc")
+
 
 def m7_not_built(text):
     """Whether text says the Cortex-M7 parts are not built here: one clause
@@ -184,11 +187,22 @@ def make_includes(root, rel, seen, variables, unresolved):
                 make_includes(root, os.path.relpath(hit, root), seen, variables, unresolved)
 
 
+def own_byte_code(directory, name):
+    """Whether the file is the byte-code Python keeps of a script beside its
+    __pycache__ directory. It holds the path of the clone, which may match
+    BLOCKED, and the script itself is read. Any other file there is read."""
+    if os.path.basename(directory) != "__pycache__":
+        return False
+    m = BYTE_CODE.fullmatch(name)
+    return bool(m) and os.path.isfile(os.path.join(os.path.dirname(directory), m.group(1) + ".py"))
+
+
 def compiling_files(root):
     """The build files that name the A55 sources: the Makefile and what it
-    includes, every script under scripts/ but this checker, and the BitBake
-    recipes, appends, classes, configuration files, includes, scripts and
-    systemd units under platform-image/."""
+    includes, every file under scripts/ but this checker and the byte-code
+    files own_byte_code names, and the BitBake recipes, appends, classes,
+    configuration files, includes, scripts and systemd units under
+    platform-image/."""
     files = set()
     unresolved = []
     make_includes(root, "Makefile", files, {"CURDIR": root}, unresolved)
@@ -204,7 +218,7 @@ def compiling_files(root):
         for d, _, fs in os.walk(top, onerror=fail):
             for f in fs:
                 p = os.path.join(d, f)
-                if keep(f) and os.path.isfile(p):
+                if keep(f) and os.path.isfile(p) and not own_byte_code(d, f):
                     files.add(os.path.relpath(p, root))
     hits = []
     for rel in sorted(files):
