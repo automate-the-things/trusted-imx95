@@ -210,13 +210,53 @@ It does not prove:
 
 ## The real read
 
-The runs recorded on this page, here and under "Reproducible builds", are of
-the earlier tag set, `codec_cbor codec_json codec_msgpack pkcs8 frost ui`, with
-the earlier pin, `go1.27.4`. Neither the default tags of today
-(`qrdb_vlog` added, `webui` in place of `ui`) nor a headless build has been
-built twice and checked on a build host yet. The manifest of an earlier build
-has a console line and no tag `webui`, so today's checker FAILs its `ui` check;
-the output below is that of the checker at the time.
+### Today's tags, with the console and headless
+
+Run with `go version` exactly `go1.27.5` on a linux/amd64 build host, for
+go-xkms commit `26fd9f3c8f4c0bdd89f69a57f152d240ab0285c8` (version
+`sdk/go/v0.70.122-alpha-8-g26fd9f3c8f4c`), once with the default tags and once
+headless, each into its own output root:
+
+```sh
+XKMS_OUT=<dir> scripts/xkms/xkmsd-build.sh --repro 26fd9f3c8f4c0bdd89f69a57f152d240ab0285c8
+XKMSD_TAGS="codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog" XKMS_OUT=<dir> scripts/xkms/xkmsd-build.sh --repro 26fd9f3c8f4c0bdd89f69a57f152d240ab0285c8
+```
+
+Both exited 0 and ended `repro: OK: the two builds of
+26fd9f3c8f4c0bdd89f69a57f152d240ab0285c8 are byte-identical`. The SHA-256
+values, each the same in build 1 and build 2:
+
+| Tags in the manifest | `ui:` line | File | SHA-256 |
+|---|---|---|---|
+| `codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog webui` | the console, `<title>xKMS Console</title>` | `xkmsd` | `1eeb42a657b92b3b32815590ed5506706027200145700cb3a247f629e0b6f700` |
+| the same | the same | `xkmsctl` | `ada53aaea9ce2c70defa268389227cc026702a4c8e5e12597bd56605cb9c6065` |
+| `codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog noui` | `none` | `xkmsd` | `05011e1d6c3d32143155fb8267f68fb1645692d6df47f4c035c760dd8afef293` |
+| the same | the same | `xkmsctl` | `4bade435048407c9bb69275eb536d9be722f80d858a88386901d6e11cca7fb60` |
+
+The checker exited 0 every time. For each output root, with `--repro`:
+
+```text
+SUMMARY xkmsd-build-check: 7 ok, 0 failed, 0 info, 0 unbound
+```
+
+For each of the four build directories:
+
+```text
+SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound
+```
+
+The `ui` line of the default build is
+`OK ui xkmsd got=<title>xKMS Console</title> want=<title>xKMS Console</title>`,
+that of the headless build `OK ui xkmsd got=none want=none`. No `host/xkmsctl`
+was built. Nothing was deployed or run.
+
+### The earlier tag set
+
+The run below and the two under "Reproducible builds" are of the earlier tag
+set, `codec_cbor codec_json codec_msgpack pkcs8 frost ui`, with the earlier
+pin, `go1.27.4`. The manifest of such a build has a console line and no tag
+`webui`, so today's checker FAILs its `ui` check; the output below is that of
+the checker at the time.
 
 Run with `go version` exactly `go1.27.4` on a
 linux/amd64 build host, for go-xkms commit
@@ -269,14 +309,15 @@ checker parses and does not report.
   command line: `pkg.go` 2493 joins `BuildContext.BuildTags` as parsed; the
   parsing of `-tags` was not read. The real read kept the order.
 - That every go-xkms commit and every build host give the same hashes. Each
-  `--repro` run (below) built one commit twice on one linux/amd64 host and
+  `--repro` run (above and below) built one commit twice on one linux/amd64 host and
   the bytes matched; none varied the host, the CPU count or the user.
   In the run of commit `739da7b25db7` the two builds shared one module
-  download cache (verified against `go.sum`); in the run of `c2c999f1f7dd` each
-  build had its own, as the script requires.
+  download cache (verified against `go.sum`); in the runs of `c2c999f1f7dd` and
+  `26fd9f3c8f4c` each build had its own, as the script requires.
 - A real binary without section headers: only the fixture exercises the
   segment search.
-- Build information written by a Go release other than `go1.27.4`.
+- Build information written by a Go release other than `go1.27.4` and
+  `go1.27.5`.
 
 ## Reproducible builds
 
