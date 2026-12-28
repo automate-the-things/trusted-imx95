@@ -42,7 +42,7 @@ Build host:
 
 - bash, git and network access to the go-xkms repository and to the Go module
   proxy and checksum database (`proxy.golang.org`, `sum.golang.org`);
-- the Go release named by `go_pin` in `scripts/xkms/xkmsd-build.sh`; the build
+- the Go release named by `GO_VERSION` in `scripts/tool-pins.sh`; the build
   refuses any other;
 - ssh key login to the board as root. The scripts never ask for a password.
 
