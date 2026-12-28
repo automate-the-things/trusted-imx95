@@ -110,11 +110,15 @@ cannot be caught; use `--rollback <stamp>` then.
 | Argument | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `<board>` | ssh target | yes | the board |
-| `<build dir>` | directory | yes | holds `xkmsd` and `manifest.txt` |
+| `<build dir>` | directory | yes | holds `xkmsd` and `manifest.txt`; the manifest must have one `ui:` line that is not empty |
 | `--unseal-file <file>` | file | no | unseal after the start; a failed unseal restores the backup |
 
 Without `--unseal-file` xkmsd stays sealed. That is reported and is not a
 failure.
+
+The manifest's `ui:` line decides what `GET /ui/` must answer: 200 with a
+`<title>` for a build with the console, 404 for a headless build (`ui: none`).
+For a headless build the log says `health: headless build, no console`.
 
     scripts/xkms/xkmsd-deploy.sh --dry-run <board> build/xkms/<commit>
     scripts/xkms/xkmsd-deploy.sh --unseal-file <file> <board> build/xkms/<commit>
@@ -129,7 +133,8 @@ Output on success: `xkmsd-deploy: deployed go-xkms <commit>; backup <stamp>`.
 that backup, keys included, and takes no backup first.** It checks the backup's
 hashes, puts all three back, starts xkmsd and checks its health. xkmsd is left
 sealed. If xkmsd was not running when the backup was taken, it is left stopped,
-and the command exits 1 at the health check. `<stamp>` is required and is the name of a directory in
+and the command exits 1 at the health check. The restored build's answer to
+`GET /ui/` is printed and does not change the result. `<stamp>` is required and is the name of a directory in
 `/var/backups/xkms`. Once begun, a rollback is finished: Ctrl-C, a lost
 terminal or a TERM signal does not stop it.
 
