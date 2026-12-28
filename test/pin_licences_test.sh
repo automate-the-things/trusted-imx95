@@ -101,9 +101,15 @@ fi
 # A new pin without a row, for each kind of source.
 fresh
 add boot-container/inputs.lock "m7_sha256=$HEX64"
-refuses "a new lock pin" "boot-container/inputs.lock:m7_sha256: pinned at $HEX64, but has no row"
+refuses "a Cortex-M7 digest without its commit" "boot-container/inputs.lock:m7_commit: the pin is missing"
+fresh
+add boot-container/inputs.lock "m7_commit=$HEX40"
+refuses "a Cortex-M7 commit without a digest" "boot-container/inputs.lock:m7_sha256: missing; it completes the pin m7_commit"
+add boot-container/inputs.lock "m7_repo=https://example.invalid/trusted-firmware"
+add boot-container/inputs.lock "m7_sha256=$HEX64"
+refuses "a new lock pin" "boot-container/inputs.lock:m7_commit: pinned at $HEX40 $HEX64, but has no row"
 run python3 "$SCRIPT" --list "$T"
-check "--list fails as --check does" 1 "boot-container/inputs.lock:m7_sha256: pinned at"
+check "--list fails as --check does" 1 "boot-container/inputs.lock:m7_commit: pinned at"
 fresh
 add "$MANIFEST" "layer_meta_new_repo=https://example.org/meta-new"
 add "$MANIFEST" "layer_meta_new_commit=$HEX40"

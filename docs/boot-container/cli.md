@@ -188,7 +188,7 @@ All options are optional:
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `--platform-image D` | directory | `$BI_PLATFORM_IMAGE`, else stand-ins | U-Boot, SPL and OEI of a platform-image build that matches the pins and is not dirty |
-| `--m7 F` | file | stand-in | the Cortex-M7 image; its SHA-256 must be an `m7_sha256` line of the lock file |
+| `--m7 F` | file | stand-in | the Cortex-M7 image; its SHA-256 must be an `m7_sha256` line of the lock file, which also names its source in `m7_repo` and `m7_commit` |
 | `--ele F` | file | stand-in | the enclave firmware container; needs the licence, a SHA-256 that is an `ele_container_sha256` line of the lock file, and a file git does not track |
 | `--system-manager F` | file | `$SM_OUT/m33_image.bin` when the file exists (refused if that build does not match its lock file), else stand-in | the System Manager image; a file given here is not checked |
 | `--bl31 F`, `--tee F` | file | `$SW_OUT/bl31.bin`, `$SW_OUT/tee.bin` when the file exists (refused if that build does not match its lock file), else stand-in | the secure-world images; a file given here is not checked |

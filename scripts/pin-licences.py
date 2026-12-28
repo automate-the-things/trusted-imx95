@@ -37,9 +37,9 @@ LOCKS = {
             "meta_imx_commit": (),
             "uboot_commit": (),
             "ele_version": ("ele_container_sha256",),
-            "m7_sha256": (),
+            "m7_commit": ("m7_sha256",),
         },
-        "uboot_repo uboot_branch uboot_archive_url uboot_archive_sha256 ele_installer_url ele_installer_sha256",
+        "m7_repo uboot_repo uboot_branch uboot_archive_url uboot_archive_sha256 ele_installer_url ele_installer_sha256",
     ),
     "secure-world/bsp.lock": (
         {
@@ -80,7 +80,8 @@ PARTS = {
     "system-manager/sm.lock:toolchain_version": ("libgcc", "newlib"),
 }
 REPEATABLE = {"m7_sha256", "ele_container_sha256"}
-OPTIONAL = {"m7_sha256"}
+# OPTIONAL: a pin the lock may lack, but only together with the keys that complete it.
+OPTIONAL = {"m7_commit"}
 
 # NAMED: for each file that is no list of pins, its pins with the assignments that make up the value.
 NAMED = {
@@ -246,7 +247,7 @@ def read_lock(pins, source):
             pins.error(source, key, "unknown key: neither a pin nor a key that describes one")
     for key, parts in named.items():
         if key not in found:
-            if key not in OPTIONAL:
+            if key not in OPTIONAL or any(part in found for part in parts):
                 pins.error(source, key, "the pin is missing")
             continue
         missing = [part for part in parts if part not in found]

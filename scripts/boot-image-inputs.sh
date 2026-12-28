@@ -6,7 +6,9 @@
 #       Validate the pins of boot-container/inputs.lock offline: every name
 #       known, single names present once, commits of 40 hex digits, digests of
 #       64, https URLs, no UNREAD or MISSING, and meta_imx_commit equal to the
-#       one secure-world/bsp.lock pins. Then resolve every input as --collect
+#       one secure-world/bsp.lock pins. The Cortex-M7 pin is optional, but
+#       m7_repo, m7_commit and an m7_sha256 line stand together or not at all.
+#       Then resolve every input as --collect
 #       would, copy nothing, and print one "<file> real|STAND-IN <source>" line
 #       per input. Nothing is fetched.
 #   boot-image-inputs.sh --fetch DIR [--accept-ele-licence] [--lock FILE]
@@ -107,6 +109,8 @@ declare -A pin=()
 m7_pins=()
 ele_pins=()
 names="meta_imx_commit uboot_repo uboot_branch uboot_commit uboot_archive_url uboot_archive_sha256 ele_version ele_installer_url ele_installer_sha256"
+# m7_names: the source of the m7_sha256 images. The lock may lack them, but only with no m7_sha256 line.
+m7_names="m7_repo m7_commit"
 
 # parse_lock: read $lock into pin[] (and the repeatable digest lines into
 # m7_pins and ele_pins) without sourcing it; fail closed on an unknown,
@@ -130,7 +134,7 @@ parse_lock() {
 			;;
 		esac
 		found=
-		for n in $names; do [ "$n" = "$k" ] && found=1; done
+		for n in $names $m7_names; do [ "$n" = "$k" ] && found=1; done
 		[ -n "$found" ] || die "unknown name in $lock: $k"
 		[ -z "${pin[$k]+x}" ] || die "$k appears twice in $lock"
 		pin[$k]=$v
@@ -149,6 +153,14 @@ parse_lock() {
 		[[ "${pin[$n]}" =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "$n is not an https URL"
 	done
 	[[ "${pin[ele_version]}" =~ ^[0-9.]+$ ]] || die "ele_version is not a version"
+	if [ "${#m7_pins[@]}" -gt 0 ] || [ -n "${pin[m7_repo]+x}" ] || [ -n "${pin[m7_commit]+x}" ]; then
+		for n in $m7_names; do
+			[ -n "${pin[$n]:-}" ] || die "$n missing or empty in $lock: m7_repo, m7_commit and m7_sha256 stand together"
+		done
+		[ "${#m7_pins[@]}" -gt 0 ] || die "m7_sha256 missing in $lock: m7_repo, m7_commit and m7_sha256 stand together"
+		[[ "${pin[m7_commit]}" =~ ^[0-9a-f]{40}$ ]] || die "m7_commit is not 40 hex digits"
+		[[ "${pin[m7_repo]}" =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "m7_repo is not an https URL"
+	fi
 }
 
 # check_bsp: meta_imx_commit must be the commit secure-world/bsp.lock pins.
