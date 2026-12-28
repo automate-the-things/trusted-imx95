@@ -205,33 +205,81 @@ printf '#!/bin/sh\ncc -o /tmp/q hsm-self-defence/a55/quarantine.c\n' >"$b/script
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: an unrelated script that compiles an A55 source fails" 1 "$MSG" "named by scripts/pack.sh"
 
+# Text under the name of a script's byte-code is searched like any other file.
 b=$(fixture pycache)
-mkdir -p "$b/scripts/lib/__pycache__"
+cache="$b/scripts/lib/__pycache__"
+mkdir -p "$cache"
 printf 'build:\n\t@true\n' >"$b/Makefile"
-printf '/clone/hsm-self-defence/a55/quarantine.c\n' >"$b/scripts/lib/__pycache__/x.cpython-312.pyc"
-cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/__pycache__/x.cpython-312.opt-1.pyc"
+plain="$TMP_ROOT/plain.txt"
+printf '/clone/hsm-self-defence/a55/quarantine.c\n' >"$plain"
 echo 'print(1)' >"$b/scripts/lib/x.py"
-run python3 "$CHECK" "$b"
-check "hsm-self-defence-check: the byte-code of a script passes with the name of an A55 source in it" 0
+for f in x.cpython-312.pyc x.cpython-312.opt-1.pyc; do
+	cp "$plain" "$cache/$f"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: plain text that names an A55 source fails as $f" 1 "$MSG" \
+		"named by scripts/lib/__pycache__/$f"
+	printf '%s\n' "$b/scripts/lib/x.py quarantine.c" >"$cache/$f"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: an A55 source after the path of the script fails as $f" 1 "$MSG" \
+		"named by scripts/lib/__pycache__/$f"
+	rm "${cache:?}/${f:?}"
+done
+cp "$plain" "$cache/x.cpython-312.pyc"
 rm "$b/scripts/lib/x.py"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a byte-code file with no script beside __pycache__ fails" 1 "$MSG" \
 	"scripts/lib/__pycache__/x.cpython-312.pyc"
+rm "$cache/x.cpython-312.pyc"
 echo 'print(1)' >"$b/scripts/lib/x.py"
 for f in build.sh cc-a55.mk x.py x.sh.pyc.sh; do
-	cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/__pycache__/$f"
+	cp "$plain" "$cache/$f"
 	run python3 "$CHECK" "$b"
 	check "hsm-self-defence-check: $f in __pycache__ that names an A55 source fails" 1 "$MSG" \
 		"named by scripts/lib/__pycache__/$f"
-	rm "$b/scripts/lib/__pycache__/$f"
+	rm "${cache:?}/${f:?}"
 done
-cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/x.cpython-312.pyc"
+cp "$plain" "$b/scripts/lib/x.cpython-312.pyc"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a byte-code file outside __pycache__ fails" 1 "$MSG" "named by scripts/lib/x.cpython-312.pyc"
 rm "$b/scripts/lib/x.cpython-312.pyc"
-cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/x.py"
+cp "$plain" "$b/scripts/lib/x.py"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a script with the content of that byte-code file fails" 1 "$MSG" "named by scripts/lib/x.py"
+
+# Byte-code that Python wrote, in a tree whose path itself matches the search.
+# compile_x [option]: writes the byte-code of scripts/lib/x.py.
+compile_x() { env -u PYTHONPYCACHEPREFIX python3 "$@" -m py_compile "$b/scripts/lib/x.py"; }
+mkdir -p "$TMP_ROOT/hsm-self-defence"
+b=$(fixture hsm-self-defence/clone)
+cache="$b/scripts/lib/__pycache__"
+mkdir -p "$b/scripts/lib"
+printf 'build:\n\t@true\n' >"$b/Makefile"
+printf 'def one():\n    return 1\n' >"$b/scripts/lib/x.py"
+compile_x
+compile_x -O
+n=0
+for f in "$cache"/x.*.pyc; do
+	if grep -q -a -F "$b/scripts/lib/x.py" "$f"; then n=$((n + 1)); fi
+done
+expect "hsm-self-defence-check: both byte-code files hold the path of the clone" test "$n" -eq 2
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: byte-code that Python wrote passes" 0 "hsm-self-defence-check: OK"
+ln -s "$b" "$TMP_ROOT/link"
+run python3 "$CHECK" "$TMP_ROOT/link"
+check "hsm-self-defence-check: byte-code passes in a tree reached through a link" 0 "hsm-self-defence-check: OK"
+run bash -c 'cd "$1" && exec python3 "$2" .' _ "$b" "$CHECK"
+check "hsm-self-defence-check: byte-code passes in a tree given as a relative path" 0 "hsm-self-defence-check: OK"
+printf 'SRC = "hsm-self-defence/a55/quarantine.c"\n' >"$b/scripts/lib/x.py"
+for o in "" -O; do
+	rm -f "${cache:?}"/x.*.pyc
+	compile_x ${o:+"$o"}
+	# The source no longer names it, so only the byte-code can fail the check.
+	printf 'SRC = ""\n' >"$b/scripts/lib/x.py"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: byte-code${o:+ ($o)} of a script that names an A55 source fails" 1 "$MSG" \
+		"named by scripts/lib/__pycache__/x."
+	printf 'SRC = "hsm-self-defence/a55/quarantine.c"\n' >"$b/scripts/lib/x.py"
+done
 
 b=$(fixture bbappend)
 mkdir -p "$b/platform-image/meta/recipes"
