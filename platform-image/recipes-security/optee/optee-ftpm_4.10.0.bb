@@ -29,11 +29,10 @@ FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"
 # (production) is RPMB storage. Any other value stops the parse.
 TRUSTED_IMX95_FTPM_NV ?= "reefs"
 # CFG_TA_MEASURED_BOOT and the size of the TA's log buffer follow the event-log
-# selector of the same file (docs/ftpm/README.md, "Measured boot"). Only its
-# selectors and flag sets are used here: EXTRA_OEMAKE is set anew below, and the
-# check of OP-TEE's conf.mk does not apply to a TA.
+# selector of the same file (docs/ftpm/README.md, "Measured boot"). OP-TEE's own
+# make flags in it do not reach the TA: EXTRA_OEMAKE is set anew below. Its check
+# of OP-TEE's conf.mk returns at once for this recipe, so no postfunc is cleared.
 require recipes-security/optee/optee-ftpm-flags.inc
-do_compile[postfuncs] = ""
 FTPM_TA_EVENT_LOG_FLAGS = "${@bb.fatal('TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not %s' % d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) if d.getVarFlag('TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) is None else d.getVarFlag('TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG'))}"
 FTPM_TA_STORAGE_ID[reefs] = "TEE_STORAGE_PRIVATE_REE"
 FTPM_TA_STORAGE_ID[rpmb] = "TEE_STORAGE_PRIVATE_RPMB"
