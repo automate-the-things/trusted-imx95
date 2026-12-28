@@ -177,8 +177,10 @@ cp "$ROOT/Makefile" "$t/"
 cp "$ROOT/scripts/tool-pins.sh" "$t/scripts/"
 # The stand-ins open nothing: they print the paths they are given.
 printf '%s\n' 'import sys' 'print("\n".join(sys.argv[1:]))' >"$t/scripts/sm-console-check.py"
-printf '%s\n' '#!/usr/bin/env bash' \
-	'printf "%s\n" "$SM_CONSOLE_DEV" "$SM_AP_CONSOLE_DEV" "$SM_CONSOLE_CAPTURE"' >"$t/scripts/sm-console-capture.sh"
+cat >"$t/scripts/sm-console-capture.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$SM_CONSOLE_DEV" "$SM_AP_CONSOLE_DEV" "$SM_CONSOLE_CAPTURE"
+EOF
 chmod +x "$t/scripts/sm-console-capture.sh"
 console=(env -u MAKEFLAGS -u MAKELEVEL SM_CONSOLE_STEP=b2 SM_CONSOLE_ROUTE=ram SM_CONSOLE_SECONDS=1 SM_CONSOLE_CAPTURE=/unit/capture
 	SM_CONSOLE_DEV=/unit/sm SM_AP_CONSOLE_DEV=/unit/ap)
