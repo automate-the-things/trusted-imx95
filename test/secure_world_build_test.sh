@@ -1547,8 +1547,8 @@ expect "build.md records the digest of the lock file and the script's build step
 edit_optee_pin() { [[ "$1" == OPTEE_COMMIT=* ]] && echo OPTEE_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
 edit_ftpm_pin() { [[ "$1" == FTPM_COMMIT=* ]] && echo FTPM_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
 edit_mstpm_pin() { [[ "$1" == MSTPM_COMMIT=* ]] && echo MSTPM_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
-# The committed configuration is the reference, so each case shows its own change
-# also while build.md waits for the digest of a new build.
+# Each case compares the digest of its changed input with the digest of the
+# committed configuration.
 committed_digest=$(optee_config_digest)
 tied_with() { [ "$committed_digest" = "$(optee_config_digest "$@")" ]; }
 not_tied_with() { ! tied_with "$@"; }
