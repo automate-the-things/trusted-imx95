@@ -298,6 +298,7 @@ f=\${@: -1}
 case "\$f" in */pqc-srk3.pem) cp "\${f%3.pem}3.pub" "\${f%3.pem}4.pub" ;; esac
 EOF
 chmod +x "$hy/five/bin/"*
+: >"$hy/five/.spsdk-venv-complete"
 bg ok env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/out" "$HSMSIGN"
 bg none env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/none-out" "$HSMSIGN" --no-pqc-hsm
 bg wrong env AHAB_TEST_PQC=mldsa65 AHAB_OUT_DIR="$hy/wrong-out" "$HSMSIGN" --pqc-hsm-key 1

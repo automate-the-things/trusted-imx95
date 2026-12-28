@@ -1,6 +1,6 @@
 # secure-key-handling: the library pin against the image's BSP layers
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 [`secure-key-handling/ele-lib.lock`](../../secure-key-handling/ele-lib.lock)
@@ -80,8 +80,8 @@ The script resolves only plain `=`, `?=` and `:=` assignments, `require` and
 `include` of files inside the given layer directory, and `${VAR}` expansion of
 variables set in the files it reads. Any other construct on a variable a check
 needs exits 2 and names it: `+=`, `.=`, `=+`, `=.`, `??=`, `${@...}`, an
-override other than the named machine override, a `require` outside the
-directory, a `${VAR}` no file read sets, or a Python function or a line it
+override (on PLAT, one other than the named machine override), a `require` or
+`include` of a file that is missing or outside the directory, a `${VAR}` no file read sets, or a Python function or a line it
 cannot parse that names the variable. Python the recipe runs (a Python
 function or `def`, however `python` and `fakeroot` are ordered in its header,
 every `${@...}` in any variable's value, flag or name, a shell function or an

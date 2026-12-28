@@ -311,7 +311,7 @@ check "--kconfig-only reads no open-findings list" 0 "SUMMARY platform-image-dt:
 env -u PLATFORM_IMAGE_DT_OPEN_FINDINGS bash "$GATE" "$TMP_ROOT/clean" >"$TMP_ROOT/repo-list.out" 2>&1
 RC=$? OUT=$(<"$TMP_ROOT/repo-list.out")
 check "the repository's list is read by default and fails a blob without its node" 1 \
-	"INFO open-finding: " "rcec@1,0: open finding: no capture yet shows whether the collector is bound and issues DMA; no stream ID is guessed" \
+	"INFO open-finding: " "rcec@1,0: open finding: no capture yet shows whether the collector issues DMA; no stream ID is guessed" \
 	"rcec@1,0: names no node in the tree"
 
 run bash "$GATE" --bogus "$TMP_ROOT/clean"

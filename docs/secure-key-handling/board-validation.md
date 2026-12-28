@@ -37,7 +37,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B4 | the probe, which signs a message with a P-256 key it generates in the same run. `ele_client` cannot run this step ([K1](#k1-a-p-384-signature-that-verifies)) | `b4-sig.bin`, `b4-trace.jsonl` | blocked. RAM-only: a test key store whose blob directory is a tmpfs, a volatile key, neither flag |
 | K1 | `head -c 64 /dev/urandom > k1-msg.bin`, then the probe | `k1-msg.bin`, `k1-sig.bin`, `k1-pub.bin`, `k1-trace.jsonl` | blocked. RAM-only: as B4, with a volatile P-384 key |
 | K2 | `ele_client --trace-fd 3 <store-id> 4 gen ml-dsa-65 3> k2-trace.jsonl 4< <nonce-file>`, from a tmpfs | `k2-trace.jsonl` | RAM-only: the binary runs from a tmpfs and sends nothing to the enclave. Waits for the physical board |
-| B5 | none | none | never a step here: it needs a configured counter split, which is a fuse write. It waits for a board the owner assigns for it |
+| B5 | none | none | never a step here: it needs a configured counter split, which is a fuse write. It waits for the first board that `oem-key-provisioning` provisions at the station |
 
 ### B1: the enclave node and the daemon
 
@@ -141,8 +141,8 @@ writes `key_params` to the trace. Without the file the check reports `SKIP`.
 
 Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here. The counter
 split is not configured, and no strict key store is created, on the development board: both are permanent (counter
-fuses; RM00284 Rev. 4.5 §3.24). They belong to `oem-key-provisioning` at the provisioning station. B5 waits for a board
-the owner assigns for it.
+fuses; RM00284 Rev. 4.5 §3.24). They belong to `oem-key-provisioning` at the provisioning station. B5 waits for the
+first board provisioned there, and for the owner's explicit approval ([plan 380](../plans/380.md#open-questions)).
 
 ## The check
 

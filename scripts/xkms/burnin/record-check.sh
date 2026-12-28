@@ -7,7 +7,7 @@ set -u
 
 usage() {
 	cat <<'EOF'
-usage: record-check.sh [--soak-hours <n>] <suite-record.txt> [<manifest.txt>]
+usage: record-check.sh [--dry-run] [--soak-hours <n>] <suite-record.txt> [<manifest.txt>]
 
 Passes only when the record
   - is whole: it has its start:, end: and verdict: lines, one of each

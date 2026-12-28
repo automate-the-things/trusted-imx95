@@ -32,7 +32,7 @@ on the server.
   --seconds <s>            duration in seconds, instead of --hours
   --workers <n>            parallel clients (default 4)
   --sample-secs <s>        board sampling interval (default 60)
-  --max-error-pct <p>      default 0.5; at most two decimals
+  --max-error-pct <p>      0 to 100, default 0.5; at most two decimals
   --max-rss-growth-pct <p> default 20
   --max-fd-growth <n>      default 20
 EOF
@@ -66,7 +66,10 @@ done
 for v in "$hours" "$workers" "$sample" "$maxrss" "$maxfd" "${secs:-0}"; do
 	case $v in '' | *[!0-9]*) bi_die "numeric option expected, got '$v'" ;; esac
 done
-maxerr_x100=$(bi_pct_x100 "$maxerr") || bi_die "--max-error-pct takes a number with at most two decimals, got '$maxerr'"
+# 0 to 100 by its form, before any arithmetic; leading zeros are decimal
+[[ $maxerr =~ ^0*(100(\.0{1,2})?|[0-9]{1,2}(\.[0-9]{1,2})?)$ ]] && [ "${#maxerr}" -le 10 ] ||
+	bi_die "--max-error-pct takes a number from 0 to 100 with at most two decimals, got '$maxerr'"
+maxerr_x100=$(bi_pct_x100 "$maxerr") || bi_die "--max-error-pct: cannot read '$maxerr'"
 [ -n "$secs" ] || secs=$((hours * 3600))
 
 if [ "$BI_DRY" = 1 ]; then

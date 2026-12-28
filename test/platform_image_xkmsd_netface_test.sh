@@ -26,6 +26,12 @@ cat >"$TMP_ROOT/sys/ss" <<'EOF'
 [ "${STUB_NETNS:-}" = 1 ] || echo 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'
 echo "LISTEN 0 4096 127.0.0.1:$XKMSD_NETFACE_REST_PORT 0.0.0.0:* users:((\"xkmsd\",pid=$(cat "$STUB_CASE/daemon.pid"),fd=7))"
 EOF
+# Stand-in sync: the provisioning step runs on this host, whose disks it must not flush.
+cat >"$TMP_ROOT/sys/sync" <<'EOF'
+#!/bin/sh
+echo sync >>"$STUB_CASE/sync.log"
+exit 0
+EOF
 # The namespace stand-in (XKMSD_NETFACE_ISOLATE): records that the daemon's
 # stage ran through it and marks what runs there as isolated.
 cat >"$TMP_ROOT/netns" <<'EOF'
@@ -81,7 +87,7 @@ printf '%s\n' "$*" >"$STUB_CASE/tlsposture.args"
 [ "${STUB_TP:-pass}" = pass ]
 EOF
 chmod +x "$TMP_ROOT/bin/xkmsd" "$TMP_ROOT/burnin/netface.sh" "$TMP_ROOT/burnin/tlsposture.sh" \
-	"$TMP_ROOT/sys/ss" "$TMP_ROOT/netns"
+	"$TMP_ROOT/sys/ss" "$TMP_ROOT/sys/sync" "$TMP_ROOT/netns"
 
 # free_port: a loopback port nothing listens on now.
 free_port() {
@@ -156,6 +162,8 @@ expect "pass: tlsposture.sh probes the loopback ports" \
 	tp_args_ok
 expect "pass: the config turns on every protocol of MEASURED_PROTOCOLS on 127.0.0.1, with the client CA" \
 	config_ok
+expect "pass: the provisioning step flushes the new state to disk" \
+	test -s "$C/sync.log"
 expect "pass: no SKIP line" test "${OUT//SKIP/}" = "$OUT"
 
 # MEASURED_PROTOCOLS is one variable a test (and S6) can read.

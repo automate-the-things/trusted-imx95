@@ -1,6 +1,6 @@
 # secure-key-handling: the enclave HSM API client
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `ele_client` is a small key-store client over the EdgeLock enclave's HSM API. It is built from NXP's public
@@ -371,7 +371,7 @@ The library's header paths in the sysroot and the package of its storage daemon 
 **untested**.
 
 The key-store blobs belong in a directory of their own on `xkms-state`, readable only by the account the library's
-storage daemon runs as. That account is `xkmsd`, the only account that may open the enclave's device node. The daemon is
+storage daemon runs as. That account is `xkmsd`, the only service account that may open the enclave's device node. The daemon is
 a unit of its own. No image starts it until the directory and the unit exist.
 
 ## What is left open

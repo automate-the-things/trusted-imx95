@@ -503,6 +503,23 @@ for s in "$here"/scripts/xkms/burnin/*.sh; do
 	ok "burn-in $n --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 done
 
+# soak.sh takes an error limit from 0 to 100; leading zeros are decimal.
+pct_run() { # pct_run <limit>: the plan of a soak with it; the status is in rc
+	rc=0
+	"$here/scripts/xkms/burnin/soak.sh" --dry-run --max-error-pct "$1" board.invalid >"$tmp/pct.log" 2>&1 || rc=$?
+}
+for p in 123456789012345678901234567890 18446744073709551617 101 100.01 0101 -1 000000000005; do
+	pct_run "$p"
+	ok "soak --max-error-pct $p: a usage error" [ "$rc" = 2 ]
+	ok "soak --max-error-pct $p: says why" out_has "$tmp/pct.log" "--max-error-pct takes a number from 0 to 100 with at most two decimals, got '$p'"
+done
+for p in 0 100 100.00 99.99 08 010 0100; do
+	pct_run "$p"
+	ok "soak --max-error-pct $p: accepted" [ "$rc" = 0 ]
+	ok "soak --max-error-pct $p: is in the plan" out_has "$tmp/pct.log" "FAIL above $p% errors"
+done
+ok "bi_pct_x100 010: read as decimal" [ "$(bash -c '. "$1"; bi_pct_x100 010' _ "$here/scripts/xkms/burnin/lib.sh")" = 1000 ]
+
 # No script keeps a private key in the work directory, and each says so.
 for n in durability powerloss diskfull restart-load concurrency soak; do
 	ok "burn-in $n.sh: the summary says no key material" out_has "$here/scripts/xkms/burnin/$n.sh" "work dir (ledgers, no key material)"

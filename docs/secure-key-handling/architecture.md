@@ -1,6 +1,6 @@
 # secure-key-handling: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The detail behind the `secure-key-handling` row of [SPEC.md](../SPEC.md): where the board's keys live, what protects
@@ -257,6 +257,7 @@ holds the questions of every feature, with a recommendation for each
 - **Counter acknowledgement.** The SPEC row leaves open how the client on the Linux side counts the acknowledgement of
   the monotonic-counter flag ([SPEC.md](../SPEC.md)). Built: the client fails closed. It never takes a bare success code
   as the acknowledgement and reports the update as not rollback-protected ([client.md](client.md#what-is-left-open)).
+  That default is settled ([plan 380](../plans/380.md#owner-questions), Q1); the choice after board step B5 is not.
   The answer decides what counts as the acknowledgement, and so when an update can count as rollback-protected.
 - **Life-cycle masks.** Proposed: production keys and development keys carry separate life-cycle masks. The answer
   decides whether they do, which life-cycle states each mask allows, and how a production key's mask meets the
@@ -321,7 +322,7 @@ recorded run of the caller kept the row. A record fails when:
 - its `claimed` member, the commit state its caller reported, is not `rollback-protected`,
   `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`, or stands on `sign`, `attest` or
   `pub_key_recovery`, which commit nothing;
-- it is a `data_storage` record whose direction is neither `store` nor `retrieve`, a store with no claim, or a record
+- it is a `data_storage` record that gives a direction other than `store` or `retrieve`, a store with no claim, or a record
   that claims `rollback-protected`;
 - it names key parameters (`key_params`) on an operation other than `key_generate`;
 - it reports exit status 4, unsupported key parameters, and also flags sent to the enclave.

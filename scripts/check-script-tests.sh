@@ -19,8 +19,8 @@
 # The plan is longest-first bin packing over the weights in
 # test/shard-weights.txt (`<seconds> <test> [spsdk] [noisy]`); a test missing
 # from the file weighs DEFAULT_WEIGHT, so a new test always lands in some shard.
-# A shard holding an `spsdk` test creates or checks the SPSDK venv once, under a
-# lock, before its first test. The `noisy` tests are placed first, at most one
+# A shard holding an `spsdk` test creates or checks the SPSDK venv once,
+# before its first test. The `noisy` tests are placed first, at most one
 # per shard while there are no more of them than shards; each `spsdk` test goes
 # to the shard holding the fewest SPSDK seconds, the others level the totals.
 set -euo pipefail
@@ -255,18 +255,12 @@ plan() {
 	P_ORDER=("${order[@]}") P_WTS=("${wts[@]}")
 }
 
-# spsdk_warmup: create or check the SPSDK venv once, before any test, under a
-# lock, so shards started together on one host never build it twice.
+# spsdk_warmup: create or check the SPSDK venv once, before any test.
+# spsdk-venv.sh holds the lock, so shards started together never build it twice.
 spsdk_warmup() {
-	local cmd=${CHECK_SCRIPT_TESTS_SPSDK_VENV:-scripts/ahab/spsdk-venv.sh} lock
-	lock="${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/spsdk-venv.lock"
-	mkdir -p "${lock%/*}"
+	local cmd=${CHECK_SCRIPT_TESTS_SPSDK_VENV:-scripts/ahab/spsdk-venv.sh}
 	echo "check-script-tests: the SPSDK venv, once before the shard's tests"
-	if command -v flock >/dev/null 2>&1; then
-		flock "$lock" "$cmd" >/dev/null || die "the SPSDK venv ($cmd) failed"
-	else
-		"$cmd" >/dev/null || die "the SPSDK venv ($cmd) failed"
-	fi
+	"$cmd" >/dev/null || die "the SPSDK venv ($cmd) failed"
 }
 
 # shard_spec <i/N>: sets si and sn, or fails naming the value.

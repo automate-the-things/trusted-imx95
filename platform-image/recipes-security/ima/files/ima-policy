@@ -11,6 +11,6 @@ measure func=FILE_MMAP mask=MAY_EXEC
 # Every file read on the read-only root file system, named by its fixed UUID
 # (platform-image/files/wic/trusted-imx95.wks.in). This covers xkmsd's binary
 # /usr/bin/xkmsd and its configuration /etc/xkms/xkmsd.yaml, which xkmsd reads
-# as its own user. The writable partitions (/var/lib/xkms, /data) are not
-# measured: their contents change at run time.
+# as its own user. Files read on the writable partitions (/var/lib/xkms, /data)
+# are not measured, as they change; programs and libraries run from there are.
 measure func=FILE_CHECK mask=MAY_READ fsuuid=7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004

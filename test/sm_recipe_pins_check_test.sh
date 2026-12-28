@@ -147,8 +147,6 @@ full() {
 	run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
 }
 
-start=$SECONDS
-
 fresh good
 full
 check "good trees pass" 0 \
@@ -1102,7 +1100,7 @@ mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"
 mv "$T/meta-imx/$rdir/imx-system-manager_2026q3.bb" "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm/"
 full
 check "a moved recipe fails" 1 \
-	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "name a file that has moved" \
+	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "; docs/system-manager-config/recipe-pins.md (Citations) names a file that has moved" \
 	"UNKNOWN srcrev: not run: no single meta-imx recipe"
 
 fresh moved-machine
@@ -1217,9 +1215,46 @@ check "--tree-only with --meta-imx exits 2" 2 "give --meta-imx DIR or --tree-onl
 run python3 "$chk" --help
 check "--help exits 0" 0 "--meta-freescale DIR" "--strict-delta"
 
-if [ $((SECONDS - start)) -lt 60 ]; then
-	pass "under one minute ($((SECONDS - start)) s)"
+# The cost of a run does not grow with the machine's load: python's audit events
+# show what the checker does on the good trees. It starts no process, opens no
+# network connection, and opens a layer or repository file a few times at most.
+cat >"$TMP_ROOT/audit.py" <<'EOF'
+import collections
+import os
+import runpy
+import sys
+
+top = os.path.realpath(sys.argv[1]) + os.sep
+opens = collections.Counter()
+outside = set()
+
+
+def hook(event, args):
+    if event == "open" and isinstance(args[0], str):
+        path = os.path.realpath(args[0])
+        if path.startswith(top):
+            opens[path] += 1
+    elif event.startswith(("subprocess.", "socket.", "os.exec", "os.fork", "os.posix_spawn", "os.spawn", "os.system")):
+        outside.add(event)
+
+
+sys.argv = sys.argv[2:]
+sys.addaudithook(hook)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    print("AUDIT files=%d most=%d outside=%s." % (len(opens), max(opens.values(), default=0), ",".join(sorted(outside))))
+EOF
+T=$TMP_ROOT/good
+run python3 "$TMP_ROOT/audit.py" "$T" "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
+check "the checker starts no process and opens no connection" 0 "SUMMARY sm-recipe-pins: PASS" " outside=."
+most=${OUT##* most=}
+most=${most%% *}
+files=${OUT##*AUDIT files=}
+files=${files%% *}
+if [ "$files" -gt 0 ] && [ "$most" -le 8 ]; then
+	pass "the checker opens no file more than 8 times"
 else
-	fail "under one minute" "$((SECONDS - start)) s"
+	fail "the checker opens no file more than 8 times" "$files files, one opened $most times"
 fi
 finish

@@ -409,3 +409,5 @@ The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") a
   approval for each write. That is the `boot-container` row's step.
 - A build with monitor mode 2 is for development and is never signed with the production key.
 - The BSP baseline of the configuration is `lf-6.18.37-2.1.0`.
+
+[board-steps.md](board-steps.md) is the page for the person at the board, who also takes the fuse readings.

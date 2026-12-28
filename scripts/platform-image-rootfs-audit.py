@@ -570,8 +570,7 @@ def check_debug_tools(rep, members, profile):
         m = members[n]
         if m.kind == "dir":
             parts = n.split("/")
-            # imx-test's install directory (its meta-imx recipe is not read
-            # here; unit_tests and imx-test are the names it is known by).
+            # Installed by meta-freescale's imx-test; meta-imx only appends.
             if parts[-1] == "imx-test" or n == "unit_tests":
                 rep.line(status, c, f"{show(n)}/ (imx-test, NXP test suite)")
                 count += 1

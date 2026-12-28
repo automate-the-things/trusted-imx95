@@ -92,7 +92,13 @@ case $s in
 	;;
 esac
 EOF
-chmod +x "$bin/ssh"
+# Stand-in sync: the persist script runs on this host, whose disks it must not flush.
+cat >"$bin/sync" <<'EOF'
+#!/bin/sh
+echo "REMOTE sync" >>"$FAKE_SSH_LOG"
+exit 0
+EOF
+chmod +x "$bin/ssh" "$bin/sync"
 
 # The good fixture (disable): the root partition read-only, the two writable
 # layout mounts, xkmsd.service installed but disabled and inactive, a start
@@ -273,6 +279,7 @@ check "pass: --persist write writes the markers and prints the reboot command" 0
 pv=$(cat "$(marker persist_name state)" 2>/dev/null)
 if [[ $pv =~ ^[0-9a-f]{32}$ ]] && [ -f "$(marker volatile_name tmp)" ]; then pass "pass: the persist write left a run-time marker on the fake board"; else fail "pass: the persist write left a run-time marker on the fake board" "marker '$pv'"; fi
 log_check "pass: --persist write rebooted nothing" not_logged "reboot"
+log_check "pass: --persist write flushes the markers to disk" logged "REMOTE sync"
 first=$pv
 first_name=$(marker persist_name state)
 cp "$pfile" "$scratch/record.1"
