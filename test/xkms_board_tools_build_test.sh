@@ -17,9 +17,12 @@ build)
 	env | LC_ALL=C sort >>"$gobin/build.env"
 	echo "\$*" >>"$gobin/build.args"
 	find . -type f -not -path './.git/*' | LC_ALL=C sort >>"$gobin/build.files"
-	# with the ui tag the stub embeds web/dist/index.html, unless $gobin/noembed
-	ui=0
-	[[ " \$* " != *" ui "* ]] || [ -e "$gobin/noembed" ] || ui=1
+	# as go-xkms does, the stub embeds web/dist/index.html unless the tag noui is
+	# set; $gobin/noembed leaves it out and $gobin/embed puts it in whatever the tags
+	ui=1
+	[[ " \$* " != *" noui "* ]] || ui=0
+	[ ! -e "$gobin/noembed" ] || ui=0
+	[ ! -e "$gobin/embed" ] || ui=1
 	while [ \$# -gt 0 ]; do case \$1 in -o)
 		printf 'stub binary\n' >"\$2"
 		[ "\$ui" = 0 ] || cat web/dist/index.html >>"\$2"
@@ -47,9 +50,14 @@ gx=$tmp/go-xkms
 mkdir -p "$gx"
 git -C "$gx" init -q
 echo 0.1.0 >"$gx/VERSION"
+pins=$here/scripts/tool-pins.sh
+pin=go$(sed -n 's/^GO_VERSION=//p' "$pins")
+core='codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog'
+printf 'module example.invalid/go-xkms\n\ngo %s\n\ntoolchain %s\n' "${pin#go}" "$pin" >"$gx/go.mod"
+printf 'OTHER := x\nCORE_TAGS := %s\n\nall:\n\ttouch "%s/make-ran"\n' "$core" "$tmp" >"$gx/Makefile"
 mkdir -p "$gx/web/dist"
 printf '<!doctype html>\n<html><head><title>xKMS Test Console</title></head></html>\n' >"$gx/web/dist/index.html"
-git -C "$gx" add VERSION web/dist/index.html
+git -C "$gx" add VERSION go.mod Makefile web/dist/index.html
 GIT_AUTHOR_DATE=2026-01-02T03:04:05Z GIT_COMMITTER_DATE=2026-01-02T03:04:05Z \
 	git -C "$gx" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
 gxc=$(git -C "$gx" rev-parse HEAD)
@@ -66,8 +74,7 @@ BLD() { # BLD <log> <outdir> <go release> [VAR=value...]: build the fake commit 
 	RC=$?
 	set -e
 }
-pin=$(while read -r l; do case $l in go_pin=*) echo "${l#go_pin=}"; break ;; esac; done <"$here/scripts/xkms/xkmsd-build.sh")
-ok "build: the script names one pinned release" [ -n "$pin" ]
+ok "build: tool-pins.sh names one Go release" [ -n "${pin#go}" ]
 BLD "$tmp/bld-old.log" "$tmp/bld-old" go1.0.1
 ok "build: a go that is not the pinned release is refused" [ "$RC" != 0 ]
 ok "build: the refusal names the pin and the go found" out_has "$tmp/bld-old.log" "pinned to $pin, found: go version go1.0.1"
@@ -107,25 +114,26 @@ same_pinned_records() {
 }
 ok "build: two builds of one commit give identical records that carry the pin and the environment" same_pinned_records
 ok "build: the pinned build lists the files it was built from" out_has "$gobin/build.files" "./VERSION"
-ok "build: the default build passes the ui tag" out_has "$gobin/build.args" " ui -ldflags"
+ok "build: the default build passes the core tags and webui" out_has "$gobin/build.args" "-tags $core webui -ldflags"
 ok "build: the manifest records the embedded console" out_has "$tmp/bld-2/$gxc/manifest.txt" "ui: web/dist embedded in xkmsd (<title>xKMS Test Console</title>)"
 touch "$gobin/noembed"
 BLD "$tmp/bld-noembed.log" "$tmp/bld-noembed" "$pin"
 rm -f "$gobin/noembed"
-ok "build: ui tag but no console in the binary is refused" [ "$RC" != 0 ]
+ok "build: webui but no console in the binary is refused" [ "$RC" != 0 ]
 ok "build: and the gap is named" out_has "$tmp/bld-noembed.log" "does not embed web/dist"
 ok "build: and no binary is left" [ ! -e "$tmp/bld-noembed/$gxc/xkmsd" ]
 gx2=$tmp/go-xkms-nodist
 git init -q "$gx2"
 echo 0.1.0 >"$gx2/VERSION"
-git -C "$gx2" add VERSION
+cp "$gx/go.mod" "$gx/Makefile" "$gx2/"
+git -C "$gx2" add VERSION go.mod Makefile
 git -C "$gx2" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
 set +e
 env PATH="$gobin:$PATH" XKMS_REPO="$gx2" XKMS_SRC="$tmp/gosrc2" XKMS_OUT="$tmp/bld-nodist" \
 	"$here/scripts/xkms/xkmsd-build.sh" "$(git -C "$gx2" rev-parse HEAD)" >"$tmp/bld-nodist.log" 2>&1
 RC=$?
 set -e
-ok "build: ui tag on a checkout without web/dist is refused" [ "$RC" != 0 ]
+ok "build: webui on a checkout without web/dist is refused" [ "$RC" != 0 ]
 ok "build: and names the missing web/dist/index.html" out_has "$tmp/bld-nodist.log" "has no web/dist/index.html"
 no_build_dirs() { # no build.* checkout is left next to the source cache
 	local d
@@ -159,8 +167,13 @@ XB_DRY() { # XB_DRY <log> [VAR=value...]: the build script's --dry-run on the fa
 }
 XB_DRY "$tmp/xb-dry.log"
 ok "build dry-run: exits 0" [ "$RC" = 0 ]
-ok "build dry-run: the default tags include ui" out_has "$tmp/xb-dry.log" "-tags 'codec_cbor codec_json codec_msgpack pkcs8 frost ui'"
-ok "build dry-run: plans the web/dist embed check" out_has "$tmp/xb-dry.log" "plan: tags include ui:"
+ok "build dry-run: the default tags are the core tags and webui" out_has "$tmp/xb-dry.log" "-tags '$core webui'"
+ok "build dry-run: plans the web/dist embed check" out_has "$tmp/xb-dry.log" "plan: tags include webui: refuse unless the built xkmsd embeds"
+ok "build dry-run: names the pin and its owner" out_has "$tmp/xb-dry.log" "unless go version is $pin (GO_VERSION of scripts/tool-pins.sh)"
+ok "build dry-run: plans the core tag check" out_has "$tmp/xb-dry.log" "CORE_TAGS := line"
+XB_DRY "$tmp/xb-dry-headless.log" XKMSD_TAGS="$core"
+ok "build dry-run: without webui the plan is headless, with noui" out_has "$tmp/xb-dry-headless.log" "-tags '$core noui'"
+ok "build dry-run: the headless plan refuses an embedded console" out_has "$tmp/xb-dry-headless.log" "plan: tags do not include webui, headless: refuse if"
 ok "build dry-run: the plan line names the version ldflags" out_has "$tmp/xb-dry.log" "plan: -ldflags '-w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
 ok "build dry-run: no host client unless asked" out_lacks "$tmp/xb-dry.log" "host/xkmsctl"
 XB_DRY "$tmp/xb-dry-host.log" XKMSCTL_HOST=1
@@ -311,4 +324,119 @@ cd "$here"
 ok "repro: a relative XKMS_OUT passes" [ "$RC" = 0 ]
 ok "repro: a relative XKMS_OUT gets both runs under the starting directory" test -s "$tmp/rel-cwd/out/rp/repro-1/$gxc/xkmsd" -a -s "$tmp/rel-cwd/out/rp/repro-2/$gxc/xkmsd"
 ok "repro: a relative XKMS_OUT gets both manifests" test -s "$tmp/rel-cwd/out/rp/repro-1/$gxc/manifest.txt" -a -s "$tmp/rel-cwd/out/rp/repro-2/$gxc/manifest.txt"
+
+# --- the console follows the tag webui, in both directions -----------------------
+BLD "$tmp/bld-hl.log" "$tmp/bld-hl" "$pin" XKMSD_TAGS="$core"
+ok "headless: a build without webui passes" [ "$RC" = 0 ]
+ok "headless: noui is added to the tags" out_has "$gobin/build.args" "-tags $core noui -ldflags"
+ok "headless: the manifest says ui: none" out_has "$tmp/bld-hl/$gxc/manifest.txt" $'\nui: none\n'
+ok "headless: the manifest records the tags of the build" out_has "$tmp/bld-hl/$gxc/manifest.txt" "-tags '$core noui'"
+BLD "$tmp/bld-hl2.log" "$tmp/bld-hl2" "$pin" XKMSD_TAGS="$core noui"
+ok "headless: a noui of the caller is not added twice" out_has "$gobin/build.args" "-tags $core noui -ldflags"
+touch "$gobin/embed"
+BLD "$tmp/bld-hle.log" "$tmp/bld-hle" "$pin" XKMSD_TAGS="$core"
+rm -f "$gobin/embed"
+ok "headless: a binary that embeds the console is refused" [ "$RC" != 0 ]
+ok "headless: and the console is named" out_has "$tmp/bld-hle.log" "tags do not include webui but the built xkmsd embeds web/dist (<title>xKMS Test Console</title>"
+ok "headless: and no binary is left" [ ! -e "$tmp/bld-hle/$gxc/xkmsd" ]
+RP "$tmp/rp-hl.log" "$tmp/rp-hl" "$pin" XKMSD_TAGS="$core"
+ok "headless: --repro passes" [ "$RC" = 0 ]
+ok "headless: --repro writes ui: none in both manifests" test "$(grep -cx 'ui: none' "$tmp/rp-hl/repro-1/$gxc/manifest.txt")$(grep -cx 'ui: none' "$tmp/rp-hl/repro-2/$gxc/manifest.txt")" = 11
+
+# --- go.mod and the core tags are judged before the build ------------------------
+# COMMIT <file> <text>: a go-xkms commit whose <file> holds <text>, or without
+# <file> when <text> is empty; the commit is in $gxc until the next one.
+gxgood=$gxc
+COMMIT() {
+	git -C "$gx" checkout -q --detach "$gxgood"
+	if [ -n "$2" ]; then
+		printf '%s\n' "$2" >"$gx/$1"
+		git -C "$gx" add "$1"
+	else
+		git -C "$gx" rm -q "$1"
+	fi
+	git -C "$gx" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$1"
+	git -C "$gx" branch -f case HEAD
+	gxc=$(git -C "$gx" rev-parse HEAD)
+}
+REFUSED() { # REFUSED <case> <reason> [VAR=value...]: $gxc is refused with <reason>, and nothing is built
+	local name=$1 reason=$2
+	shift 2
+	BLD "$tmp/ref.log" "$tmp/ref" "$pin" "$@"
+	ok "refused: $name" [ "$RC" = 1 ]
+	ok "refused: $name: the reason" out_has "$tmp/ref.log" "$reason"
+	ok "refused: $name: before any build" [ ! -s "$gobin/build.args" ]
+}
+BUILDS() { # BUILDS <case>: $gxc builds
+	BLD "$tmp/acc.log" "$tmp/acc" "$pin"
+	ok "accepted: $1" [ "$RC" = 0 ]
+}
+IFS=. read -r major minor patch <<<"${pin#go}"
+for newer in "$major.$minor.$((patch + 1))" "$major.$((minor + 1))" "$major.$((minor + 1))rc1" "$((major + 1)).0.0" "$major.${minor}0.0"; do
+	COMMIT go.mod "go $newer"
+	REFUSED "go $newer in go.mod" "asks for go$newer, newer than the pinned $pin"
+done
+COMMIT go.mod "go $major.$minor
+toolchain go$major.$minor.$((patch + 1))"
+REFUSED "a newer toolchain line" "the toolchain line of go.mod of go-xkms $gxc asks for go$major.$minor.$((patch + 1)), newer than the pinned $pin"
+RP "$tmp/ref-rp.log" "$tmp/ref-rp" "$pin"
+ok "refused: --repro refuses a newer toolchain line too" [ "$RC" = 1 ]
+ok "refused: --repro: before any build" [ ! -s "$gobin/build.args" ]
+# 9 is less than any two-digit minor release only when compared as a number
+for older in "go $major.9.9" "go $major.${minor}rc1" "	go	$major.$minor // comment
+toolchain default" "go $major.$minor
+toolchain $pin-custom"; do
+	COMMIT go.mod "$older"
+	BUILDS "go.mod with ${older//$'\n'/, }"
+done
+COMMIT go.mod "go next"
+REFUSED "a go line that is no release" "names no Go release: 'next'"
+COMMIT go.mod "module example.invalid/go-xkms"
+REFUSED "a go.mod without a go line" "has no go line"
+COMMIT go.mod ""
+REFUSED "a commit without go.mod" "has no go.mod"
+
+gxc=$gxgood
+REFUSED "a core tag missing from XKMSD_TAGS" "XKMSD_TAGS lacks core tags of go-xkms $gxc: qrdb_vlog" XKMSD_TAGS="${core% *} webui"
+REFUSED "a core tag that is only part of another" "lacks core tags of go-xkms $gxc: frost" XKMSD_TAGS="${core/frost/frosty} webui"
+COMMIT Makefile "CORE_TAGS := $core new_core"
+REFUSED "a core tag the default set does not hold" "lacks core tags of go-xkms $gxc: new_core"
+COMMIT Makefile "all:"
+REFUSED "a Makefile without the line" "the Makefile of go-xkms $gxc has no CORE_TAGS := line"
+COMMIT Makefile "CORE_TAGS = $core"
+REFUSED "a CORE_TAGS line that is not :=" "has no CORE_TAGS := line"
+COMMIT Makefile ""
+REFUSED "a commit without a Makefile" "has no CORE_TAGS := line"
+COMMIT Makefile "CORE_TAGS := $core
+CORE_TAGS += more"
+REFUSED "a second CORE_TAGS line" "sets CORE_TAGS more than once"
+for odd in 'frost $(MORE)' 'frost \' 'frost # note' ''; do
+	COMMIT Makefile "CORE_TAGS := $odd"
+	REFUSED "CORE_TAGS := $odd" "is not plain words"
+done
+gxc=$gxgood
+ok "build: make was never run" [ ! -e "$tmp/make-ran" ]
+
+# --- the pin is the one of tool-pins.sh: a tree with another pin builds with it ---
+pt=$tmp/pintree
+mkdir -p "$pt/scripts/xkms"
+cp "$here/scripts/xkms/xkmsd-build.sh" "$pt/scripts/xkms/"
+PINTREE() { # PINTREE <GO_VERSION> <go release>: the build in a tree with that pin; set RC
+	sed "s/^GO_VERSION=.*/GO_VERSION=$1/" "$pins" >"$pt/scripts/tool-pins.sh"
+	echo "$2" >"$gobin/release"
+	set +e
+	env PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$tmp/pt-out" \
+		"$pt/scripts/xkms/xkmsd-build.sh" "$gxc" >"$tmp/pt.log" 2>&1
+	RC=$?
+	set -e
+}
+raised=$major.$((minor + 1)).0
+PINTREE "$raised" "go$raised"
+ok "pin: a raised GO_VERSION raises the build" [ "$RC" = 0 ]
+ok "pin: and the manifest records it" out_has "$tmp/pt-out/$gxc/manifest.txt" "go-pinned: go$raised"
+PINTREE "$raised" "$pin"
+ok "pin: the earlier release is then refused" out_has "$tmp/pt.log" "pinned to go$raised, found: go version $pin"
+PINTREE "" "$pin"
+ok "pin: an empty GO_VERSION is refused" [ "$RC" = 1 ]
+ok "pin: and is named" out_has "$tmp/pt.log" "names no Go release in GO_VERSION"
 xbt_finish

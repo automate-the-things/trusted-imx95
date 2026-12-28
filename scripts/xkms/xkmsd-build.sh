@@ -12,22 +12,25 @@
 #
 # Environment:
 #   XKMS_REPO   go-xkms git URL (default https://github.com/jeremyhahn/go-xkms)
-#   XKMSD_TAGS  Go build tags (default: the codec, pkcs8 and frost tags of
-#               go-xkms's own CGO-free build, and `ui`, which embeds the
-#               committed web/dist console served at /ui/)
+#   XKMSD_TAGS  Go build tags, separated by spaces (default: go-xkms's core
+#               tags, and `webui`, the console served at /ui/). Without
+#               `webui` the build is headless: `noui` is added
 #   XKMS_OUT    output root (default build/xkms under the repository)
 #   XKMSCTL_HOST  1: also build xkmsctl for the build host into
 #               build/xkms/<commit>/host/xkmsctl (default 0)
 set -euo pipefail
 
-# The Go release this build is pinned to; any other `go version` is refused
-# before anything is built. Source: the Go toolchain of the project's CI build
-# image (the go1.27 line of the ci-template in .github/workflows/ci.yml) and
-# the release list at https://go.dev/dl/. go-xkms's own go.mod `go` and
-# `toolchain` lines were not available when this was pinned; GOTOOLCHAIN=local
-# below keeps go.mod from swapping the toolchain for another one. Raising the
-# pin is an edit of this line, reviewed like any other change.
-go_pin=go1.27.4
+refuse() { # refuse <reason>: say why nothing is built, and stop
+	echo "xkmsd-build: refusing to build: $*" >&2
+	exit 1
+}
+# release_num <Go release>: the release as one number, so that two compare as
+# numbers. A release candidate or beta counts as the .0 of its line.
+release_num() {
+	local form='^([0-9]{1,6})\.([0-9]{1,6})(\.([0-9]{1,6})|(rc|beta)[0-9]{1,6})?$'
+	[[ $1 =~ $form ]] || return 1
+	echo $((10#${BASH_REMATCH[1]} * 1000000000000 + 10#${BASH_REMATCH[2]} * 1000000 + 10#${BASH_REMATCH[4]:-0}))
+}
 
 usage() {
 	cat <<'EOF'
@@ -39,10 +42,16 @@ the commit, the pinned and actual Go version, the build environment, the
 build flags and each binary's SHA-256.
 
 The build is reproducible only with one toolchain: it is refused unless
-`go version` is the pinned release (go_pin at the top of this script), and
-it runs in a clean environment (no GOFLAGS, no GOEXPERIMENT, GOTOOLCHAIN=local,
+`go version` is the pinned release (GO_VERSION of scripts/tool-pins.sh), and
+refused when the commit's go.mod asks for a newer one. It runs in a clean environment (no GOFLAGS, no GOEXPERIMENT, GOTOOLCHAIN=local,
 default GOAMD64/GOARM64, CGO_ENABLED=0, a fixed GOPATH and GOCACHE outside
 the source tree).
+
+The build tags are XKMSD_TAGS, separated by spaces. The build is refused when a
+tag of the CORE_TAGS := line of the commit's Makefile is missing from them.
+With the tag webui, which is in the default, xkmsd must embed the web console.
+Without it the build is headless: the tag noui is added, an xkmsd that embeds
+the console is refused, and the manifest says `ui: none`.
 
 Both binaries are stamped with the go-xkms commit through -ldflags -X on the
 variables go-xkms defines (main.Version = git describe --tags --always of the
@@ -67,11 +76,21 @@ EOF
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 repo=${XKMS_REPO:-https://github.com/jeremyhahn/go-xkms}
-tags=${XKMSD_TAGS:-codec_cbor codec_json codec_msgpack pkcs8 frost ui}
-# go-xkms web/embed.go is `//go:build ui`: without the tag xkmsd answers 404
-# on /ui/. With it, the build refuses unless the console is really embedded.
+go_release=$(sed -n 's/^GO_VERSION=//p' "$root/scripts/tool-pins.sh")
+pin_num=$(release_num "$go_release") || {
+	echo "xkmsd-build: scripts/tool-pins.sh names no Go release in GO_VERSION: '$go_release'" >&2
+	exit 1
+}
+go_pin=go$go_release
+tags=${XKMSD_TAGS:-codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog webui}
+# `webui` is the console. `noui` is the tag by which go-xkms leaves it out, so
+# a build without `webui` gets it. The built xkmsd is held to the tags.
 ui=0
-case " $tags " in *" ui "*) ui=1 ;; esac
+case " $tags " in
+*" webui "*) ui=1 ;;
+*" noui "*) ;;
+*) tags="$tags noui" ;;
+esac
 outroot=${XKMS_OUT:-$root/build/xkms}
 # The build later runs from its own checkout: a relative XKMS_OUT is taken
 # from the directory the script was started in, before any cd.
@@ -167,11 +186,15 @@ fi
 
 if [ "$dry" = 1 ]; then
 	echo "plan: clone $repo into $src (object cache), build in a fresh checkout of $want, refused unless git status --ignored is empty"
-	echo "plan: refuse to build unless go version is $go_pin"
+	echo "plan: refuse to build unless go version is $go_pin (GO_VERSION of scripts/tool-pins.sh), or when go.mod of the commit asks for a newer release"
+	echo "plan: refuse to build when a tag of the CORE_TAGS := line of the commit's Makefile is missing from the tags"
 	echo "plan: env -i $buildenv_record go build -trimpath -buildvcs=false -tags '$tags' ./cmd/xkmsd ./cmd/xkmsctl"
 	echo "plan: -ldflags '-w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
+	echo "plan: refuse unless the checkout has web/dist/index.html with a <title>"
 	if [ "$ui" = 1 ]; then
-		echo "plan: tags include ui: refuse unless the checkout has web/dist/index.html, and unless the built xkmsd embeds its <title>"
+		echo "plan: tags include webui: refuse unless the built xkmsd embeds that <title>"
+	else
+		echo "plan: tags do not include webui, headless: refuse if the built xkmsd embeds that <title>, and write ui: none to the manifest"
 	fi
 	echo "plan: write $outroot/<commit>/{xkmsd,xkmsctl,manifest.txt}"
 	if [ "$hostctl" = 1 ]; then
@@ -207,6 +230,51 @@ commit=$(git -C "$src" rev-parse --verify -q "$want^{commit}" || git -C "$src" r
 	echo "xkmsd-build: $want is not a commit of $repo" >&2
 	exit 1
 }
+
+# go.mod: a commit that asks for a newer Go than the pin is refused here, by
+# both releases, and not by the go command in the middle of a build.
+gomod=$(git -C "$src" show "$commit:go.mod" 2>/dev/null) || refuse "go-xkms $commit has no go.mod"
+goline=0
+while read -r word asked _; do
+	asked=${asked%$'\r'}
+	asked=${asked%%//*}
+	case $word in
+	go) goline=1 ;;
+	toolchain)
+		[ "$asked" != default ] || continue
+		asked=${asked#go}
+		asked=${asked%%-*}
+		;;
+	*) continue ;;
+	esac
+	num=$(release_num "$asked") || refuse "the $word line of go.mod of go-xkms $commit names no Go release: '$asked'"
+	[ "$num" -le "$pin_num" ] ||
+		refuse "the $word line of go.mod of go-xkms $commit asks for go$asked, newer than the pinned $go_pin (GO_VERSION of scripts/tool-pins.sh)"
+done <<<"$gomod"
+[ "$goline" = 1 ] || refuse "go.mod of go-xkms $commit has no go line"
+
+# The core tags, read as text from the commit's Makefile. make is not run, so
+# only one := line of plain words can be judged.
+makefile=$(git -C "$src" show "$commit:Makefile" 2>/dev/null) || makefile=""
+assign='^ *((override|export) +)*CORE_TAGS[[:space:]]*([:+?!]*)=(.*)$'
+core="" op="" sets=0
+while IFS= read -r line; do
+	[[ $line =~ $assign ]] || continue
+	op=${BASH_REMATCH[3]}
+	core=${BASH_REMATCH[4]}
+	sets=$((sets + 1))
+done <<<"$makefile"
+[ "$sets" -le 1 ] || refuse "the Makefile of go-xkms $commit sets CORE_TAGS more than once"
+[ "$op" = : ] || refuse "the Makefile of go-xkms $commit has no CORE_TAGS := line"
+plain='^([[:space:]]+[A-Za-z0-9_.]+)+[[:space:]]*$'
+[[ " $core" =~ $plain ]] || refuse "the CORE_TAGS := line of the Makefile of go-xkms $commit is not plain words:$core"
+read -r -a coretags <<<"$core"
+missing=""
+for t in "${coretags[@]}"; do
+	case " $tags " in *" $t "*) ;; *) missing="$missing $t" ;; esac
+done
+[ -z "$missing" ] || refuse "XKMSD_TAGS lacks core tags of go-xkms $commit:$missing"
+
 # --repro: this script again, twice, on the one resolved commit (not a ref that
 # could move between the runs). Each run makes its own fresh checkout in a
 # different directory and uses its own empty GOCACHE, GOPATH (with the module
@@ -298,21 +366,12 @@ bdate=$(TZ=UTC git -C "$work" show -s --format=%cd --date=format-local:%Y-%m-%dT
 # scripts/xkmsd-build-check.py can bind the -X stamps to their variables.
 ldflags="-w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=$bdate"
 
-# The `ui` tag embeds web/dist; a checkout without it cannot serve /ui/.
-uititle=""
-if [ "$ui" = 1 ]; then
-	[ -f "$work/web/dist/index.html" ] || {
-		echo "xkmsd-build: refusing to build: tags include ui but go-xkms $commit has no web/dist/index.html (the console the ui tag embeds)" >&2
-		exit 1
-	}
-	uititle=$(tr -d '\r\n' <"$work/web/dist/index.html")
-	if [[ $uititle =~ \<title\>[^\<]*\</title\> ]]; then
-		uititle=${BASH_REMATCH[0]}
-	else
-		echo "xkmsd-build: refusing to build: go-xkms $commit web/dist/index.html has no <title>" >&2
-		exit 1
-	fi
-fi
+# The console's <title>, by which the built xkmsd is judged. Without it neither
+# an embedded console nor its absence can be shown.
+[ -f "$work/web/dist/index.html" ] || refuse "go-xkms $commit has no web/dist/index.html (the console)"
+mapfile -t uititles < <(grep -ao '<title>[^<][^<]*</title>' "$work/web/dist/index.html")
+[ "${#uititles[@]}" -gt 0 ] || refuse "go-xkms $commit web/dist/index.html has no <title>"
+uititle=${uititles[0]}
 
 out=$outroot/$commit
 mkdir -p "$out" "$root/$gobase_rel/$home_rel" "$root/$gobase_rel/$gopath_rel" "$root/$gobase_rel/$gocache_rel"
@@ -323,8 +382,14 @@ for b in xkmsd xkmsctl; do
 			-ldflags "$ldflags" -o "$out/$b" "./cmd/$b"
 	)
 done
-if [ "$ui" = 1 ] && ! grep -qaF -- "$uititle" "$out/xkmsd"; then
-	echo "xkmsd-build: refusing: tags include ui but the built xkmsd does not embed web/dist (no $uititle in the binary)" >&2
+embeds=0
+if grep -qaF -- "$uititle" "$out/xkmsd"; then embeds=1; fi
+if [ "$embeds" != "$ui" ]; then
+	if [ "$ui" = 1 ]; then
+		echo "xkmsd-build: refusing: tags include webui but the built xkmsd does not embed web/dist (no $uititle in the binary)" >&2
+	else
+		echo "xkmsd-build: refusing: tags do not include webui but the built xkmsd embeds web/dist ($uititle in the binary)" >&2
+	fi
 	rm -f "$out/xkmsd" "$out/xkmsctl" "$out/manifest.txt"
 	exit 1
 fi
@@ -355,7 +420,11 @@ fi
 	echo "go-version: $goversion"
 	echo "env: $buildenv_record"
 	echo "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
-	[ "$ui" = 0 ] || echo "ui: web/dist embedded in xkmsd ($uititle), served at /ui/"
+	if [ "$ui" = 1 ]; then
+		echo "ui: web/dist embedded in xkmsd ($uititle), served at /ui/"
+	else
+		echo "ui: none"
+	fi
 	[ -z "$hostplat" ] || echo "host-xkmsctl: GOOS/GOARCH $hostplat, CGO_ENABLED=0, same flags and ldflags"
 	(cd "$out" && sha256sum "${shas[@]}" | while read -r h f; do echo "sha256: $h  $f"; done)
 } >"$out/manifest.txt"
