@@ -13,6 +13,10 @@
 # needs installing on the board. They print paths, hashes and reasons only:
 # no configuration, key or unseal material is ever read out or printed.
 #
+# The health check follows the ui: line of the build's manifest.txt: a build
+# with the console must serve it at /ui/, one with ui: none must answer 404
+# there. After a rollback the answer of /ui/ is printed and not judged.
+#
 # Environment (all optional):
 #   XKMS_SSH_OPTS     ssh options, in place of the default ones
 #                     (-o BatchMode=yes -o ConnectTimeout=10)
@@ -35,7 +39,8 @@ usage: xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build di
        xkmsd-deploy.sh --unseal-only --unseal-file <file> [--dry-run] <ssh target>
        xkmsd-deploy.sh --barrier-status [--dry-run] <ssh target>
 
-Install build/xkms/<commit>/xkmsd on the board:
+Install build/xkms/<commit>/xkmsd on the board. Its manifest.txt must hold the
+commit, the hash and one ui: line, else nothing is sent:
   1. preflight: board reachable, unit exists, enough disk
   2. upload the binary beside the old one; check its hash and --version
   3. stop xkmsd; back up /usr/local/bin/xkmsd, /etc/xkms and /var/lib/xkms
@@ -48,7 +53,8 @@ Install build/xkms/<commit>/xkmsd on the board:
      /v1/barrier/unseal with the board's admin client certificate, and a
      failed unseal rolls back; without --unseal-file a sealed barrier is
      reported, not a failure) and GET /ui/ must answer 200 with a <title>
-     (a build without the ui tag answers 404). The probes go to the REST
+     for a build with the console, or 404 for a headless one, whose manifest
+     says ui: none. The probes go to the REST
      listener, XKMS_PORT (default 8443), not the gRPC one. Every request
      checks the server, never skipping the check: while the barrier is sealed xkmsd serves its
      persisted self-signed bootstrap certificate, so the sealed-window
@@ -70,7 +76,10 @@ Install build/xkms/<commit>/xkmsd on the board:
      from the install on restores the backup and restarts xkmsd; an earlier
      one installs nothing, and starts xkmsd again if it was stopped. The
      step running on the board ends first, which can take a while. Once step
-     5 has passed, an interruption changes nothing: the deploy finishes
+     5 has passed, an interruption changes nothing: the deploy finishes.
+     The restored build is checked by its unit, listener and version; its
+     answer to GET /ui/ is printed and not judged, with --rollback too,
+     because a backup does not say whether its build has the console
 Exit status: 0 done, 1 a failure, 2 usage; after an interruption 129 (HUP),
 130 (INT, Ctrl-C) or 143 (TERM), whether or not the restore worked: read the
 last lines. KILL, a lost network or a power cut cannot be caught: the board
@@ -655,7 +664,7 @@ r_unseal_only() { # r_unseal_only: r_unseal (the passphrase is the next stdin li
 	r_unseal && r_barrier 1
 }
 
-r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
+r_probe() { # r_probe <1 when unsealed by this deploy|0> <console|none>: barrier status and /ui/, by the build's kind
 	local a s out code rc ca
 	r_barrier "$1" || return 1
 	# a transfer curl did not finish is a failed check, whatever arrived
@@ -666,9 +675,31 @@ r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui
 	out=$(CURLCA=$ca r_curl --max-time 10 -w '\n%{http_code}' "https://$a/ui/" 2>/dev/null) ||
 		{ rc=$?; echo "health: GET /ui/ failed (curl exit $rc)"; return 1; }
 	code=${out##*$'\n'}
+	if [ "$2" = none ]; then
+		[ "$code" = 404 ] || { echo "health: GET /ui/ answered ${code:-nothing}, not 404 (the manifest says ui: none)"; return 1; }
+		echo "health: headless build, no console"
+		return 0
+	fi
 	[ "$code" = 200 ] || { echo "health: GET /ui/ answered ${code:-nothing}, not 200 (built without the ui tag?)"; return 1; }
 	case $out in *"<title>"*) ;; *) echo "health: GET /ui/ has no <title>"; return 1 ;; esac
 	echo "health: /ui/ serves the console"
+}
+
+r_restored_ui() { # r_restored_ui: print the restored build's answer to GET /ui/; never a failure
+	local a ca code rc why="no certificate to check the server against"
+	r_init
+	a=$(r_addr) || { echo "restored build: GET /ui/ got no answer (no listener address for $UNIT); not judged"; return 0; }
+	# the CA bundle, or the bootstrap certificate a sealed daemon serves
+	for ca in "$TLSCA" "$BOOTCA"; do
+		code=$(CURLCA=$ca r_curl --max-time 10 -o /dev/null -w '%{http_code}' "https://$a/ui/" 2>/dev/null) && {
+			echo "restored build: GET /ui/ answered ${code:-nothing}; not judged"
+			return 0
+		}
+		rc=$?
+		# 77 and 78 are r_curl's own: no such certificate, or none with a usable name
+		case $rc in 77 | 78) ;; *) why="curl exit $rc" ;; esac
+	done
+	echo "restored build: GET /ui/ got no answer ($why); not judged"
 }
 
 r_restore() { # r_restore <stamp>
@@ -854,9 +885,10 @@ if [ "$dry" = 1 ]; then
 	elif [ "$only" = status ]; then
 		echo "plan: ssh $target: GET /v1/barrier/status with the admin client cert; print sealed or unsealed; change nothing"
 	elif [ -n "$rollback" ]; then
-		echo "plan: ssh $target: verify backup $stamp, stop xkmsd, restore binary, /etc/xkms and /var/lib/xkms, start, health check"
+		echo "plan: ssh $target: verify backup $stamp, stop xkmsd, restore binary, /etc/xkms and /var/lib/xkms, start, health check (unit, listener, version)"
+		echo "plan: UI: GET https://<listener address>/ui/ of the restored build is printed, not judged"
 	else
-		echo "plan: read $builddir/manifest.txt; check $builddir/xkmsd against its SHA-256"
+		echo "plan: read $builddir/manifest.txt; check $builddir/xkmsd against its SHA-256; refuse a manifest without exactly one ui: line"
 		echo "plan: ssh $target: preflight (unit, disk), upload the binary, check its hash and --version"
 		echo "plan: ssh $target: stop xkmsd, back up to /var/backups/xkms/$stamp/, install, start"
 		echo "plan: health check: unit active, listener, version names the commit, stays up ${settle}s"
@@ -865,10 +897,10 @@ if [ "$dry" = 1 ]; then
 		else
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
-		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
+		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title> for a build with the console, or 404 for a headless one (ui: none in the manifest), else roll back"
 		echo "plan: REST listener: port $port (XKMS_PORT), never the gRPC one"
 		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem (freshly initialised data gains it at the first unseal); with neither file nothing is sent and the deploy rolls back"
-		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
+		echo "plan: on failure restore /var/backups/xkms/$stamp and restart, then print the restored build's answer to GET /ui/ without judging it; keep the newest $keep backups"
 	fi
 	exit 0
 fi
@@ -913,7 +945,7 @@ board_send() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "$port" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_sockaddr r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
+			r_sockaddr r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restored_ui r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
@@ -938,6 +970,11 @@ unseal) board unseal_only && exit 0 || exit 1 ;;
 status) board barrier 0 && exit 0 || exit 1 ;;
 esac
 
+# restored_ui: the restored build's answer to GET /ui/, printed and not judged.
+restored_ui() {
+	board_held restored_ui || echo "restored build: GET /ui/ got no answer (the board did not run the request); not judged"
+}
+
 if [ -n "$rollback" ]; then
 	echo "xkmsd-deploy: rolling back to $stamp"
 	# a restore, once begun, is finished: nothing interrupts it
@@ -945,7 +982,10 @@ if [ -n "$rollback" ]; then
 	shield=1
 	board_held restore "$stamp" || die "rollback to $stamp failed; the backup is in /var/backups/xkms/$stamp"
 	want=$(board backup_commit "$stamp")
-	board_held health "$want" || die "rolled back to $stamp but the health check failed"
+	healthy=1
+	board_held health "$want" || healthy=0
+	restored_ui
+	[ "$healthy" = 1 ] || die "rolled back to $stamp but the health check failed"
 	echo "xkmsd-deploy: rolled back to $stamp, healthy"
 	exit 0
 fi
@@ -953,13 +993,23 @@ fi
 [ -f "$builddir/manifest.txt" ] && [ -f "$builddir/xkmsd" ] || die "$builddir has no manifest.txt and xkmsd"
 commit=""
 want_sha=""
-while IFS= read -r l; do
+ui=""
+uilines=0
+while IFS= read -r l || [ -n "$l" ]; do
 	case $l in
 	"go-xkms-commit: "*) commit=${l#go-xkms-commit: } ;;
 	"sha256: "*"  xkmsd") want_sha=${l#sha256: }; want_sha=${want_sha%%  *} ;;
+	"ui:"*)
+		uilines=$((uilines + 1))
+		ui=${l#ui:}
+		ui=${ui//[[:space:]]/}
+		;;
 	esac
 done <"$builddir/manifest.txt"
 [ -n "$commit" ] && [ -n "$want_sha" ] || die "manifest.txt lacks the commit or the xkmsd hash"
+[ "$uilines" = 1 ] || die "manifest.txt has $uilines ui: lines, not one; it must say whether the build has the console"
+[ -n "$ui" ] || die "manifest.txt has an empty ui: line; it must say whether the build has the console"
+[ "$ui" = none ] || ui=console
 have_sha=$(sha256sum "$builddir/xkmsd" | cut -d' ' -f1)
 [ "$have_sha" = "$want_sha" ] || die "$builddir/xkmsd does not match its manifest hash"
 kib=$(($(wc -c <"$builddir/xkmsd") / 1024 + 1))
@@ -985,6 +1035,7 @@ rollback_now() {
 	board unstage >/dev/null 2>&1 || echo "xkmsd-deploy: could not remove the staged binary; restoring anyway" >&2
 	if board_held restore "$stamp"; then
 		board_held health "$(board backup_commit "$stamp")" || echo "xkmsd-deploy: restored, but the old build is unhealthy too" >&2
+		restored_ui
 		echo "xkmsd-deploy: restored the previous state from $stamp" >&2
 	else
 		echo "xkmsd-deploy: RESTORE FAILED: the backup is in /var/backups/xkms/$stamp; do not delete it" >&2
@@ -1043,7 +1094,7 @@ if [ -n "$unseal_file" ]; then
 	board unseal || rollback_now "unseal failed"
 	unsealed=1
 fi
-board probe "$unsealed" || rollback_now "health check failed"
+board probe "$unsealed" "$ui" || rollback_now "health check failed"
 # The new build is good: a signal from here on does not undo it.
 trap '' INT TERM HUP
 board prune
