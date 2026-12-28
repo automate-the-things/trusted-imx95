@@ -139,8 +139,7 @@ TF-A code of this repository's own, which [SPEC.md](../SPEC.md#boundaries)
 excludes. BL31 passes an empty overlay on, and this repository patches neither
 TF-A nor OP-TEE. OP-TEE takes the log at a build-time address
 (`CFG_TPM_LOG_BASE_ADDR`) when it is built with `CFG_DT=n`. That setting builds on
-this platform and is off; one point of it is not checked
-([below](#the-build-time-address-of-the-log)).
+this platform and is off ([below](#the-build-time-address-of-the-log)).
 
 ## OP-TEE OS and early TAs
 
@@ -173,7 +172,7 @@ image recipe and for `scripts/secure-world-build.sh`. It is `off`, and `off` add
 
 The points below compare two builds of the pins of `secure-world/bsp.lock`, one `off` and one `on`. Nothing of this
 was run on the board. OP-TEE's `.c` lines come from the debug information and the symbols of the two builds. The text of
-its C files was read only for `tpm.c` and for `ele.c:615-629`.
+its C files was read only for `tpm.c`, for `ele.c:615-629` and for the static shared memory in (d).
 
 | Point | Result |
 |-------|--------|
@@ -184,7 +183,7 @@ its C files was read only for `tpm.c` and for `ele.c:615-629`.
 | (c) What the configuration loses | Holds: no setting is lost |
 | (d) Console, interrupt controller, enclave driver, random source, TAs, RPMB | Holds |
 | (d) The OP-TEE node that Linux gets | Holds in the sources |
-| (d) The reservation of the static shared memory | **Not checked** |
+| (d) The static shared memory without a reservation | Holds in the sources: no driver uses it |
 
 **(a) The build.** `scripts/secure-world-build.sh` passes with the setting off and on, and each time its two clean
 builds are identical. `bl31.bin` is the same file in both. With the setting on, `tee.bin` maps `0x1000` bytes at
@@ -228,14 +227,21 @@ default (`core/arch/arm/plat-imx/conf.mk:718`). Two objects leave the core, `dt.
 - **PKCS#11 and firmware TPM TAs: hold.** Each stripped TA is the same file in both builds.
 - **RPMB: holds for this image.** Its `reefs` selection sets `CFG_RPMB_FS=n`, so neither build has the RPMB code
   (`core/tee/sub.mk:41`). The `rpmb` selection was not built with this setting.
-- **OP-TEE node: holds in the sources. Reserved memory: one part is not checked.** With device-tree support OP-TEE adds nodes to the overlay BL31
+- **OP-TEE node and reserved memory: hold in the sources.** With device-tree support OP-TEE adds nodes to the overlay BL31
   passes, among them the reservations of its secure memory and of the static shared memory
   (`core/arch/arm/kernel/boot.c:812`, `:830`). With the setting on it writes none.
     - The secure window stays reserved: the image's own device tree has a `no-map` node over it
       ([linux-reservations.md](../secure-world/linux-reservations.md#the-images-device-tree)).
-    - The static shared memory, `0x8E000000` to `0x8E1FFFFF`, has no node in the image's device tree. Dynamic shared
-      memory stays on in both builds (`mk/config.mk:751`). Whether Linux uses the static range is open
-      ([build.md](../secure-world/build.md#board-fit-of-the-mx95evk-flavour)).
+    - The static shared memory, `0x8E000000` to `0x8E1FFFFF`, has no node in the image's device tree, and
+      neither OP-TEE driver uses it. Dynamic shared memory stays on in both builds (`mk/config.mk:751`). Without a device
+      tree OP-TEE takes the non-secure memory from the platform's own list (`core/kernel/boot.c:178-203`,
+      `core/arch/arm/plat-imx/main.c:98`, `:101`), and so it still announces dynamic shared memory
+      (`core/arch/arm/tee/entry_fast.c:117-120`). The Linux driver then takes its pool from the kernel's own pages
+      (linux-imx `drivers/tee/optee/smc_abi.c:1788`, `:1807`). It maps the static range only when it has no such pool
+      (`:1813`, `:1828`): OP-TEE announced no dynamic shared memory, or the allocation of the pool's small descriptor
+      failed. The pinned U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
+    - Linux can therefore use the static range as ordinary memory. OP-TEE accepts pages from it as shared memory like
+      any other non-secure page (`core/arch/arm/mm/core_mmu.c:90-94`, `:1740-1742`).
     - The image's device tree has no OP-TEE node either (linux-imx `imx95.dtsi:368`). U-Boot adds one at boot, also
       without an overlay: when the overlay's header is not valid (uboot-imx `arch/arm/mach-imx/dt_optee.c:33-38`), it
       adds the node itself (`:62-78`). It then reserves the region whose base and size BL31 passes on (`:80-101`,
@@ -319,7 +325,7 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | Cortex-M7 image | No | As SM, or drop M7 (`flash_a55`) | Yes |
 | U-Boot SPL | No; the patched SPL writes the log and extends nothing | A reader of the log: the OP-TEE and fTPM TA rows below | No: decided, plan 761 Q1 |
 | TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event, once the log is read; no patch on TF-A | No: decided, plan 761 Q3 |
-| OP-TEE OS, early TAs | No; forwarding off | `TRUSTED_IMX95_OPTEE_EVENT_LOG` on, after its open point is checked | No: plan 761, slice 9 |
+| OP-TEE OS, early TAs | No; forwarding off | `TRUSTED_IMX95_OPTEE_EVENT_LOG` on, together with the TA's replay | No: plan 761, slice 9 |
 | fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` and a large enough buffer after the above; named, covered by OP-TEE's measurement | No: plan 761, slice 9 |
 | U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
