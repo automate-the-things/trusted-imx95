@@ -88,7 +88,8 @@ statements.
 ## Open
 
 - Which key a real import carries, how the MK_SK is agreed with the device (see
-  [key-exchange-msg.md](key-exchange-msg.md)), and whether the SRK hash is used as salt: not decided.
+  [key-exchange-msg.md](key-exchange-msg.md)), is not settled. The SRK hash salts the derivation of a production
+  import; the exercise uses none yet ([plan 381](../plans/381.md#slices), slice 7).
 - Whether the enclave accepts this blob: not tested, needs a device.
 - **Production blocker:** no held vendor document shows a way to authenticate the enclave's key-agreement public key
   independently of the station on the i.MX 95. NXP may publish or sign the production key-agreement public key

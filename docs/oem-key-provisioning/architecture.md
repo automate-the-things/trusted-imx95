@@ -86,7 +86,7 @@ A host-side test runs the chain from key exchange to import against a host-only 
 ([key-chain.md](key-chain.md)); it proves nothing about a device.
 
 A host-side checker, `scripts/okp-record-check.py`, reads one station record file and refuses a missing field or a secret
-([record-format.md](record-format.md), proposed, pending owner approval); it touches no device.
+([record-format.md](record-format.md)); it touches no device.
 `make okp-record-check OKP_RECORD=<record.json>` runs it. It does not check the station's signature.
 
 ## Host-side policy check of a provisioning run
@@ -226,7 +226,7 @@ This custody does not rely on a blob being useless on another device.
 
 - Every fuse write needs the owner's explicit, recorded approval and runs only at the provisioning station. This covers the SRK
   hash, any post-quantum SRK hash, debug, boot configuration, lock fields, the monotonic counter and firmware
-  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned (proposed, pending owner question 82). The
+  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned (owner question 82 is open). The
   station treats every fuse as one-time programmable: it writes an ECC-protected fuse word in one operation and
   never again, and only a redundant word may take several writes (IMX95RM §5.3). The station knows which kind
   each word it writes is before the write, and a retry or recovery never writes an ECC-protected word a second time.
@@ -238,8 +238,7 @@ This custody does not rely on a blob being useless on another device.
 - The kernel's SoC bus (`/sys/devices/soc0`) reports the revision as major.minor. In the spelling of
   [record-format.md](record-format.md), 1.0 is `A0`, 1.1 is `A1` and 2.0 is `B0`.
 - It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
-  value. Any other value makes the part an engineering sample: it is physically marked as one and never closed
-  (proposed, pending owner question 97).
+  value. Any other value makes the part an engineering sample: it is physically marked as one and never closed.
 - The expected hash is computed from the SRK table in the signed image to be shipped. It is compared with a second
   computation made independently from the SRK public keys ([srk-hash-check.md](srk-hash-check.md)), and with the
   words to be written, in the order the device reads them.
@@ -270,9 +269,9 @@ Read-only readings of the development board.
 - When the monotonic counter is used up, the station stops provisioning that device. It does not accept key store
   updates that are no longer rollback-protected.
 - Each imported key's life-cycle attribute must allow use in OEM closed. Before the close, the gate checks that each
-  key persists with its expected attributes, which needs no operation with the key. Whether each key must also answer
-  a test operation before the close (a mask that allows OEM open) or after it, before the device is accepted, is open,
-  owner question 303 in [owner-questions.md](../owner-questions.md).
+  key persists with its expected attributes, which needs no operation with the key. A production key allows OEM closed
+  only, so it answers no test operation before the close. Whether each key must answer one after the close, before the
+  device is accepted, is open, owner question 303 in [owner-questions.md](../owner-questions.md).
 
 ### Pre-close gate and the close
 
@@ -312,9 +311,10 @@ Read-only readings of the development board.
 ## Station tooling
 
 The station uses NXP's SPSDK, pinned at 3.15.0 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
-from the same hashed lock file. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in agreement.
-The tools are installed with hash checking required, and a hash mismatch stops the step. At the station, a step that
-needs a tool whose location variable is unset stops too. The host-side scripts do not apply that rule: with
+from the same hashed lock file. The release that the lock file pins is the floor and the pin in one: no other release is
+accepted, and no standalone uuu is used. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in
+agreement. The tools are installed with hash checking required, and a hash mismatch stops the step. At the station, a
+step that needs a tool whose location variable is unset stops too. The host-side scripts do not apply that rule: with
 `SPSDK_VENV` unset, `scripts/ahab/spsdk-venv.sh` uses a default directory in the user's cache ([cli.md](cli.md)).
 
 ## Boundaries
@@ -348,8 +348,6 @@ needs a tool whose location variable is unset stops too. The host-side scripts d
 
 ## Open questions
 
-- Whether the SPSDK version floor of 3.13.0 and the choice of `libuuu` over the standalone uuu tool stand: both are
-  proposed, pending owner approval. The lock file pins the versions under [Station tooling](#station-tooling).
 - Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
   pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable
   there, and the pre-close check then cannot exercise it.

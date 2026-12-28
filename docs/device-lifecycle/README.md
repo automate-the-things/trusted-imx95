@@ -53,6 +53,7 @@ Nothing about retirement (E1 to E7) is scripted, and a development board's life 
 | C1 | The enrollment protocol | go-trusted-platform | (a), ACME with `device-attest-01`; the choice is go-trusted-platform's |
 | C2 | The encoding of the enclave's evidence | [evidence-bundle.md](evidence-bundle.md) | (b), inside a RATS CMW. go-xkms and go-trusted-platform define the format, and the bundle here is offered to them as input |
 | C3 | What authorises the first request | go-xkms, go-trusted-platform | Nothing does until the key of A2 is known |
+| C4 | Vendor cloud services, EdgeLock 2GO included | [oem-key-provisioning](../oem-key-provisioning/architecture.md#boundaries) | (a), none: every key and certificate comes from go-xkms |
 | C5 | The SE051 in enrollment | [secure-key-handling](../secure-key-handling/architecture.md) | (a), no part: the SE051 is unused |
 | D2 | Measured-boot depth for `device-attest-01` | [ftpm, measured boot](../ftpm/README.md#measured-boot) | On development boards every stage before Linux user space is accepted as a listed gap |
 | E1 | End of life | [decommission-runbook.md](decommission-runbook.md) | (a), scrap only, until NXP's field-return facts are confirmed |
@@ -71,10 +72,8 @@ A "Rec." cell is a recommendation or a provisional default, not a decision.
 
 | Label | Question | Waits on | Rec. |
 |---|---|---|---|
-| A4 | Should EdgeLock 2GO be used for provisioning or attestation certificates? | NXP: i.MX 95 support | (c), decide after NXP confirms i.MX 95 support |
 | B4 | Is it accepted that the TPM's seeds are random, not chip-derived, on the code read? | the owner | (a) |
 | B8 | When is the RPMB key programmed on production devices? | the owner ([ftpm question 1](../ftpm/README.md#open-questions-for-the-owner)) | none: the step is irreversible and needs the owner's approval; nothing in this repository performs it |
-| C4 | Is an NXP cloud service acceptable in the enrollment path? | the owner, with A4 | (a), no |
 | D1 | How is the image attested (signing-root evidence only, plus a measured-boot or IMA log, or deferred)? | the measured boot of the `ftpm` row | none; image attestation stays unresolved |
 | E5 | Should the board ever enter OEM locked? | NXP: what OEM locked does | none |
 
@@ -83,7 +82,6 @@ A "Rec." cell is a recommendation or a provisional default, not a decision.
 Each line spells out one lettered option of the tables above; the letter belongs to that label only.
 
 - **A3 (a)**: accept enclave responses of version 2 and version 3, and make every request carry a fresh 16-byte nonce that the verifier chooses.
-- **A4 (c)**: make no EdgeLock 2GO choice until NXP confirms that the service supports the i.MX 95.
 - **B1 (a)**: the factory records the TPM's endorsement key (EK) next to the chip's unique ID, and the verifier trusts that record the first time the device enrolls.
 - **B1 (d)**: the device sends two independent pieces of evidence together, the enclave's signed statement and the TPM's own evidence, tied to each other only by arriving in the same session.
 - **B2 (b)**: after an NV wipe, endorse-01 issues a new EK certificate against a fresh enclave statement.

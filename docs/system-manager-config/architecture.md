@@ -95,7 +95,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   reason to start the A55 alone. The pinned file carries `skip=1` on LM1 and no patch changes it
   ([build.md](build.md) §5): an open finding.
 - The release boot container carries the M7 image; a container without it fails acceptance
-  ([signing-pipeline.md](../boot-container/signing-pipeline.md)) (*proposed*).
+  ([signing-pipeline.md](../boot-container/signing-pipeline.md)).
 - No logical machine other than the M7's is a safety execution environment (S-EENV).
 - A watchdog the configuration assigns supervises nothing until the software on that core starts it. The M7's
   watchdog (`WDOG5`) counts as supervision only once the M7 firmware (trusted-firmware's `imx95` row) is shown to
@@ -119,7 +119,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - A System Manager that is alive but stops serving requests has no independent backstop yet. Until one exists, the
   tamper response is incomplete, and no release claims otherwise.
 - Reset and fault records are private: only the agent that needs a record may read it, and the battery-backed
-  general-purpose registers that hold the shutdown record are granted to no agent (*proposed*).
+  general-purpose registers that hold the shutdown record are granted to no agent.
 
 ### Agent rights
 
@@ -132,14 +132,14 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   when a list holds it ([build.md](build.md), section 7a). It reads the configuration file; no board run has tested it.
   A development configuration that allows remoteproc, Linux loading and starting the M7, does not exist here.
 - The non-secure A55 agent (AP-NS) holds the system power protocol and the M7 machine (`LMM_1`) at notify or less:
-  Linux never resets or powers off the system, and never boots, stops, suspends or re-vectors the M7 (*proposed*).
+  Linux never resets or powers off the system, and never boots, stops, suspends or re-vectors the M7.
 - Only the owner of an M7 or System Manager resource holds power, clock, CPU, pin, reset or performance rights on it
   (the M7's power domain, clocks, CPU and watchdog clock; the PMIC I2C pins; the M7's pins).
 - In a production configuration AP-NS does not own the debug-port pins (`PIN_DAP_*`), since it could remux them;
   they go to the System Manager or stay unowned. A development configuration may leave them with Linux. Row
   `debug-port-pin-ownership` of [SPEC.md](../SPEC.md) holds this rule and its build check.
 - AP-NS holds no voltage-protocol grant, and cannot move the trip points of, or switch off, a sensor the M7 watches
-  (*proposed*).
+  ([plan 379](../plans/379.md#slices), slice 17, takes the wider rights away).
 - No agent holds a base-protocol grant over another agent.
 - No object is held at exclusive or full rights by two agents unless the reviewed list names the hand-over; neither
   the configuration tool nor the System Manager refuses it.
@@ -147,12 +147,15 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   the secure attribute only. Two workloads that need a hardware boundary between them go in separate logical
   machines, and any new domain ID or memory split is checked against IMX95RM §11.2 first.
 - The M7 never executes from DDR that the A55 non-secure side can write. The pinned file's 32 MiB window shared by
-  the M7 and AP-NS is an open finding until its use is confirmed and it is cut to what the messaging needs (*proposed*).
-- Only the side that `secure-key-handling` chooses holds enclave key-store sessions. No enclave messaging unit that
-  an A55 boot stage may use is removed until it is confirmed which units SPL and U-Boot use; the secure A55 agent's
-  enclave units stay (*proposed*).
+  the M7 and AP-NS is an open finding until it is cut to what the messaging needs ([plan 379](../plans/379.md#slices),
+  slice 18).
+- Only the side that `secure-key-handling` chooses holds enclave key-store sessions. That is the Cortex-A55 Linux side,
+  which keeps the units that carry the HSM API. No enclave messaging unit that an A55 boot stage may use is removed
+  until it is confirmed which units SPL and U-Boot use ([plan 379](../plans/379.md#slices), slice 14); every other one
+  leaves AP-NS (slice 16). The secure A55 agent's enclave units stay.
 - Removing a peripheral from AP-NS keeps every resource a boot stage needs: the boot device controller, the boot
-  console and the enclave units above (*proposed*).
+  console and the enclave units above. AP-NS keeps, beside those, only what the product enables
+  ([plan 379](../plans/379.md#slices), slice 16).
 
 ### Low power and wake
 
@@ -161,7 +164,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - No power-down of a mix whose enclave behaviour across it is unconfirmed (*proposed*).
 - The design treats a TRDC's rules as lost when its power domain turns off (IMX95RM §11.2). A low-power mode that
   powers one down is enabled only once the rules are shown to be applied again before any agent runs on resume.
-- Wake sources are only those the product needs; no debug or removable-media wake (*proposed*).
+- Wake sources are only those the product needs; no debug or removable-media wake. The product needs one, the on/off
+  button, to start a board that is off ([plan 379](../plans/379.md#slices), slice 15).
 - No logical machine boots automatically on an event an attacker can cause, such as a button press: the `auto=` key
   stays unset on every LM line.
 - Secrets the A55 leaves in DDR across a suspend are guarded only by the TRDC carve-outs while it sleeps, with no
@@ -177,9 +181,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   An `M=2` build is a development image and never ships or holds production keys.
 - Every `make system-manager` build fails unless the map, ELF, image and build log of each tree carry the lock's
   `sm_monitor_mode` ([monitor-check.md](monitor-check.md)). The check does not tie these files to the signed image,
-  and the evidence that a release keeps is open.
-- No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
-  `nodbg` (*proposed*).
+  and a release keeps the check's report with its build records ([plan 379](../plans/379.md#slices), slice 20).
+- No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked `nodbg`
+  ([plan 379](../plans/379.md#slices), slice 19, checks it).
 - No `test` keys or test-only APIs for any agent in a production configuration. Every `make system-manager` build checks the
   M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
   [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the `make system-manager` build as an
@@ -187,14 +191,16 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   [`system-manager/ap-ns-grants.txt`](../../system-manager/ap-ns-grants.txt) stops the build too. The keys that list
   holds, and its `BRD_SM_CTRL_TEST_A` grant, are an open finding.
 - The System Manager's debug UART reveals M33 program counters and enclave reset causes; the product carrier does not
-  expose it, and System Manager logs go over SCMI only to the agents that need them (*proposed*).
-- The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is
-  open (*proposed*).
+  expose it, and System Manager logs go over SCMI to the M7 only ([plan 379](../plans/379.md#slices), slice 19, and
+  [plan 204](../plans/204.md#slices), slice 30).
+- The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is open
+  and waits for the board (question 297 of [owner-questions.md](../owner-questions.md)): if the DDR trains without it,
+  releases take that OEI; if not, no release is made with the debug build.
 
 ### Changes
 
 - The configuration is one `.cfg` at a pinned imx-sm commit, changed only by reviewed patches under
-  `system-manager/patches/`, each pinned in `sm.lock` ([build.md](build.md) §6) (*proposed*).
+  `system-manager/patches/`, each pinned in `sm.lock` ([build.md](build.md) §6).
 - Every change rebuilds the image and the boot container, which is re-signed with the OEM key ([build.md](build.md)
   §4); there is no separate configuration blob to update.
 

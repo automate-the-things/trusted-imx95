@@ -123,7 +123,7 @@ SPSDK 3.15.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the 
 `scripts/boot-image-inputs.sh --collect DIR` copies the eight inputs into `DIR` and writes `inputs.txt`
 (`name`, `real` or `STAND-IN`, SHA-256). [`boot-container/inputs.lock`](../../boot-container/inputs.lock)
 holds the pins, for the BSP release `lf-6.18.37-2.1.0` that `system-manager/sm.lock` and
-`secure-world/bsp.lock` pin (proposed, not decided). The lock is read as `key=value` lines and never sourced.
+`secure-world/bsp.lock` pin. The lock is read as `key=value` lines and never sourced.
 
 | Input | Source | Pin |
 |---|---|---|

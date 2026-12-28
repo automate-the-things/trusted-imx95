@@ -216,9 +216,8 @@ installs no such script, but the environment cannot show what a boot
 partition holds.
 
 Recommendation (a) of question 2 in [owner-questions.md](../owner-questions.md#boot-container), a manual and
-owner-authorised commit, is what this read found. The decision stays the owner's. The commit is not
-scripted here, and it needs the
-owner's approval.
+owner-authorised commit, is what this read found. That is the answer to the question. The commit is not scripted
+here, and each one needs the owner's approval.
 
 ## 6. Not confirmed
 

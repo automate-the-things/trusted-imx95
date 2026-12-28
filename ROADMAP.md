@@ -61,7 +61,7 @@ Upstream:
 - go-trusted-platform provisions and attests the device, `hsm-device-lifecycle` — go-trusted-platform#886 (rows `ftpm` and `device-lifecycle`, in progress).
 - trusted-firmware's Cortex-M7 firmware on the board: its `imx95` row (trusted-firmware#49, closed) and its `hsm-self-defence` row (trusted-firmware#50, open).
 - The vendor documents listed as missing in [docs/references/](docs/references/README.md).
-- NXP's Linux BSP release, which carries the `imx-atf` BL31 and the OP-TEE OS the `secure-world` row builds; the release is provisional (#14).
+- NXP's Linux BSP release, which carries the `imx-atf` BL31 and the OP-TEE OS the `secure-world` row builds: `lf-6.18.37-2.1.0` (#14).
 - OP-TEE's `optee_ftpm` TA and Microsoft's `ms-tpm-20-ref`, pinned in `secure-world/bsp.lock` (`ftpm` row).
 - go-xkms's endorse-01, enroll-01 and device-attest-01 workflows, which provision the board through its firmware TPM (`ftpm` row).
 

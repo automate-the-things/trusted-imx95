@@ -4,11 +4,13 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This page is part of the `boot-container` row of [SPEC.md](../SPEC.md). It gives where the pinned U-Boot
-build stands against the closing values that `scripts/uboot-posture-check.py` lists. The closing values are
-proposed, not decided: whether a closed device has a stored environment, a U-Boot prompt, and which boot
-paths stay needs the owner's approval (questions 69 to 72 of [owner-questions.md](../owner-questions.md)). This
-page changes no U-Boot configuration, patch or recipe. Everything here is read from source and configuration, not
-from a board.
+build stands against the closing values that `scripts/uboot-posture-check.py` lists. A closed device has a stored
+environment with two values that can be written, the order of the two systems and their tries, no U-Boot prompt and
+one boot path (questions 70 to 72 of [owner-questions.md](../owner-questions.md)). Two closing values below follow
+slice 10 of [plan 376](../plans/376.md#slices), which builds that configuration: `ENV_IS_IN_*`, where the stored
+environment stays, and the list of writable variables. How the kernel is authenticated is open (question 69). This
+page changes no U-Boot configuration, patch or recipe. Everything here is read from source and configuration, not from
+a board.
 
 ## What was read
 
@@ -170,7 +172,7 @@ SUMMARY uboot-posture: 1 closed, 25 open, 0 unknown
 - `§5.1` is the stored environment, `§5.2` the prompt and autoboot, `§5.3` the boot paths.
 - `owner Q<k>` names the open choice the item belongs to: `Q1` how the kernel is authenticated, `Q2` the
   stored environment, `Q3` the prompt, `Q4` the boot paths. They are questions 69, 70, 71 and 72 of
-  [owner-questions.md](../owner-questions.md), all open.
+  [owner-questions.md](../owner-questions.md); question 69 is open and the others are answered.
 
 There are 23 items from the configuration, and 26 with `--env`.
 

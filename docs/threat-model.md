@@ -78,11 +78,11 @@ some only with an account or after its terms are accepted (P2). Whether each one
 
 | Id | Threat | Attacker | Assets | Mitigated by |
 |---|---|---|---|---|
-| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. The first OEM container also holds OEI, the System Manager and SPL; the second holds BL31, OP-TEE and U-Boot ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). The planned row `boot-container-verification` (#900) has SPL stop when the check of the second one fails. Neither covers Linux: verification of the kernel and the integrity of the root filesystem are **open, owner** ([platform-image/architecture.md](platform-image/architecture.md#trust-boundaries)) |
+| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. The first OEM container also holds OEI, the System Manager and SPL; the second holds BL31, OP-TEE and U-Boot ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). The planned row `boot-container-verification` (#900) has SPL stop when the check of the second one fails. Neither covers Linux: how the kernel is verified is **open, owner**, and dm-verity, whose root hash comes from the object that verifies the kernel, is not built yet ([platform-image/architecture.md](platform-image/architecture.md#trust-boundaries)) |
 | TH2 | A boot mode or the serial downloader is used to load an unsigned image | T-PHY | A1, A8 | Partly answered: the boot modes, and the fuses that can restrict them, are in UG10210 Rev. 2.0 §2 and IMX95RM §13.3 and §13.16.3. Any such restriction is a fuse write: **owner approval required, not planned**. What the ROM enforces per life-cycle state needs the Security Reference Manual, still missing (`boot-container`) |
 | TH3 | The signing keys are stolen | T-SUP, T-SW on the build host | A2 | `boot-container`: keys held in an HSM, after AN14471 §3.1, §3.6 |
 | TH4 | An insider has the HSM sign a malicious container | T-INS | A2, A1 | **Open, owner**: no row requires signing approval or an audit trail |
-| TH5 | A tampered CST, or one in the wrong version, under `CST_PATH` | T-SUP | A1, A2 | Partly: the scripts here sign with SPSDK, and `scripts/ahab/spsdk-venv.sh` installs it and its dependencies only at the hashes in `scripts/ahab/requirements.txt`. For the CST, `make cst-check` refuses a tree inside this repository and a tree without the CST 3.1.0 user guide; it checks no checksum. Pinning a checksum of the CST is **open, owner** |
+| TH5 | A tampered CST, or one in the wrong version, under `CST_PATH` | T-SUP | A1, A2 | Partly: the scripts here sign with SPSDK, and `scripts/ahab/spsdk-venv.sh` installs it and its dependencies only at the hashes in `scripts/ahab/requirements.txt`. No step runs the CST, and slice 9 of [plan 376](plans/376.md#slices) removes its variable and its check |
 | TH6 | An older, validly signed, vulnerable container is booted | T-PHY, T-NET | A3, A1 | `boot-container`: the anti-rollback floor (RM00284 §3.24 and the AHAB version field). The container version fields and the firmware-version fuses are in IMX95RM §13.5 and §13.12.2. Which fuse word holds the OEM floor, and when ELE burns it, needs the Security Reference Manual, still missing. Whether a too-old container still boots in OEM open and is refused only in OEM closed or locked is **unverified** on the target, and the floor covers the containers only, not the OS |
 | TH7 | The key store is rolled back to an earlier state | T-PHY | A5, A4 | `secure-key-handling`: an update or a deletion counts as rollback-protected only when the enclave acknowledges both the strict-operation flag and the monotonic-counter flag; either flag alone is not enough (SPEC row `secure-key-handling`, RM00284 §2.4.2). What the board actually acknowledges, and whether a restored earlier store is rejected after a reset, are **to be validated** on the target |
 | TH8 | A key is extracted from the enclave in the clear | T-SW, T-PHY | A4 | `secure-key-handling`: keys are generated and held in the key store and never leave it in the clear (RM00284 §2.4, §3.2) |
@@ -105,10 +105,10 @@ some only with an account or after its terms are accepted (P2). Whether each one
 
 ## Open items for the owner
 
-1. How the Linux kernel is verified and the root filesystem is protected (TH1), and the boot ROM behaviour per
+1. How the Linux kernel is verified (TH1), and the boot ROM behaviour per
    life-cycle state (TH2; the boot modes are in IMX95RM §13.3; the per-state rules need the Security Reference
    Manual, #47).
-2. Signing governance (TH4), and pinning the CST executable under `CST_PATH` by version and checksum (TH5).
+2. Signing governance (TH4).
 3. Binding key use to an attested state (TH9).
 4. The root of the enclave attestation, its binding to the endorsement key, and its wire format (TH16).
 5. The device-side protocol security, once go-xkms#1573 is answered (TH15).

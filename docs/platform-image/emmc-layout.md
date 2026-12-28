@@ -11,7 +11,7 @@ of each fact. A fact without a source is marked **unconfirmed**. The page decide
 
 The four regions of the eMMC device (the two hardware boot partitions, the RPMB partition and the user area): what
 sits in each, at what offset, and who writes it. Not covered: the update and rollback path
-([plan 204](../plans/204.md#update-path)), the production boot medium decision (the owner's), and any procedure for
+([plan 204](../plans/204.md#update-path)), and any procedure for
 writing the device. Board steps are named only to say what they do; nothing here runs, scripts or authorises one.
 
 ## Sources
@@ -101,10 +101,11 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
 
 ## Open questions
 
-These are the owner's to answer. They are questions 1 and 3 of [the row's plan](../plans/204.md#owner-questions).
+This is the owner's to answer. It is question 3 of [the row's plan](../plans/204.md#owner-questions). The production
+boot medium is the eMMC: `boot0` holds the boot container set, and `boot1` a second copy
+([plan 204](../plans/204.md#slices), slice 29).
 
-1. The production boot medium, and with it whether `flash.bin` sits in boot0 or at 32 KiB of the user area.
-2. Whether this image is written to the eMMC user area, and whether the user-area layout above is accepted.
+1. Whether this image is written to the eMMC user area, and whether the user-area layout above is accepted.
 
 
 On a development board, a test image boots from a removable microSD or by serial download to RAM, for observation

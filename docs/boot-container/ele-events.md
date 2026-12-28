@@ -9,11 +9,14 @@ captured U-Boot `ahab_status` console log, or given as arguments or on
 standard input. It reads its input only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
-These choices are proposed, not decided; settling them needs the owner's approval:
+These are the choices the decoder rests on:
 
-- where the log is read: from U-Boot's `ahab_status` output;
-- the source of the code tables: U-Boot's, kept as data with the commit they were taken from;
-- the pass criterion, before and after the SRK hash is fused, and so when `--expect-none` applies;
+- where the log is read: from U-Boot's `ahab_status` output, or as raw words from
+  `scripts/ahab/nxpele-ro.sh get-events` where U-Boot has no such command;
+- the source of the code tables: U-Boot's, kept as data with the commit they were taken from, and checked
+  against RM00284 Rev. 4.5 ([plan 376](../plans/376.md#slices), slice 7);
+- the pass criterion: before the SRK hash is fused, exactly the event set recorded for a signed image on an
+  unfused board; after it, no event, which is when `--expect-none` applies;
 - that `--strict` fails on any event, not only on unknown codes.
 
 ## Capture
@@ -142,7 +145,6 @@ digest and a source it cannot parse exit `2`.
 
 - The decoder reads U-Boot's console output or words given directly. It does not fetch events itself, and
   the Linux path (`hsm_get_event()`) is not covered.
-- The choices listed at the top of this page are not decided.
 - The tables are not checked against RM00284 Rev. 4.5
   (indexed in [docs/references/README.md](../references/README.md)): that document is not in this repository.
 - The events that a board with no SRK hash fused reports for a signed image are not known.
