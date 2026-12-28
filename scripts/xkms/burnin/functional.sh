@@ -291,14 +291,22 @@ t_cert_issue() {
 		[ -s "$BI_WORK/s.crt" ] && [ -s "$BI_WORK/c.crt" ]
 }
 t_cert_save() { save "$pfx-cert" "$BI_WORK/s.crt" && save "$pfx-cert2" "$BI_WORK/c.crt"; }
-t_cert_exists() { local o; o=$(C cert exists "$pfx-cert") && contains "$o" "exists" && ! contains "$o" "does not exist"; }
+t_cert_exists() {
+	local rc=0
+	absent cert "$pfx-cert" || rc=$?
+	[ "$rc" = 3 ] || { echo "$said"; return 1; }
+}
 t_cert_get() {
 	local o
 	o=$(C cert get "$pfx-cert") || return 1
 	[ "$(printf '%s' "$o" | bi_sha)" = "$(printf '%s' "$(cat "$BI_WORK/s.crt")" | bi_sha)" ]
 }
 t_cert_list() { local o; o=$(C cert list) && contains "${o//"$pfx-cert2"/}" "$pfx-cert"; }
-t_cert_delete() { local o; mine cert "$pfx-cert" && C cert delete "$pfx-cert" >/dev/null && o=$(C cert exists "$pfx-cert") && contains "$o" "does not exist" && deleted["cert $pfx-cert"]=1; }
+t_cert_delete() {
+	mine cert "$pfx-cert" && C cert delete "$pfx-cert" >/dev/null || return 1
+	absent cert "$pfx-cert" || { echo "$said"; return 1; }
+	deleted["cert $pfx-cert"]=1
+}
 
 # optional server features: a server that says it is not configured is a SKIP,
 # anything else must succeed. A failed TLS handshake can say "not supported" too.

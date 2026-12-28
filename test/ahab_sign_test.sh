@@ -201,6 +201,7 @@ fake="$TMP_ROOT/fake-venv"
 mkdir -p "$fake/bin"
 printf '#!/bin/sh\necho "nxpimage, version 3.12.1"\n' >"$fake/bin/nxpimage"
 chmod +x "$fake/bin/nxpimage"
+: >"$fake/.spsdk-venv-complete"
 run env SPSDK_VENV="$fake" "$SIGN"
 check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.15.0" "3.12.1"
 

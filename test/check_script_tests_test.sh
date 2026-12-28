@@ -200,6 +200,15 @@ run bash "$CST" --shard "$nospsdk/8"
 if [ "$RC" = 0 ] && [ ! -s "$work/warm-count" ]; then pass "warm-up: none in a shard without spsdk tests ($nospsdk/8)"; else fail "warm-up: none in a shard without spsdk tests" "$OUT"; fi
 CHECK_SCRIPT_TESTS_SPSDK_VENV=false run bash "$CST" --shard 1/1
 check "warm-up: a failing venv fails the shard" 1 "the SPSDK venv (false) failed"
+# A venv script that takes the lock file spsdk-venv.lock itself must get it at once.
+cat >"$work/venv-lock.sh" <<'EOF'
+#!/bin/sh
+mkdir -p "$XDG_CACHE_HOME/trusted-imx95"
+exec flock -n "$XDG_CACHE_HOME/trusted-imx95/spsdk-venv.lock" echo /venv
+EOF
+chmod +x "$work/venv-lock.sh"
+CHECK_SCRIPT_TESTS_SPSDK_VENV="$work/venv-lock.sh" run bash "$CST" --shard 1/1
+check "warm-up: the venv script runs without a lock around it" 0 "the SPSDK venv, once before the shard's tests"
 
 # A weight's key may be a shell pattern naming one test; a pattern naming two,
 # or a test weighed twice, is refused; a key naming no test is unused.
