@@ -128,7 +128,7 @@ holds the pins, for the BSP release `lf-6.18.37-2.1.0` that `system-manager/sm.l
 | Input | Source | Pin |
 |---|---|---|
 | System Manager `m33_image.bin` | `make system-manager`, `out/system-manager/` | `system-manager/sm.lock` |
-| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>` (`--m7`) | an `m7_sha256=` line of `inputs.lock` |
+| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>` (`--m7`) | an `m7_sha256=` line of `inputs.lock`, with the source commit in `m7_commit` (none committed yet) |
 | BL31 `bl31.bin`, `tee.bin` | `make secure-world`, `.secure-world/out/` | `secure-world/bsp.lock` |
 | U-Boot `u-boot.bin`, SPL `spl.bin`, OEI `oei.bin` | a platform-image build output, `BI_PLATFORM_IMAGE=<dir>` (`--platform-image`) | `platform-image/manifest.lock` and `uboot_commit` of `inputs.lock` |
 | ELE container `ele.bin` | NXP's `firmware-ele-imx` 2.0.7, only after the licence is accepted | an `ele_container_sha256=` line of `inputs.lock` (one committed: `mx95b0-ahab-container.img` of `firmware-ele-imx` 2.0.7, a hash only); the installer's SHA-256 |
@@ -184,6 +184,21 @@ has published the joined `oei.bin`; no boot image with it has been started on th
 the line may repeat, one per accepted image, and no m7 line is committed yet. Any other file fails with
 `Cortex-M7 image: <file>: SHA-256 <digest> is not an m7_sha256 line of <lock>`; a line that is not 64 hex
 digits fails `--check` with `m7_sha256 is not 64 hex digits`.
+
+A digest needs its source. `m7_repo` (an https URL), `m7_commit` (a full commit of 40 hex digits, not a tag) and at
+least one `m7_sha256` line stand together or not at all: a lock that has some of them fails with
+`m7_commit missing or empty in <lock>: m7_repo, m7_commit and m7_sha256 stand together`, or the same for the key that
+is missing. A lock with none of them passes, and the image stays a stand-in.
+
+To pin an image, build it in trusted-firmware, in that repository's pinned toolchain image:
+
+```sh
+make BOARD=frdm-imx95-m7 CRYPTO=ele IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware
+```
+
+Build it twice, in two fresh checkouts of the commit. Write the digest only when both builds give the same one, add the
+row of `m7_commit` to `sbom/pin-licences.txt` ([licences](../sbom/README.md)), and never commit the image file. Neither
+the build nor the comparison has been done for this repository yet.
 
 ### The ELE container and the NXP licence
 

@@ -96,8 +96,37 @@ printf 'real m7 bytes' >"$TMP_ROOT/m7.bin"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-unpinned" --m7 "$TMP_ROOT/m7.bin"
 check "collect: an M7 image on no m7_sha256 line is refused" nonzero "is not an m7_sha256 line"
 m7lock=$TMP_ROOT/m7.lock
-cp "$LOCK" "$m7lock"
-chmod u+w "$m7lock"
+nom7lock=$TMP_ROOT/nom7.lock
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in m7_*=*) ;; *) echo "$line" ;; esac
+done <"$LOCK" >"$nom7lock"
+# The pin of a Cortex-M7 image is its source and its digest: m7_repo, m7_commit
+# and an m7_sha256 line stand together or not at all.
+m7_repo_line=m7_repo=https://example.invalid/trusted-firmware
+m7_commit_line=m7_commit=1111111111111111111111111111111111111111
+m7_digest_line=m7_sha256=$(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)
+m7_case() { # m7_case <label> <0 or nonzero> <message> <lock line...>
+	local label=$1 rc=$2 msg=$3
+	shift 3
+	cp "$nom7lock" "$TMP_ROOT/m7case.lock"
+	[ $# -eq 0 ] || printf '%s\n' "$@" >>"$TMP_ROOT/m7case.lock"
+	run "$SCRIPT" --check --lock "$TMP_ROOT/m7case.lock"
+	check "check: $label" "$rc" "$msg"
+}
+m7_case "a lock with no Cortex-M7 pin passes" 0 "pins OK"
+m7_case "a Cortex-M7 digest with its source passes" 0 "pins OK" "$m7_repo_line" "$m7_commit_line" "$m7_digest_line"
+m7_case "a Cortex-M7 digest without m7_commit is refused" nonzero "m7_commit missing" "$m7_repo_line" "$m7_digest_line"
+m7_case "a Cortex-M7 digest without m7_repo is refused" nonzero "m7_repo missing" "$m7_commit_line" "$m7_digest_line"
+m7_case "a Cortex-M7 source without a digest is refused" nonzero "m7_sha256 missing" "$m7_repo_line" "$m7_commit_line"
+m7_case "an m7_repo line alone is refused" nonzero "m7_commit missing" "$m7_repo_line"
+m7_case "an empty m7_commit is refused" nonzero "m7_commit missing or empty" "$m7_repo_line" m7_commit= "$m7_digest_line"
+m7_case "a short m7_commit is refused" nonzero "m7_commit is not 40 hex" "$m7_repo_line" m7_commit=1111111 "$m7_digest_line"
+m7_case "a tag in m7_commit is refused" nonzero "m7_commit is not 40 hex" "$m7_repo_line" m7_commit=v1.0.0 "$m7_digest_line"
+m7_case "a repeated m7_commit is refused" nonzero "m7_commit appears twice" "$m7_repo_line" "$m7_commit_line" "$m7_commit_line" "$m7_digest_line"
+m7_case "an m7_repo that is not https is refused" nonzero "m7_repo is not an https URL" \
+	m7_repo=http://example.invalid/trusted-firmware "$m7_commit_line" "$m7_digest_line"
+cp "$nom7lock" "$m7lock"
+printf '%s\n' "$m7_repo_line" "$m7_commit_line" >>"$m7lock"
 echo "m7_sha256=$(printf 'other m7 bytes' | sha256sum | cut -d' ' -f1)" >>"$m7lock"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-wrong" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
 check "collect: an M7 image with a wrong digest is refused" nonzero "Cortex-M7 image" "is not an m7_sha256 line"
@@ -106,7 +135,7 @@ if [ ! -e "$TMP_ROOT/m7-wrong/inputs.txt" ]; then
 else
 	fail "collect: a refused M7 image leaves no inputs.txt"
 fi
-echo "m7_sha256=$(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)" >>"$m7lock"
+echo "$m7_digest_line" >>"$m7lock"
 run "$SCRIPT" --check --lock "$m7lock" --m7 "$TMP_ROOT/m7.lock.none"
 check "check: a missing --m7 file is refused" nonzero "no such file"
 printf 'm7_sha256=%s\n' 0123 >"$TMP_ROOT/m7bad.lock"

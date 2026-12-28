@@ -95,7 +95,9 @@ joined_oei "$pi/oei.bin" "$parts/oei-m33-ddr.bin" "$parts/fx_imem.bin" "$parts/f
 	"$parts/fx_imem_qb.bin" "$parts/fx_dmem_qb.bin" >"$TMP_ROOT/oei-lines"
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 lock=$fx/inputs.lock
-cp "$ROOT/boot-container/inputs.lock" "$lock"
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in m7_*=*) ;; *) echo "$line" ;; esac
+done <"$ROOT/boot-container/inputs.lock" >"$lock"
 uboot_pin=
 while IFS= read -r line || [ -n "$line" ]; do
 	case "$line" in uboot_commit=*) uboot_pin=${line#*=} ;; esac
@@ -110,6 +112,7 @@ done <"$lock"
 	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
 for f in m7.bin sm.bin bl31.bin tee.bin; do rnd 4096 "$fx/$f"; done
+printf 'm7_repo=https://example.invalid/trusted-firmware\nm7_commit=1111111111111111111111111111111111111111\n' >>"$lock"
 echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)" >>"$lock"
 echo "ele_container_sha256=$(sha256sum "$fx/ele.bin" | cut -d' ' -f1)" >>"$lock"
 real=(--platform-image "$pi" --m7 "$fx/m7.bin" --ele "$fx/ele.bin" --accept-ele-licence
