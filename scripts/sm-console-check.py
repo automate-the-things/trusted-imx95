@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Judge a capture of scripts/sm-console-capture.sh for board step B1, B4 or B6.
+"""Judge a capture of scripts/sm-console-capture.sh for board step B1, B2, B4 or B6.
 
-Usage: python3 -I scripts/sm-console-check.py --step b1|b4-wdog|b4-lockup|b6
+Usage: python3 -I scripts/sm-console-check.py --step b1|b2|b4-wdog|b4-lockup|b6
            --capture DIR [--image-out DIR] [--proof DIR]
+           [--transcript FILE] [--config FILE]
 
 Prints one line per check, "PASS|FAIL|UNKNOWN <check>: <detail>", then
 "SUMMARY sm-console <step>: <verdict>". PASS needs evidence that is in the
@@ -12,8 +13,11 @@ capture and OBSERVED for a route=media one.
 
 Exit 0 PASS, 1 FAIL or UNKNOWN, 2 usage error, 3 OBSERVED.
 
-It reads files on the host only: it opens no device, reads no fuse and writes
-no file.
+Step b2 also reads the transcript of the monitor commands a person typed. A
+damaged command or answer is UNKNOWN: nothing is repaired or guessed.
+
+It reads files on the host only: it opens no device, sends no byte to a
+console, reads no fuse and writes no file.
 """
 
 import argparse
@@ -29,9 +33,14 @@ SECURE_WORLD_CHECK = SCRIPTS / "secure-world-bootlog-check.py"
 LINUX_CHECK = SCRIPTS / "platform-image-bootlog-check.py"
 MONITOR_CHECK = SCRIPTS / "sm-monitor-check.py"
 SECURE_WORLD_LOCK = SCRIPTS.parent / "secure-world" / "bsp.lock"
+POSTURE_CHECK = SCRIPTS / "sm-fault-posture-check.py"
+PD_MAP_CHECK = SCRIPTS / "sm-pd-map-check.sh"
+SM_LOCK = SCRIPTS.parent / "system-manager" / "sm.lock"
+MONITOR_LIST = SCRIPTS.parent / "system-manager" / "monitor-readonly-commands.txt"
+PD_MAP = SCRIPTS.parent / "out" / "system-manager" / "pd-map" / "power-domains.txt"
 CHILD_SECONDS = 120
 
-STEPS = ("b1", "b4-wdog", "b4-lockup", "b6")
+STEPS = ("b1", "b2", "b4-wdog", "b4-lockup", "b6")
 CAPTURE_KEYS = ("step", "route", "sm", "ap", "sm_baud", "ap_baud", "seconds",
                 "start", "end", "sm_status", "ap_status")
 SM_LOG = "sm-console.log"
@@ -62,6 +71,18 @@ SECURE_WORLD_NEEDED = ("bl31-version", "optee-version", "optee-driver")
 # Names that do not depend on the order in which devices were plugged in.
 STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
 
+# What the monitor prints at the start of a line before it reads a command:
+# sm/utilities/monitor/monitor.c:103-183 at sm_commit.
+PROMPT = ">$ "
+LINE_END = re.compile(r"\r\n|\r|\n")
+# Never listed, with every monitor string that ends in ".w".
+NEVER_LISTED = ("clock.reset", "ctrl.action", "ctrl.notify", "md.b", "md.w", "mm.b", "mm.w", "fuse.r", "sfuse.r")
+SOURCE = r"[A-Za-z0-9_./-]+:[0-9]+-[0-9]+"
+LIST_LINE = re.compile(rf"([!-~]+(?: [!-~]+)*) \| {SOURCE}(?:, {SOURCE})*")
+# The answer of LM_COMMAND, in the form the header of the command list gives.
+LM_COMMAND = "lm info"
+LM_LINE = re.compile(r"([0-9]{3}): ([!-~](?:[ -~]*[!-~])?)( *) = (off|on|suspended|powered)(?:, err = -?[0-9]+)?( \(default\))?")
+
 
 class Unknown(Exception):
     """A check that could not be made; the text is its detail."""
@@ -76,18 +97,22 @@ def quoted(line):
     return f"'{printable(line.strip())[:200]}'"
 
 
-def load_name(path, name):
-    """A name of another check script, loaded from its file, not retyped."""
+def load_names(path, *names):
+    """Names of another check script, from one load of its file, not retyped."""
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("loaded_check", path)
     mod = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(mod)
-        return getattr(mod, name)
+        return [getattr(mod, name) for name in names]
     except (KeyboardInterrupt, GeneratorExit):
         raise
     except BaseException as err:  # an exit at import too must not end this check with its code
-        raise Unknown(f"{name} of scripts/{path.name} cannot be loaded: {type(err).__name__}") from None
+        raise Unknown(f"{', '.join(names)} of scripts/{path.name} cannot be loaded: {type(err).__name__}") from None
+
+
+def load_name(path, name):
+    return load_names(path, name)[0]
 
 
 def bl31_re():
@@ -106,7 +131,10 @@ def monitor_strings():
 
 def read_file(directory, name):
     """The bytes of a regular file of a capture; a device or pipe is not opened."""
-    path = Path(directory) / name
+    return read_regular(Path(directory) / name, name)
+
+
+def read_regular(path, name):
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise Unknown(f"{name} is not a regular file")
@@ -319,6 +347,187 @@ def check_no_monitor(capture, record, proof):
     return "PASS", f"no monitor string; the proof shows {quoted(shown)} on the same console"
 
 
+def check_monitor(capture):
+    shown = monitor_string_in(Log(capture, SM_LOG), monitor_strings())
+    if not shown:
+        raise Unknown(f"{SM_LOG} holds no monitor string")
+    return "PASS", f"{SM_LOG} holds the monitor string {quoted(shown)}"
+
+
+def config_path(config):
+    if not config:
+        raise Unknown("no --config, so no configuration to compare with")
+    path = Path(config).absolute()
+    read_regular(path, "--config")
+    return path
+
+
+def run_reference(script, *command):
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=CHILD_SECONDS, check=False)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+        raise Unknown(f"scripts/{script.name} did not run: {type(err).__name__}") from None
+    if done.returncode != 0:
+        raise Unknown(f"scripts/{script.name} exit {done.returncode} on --config")
+
+
+def check_reference(config):
+    path = config_path(config)
+    run_reference(POSTURE_CHECK, sys.executable, "-I", "-B", str(POSTURE_CHECK), "--strict",
+                  "--lock", str(SM_LOCK), str(path))
+    if not PD_MAP.is_file():
+        raise Unknown("no out/system-manager/pd-map/power-domains.txt: `make system-manager` writes it")
+    run_reference(PD_MAP_CHECK, str(PD_MAP_CHECK), str(PD_MAP), str(path))
+    return "PASS", f"scripts/{POSTURE_CHECK.name} --strict and scripts/{PD_MAP_CHECK.name} pass on --config"
+
+
+def never_listed():
+    return {*NEVER_LISTED, *(name for name in monitor_strings() if name.endswith(".w"))}
+
+
+def listed_commands():
+    """The commands of the list. A list that breaks its own rules is not used."""
+    commands = set()
+    never = never_listed()
+    text = read_regular(MONITOR_LIST, MONITOR_LIST.name).decode("utf-8", "replace")
+    for line in text.split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        match = LIST_LINE.fullmatch(line)
+        if not match:
+            raise Unknown(f"{MONITOR_LIST.name} holds a line without a command and its source: {quoted(line)}")
+        if match.group(1).split(" ")[0] in never:
+            raise Unknown(f"{MONITOR_LIST.name} holds a command that is never listed: {quoted(line)}")
+        commands.add(match.group(1))
+    if not commands:
+        raise Unknown(f"{MONITOR_LIST.name} holds no command")
+    return commands
+
+
+class Transcript:
+    """The typed commands, each with the lines of its answer, or None for an answer without a next prompt."""
+
+    def __init__(self, transcript):
+        if not transcript:
+            raise Unknown("no --transcript, so no command to judge")
+        raw = read_regular(Path(transcript), "--transcript")
+        self.clean = b"\x1b" not in raw and not UNCLEAN.search(raw)
+        self.commands = []
+        self.others = []
+        for line in LINE_END.split(raw.decode("latin-1")):
+            if line.startswith(PROMPT):
+                self.commands.append((line[len(PROMPT):], []))
+            else:
+                self.others.append(line)
+                if self.commands and line:
+                    self.commands[-1][1].append(line)
+        # A prompt with nothing after it ends the last answer and is no command.
+        ended = bool(self.commands) and self.commands[-1] == ("", [])
+        if ended:
+            self.commands.pop()
+        elif self.commands:
+            self.commands[-1] = (self.commands[-1][0], None)
+
+
+def check_commands(transcript):
+    typed = Transcript(transcript)
+    never = never_listed()
+    for command, _ in typed.commands:
+        if next((word for word in command.split(" ") if word), "") in never:
+            return "FAIL", f"a command that is never listed: {quoted(command)}"
+    listed = listed_commands()
+    if not typed.commands:
+        raise Unknown("the transcript holds no command line")
+    for command, _ in typed.commands:
+        if command not in listed:
+            raise Unknown(f"a command line that is not on the list: {quoted(command)}")
+    # A damaged prompt or damaged bytes can hide a command.
+    for line in typed.others:
+        if PROMPT.strip() in line or never.intersection(line.split()):
+            raise Unknown(f"a prompt or a command outside a command line: {quoted(line)}")
+    if not typed.clean:
+        raise Unknown("the transcript is not clean: damaged bytes can hide a command")
+    return "PASS", f"{len(typed.commands)} command line(s), each on the list"
+
+
+def reference_lms(config):
+    """The LM names of the configuration, in the order of their numbers."""
+    load, expand, parse, error = load_names(POSTURE_CHECK, "load", "expand", "parse", "ConfigError")
+    path = str(config_path(config))
+    try:
+        lms = parse(expand(load(path, path)))[0]
+    except error as err:
+        raise Unknown(f"--config cannot be read: {printable(str(err))}") from None
+    if sorted(lms) != list(range(len(lms))) or any(lm.error or not lm.name for lm in lms.values()):
+        raise Unknown("the LM lines of --config cannot be read in full")
+    return [lms[index].name for index in sorted(lms)]
+
+
+def lm_answer(lines):
+    """The LM names of one answer of LM_COMMAND, which must parse in full."""
+    if lines is None:
+        raise Unknown(f"the answer of '{LM_COMMAND}' is cut short: no prompt follows it")
+    found = []
+    for line in lines:
+        match = LM_LINE.fullmatch(line)
+        if not match or int(match.group(1)) != len(found):
+            raise Unknown(f"a line of the answer of '{LM_COMMAND}' does not parse: {quoted(line)}")
+        found.append(match)
+    names = [match.group(2) for match in found]
+    # Every name is padded to the longest one, and one LM is the monitor's own.
+    if len({len(m.group(2) + m.group(3)) for m in found}) != 1 or sum(1 for m in found if m.group(5)) != 1:
+        raise Unknown(f"the answer of '{LM_COMMAND}' does not have the form of the list")
+    return names
+
+
+def check_lm_list(transcript, config):
+    typed = Transcript(transcript)
+    if LM_COMMAND not in listed_commands():
+        raise Unknown(f"'{LM_COMMAND}' is not on the list")
+    want = reference_lms(config)
+    answers = [lm_answer(lines) for command, lines in typed.commands if command == LM_COMMAND]
+    if not answers:
+        raise Unknown(f"the transcript holds no '{LM_COMMAND}'")
+    for names in answers:
+        differs = [f"LM{index} is {quoted(name)}" for index, name in enumerate(names)
+                   if index >= len(want) or name != want[index]]
+        if differs:
+            return "FAIL", f"not the LMs of --config: {', '.join(differs)}"
+    if any(len(names) < len(want) for names in answers):
+        raise Unknown(f"an answer of '{LM_COMMAND}' has fewer than the {len(want)} LMs of --config")
+    return "PASS", f"{len(want)} LMs with the names of --config"
+
+
+def no_command_prints(what):
+    raise Unknown(f"no command of system-manager/{MONITOR_LIST.name} prints {what}")
+
+
+def monitor_checks(args):
+    reference = []
+
+    def check_reference_first():
+        verdict = check_reference(args.config)
+        reference.append(True)
+        return verdict
+
+    def compared(check, *rest):
+        def run():
+            if not reference:
+                raise Unknown("the b2-reference line is not PASS")
+            return check(*rest)
+        return run
+
+    return [
+        ("b2-monitor", lambda: check_monitor(args.capture)),
+        ("b2-reference", check_reference_first),
+        ("b2-commands", lambda: check_commands(args.transcript)),
+        ("b2-lm-list", compared(check_lm_list, args.transcript, args.config)),
+        ("b2-fault-reactions", compared(no_command_prints, "the fault reactions")),
+        ("b2-pd-owners", compared(no_command_prints, "the power-domain owners")),
+    ]
+
+
 def step_checks(args, record):
     """(name, function) of each check of the step. The record is None when it is not complete."""
     def on_ap(check, *rest):
@@ -333,6 +542,8 @@ def step_checks(args, record):
             ("b1-ele-error", on_ap(check_component, ELE_NAMES, ELE_ERRORS)),
             ("b1-v2x-error", on_ap(check_component, V2X_NAMES, V2X_ERRORS)),
         ]
+    elif args.step == "b2":
+        checks += monitor_checks(args)
     elif args.step == "b6":
         checks.append(("b6-no-monitor", lambda: check_no_monitor(args.capture, record, args.proof)))
     else:
@@ -349,6 +560,8 @@ def main(argv):
     parser.add_argument("--capture", required=True, help="the capture directory")
     parser.add_argument("--image-out", help="step b1: the image build's output directory")
     parser.add_argument("--proof", help="step b6: the capture directory of step b2")
+    parser.add_argument("--transcript", help="step b2: the terminal log of the monitor commands a person typed")
+    parser.add_argument("--config", help="step b2: the patched board file of a `make system-manager` build")
     args = parser.parse_args(argv)
     if not Path(args.capture).is_dir():
         parser.error("--capture is not a directory")

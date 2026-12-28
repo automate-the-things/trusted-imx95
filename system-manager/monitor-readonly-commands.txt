@@ -1,0 +1,23 @@
+# The System Manager debug monitor commands a person may type in board step B2. Read by scripts/sm-console-check.py
+# --step b2; the step is described in docs/system-manager-config/board-steps.md. Any change is a reviewed diff.
+#
+# Columns, separated by ` | ` (space, vertical bar, space):
+#   command   typed exactly as written, arguments included: no other case, no space added or left out
+#   source    <path>:<first line>-<last line>[, ...]: the code that shows what the command does, in the imx-sm tree at
+#             sm_commit of system-manager/sm.lock
+#
+# A command is listed only when its handler, and every function the handler calls, only prints. Never listed: the
+# commands whose name ends in .w, clock.reset, ctrl.action, ctrl.notify, md.b, mm.b, fuse.r and sfuse.r.
+#
+# What the board step compares, and the commands that print it:
+#   LM list                `lm info`: one line per LM, from 0 without a gap,
+#                          <three-digit index>: <name, padded to the longest name> = <off|on|suspended|powered>
+#                          then `, err = <number>` when the LM has an error, then ` (default)` on the monitor's own LM
+#   fault reactions        none: no monitor command prints the configured reactions. `fault` raises a fault
+#                          (sm/utilities/monitor/monitor_cmds.c:1310-1331)
+#   power-domain owners    none: `power.r` prints whether a domain is on or off, not its owner, and it also changes the
+#                          core's interrupt mask for a moment, so it is not listed
+#                          (sm/utilities/monitor/monitor_cmds.c:1562-1641, sm/utilities/monitor/monitor.c:318-327)
+#
+# command | source
+lm info | sm/utilities/monitor/monitor_cmds.c:1336-1428, sm/utilities/monitor/monitor_cmds.c:1433-1478, sm/lmm/lmm.c:229-260, sm/lmm/lmm_sys.c:424-443, devices/MIMX95/sm/dev_sm_common.c:336-383
