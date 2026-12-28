@@ -202,7 +202,8 @@ up again with the `rpmb` selection.
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` is the one setting for both sides. With `on`, OP-TEE is
 built with `CFG_CORE_TPM_EVENT_LOG=y`, and the fTPM TA with `CFG_TA_MEASURED_BOOT=y` and a buffer for the whole log.
 `off` builds both without the log. No image has been built with `on`, and it has not run on the board. Which memory
-holds the log until the TA replays it, and who can write there, is in [measured-boot.md](measured-boot.md#ftpm-ta).
+holds the log until the TA replays it, and who can write there, is in
+[measured-boot.md](measured-boot.md#the-build-time-address-of-the-log).
 
 The image states the setting it was built with in `/usr/share/trusted-imx95/ftpm-measured-boot`, mode 0444: one line,
 `ftpm-measured-boot: on` or `ftpm-measured-boot: off`. The TA's recipe writes it and `trusted-imx95-tee-nv` installs it.

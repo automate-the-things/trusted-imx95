@@ -218,11 +218,15 @@ so the log must be out of their reach from the moment SPL starts them.
 - U-Boot proper and Linux run in the normal world. Its System Manager agent has two DDR grants, `0x88000000` to
   `0x89FFFFFF` and from `0x8E000000` up (`system-manager/ap-ns-grants.txt:375`, `:379`). The M7's grant ends at
   `0x89FFFFFF` (`system-manager/m7-grants.txt:19`). None of them reaches the log.
-- The only grant over the log is the secure agent's, and its rights are secure-only (`sec_rwx`). A non-secure write to
-  the log is therefore outside every grant of the configuration.
-- `test/platform_image_optee_flags_test.sh` compares the log's address and size with these grants, and
-  `scripts/sm-build.sh` compares the grant lists with the configuration it builds.
-- BL31 and OP-TEE can still write the log, as SPL can. The replayed values therefore rest on these three stages.
+- The only grant over the log is the secure agent's (`system-manager/ap-s-grants.txt:59`), and its rights are
+  secure-only (`sec_rwx`, `:12`). A non-secure write to the log is therefore outside every grant of the configuration.
+- `scripts/secure-world-build.sh` refuses a log address outside the window (`:390-391`) or over BL31 or BL32
+  (`:392-397`).
+- `scripts/sm-build.sh` compares the grant lists with the configuration it builds (`:194-199`), and refuses a DDR grant
+  of any other agent that overlaps the window (`:200-201`).
+- `test/platform_image_optee_flags_test.sh` compares the log's address and size with these grants.
+- BL31 and OP-TEE lie in the same grant (`system-manager/ap-s-grants.txt:57`) and can still write the log, as SPL can.
+  The log measures both of them. The replayed values therefore rest on these three stages.
 - The TA's event-log parser therefore reads bytes that only SPL, BL31 or OP-TEE can write.
 
 This is the configuration as built. That the normal world is refused at this address was not tried on the board.
@@ -290,14 +294,8 @@ nothing: the buffer is 1024 bytes by default (`sub.mk:102`), OP-TEE refuses one 
 named as covered by OP-TEE's measurement.
 
 **The log until its replay.** The replay is late: it runs when the TA instance first starts, with the NV on REE FS when
-Linux first opens the TA ([plan 761](../plans/761.md#risks)). Until then the log SPL wrote stays in the secure window
-([address](#the-build-time-address-of-the-log)). In the pinned System Manager configuration only the secure A55 agent
-(AP-S) has a DDR grant there (`system-manager/ap-s-grants.txt:59`). Two build checks hold this: `scripts/sm-build.sh`
-refuses a DDR grant of any other agent that overlaps the window (`:200-201`), and `scripts/secure-world-build.sh`
-refuses a log address outside the window or over BL31 or BL32 (`:390-397`). The grant does not protect the log from the
-secure world's own software: it is read, write and execute (`system-manager/ap-s-grants.txt:12`), and BL31 and OP-TEE,
-which the log measures, lie in the same grant (`:57`). This describes the configuration; it has not been shown on a
-board.
+Linux first opens the TA ([plan 761](../plans/761.md#risks)). Who can change the log until then is stated
+[beside its address](#the-build-time-address-of-the-log).
 
 ## U-Boot proper
 
