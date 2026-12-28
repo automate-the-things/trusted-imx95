@@ -130,7 +130,7 @@ Each line is `PASS`, `FAIL` or `UNKNOWN`. `UNKNOWN` means that the check could n
 | `b1-ele-error`, `b1-v2x-error` | `b1` | No line matched the word lists. Another form of error can exist: read the lines the detail counts |
 | `b2-monitor` | `b2` | The capture, with nothing typed, shows a monitor string on the System Manager console |
 | `b2-reference` | `b2` | The board file passes the fault-posture check and the power-domain check. If not, the next lines but `b2-commands` are `UNKNOWN` |
-| `b2-commands` | `b2` | Every command line of the transcript is on the list. `FAIL`: a command that must never be typed is in it |
+| `b2-commands` | `b2` | Every command line of the transcript is on the list, and no other line can be a damaged one. `FAIL`: a command that must never be typed is in it |
 | `b2-lm-list` | `b2` | The monitor lists the LMs of the board file, with the same numbers and names |
 | `b2-fault-reactions`, `b2-pd-owners` | `b2` | Never `PASS`: no listed command prints them |
 | `b4-system-reset` | `b4-wdog`, `b4-lockup` | A second boot followed, and its reset reason is the expected one |
@@ -139,8 +139,9 @@ Each line is `PASS`, `FAIL` or `UNKNOWN`. `UNKNOWN` means that the check could n
 
 The check has no expected reset reason and no ELE or V2X word list yet, because these values are not yet read from the
 pinned sources. Until they are, `b4-system-reset`, `b1-ele-error` and `b1-v2x-error` are `UNKNOWN`, and B1 and B4 cannot
-pass. It is also not yet read from the pinned source whether a mode 2 build prints a monitor string before it receives a
-byte. If it prints none, `b2-monitor` and `b6-no-monitor` cannot pass. Settle both before the steps are run.
+pass. Read them before these steps are run. It is also open whether the passive capture receives the line that a mode 2
+build prints at boot ([The typed commands of B2](#the-typed-commands-of-b2)). If it does not, `b2-monitor` and
+`b6-no-monitor` cannot pass.
 
 ## Not scripted
 
@@ -159,8 +160,8 @@ byte. If it prints none, `b2-monitor` and `b6-no-monitor` cannot pass. Settle bo
 - Which host device is which console: UM12527 Rev. 1.0 §2.19 leaves the mapping of the debug ports open. The line rate
   of the System Manager console is open too.
 - That opening and setting a serial device leaves the board alone, and that the record is clean on the real adapter.
-- That a mode 0 build prints nothing on the System Manager console, and that a mode 2 build prints a monitor string
-  before it receives a byte.
+- That a mode 0 build prints nothing on the System Manager console, and that the passive capture receives the boot line
+  of a mode 2 build.
 - That the reset-reason line reaches the Cortex-A55 console at the image's log level, and that the reason survives to the
   second boot on each route.
 - The reset reasons B4 expects, and the form of an ELE or V2X error line.
