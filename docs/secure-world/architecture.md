@@ -130,9 +130,8 @@ step that breaks one stops; none of them is waived for a test.
 - The `AP-S` agent never holds Cortex-M7 control (`LMM_*`, `CPU_M7P`, `PD_M7`, `BASE_AGENT` over the M7); the build
   checks its grants against `system-manager/ap-s-grants.txt`. The `AP-NS` agent never holds the A55 CPUs, the ARM PLL,
   the secure messaging units (MU1, the ELE MUs the secure side uses) or any part of the secure window.
-- `AP-NS` keeps the enclave's messaging units that carry the HSM API, which Linux calls, and the secure agent keeps its
-  own. Every other enclave unit and the V2X units leave `AP-NS`, unless a boot stage is found to use one
-  ([plan 379](../plans/379.md#slices), slices 14 and 16).
+- If only the secure world or the M7 calls the enclave, the enclave's messaging units are removed from `AP-NS` (proposed, pending
+  owner questions 279 and 290).
 
 ### Cortex-M7 boundary
 
@@ -149,7 +148,7 @@ step that breaks one stops; none of them is waived for a test.
   size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
   counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
   buffer is cleared on release; the format is versioned with explicit lengths. A CRC is not authentication. The shared
-  window is kept as small as the traffic needs ([plan 379](../plans/379.md#slices), slice 18, cuts it).
+  window is kept as small as the traffic needs ([plan 379](../plans/379.md#slices), slice 16, cuts it).
 
 ### Debug lockdown
 
@@ -159,10 +158,10 @@ step that breaks one stops; none of them is waived for a test.
 - A production image ships no System Manager monitor: its build sets the monitor off explicitly rather than relying on
   a default. The development build's monitor setting ([system-manager-config/build.md](../system-manager-config/build.md))
   is not a production setting: a build with the monitor is never signed with the production key (accepted, owner
-  questions 260, 270 and 296, answered in [plan 379](../plans/379.md#open-questions), Q2). A production configuration
-  has no debug domain line either ([plan 379](../plans/379.md#slices), slice 19).
-- Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands
-  ([plan 376](../plans/376.md#slices), slice 10).
+  questions 260, 270 and 296, answered in [plan 379](../plans/379.md#open-questions), Q2). The debug domain of the
+  shipped System Manager is still open (owner question 281).
+- Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed,
+  pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
 - Debug-disable fuses, the OEM locked state and field return are irreversible (life-cycle states: IMX95RM §16.2.2)
   and are never set without the owner's explicit approval. Development boards stay OEM open. Whether OEM locked is ever
@@ -225,7 +224,7 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 ### Trusted time
 
 - `AP-NS` holds no right to set the RTC, the M7 refuses RTC set requests from Linux, and no secure-world handler sets
-  the RTC for a normal-world caller ([plan 379](../plans/379.md#slices), slice 17).
+  the RTC for a normal-world caller (proposed, pending owner question 286).
 - A time floor is kept only in storage with proven rollback protection, never by advancing a fuse counter. The NTS-KE
   bootstrap does not depend on that floor.
 - A signed time counts as current only when it answers a device challenge within a bounded interval. Attestation

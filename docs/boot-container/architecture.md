@@ -279,8 +279,9 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   environment that can change the boot command is not a production setting.
 - Proposed, not decided: the product U-Boot carries no fastboot, serial-download, fuse or storage-write
   commands, and the closed build carries no life-cycle close, USB mass-storage or DFU command either.
-- Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data.
-- Every authentication failure ends in a halt or a reset, never a shell. The tamper cases are run against the closed
+- Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data
+  (proposed, not decided).
+- Every authentication failure ends in a halt or a reset, never a shell (proposed, not decided). The tamper cases are run against the closed
   build before release.
 - Until a device-side floor exists for the kernel stage, its rollback floor and revocation are checked on the host.
 

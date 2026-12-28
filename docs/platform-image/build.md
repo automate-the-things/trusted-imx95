@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 This page describes how the platform image is configured, built and checked. The choices are the accepted ones;
-[owner-questions.md](../owner-questions.md#platform-image) records each.
+[owner-questions.md](../owner-questions.md#platform-image) records each, and says which question is still open.
 
 ## What is in the tree
 
@@ -271,8 +271,9 @@ fragments offline against `platform-image/kernel-required.txt`, and
 Not set: `STATIC_USERMODEHELPER` (it needs a helper path; an empty path would
 block every usermode helper).
 
-Not set yet: forced module signatures and lockdown ([plan 204](../plans/204.md#slices), slices 31 to 33; `MODULES` stays
-on). Deliberately not set: `COMPAT=n` (vendor binaries may be 32-bit); the options with a runtime cost; symbols 6.18
+Deliberately not set, left to the owner (#14): `MODULES=n` and `MODULE_SIG_FORCE` with its signing key (out-of-tree BSP
+modules, key custody and reproducibility); lockdown (its debugfs conflict is unconfirmed). Deliberately not set:
+`COMPAT=n` (vendor binaries may be 32-bit); the options with a runtime cost; symbols 6.18
 removed; and every toolchain-dependent option (`SHADOW_CALL_STACK`, `CFI_CLANG`, `ARM64_BTI_KERNEL`, `ARM64_MTE`,
 `KASAN_HW_TAGS`, `UNWIND_PATCH_PAC_INTO_SCS`), which need a real cross build.
 

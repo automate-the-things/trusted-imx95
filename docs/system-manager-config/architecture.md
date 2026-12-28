@@ -139,7 +139,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   they go to the System Manager or stay unowned. A development configuration may leave them with Linux. Row
   `debug-port-pin-ownership` of [SPEC.md](../SPEC.md) holds this rule and its build check.
 - AP-NS holds no voltage-protocol grant, and cannot move the trip points of, or switch off, a sensor the M7 watches
-  ([plan 379](../plans/379.md#slices), slice 17, takes the wider rights away).
+  (*proposed*).
 - No agent holds a base-protocol grant over another agent.
 - No object is held at exclusive or full rights by two agents unless the reviewed list names the hand-over; neither
   the configuration tool nor the System Manager refuses it.
@@ -148,14 +148,12 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   machines, and any new domain ID or memory split is checked against IMX95RM §11.2 first.
 - The M7 never executes from DDR that the A55 non-secure side can write. The pinned file's 32 MiB window shared by
   the M7 and AP-NS is an open finding until it is cut to what the messaging needs ([plan 379](../plans/379.md#slices),
-  slice 18).
-- Only the side that `secure-key-handling` chooses holds enclave key-store sessions. That is the Cortex-A55 Linux side,
-  which keeps the units that carry the HSM API. No enclave messaging unit that an A55 boot stage may use is removed
-  until it is confirmed which units SPL and U-Boot use ([plan 379](../plans/379.md#slices), slice 14); every other one
-  leaves AP-NS (slice 16). The secure A55 agent's enclave units stay.
+  slice 16).
+- Only the side that `secure-key-handling` chooses holds enclave key-store sessions. No enclave messaging unit that
+  an A55 boot stage may use is removed until it is confirmed which units SPL and U-Boot use; the secure A55 agent's
+  enclave units stay (*proposed*).
 - Removing a peripheral from AP-NS keeps every resource a boot stage needs: the boot device controller, the boot
-  console and the enclave units above. AP-NS keeps, beside those, only what the product enables
-  ([plan 379](../plans/379.md#slices), slice 16).
+  console and the enclave units above (*proposed*).
 
 ### Low power and wake
 
@@ -164,8 +162,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - No power-down of a mix whose enclave behaviour across it is unconfirmed (*proposed*).
 - The design treats a TRDC's rules as lost when its power domain turns off (IMX95RM §11.2). A low-power mode that
   powers one down is enabled only once the rules are shown to be applied again before any agent runs on resume.
-- Wake sources are only those the product needs; no debug or removable-media wake. The product needs one, the on/off
-  button, to start a board that is off ([plan 379](../plans/379.md#slices), slice 15).
+- Wake sources are only those the product needs; no debug or removable-media wake (*proposed*).
 - No logical machine boots automatically on an event an attacker can cause, such as a button press: the `auto=` key
   stays unset on every LM line.
 - Secrets the A55 leaves in DDR across a suspend are guarded only by the TRDC carve-outs while it sleeps, with no
@@ -181,9 +178,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   An `M=2` build is a development image and never ships or holds production keys.
 - Every `make system-manager` build fails unless the map, ELF, image and build log of each tree carry the lock's
   `sm_monitor_mode` ([monitor-check.md](monitor-check.md)). The check does not tie these files to the signed image,
-  and a release keeps the check's report with its build records ([plan 379](../plans/379.md#slices), slice 20).
-- No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked `nodbg`
-  ([plan 379](../plans/379.md#slices), slice 19, checks it).
+  and a release keeps the check's report with its build records ([plan 379](../plans/379.md#slices), slice 18).
+- No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
+  `nodbg` (*proposed*).
 - No `test` keys or test-only APIs for any agent in a production configuration. Every `make system-manager` build checks the
   M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
   [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the `make system-manager` build as an
@@ -191,8 +188,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   [`system-manager/ap-ns-grants.txt`](../../system-manager/ap-ns-grants.txt) stops the build too. The keys that list
   holds, and its `BRD_SM_CTRL_TEST_A` grant, are an open finding.
 - The System Manager's debug UART reveals M33 program counters and enclave reset causes; the product carrier does not
-  expose it, and System Manager logs go over SCMI to the M7 only ([plan 379](../plans/379.md#slices), slice 19, and
-  [plan 204](../plans/204.md#slices), slice 30).
+  expose it, and System Manager logs go over SCMI only to the agents that need them (*proposed*).
 - The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is open
   and waits for the board (question 297 of [owner-questions.md](../owner-questions.md)): if the DDR trains without it,
   releases take that OEI; if not, no release is made with the debug build.

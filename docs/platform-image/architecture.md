@@ -109,19 +109,18 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   production keys ([build.md](build.md#the-image-recipes)). A debug image is never shipped as a product image.
 - The production image is built from pinned inputs only, and its root file system is mounted read-only. dm-verity checks
   it block by block, with a root hash taken only from the signed object that verifies the kernel
-  ([plan 204](../plans/204.md#slices), slice 34); it is not built yet.
+  ([plan 204](../plans/204.md#slices), slice 30); it is not built yet.
 
 ### Kernel and userspace hardening
 
 - Root, and any compromised service, must not be able to read kernel memory, load unsigned kernel code or replace the
   running kernel. The kernel is therefore built without `/dev/mem`, `/dev/port` and kexec
   ([build.md](build.md#kernel-hardening-fragment)), and a release also needs kernel lockdown enabled early in
-  confidentiality mode and module signatures enforced ([plan 204](../plans/204.md#slices), slices 31 to 33). Lockdown
-  and enforced module signatures are not set yet: until they are, no release may claim that root cannot change the
-  running kernel.
-- The module signing key is held in go-xkms and in no file, never on a build host; the release's public certificate is a
-  pinned build input, and the modules are signed by digest after the build. A signing key generated per build is not
-  used.
+  confidentiality mode and module signatures enforced (open:
+  [Lockdown and module signatures](#open-questions)). Lockdown and enforced module signatures are not set yet: until
+  they are, no release may claim that root cannot change the running kernel.
+- The module signing key is held offline (in the HSM), never on a build host; the release's public certificate is a
+  pinned build input. A signing key generated per build is not used (open: [Module signing key](#open-questions)).
 - xkmsd runs confined by its systemd sandbox, as an unprivileged user, with an empty capability set
   ([xkmsd.md](xkmsd.md#the-on-target-check)).
 
@@ -232,6 +231,14 @@ The owner has not decided these points; this document answers none of them. Each
 the answer decides. An entry that says "built" describes what the tree does today, which is not an approval.
 [owner-questions.md](../owner-questions.md) holds the questions of every feature, with a recommendation where there is
 one ([platform image](../owner-questions.md#platform-image), [boot container](../owner-questions.md#boot-container)).
+
+Kernel hardening:
+
+- **Lockdown and module signatures.** Proposed: a release has kernel lockdown enabled early in confidentiality mode and
+  enforces module signatures. Neither is set yet. The answer decides the lockdown mode and whether an unsigned module
+  is refused.
+- **Module signing key.** Proposed: the key is held offline in the HSM, the public certificate is a pinned build input,
+  and no key is generated per build. The answer decides where the key is kept and who can sign a module.
 
 Boot chain:
 
