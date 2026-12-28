@@ -246,8 +246,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 29. **Which signing tool, given AHAB 2.0 on B0?** Options: (a) SPSDK; (b) CST
     4.0.1 or later; (c) keep CST 3.1.0 only on an A1 part. Recommendation:
     (a). Source: `docs/boot-container/encrypted-boot-survey.md` §9 item 3.
-    Status: answered, (a): SPSDK ([plan 376](plans/376.md), "Lower layers
-    reused"; [SPEC.md](SPEC.md), row `pq-ahab`).
+    Status: open.
 30. **How is the silicon revision confirmed?** Options: (a) the owner reads
     it from the board or its documentation; (b) from a boot log of the board
     as shipped. Recommendation: whichever comes first; both are reads only.
@@ -322,9 +321,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 40. **Which tool carries the revoke mask and SRK index?** Options: (a) CST
     with mkimage; (b) SPSDK's AHAB configuration. Recommendation: none; decide
     with the signing tool (question 62). Source:
-    `docs/boot-container/key-rotation-survey.md` §9 item 5. Status:
-    answered, (b): SPSDK's AHAB configuration, as question 62
-    ([plan 376](plans/376.md), "Lower layers reused").
+    `docs/boot-container/key-rotation-survey.md` §9 item 5. Status: open.
 41. **Is the Security Reference Manual obtained before any SRK hash is
     fused?** Options: (a) yes, fusing waits for it; (b) no. Recommendation:
     (a). Source: `docs/boot-container/key-rotation-survey.md` §9 item 6.
@@ -357,9 +354,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 45. **Which signing tool for the M7 container?** Options: (a) SPSDK; (b) CST
     4.0.1; (c) CST 3.1.0 as the SPEC names it. Recommendation: (a), with the
     HSM custody model (AN14471 Rev. 1.0) checked against SPSDK. Source:
-    `docs/boot-container/m7-load-path-survey.md` §10 item 4. Status:
-    answered, (a): SPSDK, as question 62 ([plan 376](plans/376.md), "Lower
-    layers reused").
+    `docs/boot-container/m7-load-path-survey.md` §10 item 4. Status: open.
 46. **How is the M7 container protected against rollback?** Options: (a) a
     fuse version on the first container; (b) a SW version plus a check that
     runs before the M7 executes; (c) the default version, leaving the M7
@@ -444,8 +439,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 58. **Signing tool for the PKI?** Options: (a) SPSDK with a signature
     provider into go-xkms; (b) CST's HSM back end over PKCS#11; (c) both.
     Recommendation: none. Source: `docs/boot-container/signing-pki-survey.md`
-    §8 item 4. Status: answered, (a): SPSDK with a signature provider
-    pointed at go-xkms ([SPEC.md](SPEC.md), row `pq-ahab`).
+    §8 item 4. Status: open.
 59. **Who owns AHAB signing support in go-xkms?** Options: (a) a go-xkms
     issue for an AHAB signing profile; (b) go-xkms's PKCS#11 module
     unchanged. Recommendation: (b) for a classic table, (a) only with a PQC
@@ -470,8 +464,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 62. **Which tool signs the boot container?** Options: (a) CST 3.1.0; (b)
     SPSDK `nxpimage`, pinned; (c) SPSDK signs and CST cross-checks a sample.
     Recommendation: (b). Source: `docs/boot-container/signing-tool-options.md`
-    §Questions for the owner, item 1. Status: answered, (b): SPSDK, pinned;
-    it is the only signer ([plan 376](plans/376.md), "Lower layers reused").
+    §Questions for the owner, item 1. Status: open.
 63. **Which SRK algorithm?** Options: (a) ECDSA P-384; (b) hybrid or PQC
     (ML-DSA); (c) RSA-PSS. Recommendation: (a), revisiting (b) once the HSM
     path supports ML-DSA. Source: `docs/boot-container/signing-tool-options.md`
@@ -502,10 +495,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
     (a) keep it as an optional path; (b) remove it later. Recommendation: (a)
     until questions 62 and 66 are answered. Source:
     `docs/boot-container/signing-tool-options.md` §Questions for the owner,
-    item 6. Status: answered, (b): `CST_PATH` and `cst-check` are removed,
-    as questions 62 and 66 are answered and no step runs the CST; the check
-    that no CST is in the tree stays (company decision; only what is
-    fully replaced is deleted).
+    item 6. Status: open.
 68. **Obtain the Security Reference Manual and reference manual to settle the
     SRK hash digest, fuse map and version field?** Options: (a) request them
     under NDA; (b) rely on SPSDK's device database. Recommendation: (a).
@@ -526,10 +516,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
     none (`ENV_IS_NOWHERE`); (b) stored, with a short writeable list; (c)
     stored and unrestricted. Recommendation: (a), unless the update design
     needs a variable, then (b). Source:
-    `docs/boot-container/uboot-auth-survey.md` §8 item 2. Status: answered,
-    (b): the environment stores the order of the two systems and the tries
-    left for each, and nothing else can be written
-    ([plan 204](plans/204.md), slice 27).
+    `docs/boot-container/uboot-auth-survey.md` §8 item 2. Status: open.
 71. **Is there a U-Boot prompt on a closed device?** Options: (a) no command
     line (`CMDLINE` off); (b) command line kept with the countdown disabled;
     (c) a prompt behind a hashed stop string; (d) an open prompt.
@@ -537,26 +524,17 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
     path halts or resets. Whatever is chosen is checked on the closed build:
     no prompt on a key press, unreadable media, a missing or bad image, or a
     bad environment, and no tampered kernel command line accepted. Source:
-    `docs/boot-container/uboot-auth-survey.md` §8 item 3. Status: answered,
-    (a): no command line; (b) only as an interim build in which every
-    failure halts or resets. The entry's checks on the closed build apply to
-    both (company decision; the option with the least attack surface).
+    `docs/boot-container/uboot-auth-survey.md` §8 item 3. Status: open.
 72. **Which boot paths stay in the closed U-Boot build?** Options: (a) one
     path only, with recovery, download, fuse, life-cycle, memory and `go`
     commands removed; (b) keep a USB recovery path in U-Boot; (c) the EVK's
     defaults. Recommendation: (a), recovery through the boot ROM's serial
     download (IMX95RM §13.3.4, §13.16.1). Source:
-    `docs/boot-container/uboot-auth-survey.md` §8 item 4. Status: answered,
-    (a): one path, to the two systems of [plan 204](plans/204.md), slice 27,
-    with the listed commands removed; recovery is the boot ROM's serial
-    download (company decision; it follows question 71).
+    `docs/boot-container/uboot-auth-survey.md` §8 item 4. Status: open.
 73. **Which AHAB signing tool and version does the SPEC name?** Options: (a)
     CST 3.1.0, as today; (b) CST 4.0.1; (c) SPSDK. Recommendation: (c); the
     SPEC text is the owner's to change. Source:
-    `docs/boot-container/uboot-auth-survey.md` §8 item 5. Status: answered,
-    (c): SPSDK, at the release `scripts/ahab/requirements.txt` pins; the
-    `boot-container` row is to name it alone (company decision; it
-    follows question 62).
+    `docs/boot-container/uboot-auth-survey.md` §8 item 5. Status: open.
 74. **Where is the boundary between the boot container and the platform
     image?** Options: (a) this row owns the method, U-Boot options and trusted
     key, the platform image owns the signed artefact and what Linux checks;
@@ -881,8 +859,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      the retention period is the owner's. Source:
      `docs/oem-key-provisioning/provisioning-records-survey.md` §8 item 7.
      Status: answered, (a): the registry is go-trusted-platform's
-     ([SPEC.md](SPEC.md), Boundaries), and the retention period is a setting
-     of that registry (company decision).
+     ([SPEC.md](SPEC.md), Boundaries). The retention period is the owner's
+     (company decision).
 114. **Is EdgeLock 2GO in scope for the i.MX 95?** Options: (a) yes,
      investigate with NXP; (b) no, the OEM's own station only. No
      recommendation. Source:
@@ -1005,10 +983,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      writable environment in MMC; (b) moved elsewhere; (c) no writable
      environment in production. No recommendation given; see question 70.
      Source: `docs/platform-image/boot-media-survey.md` §6 item 7.
-     Status: answered, (a) with one limit: the stored environment holds the
-     order of the two systems and their tries, and `ENV_WRITEABLE_LIST` keeps
-     every other variable at its built-in value ([plan 204](plans/204.md),
-     slice 27).
+     Status: open.
 130. **How are the board manual and reference manual made available?**
      Options: (a) the private vendor reference store; (b) a reachable copy;
      (c) accept the gaps. UM12527 Rev. 1.0 and IMX95RM are
@@ -1031,8 +1006,8 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      follow the newest NXP release each quarter. No recommendation given.
      Source: `docs/platform-image/build-system-options.md` §11 item 2.
      Status: answered, (a): the release `lf-6.18.37-2.1.0`, every layer at
-     its commit in `platform-image/manifest.lock`; a newer release is a
-     reviewed change of the lock ([plan 377](plans/377.md#owner-questions)).
+     its commit in `platform-image/manifest.lock`
+     ([plan 377](plans/377.md#owner-questions)).
 133. **Which distribution configuration?** Options: (a) an NXP `fsl-imx-*`
      distribution as is; (b) an own headless, hardened configuration derived
      from one; (c) `poky`. No recommendation given. Source:
@@ -1098,31 +1073,17 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      B1 to B3 show the drivers).
 141. **Kernel modules?** Options: (a) unsigned; (b) forced signatures and only
      the drivers the board uses; (c) no modules. Recommendation: (b). Source:
-     `docs/platform-image/hardening-survey.md` §10 item 2. Status: answered,
-     (b): an unsigned module is refused (company decision; the constraint
-     in
-     [architecture.md](platform-image/architecture.md#kernel-and-userspace-hardening);
-     row `platform-image` has IMA measure the modules, so the image keeps
-     them).
+     `docs/platform-image/hardening-survey.md` §10 item 2. Status: open.
 142. **Which module signing key?** Options: (a) a per-build key discarded
      after signing (which defeats reproducibility); (b) a long-lived project
      key held offline, its certificate a pinned build input, signing as a
      separate step. Recommendation: (b), if the separate signing step proves
      possible. Source: `docs/platform-image/hardening-survey.md` §10 item 3.
-     Status: answered, (b), with the key in go-xkms and in no file: the
-     modules are signed by digest after the build, the certificate is a
-     pinned build input, and the reproducibility check compares the unsigned
-     modules. The algorithm is a parameter, by default the strongest the
-     pinned kernel verifies, shown as classical (company decision; it
-     follows company decision).
+     Status: open.
 143. **Kernel lockdown mode?** Options: (a) none; (b) integrity; (c)
      confidentiality, early. Recommendation: (c) for production, with a
      separate debug image. Source: `docs/platform-image/hardening-survey.md`
-     §10 item 4. Status: answered, (c) in the production image, set in the
-     kernel configuration so that no argument lowers it; the debug image is
-     the separate one (company decision; the strictest option; the
-     constraint in
-     [architecture.md](platform-image/architecture.md#kernel-and-userspace-hardening)).
+     §10 item 4. Status: open.
 144. **`/dev/mem`, `/dev/port`, kexec, SysRq and oops behaviour?** Options:
      (a) NXP's defaults; (b) all disabled or restricted, panic on oops.
      Recommendation: (b). Source: `docs/platform-image/hardening-survey.md`
@@ -1149,13 +1110,14 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      plus Landlock and Yama; (c) plus SELinux or AppArmor. Recommendation:
      (b) now, (c) decided once xkmsd's device and network needs are stated.
      Source: `docs/platform-image/hardening-survey.md` §10 item 8.
-     Status: answered, (b): the systemd sandbox of `xkmsd.service` with
-     Landlock and Yama. (c) is decided when xkmsd's device and network needs
+     Status: answered in part: the systemd sandbox of `xkmsd.service` with
+     Landlock. Whether Yama also keeps one process from attaching to another
+     is open, the owner's. (c) is decided when xkmsd's device and network needs
      on the enclave backend are known ([plan 204](plans/204.md), slice 16)
      (company decision; the entry's recommendation).
 148. **SELinux or AppArmor, if question 147 takes (c)?** No recommendation.
      Source: `docs/platform-image/hardening-survey.md` §10 item 9.
-     Status: answered, neither while question 147 stands at (b); the choice
+     Status: answered, neither while question 147 stands without (c); the choice
      is made with (c) if that is taken (company decision; it follows
      question 147).
 149. **Which build system, from the reproducibility side?** Options: (a)
@@ -1269,8 +1231,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 164. **Which signing tool for AHAB 2.0?** Options: (a) SPSDK only; (b) CST
      4.0.1 only; (c) both, one as cross-check. Recommendation: (a); see
      question 62. Source: `docs/platform-image/verified-boot-survey.md` §5
-     item 1. Status: answered, (a): SPSDK at the pinned release
-     ([plan 376](plans/376.md), "Options not taken").
+     item 1. Status: open.
 165. **Which boot image layout?** Options: (a) mkimage's System Manager,
      M7 and A55 set in one authenticated image; (b) `flash_singleboot`; (c)
      containers built with SPSDK configuration. No recommendation. Source:
@@ -1304,11 +1265,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      environment and no download, fuse or write commands, beside the
      development one; (b) NXP's configuration, protected by AHAB only.
      Recommendation: (a); see questions 70 to 72. Source:
-     `docs/platform-image/verified-boot-survey.md` §5 item 6. Status:
-     answered, (a). The product configuration keeps one boot path and no
-     command line, and its environment holds only the two values of question
-     129 (company decision; it follows questions 70 to 72 and
-     [plan 204](plans/204.md), slice 27).
+     `docs/platform-image/verified-boot-survey.md` §5 item 6. Status: open.
 170. **SRK algorithm?** Options: (a) ECDSA P-384 only; (b) hybrid ECDSA and
      ML-DSA with both hash regions fused; (c) RSA. No recommendation. Source:
      `docs/platform-image/verified-boot-survey.md` §5 item 7. Status:
@@ -1897,9 +1854,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      supports. Recommendation: (a) for an always-on HSM, or (b) if power
      saving is required; not (c) until the enclave's behaviour across power
      down is confirmed. Source: `docs/system-manager-config/low-power-survey.md`
-     §8 item 2. Status: answered, (a): none; the board runs or is off, and
-     no agent suspends a machine in a release (company decision; fail
-     closed, and no row of [SPEC.md](SPEC.md) asks for a low-power mode).
+     §8 item 2. Status: open.
 250. **Which agents may set the system power state?** Options: (a) TF-A and
      the M7; (b) TF-A only; (c) the M7 only. Recommendation: (a). Source:
      `docs/system-manager-config/low-power-survey.md` §8 item 3.
@@ -1911,10 +1866,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      line the board file grants. Recommendation: (b) if low power is allowed
      at all; network wake only if remote wake is required. Source:
      `docs/system-manager-config/low-power-survey.md` §8 item 4.
-     Status: answered, (a): the on/off button only, to start a board that
-     is off; no RTC alarm, network, debug or removable-media wake, and
-     `auto=` stays unset (company decision; it follows question 249,
-     which allows no low-power mode).
+     Status: open.
 252. **What happens when the M7 faults, from the power view?** Options: (a)
      reset the M7 machine only; (b) reset the whole SoC; (c) shut the SoC
      down. Recommendation: (b), or (c) if a reset loop is a concern. Same
@@ -1927,8 +1879,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      on resume; (c) forbid suspend. No recommendation until the enclave's
      behaviour is confirmed; (c) is the safe default. Source:
      `docs/system-manager-config/low-power-survey.md` §8 item 6.
-     Status: answered, (c): suspend is forbidden, so no secret stays in DDR
-     across one (company decision; fail closed, as question 249).
+     Status: open.
 254. **Which tool builds the configuration: the System Manager's configtool
      or NXP's SMCT?** Recommendation: configtool, the only one surveyed. See
      question 269. Source: `docs/system-manager-config/low-power-survey.md`
@@ -2023,12 +1974,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      (c) also A55 Linux for field diagnostics. Recommendation: (b), with (c)
      only if needed. Source:
      `docs/system-manager-config/monitor-console-survey.md` §7 item 5.
-     Status: answered, (b): the M7 only; no A55 agent's reviewed list holds
-     a grant on the log, and a check of the production kernel's
-     configuration refuses an interface that shows the log to Linux; the
-     reset reason is not the log and stays readable (company decision;
-     deny by default, as the agent rights of
-     [system-manager-config/architecture.md](system-manager-config/architecture.md)).
+     Status: open.
 265. **Is NXP's PRO configuration used as is or copied and owned here?**
      Options: (a) as is; (b) copied into this repository as the product
      configuration. Recommendation: (b). Source:
@@ -2144,13 +2090,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      no boot stage needs; (c) remove every unit of the side that is not the
      HSM caller. No recommendation given; see question 189. Source:
      `docs/system-manager-config/resource-isolation-survey.md` §Questions for
-     the owner, item 5. Status: answered, (b): only the Cortex-A55 Linux
-     side opens key-store sessions, and the M7 keeps `MU_ELE5` and opens
-     none; the secure agent keeps its units, every other enclave unit
-     leaves Linux unless a check of the pinned boot sources finds a boot
-     stage that uses it, and the reviewed grant lists hold the result
-     (company decision; it follows question 189, answered in
-     [SPEC.md](SPEC.md), `secure-key-handling` row).
+     the owner, item 5. Status: open.
 280. **Are NXP's V2X and ISP domains kept as they are?** Options: (a) keep
      NXP's rules; (b) remove the V2X write window if V2X is unused. No
      recommendation given. Source:
@@ -2164,10 +2104,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      (b) NXP's defaults on development boards only. No recommendation given;
      same topic as question 260. Source:
      `docs/system-manager-config/resource-isolation-survey.md` §Questions for
-     the owner, item 7. Status: answered, (a): mode 0, and no debug domain
-     line in a production configuration (company decision; the mode is
-     [plan 379](plans/379.md#open-questions), Q2, and the debug domain
-     follows it).
+     the owner, item 7. Status: open.
 282. **Where does the configuration live and start from?** Options: (a) a
      copy of `mx95frdm-pro.cfg` at a pinned tag, changed by review; (b) a
      file written from scratch. No recommendation given. Source:
@@ -2196,28 +2133,18 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      file's list; (b) only what the product enables, keeping what every A55
      boot stage uses. Recommendation: (b). Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 2.
-     Status: answered, (b): only what the product enables, keeping every
-     resource that an A55 boot stage uses (company decision; deny by
-     default, held by the `AP-NS` list of [plan 379](plans/379.md#slices),
-     slice 13).
+     Status: open.
 286. **Who sets the time?** Options: (a) Linux keeps full RTC rights; (b)
      Linux reads only, the M7 or secure world sets time; (c) Linux keeps the
      SoC RTC and nothing security-relevant trusts it. Recommendation: (b) if
      the M7 uses time for a security decision, else (c). Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 3.
-     Status: answered, (b): Linux reads the RTC and does not set it, the M7
-     refuses a request from Linux to set it, and no security decision
-     trusts Linux's time (company decision; the trusted-time rules of
-     [secure-world/architecture.md](secure-world/architecture.md#trusted-time)).
+     Status: open.
 287. **What access does Linux have to the sensors the M7 watches?**
      Options: (a) the reference file's set rights; (b) read and notify only.
      Recommendation: (b), once the thermal driver is shown to work with it.
      Source: `docs/system-manager-config/scmi-permissions-survey.md` §7
-     item 4. Status: answered, (b): read and notify, held by the reviewed
-     grant list; a test of the thermal driver with these rights comes
-     before the change, and if it cannot set its trip points the device
-     tree has it poll the sensor, and the right is not widened (company
-     decision; deny by default).
+     item 4. Status: open.
 288. **Is the functional-safety machinery used?** Options: (a) yes, the M7
      keeps it; (b) no, drop the grants. No recommendation. Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 5.
@@ -2236,20 +2163,12 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
      move to the M7 or secure world, once no non-secure boot stage is shown
      to need it. Decided together with question 189. Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 7.
-     Status: answered, (a): for the enclave units that carry the HSM API;
-     the V2X units leave Linux unless a check of the pinned boot sources
-     finds a boot stage that uses them, and the reviewed grant list holds
-     the result (company decision; deny by default, and question 189,
-     answered in [SPEC.md](SPEC.md), `secure-key-handling` row).
+     Status: open.
 291. **What A55 performance rights do the A55 agents hold?** Options: (a)
      full for both; (b) privileged for the non-secure agent, privileged or
      none for the secure agent. Recommendation: (b). Source:
      `docs/system-manager-config/scmi-permissions-survey.md` §7 item 8.
-     Status: answered, (b): privileged for the non-secure agent; none for
-     the secure agent, unless a check of the pinned TF-A source finds a
-     performance request, and then privileged; the reviewed grant lists
-     hold both, and every build checks them (company decision; deny by
-     default).
+     Status: open.
 292. **How are the grants checked at build time?** Options: (a) a policy
      file and invariants sharing one configtool run with the isolation
      check; (b) a separate check; (c) manual review only. Recommendation:
@@ -2299,10 +2218,7 @@ not in the tree; `git log --all -- <path>` finds each one in the history. Vendor
 298. **Which signing tool, from the System Manager view?** Options: (a)
      SPSDK; (b) CST. Recommendation: (a). Same topic as question 62. Source:
      `docs/system-manager-config/sm-build-survey.md` §10 item 6.
-     Status: answered, (a): SPSDK, which reaches the key through its
-     signature provider
-     ([boot-container/architecture.md](boot-container/architecture.md);
-     company decision).
+     Status: open.
 299. **Which boot device?** Options: (a) SD or eMMC; (b) FlexSPI NOR, once a
      target that includes the M7 image is found. No recommendation; a
      product decision. Source: `docs/system-manager-config/sm-build-survey.md`
