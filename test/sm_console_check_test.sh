@@ -548,6 +548,13 @@ typed $'S Power.Write 1\r\n'"$typed"
 unknown "another spelling of it after a damaged prompt" "UNKNOWN b2-commands: a prompt or a command outside"
 typed "$typed"$'fuse 0\r\r\n\r\n>$ '
 unknown "a word that is shorter than a never-listed name" "UNKNOWN b2-commands: a command line that is not"
+typed $'>S info\r\r\n'"$typed"
+unknown "a damaged first prompt before a valid exchange" "UNKNOWN b2-commands: a line before the first prompt" \
+	"PASS b2-lm-list: "
+typed $'Press key to enter monitor mode.\r\n\r\n\r\n*** SM Debug Monitor ***\r\n'"$typed"
+unknown "the lines the monitor prints before the first prompt" "PASS b2-commands: " "PASS b2-lm-list: "
+typed $'*** SM Debug Monit0r ***\r\n'"$typed"
+unknown "a changed character in such a line" "UNKNOWN b2-commands: a line before the first prompt"
 typed 'nothing typed'
 unknown "no command line" "UNKNOWN b2-commands: the transcript holds no command line"
 

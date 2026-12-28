@@ -74,6 +74,9 @@ STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
 # What the monitor prints at the start of a line before it reads a command:
 # sm/utilities/monitor/monitor.c:103-183 at sm_commit.
 PROMPT = ">$ "
+# The other whole lines it prints before it reads a command: sm/boot/sm.c:115-117,
+# 173-176 and 213-216 at sm_commit.
+BEFORE_PROMPT = ("Press key to enter monitor mode.", "*** SM Debug Monitor ***")
 LINE_END = re.compile(r"\r\n|\r|\n")
 # Never listed, with every monitor string that ends in ".w". The monitor compares
 # the first word with each name of its table without regard to case and only over
@@ -423,13 +426,14 @@ class Transcript:
         self.clean = b"\x1b" not in raw and not UNCLEAN.search(raw)
         self.commands = []
         self.others = []
+        self.before = []  # the lines before the first prompt
         for line in LINE_END.split(raw.decode("latin-1")):
             if line.startswith(PROMPT):
                 self.commands.append((line[len(PROMPT):], []))
             else:
                 self.others.append(line)
-                if self.commands and line:
-                    self.commands[-1][1].append(line)
+                if line:
+                    (self.commands[-1][1] if self.commands else self.before).append(line)
         # A prompt with nothing after it ends the last answer and is no command.
         ended = bool(self.commands) and self.commands[-1] == ("", [])
         if ended:
@@ -454,6 +458,9 @@ def check_commands(transcript):
     for line in typed.others:
         if PROMPT.strip() in line or any(runs_never_listed(word, never) for word in line.split()):
             raise Unknown(f"a prompt or a command outside a command line: {quoted(line)}")
+    for line in typed.before:
+        if line not in BEFORE_PROMPT:
+            raise Unknown(f"a line before the first prompt that the monitor does not print: {quoted(line)}")
     if not typed.clean:
         raise Unknown("the transcript is not clean: damaged bytes can hide a command")
     return "PASS", f"{len(typed.commands)} command line(s), each on the list"
