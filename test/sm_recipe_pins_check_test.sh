@@ -1102,7 +1102,7 @@ mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"
 mv "$T/meta-imx/$rdir/imx-system-manager_2026q3.bb" "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm/"
 full
 check "a moved recipe fails" 1 \
-	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "name a file that has moved" \
+	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "; docs/system-manager-config/recipe-pins.md (Citations) names a file that has moved" \
 	"UNKNOWN srcrev: not run: no single meta-imx recipe"
 
 fresh moved-machine

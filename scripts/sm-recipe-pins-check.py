@@ -2159,8 +2159,7 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
     rdir = os.path.join(meta_imx, RECIPE_DIR)
     recipes = sorted(glob.glob(os.path.join(rdir, PN + "_*.bb")))
     machine_conf = os.path.join(meta_imx, MACHINE_DIR, manifest["machine"] + ".conf")
-    note = ("; sm.lock's comment and docs/system-manager-config/recipe-pins.md (Citations) name a file "
-            "that has moved")
+    note = "; docs/system-manager-config/recipe-pins.md (Citations) names a file that has moved"
     path_ok = True
     if len(recipes) != 1:
         report.add("FAIL", "recipe-path", "%s %s in meta-imx:%s%s" % (

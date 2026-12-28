@@ -763,6 +763,6 @@ if [ "$steps" = 2 ] && [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMP
 else
 	fail "secure-world-build.sh bl31 line drifted from the checker" "vars: $vars line: $line"
 fi
-expect "checker names the mirrored script line" grep -q 'secure-world-build.sh:470-471' "$CHECK"
+expect "checker names the mirrored script step" grep -q 'The bl31 step of scripts/secure-world-build.sh (its bl31_args)' "$CHECK"
 
 finish
