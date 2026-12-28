@@ -413,13 +413,17 @@ scripts_copy "$T/mon"
 mkdir -p "$T/mon/system-manager" "$T/mon/out/system-manager/pd-map"
 cp "$LIST" "$ROOT/system-manager/sm.lock" "$T/mon/system-manager/"
 MAP=$T/mon/out/system-manager/pd-map
+# The board file of that build, and a changed copy beside it.
+UNIT=$T/mon/out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg
+CASE=${UNIT%/*}/case.cfg
+mkdir -p "${UNIT%/*}"
 cp "$ROOT/system-manager/power-domains.txt" "$MAP/"
 printf '%s\n' 'PD_M7 start=1, stop=2' 'M7P OWNER' >"$MAP/m7-grants.txt"
 printf '%s\n' 'A55C0 OWNER' 'A55C1 OWNER' 'A55C2 OWNER' 'A55C3 OWNER' 'A55C4 OWNER' 'A55C5 OWNER' 'A55P OWNER' \
 	>"$MAP/ap-s-grants.txt"
 
 # A made-up configuration that both reference checkers accept.
-cat >"$T/unit.cfg" <<'EOF'
+cat >"$UNIT" <<'EOF'
 OWNER: perm=sec_rw, api=all
 M7P: PD_M7
 A55P: PD_A55P
@@ -507,7 +511,7 @@ monitor() { run python3 -I "$T/mon/scripts/sm-console-check.py" --capture "$C" -
 # typed <text>: step b2 on that transcript.
 typed() {
 	printf '%s' "$1" >"$T/case.log"
-	monitor --transcript "$T/case.log" --config "$T/unit.cfg"
+	monitor --transcript "$T/case.log" --config "$UNIT"
 }
 # swap <name> <old> <new> <check>...: the good transcript with one text replaced, UNKNOWN.
 swap() {
@@ -517,7 +521,7 @@ swap() {
 	unknown "$1" "${@:4}"
 }
 
-monitor --transcript "$T/typed.log" --config "$T/unit.cfg"
+monitor --transcript "$T/typed.log" --config "$UNIT"
 unknown "a transcript of the list passes each check a listed command answers" "PASS capture: " \
 	"PASS fuses-unchanged: " "PASS b2-monitor: " "PASS b2-reference: " "PASS b2-commands: " "PASS b2-lm-list: 3 LMs" \
 	"UNKNOWN b2-fault-reactions: no command of system-manager/monitor-readonly-commands.txt prints" \
@@ -584,22 +588,38 @@ reference() {
 }
 # config_case <old> <new>: the good transcript with a changed configuration.
 config_case() {
-	cp "$T/unit.cfg" "$T/case.cfg"
-	edit "$T/case.cfg" "$1" "$2"
-	monitor --transcript "$T/typed.log" --config "$T/case.cfg"
+	cp "$UNIT" "$CASE"
+	edit "$CASE" "$1" "$2"
+	monitor --transcript "$T/typed.log" --config "$CASE"
 }
 config_case 'FAULT_M7_LOCKUP OWNER, reaction=sys_reset' 'FAULT_M7_LOCKUP OWNER, reaction=lm_reset'
 reference "a configuration that fails the strict fault-posture check" "sm-fault-posture-check.py exit 1"
+mkfifo "${UNIT%/*}/pipe.cfg"
+cp "$UNIT" "$CASE"
+echo 'include pipe.cfg' >>"$CASE"
+run timeout 20 python3 -I "$T/mon/scripts/sm-console-check.py" --capture "$C" --step b2 --transcript "$T/typed.log" --config "$CASE"
+reference "a configuration that includes a pipe" "sm-fault-posture-check.py exit 2"
+run timeout 20 python3 -I -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("checker", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+try:
+    print(m.reference_lms(sys.argv[2]))
+except m.Unknown as err:
+    print("UNKNOWN", err)
+' "$CHK" "$CASE"
+check "the LM reading of a configuration that includes a pipe" 0 "UNKNOWN --config cannot be read: " "not a regular file"
 config_case $'NPU OWNER\n' ''
 reference "a configuration with another power-domain owner" "sm-pd-map-check.sh exit 1"
 monitor --transcript "$T/typed.log"
 reference "no --config" "UNKNOWN b2-reference: no --config" "PASS b2-commands: "
 monitor --transcript "$T/typed.log" --config "$T"
 reference "a --config that is not a file" "--config is not a regular file"
-monitor --config "$T/unit.cfg"
+monitor --config "$UNIT"
 unknown "no --transcript" "PASS b2-reference: " "UNKNOWN b2-commands: no --transcript" "UNKNOWN b2-lm-list: no --transcript"
 mv "${MAP:?}/power-domains.txt" "${MAP:?}/kept"
-monitor --transcript "$T/typed.log" --config "$T/unit.cfg"
+monitor --transcript "$T/typed.log" --config "$UNIT"
 reference "no map copy of a build" "make system-manager"
 mv "${MAP:?}/kept" "${MAP:?}/power-domains.txt"
 again monitor-quiet
