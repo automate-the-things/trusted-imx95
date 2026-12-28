@@ -87,9 +87,12 @@ Once, for the manifest, `manifest-env`: the manifest's `env:` values of
 manifest: a manifest that records another setting fails here even when the
 binary matches it, and a binary that differs from its manifest fails there.
 
-For `xkmsd` only, `ui`: when the manifest has a `ui:` line, the
-`<title>…</title>` it names appears in the binary's bytes; without the line,
-INFO.
+For `xkmsd` only, `ui`: the manifest's `ui:` line agrees with the `-tags` of its
+`flags:` line. With the tag `webui` the line names a `<title>…</title>`, and that
+title appears in the binary's bytes; `ui: none`, or no line, FAILs. Without the
+tag the line is `ui: none`; a console line FAILs, and no line is INFO. The
+manifest of a headless build names no title, so the checker cannot look for a
+console in its binary: `xkmsd-build.sh` does that when it builds.
 
 INFO lines per binary: `buildinfo-path` and `buildinfo-mod` (the `path` and
 `mod` lines), `buildinfo-deps` (the number of `dep` lines) and
@@ -139,7 +142,7 @@ fields `e_ident` (magic at 0, class at 4, data at 5), `e_type` (16),
 `sh_entsize` (56), 64 bytes each; `Elf64_Sym` fields `st_name` (0),
 `st_value` (8), `st_size` (16), 24 bytes each.
 
-Go build information, read at the pinned release `go1.27.4` (commit
+Go build information, read at the release `go1.27.4` (commit
 `7b2881024c95a11ddb86663a616340aa3a88b67f`, a `--filter=blob:none` clone at
 the tag; the two files have the same blob IDs as the installed `go1.27.4`):
 
@@ -207,7 +210,15 @@ It does not prove:
 
 ## The real read
 
-Run with `go version` exactly `go1.27.4` (`go_pin`) on a
+The runs recorded on this page, here and under "Reproducible builds", are of
+the earlier tag set, `codec_cbor codec_json codec_msgpack pkcs8 frost ui`, with
+the earlier pin, `go1.27.4`. Neither the default tags of today
+(`qrdb_vlog` added, `webui` in place of `ui`) nor a headless build has been
+built twice and checked on a build host yet. The manifest of an earlier build
+has a console line and no tag `webui`, so today's checker FAILs its `ui` check;
+the output below is that of the checker at the time.
+
+Run with `go version` exactly `go1.27.4` on a
 linux/amd64 build host, for go-xkms commit
 `739da7b25db7fe9cc57945c134e8b801bd848d38`. Built with
 `XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh <commit>`.

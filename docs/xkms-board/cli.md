@@ -24,7 +24,7 @@ as root. Unless a table says otherwise, an option is not required.
 ### scripts/xkms/xkmsd-build.sh
 
 Builds `xkmsd` and `xkmsctl` for linux/arm64 from one go-xkms commit. Needs git,
-the pinned Go release and the network.
+the Go release of `GO_VERSION` in `scripts/tool-pins.sh` and the network.
 
     scripts/xkms/xkmsd-build.sh [--help] [--dry-run] [--repro] [<go-xkms commit>]
 
@@ -40,7 +40,7 @@ the pinned Go release and the network.
 | `XKMS_OUT` | `build/xkms` | output root; a relative path starts at the directory you run from |
 | `XKMS_SRC` | `build/go-xkms/src` | the source cache |
 | `XKMS_REPO` | `https://github.com/jeremyhahn/go-xkms` | the go-xkms repository |
-| `XKMSD_TAGS` | `codec_cbor codec_json codec_msgpack pkcs8 frost ui` | Go build tags |
+| `XKMSD_TAGS` | `codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog webui` | Go build tags, separated by spaces; must hold every core tag of the commit; without `webui` the build is headless and `noui` is added |
 | `XKMSCTL_HOST` | `0` | `1` also builds `host/xkmsctl` for this host |
 | `XKMS_REPRO_RUN` | none | internal; do not set it |
 
@@ -54,12 +54,13 @@ last line is
 | Exit | Meaning |
 | --- | --- |
 | 0 | built; with `--repro`, both builds are identical |
-| 1 | refused (for example the wrong Go release), failed, or the two builds differ |
+| 1 | refused (the wrong Go release, a `go.mod` that asks for a newer one, a missing core tag, a console that disagrees with the tags), failed, or the two builds differ |
 | 2 | unknown option, or a bad `XKMSCTL_HOST` or `XKMS_REPRO_RUN` |
 | other | the status of a git or go command that failed |
 
     scripts/xkms/xkmsd-build.sh --dry-run <commit>
     XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh <commit>
+    XKMSD_TAGS='codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog' scripts/xkms/xkmsd-build.sh <commit>
     XKMS_OUT=<dir> scripts/xkms/xkmsd-build.sh --repro <commit>
 
 ### scripts/xkmsd-build-check.py
