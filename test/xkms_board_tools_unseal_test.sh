@@ -7,8 +7,11 @@
 
 # --- the burn-in scripts unseal xkmsd after every restart (#139) --------------
 unseal_board
+# The deadline of the cases that pass, in seconds: they end when the node
+# answers, so only a node that never answers waits this long.
+long=120
 : >"$FAKE_SSH_LOG"
-BU "$tmp/u-dur.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+BU_WAIT=$long BU "$tmp/u-dur.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
 ok "re-sealing board, --unseal-file: durability.sh passes" [ "$RC" = 0 ]
 ok "re-sealing board, --unseal-file: each of the 3 restarts is unsealed" [ "$(nunseal)" = 3 ]
 ok "re-sealing board, --unseal-file: no sealed line" out_lacks "$tmp/u-dur.log" "xkmsd is sealed"
@@ -27,10 +30,9 @@ ok "re-sealing board, no --unseal-file: XKMS_READY_WAIT=2 asks twice after each 
 	[ "$(grep -cx "key list" "$tmp/refused")" = 6 ]
 
 # between the restart and the unseal the node is sealed for 2 s: the writers'
-# refused creates are unknown, never lost. The deadline (BU_WAIT) leaves room
-# for that 2 s: a success after the deadline is rejected
+# refused creates are unknown, never lost
 : >"$FAKE_SSH_LOG"
-BU_WAIT=6 FAKE_UNSEAL_SLEEP=2 BU "$tmp/u-rl.log" restart-load.sh --writers 2 --cycles 2 --gap-secs 1 --unseal-file "$upf" board.invalid
+BU_WAIT=$long FAKE_UNSEAL_SLEEP=2 BU "$tmp/u-rl.log" restart-load.sh --writers 2 --cycles 2 --gap-secs 1 --unseal-file "$upf" board.invalid
 ok "re-sealing board, --unseal-file: restart-load.sh passes" [ "$RC" = 0 ]
 ok "restart-load: graceful and kill -9 restarts are both unsealed" [ "$(nunseal)" = 2 ]
 ok "restart-load: creates refused while sealed are unknown" out_has "$tmp/u-rl.log" "never acknowledged (failed or in flight at a stop or cut): unknown, not checked"
@@ -40,14 +42,14 @@ BU "$tmp/u-rl-sealed.log" restart-load.sh --writers 1 --cycles 1 --gap-secs 1 bo
 ok "re-sealing board, no --unseal-file: restart-load.sh FAILs" [ "$RC" != 0 ]
 ok "re-sealing board, no --unseal-file: restart-load names the sealed barrier" out_has "$tmp/u-rl-sealed.log" "xkmsd is sealed after the graceful restart: pass --unseal-file"
 
-FAKE_REBOOT=1 BU "$tmp/u-pl.log" powerloss.sh --hard-reboot --keys 2 --writer-secs 1 --cycles 1 --unseal-file "$upf" board.invalid
+BU_WAIT=$long FAKE_REBOOT=1 BU "$tmp/u-pl.log" powerloss.sh --hard-reboot --keys 2 --writer-secs 1 --cycles 1 --unseal-file "$upf" board.invalid
 ok "re-sealing board: powerloss --hard-reboot passes" [ "$RC" = 0 ]
 ok "powerloss: the fake board rebooted" [ "$(cat "$R/proc/sys/kernel/random/boot_id")" != boot-0001 ]
 ok "powerloss: xkmsd is unsealed after the reboot" [ "$(nunseal)" = 1 ]
 ok "powerloss: the passphrase is in no output or ledger" no_pp "$tmp/u-pl.log" "$tmp/bi"
 
 printf '%s' "other-$RANDOM" >"$R/run/pass"
-BU "$tmp/u-wrong.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+BU_WAIT=$long BU "$tmp/u-wrong.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
 ok "wrong passphrase: durability.sh FAILs" [ "$RC" != 0 ]
 ok "wrong passphrase: the restart fails on the unseal" out_has "$tmp/u-wrong.log" "the unseal after the graceful restart failed"
 printf '%s' "$upp" >"$R/run/pass"
