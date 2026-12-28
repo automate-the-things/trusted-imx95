@@ -62,8 +62,8 @@ FUSE_FORM = "word <n>: 0x<8 hex digits>"
 BYPASS = "No TPM chip found, activating TPM-bypass!"
 KERNEL_IMA_TPM = re.compile(r"\b(?:ima|tpm)", re.IGNORECASE)
 # PID 1's line after it wrote the policy (systemd src/core/ima-setup.c). PID 1
-# does this before journald runs, so the line is in the kernel log. The text is that
-# of systemd v259.5 src/core/ima-setup.c:86, not seen on a board: a dmesg
+# does this before journald runs, so the line is in the kernel log. The text is
+# that of systemd v259.5 src/core/ima-setup.c:86, not seen on a board: a dmesg
 # without it makes the check UNKNOWN, not FAIL.
 POLICY_PATH = "/etc/ima/ima-policy"
 POLICY_LOADED = "loaded the IMA custom policy " + POLICY_PATH
