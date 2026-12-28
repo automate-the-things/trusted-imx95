@@ -33,19 +33,34 @@ as an object cache only. Every build runs in a fresh checkout of the commit in
 a temporary directory next to it, so an untracked or ignored file left in the
 cache (a stray `.go` file would be compiled in) never reaches the build; the
 script refuses to build if `git status --ignored` of that checkout is not
-empty. It builds with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 -trimpath`, tags
-`codec_cbor codec_json codec_msgpack pkcs8 frost ui`. The `ui` tag embeds
-go-xkms's committed `web/dist` console; without it xkmsd answers 404 on
-`/ui/`. With `ui` in the tags the script refuses a checkout that has no
-`web/dist/index.html`, and refuses the result when the built xkmsd does not
-carry that page's `<title>`. The manifest then records the embedded console.
+empty. It builds with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 -trimpath`.
+
+The build tags are `XKMSD_TAGS`, by default
+`codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog webui`. All but
+`webui` are go-xkms's core tags. The script reads the `CORE_TAGS :=` line of the
+commit's `Makefile` as text, without running make, and refuses to build when
+one of those tags is missing from `XKMSD_TAGS`, naming it, or when the commit
+has no such line, more than one, or one that is not plain words.
+
+`webui` is the web console, go-xkms's committed `web/dist`, served at `/ui/`.
+With it the script refuses the result when the built xkmsd does not carry the
+`<title>` of `web/dist/index.html`, and the manifest records the embedded
+console. Without it the build is headless: the script adds `noui`, the tag by
+which go-xkms leaves the console out, refuses a binary that carries that
+`<title>`, and writes `ui: none` to the manifest. A checkout without
+`web/dist/index.html` is refused in both cases, because the binary could not be
+judged. The deploy still requires a console at `/ui/`, so a headless build does
+not deploy yet.
+
 The version is `git describe` of the commit
 and the build date is the commit date, so a rebuild at one commit gives the
 same SHA-256 on the same toolchain.
 
 The toolchain is pinned. The script refuses to build, before it clones or
-compiles anything, unless `go version` is the release named by `go_pin` at the
-top of `scripts/xkms/xkmsd-build.sh` (the comment there gives its source).
+compiles anything, unless `go version` is the release named by `GO_VERSION` in
+`scripts/tool-pins.sh`, the one Go pin of this repository. It also refuses,
+before anything is compiled, a commit whose `go.mod` asks for a newer release in
+its `go` or `toolchain` line, and names both releases.
 Go runs in a clean environment (`env -i`): `GOFLAGS` and `GOEXPERIMENT` empty,
 `GOTOOLCHAIN=local` (go.mod cannot swap the toolchain), `GOAMD64=v1`,
 `GOARM64=v8.0`, `CGO_ENABLED=0`, `GOWORK=off`, `GOENV=off`, `GOFIPS140=off`,
