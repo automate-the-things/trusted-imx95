@@ -136,13 +136,14 @@ log_max=$(word_value "$(incval "${ev}_FLAGS[on]" || true)" CFG_TPM_MAX_LOG_SIZE 
 ta_max=$(word_value "$(incval 'TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[on]' || true)" CFG_TA_EVENT_LOG_SIZE || true)
 expect "the fTPM TA's log buffer holds the whole event log of OP-TEE" log_fits "$log_max" "$ta_max"
 # The TA recipe takes the selection from the inc and sets none itself. The inc's
-# own make flags and conf.mk check, meant for OP-TEE, end before the TA's.
+# own make flags, meant for OP-TEE, end before the TA's. The recipe clears no
+# postfunc, so one added by the inc or a class still runs.
 ta_req=$(line_of "$ftpm_bb" 'require recipes-security/optee/optee-ftpm-flags.inc')
-ta_post=$(line_of "$ftpm_bb" 'do_compile[postfuncs] = ""')
 ta_make=$(line_of "$ftpm_bb" "EXTRA_OEMAKE = \"TA_DEV_KIT_DIR=\${STAGING_INCDIR}/optee/export-user_ta \\")
 ta_add=$(line_of "$ftpm_bb" "                \${FTPM_TA_EVENT_LOG_FLAGS} \\")
 expect "the fTPM TA's recipe requires the shared OP-TEE flags inc" [ "$ta_req" -gt 0 ]
-expect "the fTPM TA's recipe drops the check of OP-TEE's conf.mk after the inc" [ "$ta_post" -gt "$ta_req" ]
+sets_no_postfuncs() { local l; while IFS= read -r l || [ -n "$l" ]; do case $l in *"[postfuncs]"*) return 1 ;; esac; done <"$1"; }
+expect "the fTPM TA's recipe sets no postfuncs of its own" sets_no_postfuncs "$ftpm_bb"
 expect "the fTPM TA's recipe sets its own make flags after the inc" [ "$ta_make" -gt "$ta_req" ]
 expect "the fTPM TA's make flags take the event-log set" [ "$ta_add" -gt "$ta_make" ]
 sets_no_selector() {
@@ -261,5 +262,58 @@ deploy empty
 : >"${ck_deploy:?}/optee-ftpm/ftpm-measured-boot"
 expect "optee-os refuses a TA whose measured-boot statement is empty" conf_refused good \
 	"<empty>, but OP-TEE is built with $ev=on"
+deploy two "ftpm-measured-boot: on"$'\n'"ftpm-measured-boot: off"
+expect "optee-os refuses a TA whose statement has a second line" conf_refused good \
+	"but OP-TEE is built with $ev=on"
+# The TA recipe requires the inc and has no conf.mk of OP-TEE; every other
+# recipe without one is refused.
+mkdir -p "$TMP_ROOT/no-conf"
+ck_pn=optee-ftpm
+expect "the check returns at once in the fTPM TA's recipe" conf_passes no-conf
+for ck_pn in optee-os optee-os-tadevkit optee-other; do
+	expect "$ck_pn without a conf.mk is refused" conf_refused no-conf "OP-TEE wrote no conf.mk"
+done
+
+# The normal world cannot write the log before the fTPM replays it: every byte
+# is in the secure agent's DDR grant, whose rights are secure-only, and in no DDR
+# grant of the normal world's agent or of the M7.
+log_base=$(word_value "$ev_words" CFG_TPM_LOG_BASE_ADDR)
+# log_protected BASE SIZE AP_S AP_NS M7: judged on these three grant lists.
+log_protected() {
+	local first=$(($1)) last=$(($1 + $2 - 1)) f l b e in_s=0 sec=0 n own=1
+	for f in "$3" "$4" "$5"; do
+		n=0
+		while IFS= read -r l || [ -n "$l" ]; do
+			[ "$own" = 0 ] || [ "$l" != "EXEC: perm=sec_rwx" ] || sec=1
+			[[ "$l" =~ ^DDR[[:space:]] ]] || continue
+			[[ "$l" =~ begin=(0x[0-9A-Fa-f]+),\ end=(0x[0-9A-Fa-f]+) ]] || { echo "$f: unread grant: $l"; return 1; }
+			b=$((BASH_REMATCH[1])) e=$((BASH_REMATCH[2])) n=$((n + 1))
+			if [ "$own" = 1 ]; then
+				[[ "$l" =~ ^DDR\ EXEC, ]] && [ "$b" -le "$first" ] && [ "$last" -le "$e" ] && in_s=1
+			elif [ "$b" -le "$last" ] && [ "$first" -le "$e" ]; then
+				echo "$f: reaches the log: $l"
+				return 1
+			fi
+		done <"$f"
+		[ "$n" -gt 0 ] || { echo "$f: no DDR grant"; return 1; }
+		own=0
+	done
+	[ "$in_s$sec" = 11 ] || { echo "the log is not in a secure-only grant"; return 1; }
+}
+log_open() { ! log_protected "$@" >/dev/null; }
+sm=$ROOT/system-manager
+ap_s=$sm/ap-s-grants.txt ap_ns=$sm/ap-ns-grants.txt m7=$sm/m7-grants.txt
+expect "only the secure world can write the event log" log_protected "$log_base" "$log_max" "$ap_s" "$ap_ns" "$m7"
+expect "negative: a log in the normal world's memory" log_open 0x90000000 "$log_max" "$ap_s" "$ap_ns" "$m7"
+expect "negative: a log that runs past the secure grant" log_open 0x8DFFF000 0x2000 "$ap_s" "$ap_ns" "$m7"
+printf '%s\n' "EXEC: perm=rwx" "DDR EXEC, begin=0x08A000000, end=0x08DFFFFFF" >"$TMP_ROOT/open-s"
+expect "negative: a secure grant that is not secure-only" log_open "$log_base" "$log_max" "$TMP_ROOT/open-s" "$ap_ns" "$m7"
+printf '%s\n' "DDR EXEC, begin=0x08A300000, end=0x08A300FFF" >"$TMP_ROOT/wide"
+expect "negative: a normal-world grant over the log" log_open "$log_base" "$log_max" "$ap_s" "$TMP_ROOT/wide" "$m7"
+expect "negative: an M7 grant over the log" log_open "$log_base" "$log_max" "$ap_s" "$ap_ns" "$TMP_ROOT/wide"
+printf '%s\n' "DDR ALL" >"$TMP_ROOT/unread"
+expect "negative: a grant that cannot be read" log_open "$log_base" "$log_max" "$ap_s" "$TMP_ROOT/unread" "$m7"
+: >"$TMP_ROOT/none"
+expect "negative: a list without a DDR grant" log_open "$log_base" "$log_max" "$ap_s" "$TMP_ROOT/none" "$m7"
 
 finish

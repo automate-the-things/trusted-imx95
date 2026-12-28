@@ -212,6 +212,21 @@ builds are identical. `bl31.bin` is the same file in both. With the setting on, 
   (`soc.c:588-592`), so they end below BL31. U-Boot proper is loaded at `0x90200000` (`iMX95/soc.mak:44`), and SPL's
   heap is at `0x93200000` (`configs/imx95_19x19_frdm_pro_defconfig`).
 
+**Who can change the log before the replay.** The fTPM TA replays the log after U-Boot proper and Linux have started,
+so the log must be out of their reach from the moment SPL starts them.
+
+- U-Boot proper and Linux run in the normal world. Its System Manager agent has two DDR grants, `0x88000000` to
+  `0x89FFFFFF` and from `0x8E000000` up (`system-manager/ap-ns-grants.txt:375`, `:379`). The M7's grant ends at
+  `0x89FFFFFF` (`system-manager/m7-grants.txt:19`). None of them reaches the log.
+- The only grant over the log is the secure agent's, and its rights are secure-only (`sec_rwx`). A non-secure write to
+  the log is therefore outside every grant of the configuration.
+- `test/platform_image_optee_flags_test.sh` compares the log's address and size with these grants, and
+  `scripts/sm-build.sh` compares the grant lists with the configuration it builds.
+- BL31 and OP-TEE can still write the log, as SPL can. The replayed values therefore rest on these three stages.
+- The TA's event-log parser therefore reads bytes that only SPL, BL31 or OP-TEE can write.
+
+This is the configuration as built. That the normal world is refused at this address was not tried on the board.
+
 **(c) The configuration.** `scripts/optee-dt-diff.py` on the two generated `conf.mk` lists `CFG_DT` and
 `CFG_EXTERNAL_DT` from `y` to `n`, `CFG_CORE_TPM_EVENT_LOG` from `n` to `y`, and the address and the size as added.
 Nothing is lost. `CFG_EXTERNAL_DT` follows `CFG_DT` (`mk/config.mk:538`), and `plat-imx` sets `CFG_DT` only as a
