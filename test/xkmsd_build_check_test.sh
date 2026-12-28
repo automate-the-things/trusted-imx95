@@ -723,10 +723,8 @@ rm "$R/repro-2/$commit/manifest.txt"
 run python3 "$CHK" --repro "$R"
 check "repro: a build without its manifest exits 2" 2 "missing manifest.txt in"
 
-# The recorded --repro runs in build-check.md: every hash table
-# (| File | Build 1 SHA-256 | Build 2 SHA-256 |) is introduced by a line ending
-# "(exit 0):" or "(exit 1):", and each row holds two 64 lower-case hex hashes in
-# backquotes, equal unless the run is recorded as a FAIL ("(exit 1):").
+# The recorded --repro runs in build-check.md. A | File | Build 1 SHA-256 | Build 2 SHA-256 | table follows "(exit 0):" or "(exit 1):"; its two hashes differ only after (exit 1).
+# A | Tags in the manifest | `ui:` line | File | SHA-256 | table holds one hash per row. Every hash is 64 lower-case hex in backquotes.
 TABLES="$TMP_ROOT/hash_tables.py"
 cat >"$TABLES" <<'EOF'
 import re, sys
@@ -734,9 +732,24 @@ import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 head = re.compile(r"^\| File \| Build 1 SHA-256 \| Build 2 SHA-256 \|$")
 sep = re.compile(r"^\|(---\|){3}$")
+tag_head = re.compile(r"^\| Tags in the manifest \| `ui:` line \| File \| SHA-256 \|$")
+tag_sep = re.compile(r"^\|(---\|){4}$")
 cell = re.compile(r"^`([0-9a-f]{64})`$")
 bad, tables, rows = [], 0, 0
 for i, line in enumerate(lines):
+    if tag_head.match(line):
+        if i + 1 >= len(lines) or not tag_sep.match(lines[i + 1]):
+            bad.append(f"line {i + 2}: no separator row")
+            continue
+        k = i + 2
+        while k < len(lines) and lines[k].startswith("|"):
+            cells = [c.strip() for c in lines[k].strip()[1:-1].split("|")]
+            if len(cells) != 4 or not cell.match(cells[3]):
+                bad.append(f"line {k + 1}: not a 64 lower-case hex hash in the fourth of four cells")
+            k += 1
+        if k == i + 2:
+            bad.append(f"line {i + 1}: table has no rows")
+        continue
     if not head.match(line):
         continue
     tables += 1
@@ -794,12 +807,23 @@ D="$TMP_ROOT/doc-hash-short.md"
 python3 -I - "$DOC" "$D" <<'EOF'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-m = re.search(r"\| `([0-9a-f]{64})` \|", text)
+m = re.search(r"\| `([0-9a-f]{64})` \| `[0-9a-f]{64}` \|", text)
 text = text[:m.start(1)] + m.group(1)[:63].upper() + text[m.end(1):]
 open(sys.argv[2], "w", encoding="utf-8").write(text)
 EOF
 run python3 -I "$TABLES" "$D"
 check "build-check.md: a copy with a short upper-case hash fails" 1 "not two 64 lower-case hex hashes"
+
+D="$TMP_ROOT/doc-tag-hash-short.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\| `xkmsd` \| `([0-9a-f]{64})` \|$", text, re.M)
+text = text[:m.start(1)] + m.group(1)[:63].upper() + text[m.end(1):]
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a copy with a short upper-case hash in the tags table fails" 1 "not a 64 lower-case hex hash"
 
 D="$TMP_ROOT/doc-no-exit.md"
 python3 -I - "$DOC" "$D" <<'EOF'
