@@ -37,7 +37,9 @@ POSTURE_CHECK = SCRIPTS / "sm-fault-posture-check.py"
 PD_MAP_CHECK = SCRIPTS / "sm-pd-map-check.sh"
 SM_LOCK = SCRIPTS.parent / "system-manager" / "sm.lock"
 MONITOR_LIST = SCRIPTS.parent / "system-manager" / "monitor-readonly-commands.txt"
-PD_MAP = SCRIPTS.parent / "out" / "system-manager" / "pd-map" / "power-domains.txt"
+# scripts/sm-build.sh writes tree-<n>/ and the map copy side by side in its output directory.
+BUILD_TREE = re.compile(r"tree-[0-9]+")
+PD_MAP = Path("pd-map", "power-domains.txt")
 CHILD_SECONDS = 120
 
 STEPS = ("b1", "b2", "b4-wdog", "b4-lockup", "b6")
@@ -74,8 +76,14 @@ STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
 # What the monitor prints at the start of a line before it reads a command:
 # sm/utilities/monitor/monitor.c:103-183 at sm_commit.
 PROMPT = ">$ "
+# The other whole lines it prints before it reads a command: sm/boot/sm.c:116-118,
+# 174-177 and 216 at sm_commit.
+BEFORE_PROMPT = ("Press key to enter monitor mode.", "*** SM Debug Monitor ***")
 LINE_END = re.compile(r"\r\n|\r|\n")
-# Never listed, with every monitor string that ends in ".w".
+# Never listed, with every monitor string that ends in ".w". The monitor compares
+# the first word with each name of its table without regard to case and only over
+# the length of that name, so a longer word that begins with a name runs it too:
+# sm/utilities/monitor/monitor.c:209-225 and monitor_cmds.c:250-251 at sm_commit.
 NEVER_LISTED = ("clock.reset", "ctrl.action", "ctrl.notify", "md.b", "md.w", "mm.b", "mm.w", "fuse.r", "sfuse.r")
 SOURCE = r"[A-Za-z0-9_./-]+:[0-9]+-[0-9]+"
 LIST_LINE = re.compile(rf"([!-~]+(?: [!-~]+)*) \| {SOURCE}(?:, {SOURCE})*")
@@ -372,18 +380,32 @@ def run_reference(script, *command):
         raise Unknown(f"scripts/{script.name} exit {done.returncode} on --config")
 
 
+def build_map(path):
+    """The power-domain map of the build whose tree holds the file."""
+    tree = next((parent for parent in path.resolve().parents if BUILD_TREE.fullmatch(parent.name)), None)
+    if not tree:
+        raise Unknown("--config is not in a tree-<n> directory of a `make system-manager` build, so no map belongs to it")
+    found = tree.parent / PD_MAP
+    if not found.is_file():
+        raise Unknown(f"the build of --config has no {PD_MAP}: `make system-manager` writes it")
+    return found
+
+
 def check_reference(config):
     path = config_path(config)
     run_reference(POSTURE_CHECK, sys.executable, "-I", "-B", str(POSTURE_CHECK), "--strict",
                   "--lock", str(SM_LOCK), str(path))
-    if not PD_MAP.is_file():
-        raise Unknown("no out/system-manager/pd-map/power-domains.txt: `make system-manager` writes it")
-    run_reference(PD_MAP_CHECK, str(PD_MAP_CHECK), str(PD_MAP), str(path))
+    run_reference(PD_MAP_CHECK, str(PD_MAP_CHECK), str(build_map(path)), str(path))
     return "PASS", f"scripts/{POSTURE_CHECK.name} --strict and scripts/{PD_MAP_CHECK.name} pass on --config"
 
 
 def never_listed():
-    return {*NEVER_LISTED, *(name for name in monitor_strings() if name.endswith(".w"))}
+    return tuple(name.lower() for name in (*NEVER_LISTED, *(s for s in monitor_strings() if s.endswith(".w"))))
+
+
+def runs_never_listed(word, never):
+    """Whether the monitor runs a never-listed command for this first word."""
+    return word.lower().startswith(never)
 
 
 def listed_commands():
@@ -397,7 +419,7 @@ def listed_commands():
         match = LIST_LINE.fullmatch(line)
         if not match:
             raise Unknown(f"{MONITOR_LIST.name} holds a line without a command and its source: {quoted(line)}")
-        if match.group(1).split(" ")[0] in never:
+        if runs_never_listed(match.group(1).split(" ")[0], never):
             raise Unknown(f"{MONITOR_LIST.name} holds a command that is never listed: {quoted(line)}")
         commands.add(match.group(1))
     if not commands:
@@ -415,13 +437,14 @@ class Transcript:
         self.clean = b"\x1b" not in raw and not UNCLEAN.search(raw)
         self.commands = []
         self.others = []
+        self.before = []  # the lines before the first prompt
         for line in LINE_END.split(raw.decode("latin-1")):
             if line.startswith(PROMPT):
                 self.commands.append((line[len(PROMPT):], []))
             else:
                 self.others.append(line)
-                if self.commands and line:
-                    self.commands[-1][1].append(line)
+                if line:
+                    (self.commands[-1][1] if self.commands else self.before).append(line)
         # A prompt with nothing after it ends the last answer and is no command.
         ended = bool(self.commands) and self.commands[-1] == ("", [])
         if ended:
@@ -434,7 +457,7 @@ def check_commands(transcript):
     typed = Transcript(transcript)
     never = never_listed()
     for command, _ in typed.commands:
-        if next((word for word in command.split(" ") if word), "") in never:
+        if runs_never_listed(next((word for word in command.split(" ") if word), ""), never):
             return "FAIL", f"a command that is never listed: {quoted(command)}"
     listed = listed_commands()
     if not typed.commands:
@@ -444,8 +467,11 @@ def check_commands(transcript):
             raise Unknown(f"a command line that is not on the list: {quoted(command)}")
     # A damaged prompt or damaged bytes can hide a command.
     for line in typed.others:
-        if PROMPT.strip() in line or never.intersection(line.split()):
+        if PROMPT.strip() in line or any(runs_never_listed(word, never) for word in line.split()):
             raise Unknown(f"a prompt or a command outside a command line: {quoted(line)}")
+    for line in typed.before:
+        if line not in BEFORE_PROMPT:
+            raise Unknown(f"a line before the first prompt that the monitor does not print: {quoted(line)}")
     if not typed.clean:
         raise Unknown("the transcript is not clean: damaged bytes can hide a command")
     return "PASS", f"{len(typed.commands)} command line(s), each on the list"
@@ -486,16 +512,25 @@ def check_lm_list(transcript, config):
     if LM_COMMAND not in listed_commands():
         raise Unknown(f"'{LM_COMMAND}' is not on the list")
     want = reference_lms(config)
-    answers = [lm_answer(lines) for command, lines in typed.commands if command == LM_COMMAND]
+    answers = [lines for command, lines in typed.commands if command == LM_COMMAND]
     if not answers:
         raise Unknown(f"the transcript holds no '{LM_COMMAND}'")
-    for names in answers:
+    # Each answer is judged on its own: an unreadable one does not hide another that differs.
+    unread = None
+    for lines in answers:
+        try:
+            names = lm_answer(lines)
+        except Unknown as err:
+            unread = unread or err
+            continue
         differs = [f"LM{index} is {quoted(name)}" for index, name in enumerate(names)
                    if index >= len(want) or name != want[index]]
         if differs:
             return "FAIL", f"not the LMs of --config: {', '.join(differs)}"
-    if any(len(names) < len(want) for names in answers):
-        raise Unknown(f"an answer of '{LM_COMMAND}' has fewer than the {len(want)} LMs of --config")
+        if len(names) < len(want):
+            unread = unread or Unknown(f"an answer of '{LM_COMMAND}' has fewer than the {len(want)} LMs of --config")
+    if unread:
+        raise unread
     return "PASS", f"{len(want)} LMs with the names of --config"
 
 

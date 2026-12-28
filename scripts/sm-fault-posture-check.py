@@ -24,7 +24,8 @@ line that is unreadable or defined twice, a second fault on one line) is
 UNKNOWN. Exit 0 in report mode; with --strict, exit 1 when any item is OPEN
 or UNKNOWN. Exit 2 on a usage error, a missing or unreadable file or
 include, a macro that would rewrite the configtool's filename=/line= tag or
-is not a plain word, macros still expanding after ten passes, or a file
+is not a plain word, a file or include that is
+not a regular file, macros still expanding after ten passes, or a file
 with no LMn line.
 
 Syntax read from nxp-imx/imx-sm at eec232878ab7dd460f5a8f3767d39dc7e9412efa
@@ -47,6 +48,7 @@ Syntax read from nxp-imx/imx-sm at eec232878ab7dd460f5a8f3767d39dc7e9412efa
 import argparse
 import os
 import re
+import stat
 import sys
 
 # The <VAL> parts of LMM_REACT_<VAL> (sm/doc/config.md 412-428).
@@ -189,6 +191,16 @@ def normalize(text):
     return re.sub(r"\s+", " ", text.replace(",", " ").replace("\t", " ")).strip()
 
 
+def read_regular(path):
+    """The bytes of a regular file. The type is checked before the open, so that
+    no device is opened, and again on the descriptor, which does not block."""
+    if stat.S_ISREG(os.stat(path).st_mode):
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb") as fh:
+            if stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return fh.read()
+    raise ConfigError(f"{path}: not a regular file")
+
+
 def load(path, top, depth=0):
     """Read a configuration as the configtool's load_file does: a `#` cuts
     the rest of the line (inside quotes too), a line ending in a backslash
@@ -198,8 +210,7 @@ def load(path, top, depth=0):
     if depth > MAX_INCLUDE_DEPTH:
         raise ConfigError(f"{path}: includes nested deeper than {MAX_INCLUDE_DEPTH}")
     try:
-        with open(path, encoding="utf-8", newline="") as fh:
-            physical = fh.read().split("\n")
+        physical = read_regular(path).decode("utf-8").split("\n")
     except (OSError, UnicodeDecodeError) as err:
         raise ConfigError(str(err)) from err
     if physical and physical[-1] == "":
