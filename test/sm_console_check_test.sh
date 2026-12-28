@@ -15,14 +15,16 @@ BEFORE=$(git -C "$ROOT" status --porcelain) || fail "git status of the work tree
 
 # --- copies of the scripts ----------------------------------------------------
 
-# scripts_copy <directory>: the checkers and the files they read.
+# scripts_copy <directory> [<clone>]: the checkers and the files they read,
+# without the byte code of a clone that already ran other tests.
 scripts_copy() {
+	local from=${2:-$ROOT}
 	mkdir -p "$1/secure-world" "$1/platform-image/files/wic" "$1/docs/platform-image"
-	cp -R "$ROOT/scripts" "$1/"
-	rm -rf "${1:?}/scripts/__pycache__"
-	cp "$ROOT/secure-world/bsp.lock" "$1/secure-world/"
-	cp "$ROOT/platform-image/files/wic/trusted-imx95.wks.in" "$1/platform-image/files/wic/"
-	cp "$ROOT/docs/platform-image/board-boot.md" "$1/docs/platform-image/"
+	cp -R "$from/scripts" "$1/"
+	find "${1:?}/scripts" -type d -name __pycache__ -prune -exec rm -rf {} +
+	cp "$from/secure-world/bsp.lock" "$1/secure-world/"
+	cp "$from/platform-image/files/wic/trusted-imx95.wks.in" "$1/platform-image/files/wic/"
+	cp "$from/docs/platform-image/board-boot.md" "$1/docs/platform-image/"
 }
 
 # edit <file> <old> <new>: replace a text that must be there.
@@ -36,6 +38,17 @@ if old not in text:
 open(path, "w", encoding="utf-8").write(text.replace(old, new))
 ' "$@" || fail "edit of a scratch copy" "$2"
 }
+
+# A made-up clone with byte code beside the scripts and in a directory below them.
+scripts_copy "$T/used"
+mkdir -p "$T/used/scripts/__pycache__" "$T/used/scripts/ahab/__pycache__"
+touch "$T/used/scripts/__pycache__/unit.pyc" "$T/used/scripts/ahab/__pycache__/unit.pyc"
+scripts_copy "$T/fresh" "$T/used"
+CACHES=$(find "$T/fresh" -name __pycache__)
+if [ -z "$CACHES" ]; then pass "a copy of a used clone holds no byte code"; else fail "a copy of a used clone holds no byte code" "$CACHES"; fi
+expect "the used clone keeps its own" [ -e "$T/used/scripts/__pycache__/unit.pyc" ]
+expect "the used clone keeps its nested one" [ -e "$T/used/scripts/ahab/__pycache__/unit.pyc" ]
+rm -rf "${T:?}/used" "${T:?}/fresh"
 
 # The rules are tested on a copy with made-up tables: they do not depend on
 # which entries the real tables have.
@@ -561,6 +574,23 @@ typed $'*** SM Debug Monit0r ***\r\n'"$typed"
 unknown "a changed character in such a line" "UNKNOWN b2-commands: a line before the first prompt"
 typed 'nothing typed'
 unknown "no command line" "UNKNOWN b2-commands: the transcript holds no command line"
+
+# The good transcript up to its last prompt, and what follows its first prompt.
+FIRST=${typed%'>$ '}
+NEXT=${typed#*'>$ '}
+typed "$FIRST>\$ $NEXT"
+unknown "two valid exchanges" "PASS b2-commands: 2 command line(s)" "PASS b2-lm-list: "
+typed "$FIRST>S $NEXT"
+unknown "a damaged prompt after a valid exchange" "UNKNOWN b2-commands: a line that is not of an answer" \
+	"UNKNOWN b2-lm-list: a line of the answer"
+typed "${FIRST%$'\r\n\r\n'}>S $NEXT"
+unknown "a damaged prompt at the end of an answer line" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST>S "
+unknown "a damaged last prompt" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST${NEXT#*$'\r\r\n'}"
+unknown "a second answer without its command line" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST>S $NEXT"$'fuse.r 0\r\r\n\r\n>$ '
+failed "a never-listed command after a damaged prompt and a valid one" "FAIL b2-commands: a command that is never listed: "
 
 for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fuse.r 0' \
 	'FUSE.R 0' 'Mm.W 0 0' 'fuse.read 0' 'Clock.Resets 1'; do

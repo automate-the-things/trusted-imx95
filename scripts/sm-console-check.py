@@ -90,6 +90,8 @@ LIST_LINE = re.compile(rf"([!-~]+(?: [!-~]+)*) \| {SOURCE}(?:, {SOURCE})*")
 # The answer of LM_COMMAND, in the form the header of the command list gives.
 LM_COMMAND = "lm info"
 LM_LINE = re.compile(r"([0-9]{3}): ([!-~](?:[ -~]*[!-~])?)( *) = (off|on|suspended|powered)(?:, err = -?[0-9]+)?( \(default\))?")
+# A line of that answer whose state may be misread. It holds no prompt and no command, so check_commands accepts it.
+ANSWER_LINE = re.compile(r"([0-9]{3}): [!-<>-~](?:[ -<>-~]*[!-<>-~])? * = [0-9a-z]+(?:, err = -?[0-9]+)?(?: \(default\))?")
 
 
 class Unknown(Exception):
@@ -445,6 +447,7 @@ class Transcript:
                 self.others.append(line)
                 if line:
                     (self.commands[-1][1] if self.commands else self.before).append(line)
+        self.answers = [lines for _, lines in self.commands]  # also the lines of an answer that is cut short
         # A prompt with nothing after it ends the last answer and is no command.
         ended = bool(self.commands) and self.commands[-1] == ("", [])
         if ended:
@@ -474,6 +477,14 @@ def check_commands(transcript):
             raise Unknown(f"a line before the first prompt that the monitor does not print: {quoted(line)}")
     if not typed.clean:
         raise Unknown("the transcript is not clean: damaged bytes can hide a command")
+    # The listed command answers with rising numbers. Any other line can be a damaged command line.
+    for lines in typed.answers:
+        last = -1
+        for line in lines:
+            match = ANSWER_LINE.fullmatch(line)
+            if not match or int(match.group(1)) <= last:
+                raise Unknown(f"a line that is not of an answer, so a command can be hidden: {quoted(line)}")
+            last = int(match.group(1))
     return "PASS", f"{len(typed.commands)} command line(s), each on the list"
 
 
