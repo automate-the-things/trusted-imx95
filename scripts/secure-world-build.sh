@@ -372,9 +372,13 @@ esac
 	die "TRUSTED_IMX95_OPTEE_EVENT_LOG is $TRUSTED_IMX95_OPTEE_EVENT_LOG in the environment and $optee_event_log_sel in $nv_inc, the only place it is set"
 event_log_set=$(nv_value "$nv_inc" "TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[$optee_event_log_sel]") ||
 	die "$nv_inc: no TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[$optee_event_log_sel] line"
-optee_event_log=()
+# The fTPM TA's flags of the same selection.
+ta_log_set=$(nv_value "$nv_inc" "TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[$optee_event_log_sel]") ||
+	die "$nv_inc: no TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[$optee_event_log_sel] line"
+optee_event_log=() ftpm_event_log=()
 if [ "$optee_event_log_sel" = off ]; then
 	[ -z "$event_log_set" ] || die "$nv_inc: TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[off] must be empty: $event_log_set"
+	[ -z "$ta_log_set" ] || die "$nv_inc: TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[off] must be empty: $ta_log_set"
 else
 	[[ "$event_log_set" =~ ^CFG_DT=n\ CFG_CORE_TPM_EVENT_LOG=y\ CFG_TPM_LOG_BASE_ADDR=(0x[0-9A-Fa-f]{1,15})\ CFG_TPM_MAX_LOG_SIZE=(0x[0-9A-Fa-f]{1,15})$ ]] ||
 		die "$nv_inc: TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on] is not CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y and the log's address and size in hex: $event_log_set"
@@ -391,6 +395,11 @@ else
 	if [ "$log_base" -lt $((bl32_base + bl32_size)) ] && [ "$bl32_base" -lt $((log_base + log_size)) ]; then
 		die "$nv_inc: the event log overlaps the BL32 window (${pin[BL32_BASE]}, ${pin[BL32_SIZE]}): $event_log_set"
 	fi
+	[[ "$ta_log_set" =~ ^CFG_TA_MEASURED_BOOT=y\ CFG_TA_EVENT_LOG_SIZE=([1-9][0-9]{0,9})$ ]] ||
+		die "$nv_inc: TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[on] is not CFG_TA_MEASURED_BOOT=y and the TA's log buffer in decimal bytes: $ta_log_set"
+	[ "${BASH_REMATCH[1]}" -ge "$log_size" ] ||
+		die "$nv_inc: the fTPM TA's log buffer (${BASH_REMATCH[1]} bytes) is smaller than the event log ($log_size bytes): $ta_log_set"
+	read -ra ftpm_event_log <<<"$ta_log_set"
 fi
 
 # --- The TF-A release set --------------------------------------------------------
@@ -696,10 +705,11 @@ optee_flags=(
 optee_flags+=("${optee_event_log[@]}")
 # The TA dev kit the fTPM TA builds against.
 step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
-# The fTPM TA, its NV in the storage of the TRUSTED_IMX95_FTPM_NV selection.
+# The fTPM TA, its NV in the storage of the TRUSTED_IMX95_FTPM_NV selection and
+# its event-log flags those of the selection OP-TEE takes.
 step ftpm vmake -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
 	TA_DEV_KIT_DIR="$bld/optee-devkit/export-ta_arm64" CFG_MS_TPM_20_REF="$src/mstpm" \
-	CFG_FTPM_TA_TEE_STORAGE_ID="$nv_sid" CFG_TEE_TA_LOG_LEVEL=0
+	CFG_FTPM_TA_TEE_STORAGE_ID="$nv_sid" CFG_TEE_TA_LOG_LEVEL=0 "${ftpm_event_log[@]}"
 # OP-TEE OS with the fTPM TA and the in-tree PKCS#11 TA linked in as early TAs.
 step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_EARLY_TA=y EARLY_TA_PATHS="$bld/ftpm/$ftpm_uuid.stripped.elf" \

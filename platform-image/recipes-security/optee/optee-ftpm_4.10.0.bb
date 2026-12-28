@@ -27,14 +27,20 @@ FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"
 # The NV storage follows the selector of optee-ftpm-flags.inc, the owner's decision
 # (docs/ftpm/README.md): reefs (development boards, default) is REE FS storage, rpmb
 # (production) is RPMB storage. Any other value stops the parse.
-# CFG_TA_MEASURED_BOOT stays off, the TA's default (docs/ftpm/README.md,
-# "Measured boot").
 TRUSTED_IMX95_FTPM_NV ?= "reefs"
+# CFG_TA_MEASURED_BOOT and the size of the TA's log buffer follow the event-log
+# selector of the same file (docs/ftpm/README.md, "Measured boot"). Only its
+# selectors and flag sets are used here: EXTRA_OEMAKE is set anew below, and the
+# check of OP-TEE's conf.mk does not apply to a TA.
+require recipes-security/optee/optee-ftpm-flags.inc
+do_compile[postfuncs] = ""
+FTPM_TA_EVENT_LOG_FLAGS = "${@bb.fatal('TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not %s' % d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) if d.getVarFlag('TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) is None else d.getVarFlag('TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG'))}"
 FTPM_TA_STORAGE_ID[reefs] = "TEE_STORAGE_PRIVATE_REE"
 FTPM_TA_STORAGE_ID[rpmb] = "TEE_STORAGE_PRIVATE_RPMB"
 EXTRA_OEMAKE = "TA_DEV_KIT_DIR=${STAGING_INCDIR}/optee/export-user_ta \
                 CFG_MS_TPM_20_REF=${UNPACKDIR}/ms-tpm-20-ref \
                 CFG_FTPM_TA_TEE_STORAGE_ID=${@d.getVarFlag('FTPM_TA_STORAGE_ID', d.getVar('TRUSTED_IMX95_FTPM_NV')) or bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))} \
+                ${FTPM_TA_EVENT_LOG_FLAGS} \
                 CFG_TEE_TA_LOG_LEVEL=0 \
                 CROSS_COMPILE=${HOST_PREFIX} \
                 LIBGCC_LOCATE_CFLAGS=--sysroot=${STAGING_DIR_HOST} \
@@ -59,5 +65,8 @@ do_deploy() {
     # A failing generator fails the task.
     sh ${UNPACKDIR}/ftpm-nv-level "${TRUSTED_IMX95_FTPM_NV}" >${DEPLOYDIR}/optee-ftpm/ftpm-nv-level
     printf '%s\n' "${TRUSTED_IMX95_FTPM_NV}" >${DEPLOYDIR}/optee-ftpm/ftpm-nv
+    # Whether this TA replays the event log, from the selection that set
+    # CFG_TA_MEASURED_BOOT above; trusted-imx95-tee-nv installs it in the image.
+    printf 'ftpm-measured-boot: %s\n' "${TRUSTED_IMX95_OPTEE_EVENT_LOG}" >${DEPLOYDIR}/optee-ftpm/ftpm-measured-boot
 }
 addtask deploy after do_compile before do_build
