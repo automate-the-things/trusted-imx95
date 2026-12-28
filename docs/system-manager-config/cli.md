@@ -66,8 +66,8 @@ Runs `scripts/sm-console-check.py` on the host; it opens no device.
 | `SM_CONSOLE_TRANSCRIPT` | not passed on | `--transcript` |
 | `SM_CONSOLE_CONFIG` | not passed on | `--config` |
 
-A path given after `make`, on its command line, must not hold a dollar sign: it is refused, because Make would expand it.
-Set it in the environment instead. The same holds for the paths of `make sm-console-capture`.
+A value given after `make`, on its command line, must not hold a dollar sign: it is refused, because Make would expand
+it. Set it in the environment instead. The same holds for every variable of `make sm-console-capture`.
 
 `make` exits 2 for every verdict but `PASS`, and for a usage error. The `SUMMARY` line tells them apart.
 

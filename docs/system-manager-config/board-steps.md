@@ -58,7 +58,7 @@ the next time, and step `b6` does not accept it.
 | `SM_CONSOLE_TRANSCRIPT` | check, step `b2` | The log of the terminal program in which the monitor commands were typed |
 | `SM_CONSOLE_CONFIG` | check, step `b2` | The patched board file of a `make system-manager` build, in the `tree-<n>` directory of its output |
 
-Give a path that holds a dollar sign through the environment, as above. After `make` it is refused.
+Give a value that holds a dollar sign through the environment, as above. After `make` it is refused.
 
 [cli.md](cli.md#record-of-the-serial-consoles) describes both commands in full.
 
