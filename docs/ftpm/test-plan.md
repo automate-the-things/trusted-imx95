@@ -66,7 +66,7 @@ The capture holds the device's EK and fuse words. It is never committed.
 | `sha256-bank` | Is the SHA-256 bank there? |
 | `ek-stable` | Is the public key at the handle the same before and after the reboot? |
 | `device-node`, `tpm-target` | Does Linux have the device, and did the units that wait for it start? |
-| `pcr-unextended` | Are PCRs 0 to 16 at reset, as expected until measured boot is built? With `FTPM_MEASURED_BOOT=on`, `pcr-measured` takes its place: is at least one of them extended? |
+| `pcr-unextended` | Are PCRs 0 to 16 at reset, as expected of an image built with the event log off? The log is on now, and no image with it has run on a board; such an image is checked with `FTPM_MEASURED_BOOT=on`, where `pcr-measured` takes its place: is at least one of them extended? |
 | `fuses-unchanged` | Are the fuse words the same before and after? |
 | `nv-protection` | Does the image state the NV level that `FTPM_NV` expects (`reefs` when unset)? It is the image's own statement, not an appraised result |
 | `measured-boot-level` | Does the image state the measured boot level that `FTPM_MEASURED_BOOT` expects (`off` when unset)? Not printed when `off` is expected and the capture has no `measured-boot-level.txt` |
