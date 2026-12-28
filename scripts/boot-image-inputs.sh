@@ -67,6 +67,8 @@ require_real=0
 ele_licence=0
 [ "${BI_ELE_LICENCE:-}" != accepted ] || ele_licence=1
 declare -A given=()
+# build_sum: the SHA256SUMS digest of each input a platform-image build gives.
+declare -A build_sum=()
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -293,11 +295,14 @@ read_kv() {
 
 # oei_bytes <file> <offset> <size>: that range of the file.
 oei_bytes() { tail -c "+$(($2 + 1))" "$1" | { head -c "$3"; cat >/dev/null; }; }
-# oei_hex <file> <offset> <size>: that range as hex digits, without spaces.
+# oei_hex <file> <offset> <size>: that range as hex digits, without spaces;
+# fails when the read fails or does not give <size> bytes.
 oei_hex() {
 	local h
-	h=$(oei_bytes "$@" | od -An -v -tx1)
-	printf '%s' "${h//[[:space:]]/}"
+	h=$(oei_bytes "$@" | od -An -v -tx1) || return 1
+	h=${h//[[:space:]]/}
+	[ "${#h}" -eq $((2 * $3)) ] || return 1
+	printf '%s' "$h"
 }
 # oei_padding <file> <total> <from> <align> <what>: zeros from <from> to the
 # next multiple of <align>, which oei_next is set to.
@@ -305,7 +310,8 @@ oei_padding() {
 	local hex
 	oei_next=$((($3 + $4 - 1) / $4 * $4))
 	[ "$oei_next" -le "$2" ] || die "$1: the padding after $5 is cut short: the file ends at $2"
-	hex=$(oei_hex "$1" "$3" $((oei_next - $3)))
+	hex=$(oei_hex "$1" "$3" $((oei_next - $3))) ||
+		die "$1: the padding after $5 at offset $3 could not be read"
 	[ -z "${hex//0/}" ] || die "$1: the padding after $5 is not zero"
 }
 # check_oei_parts <oei.bin> <build-info.txt> <array of its lines>: the file is
@@ -331,7 +337,8 @@ check_oei_parts() {
 			pair=dmem${part#imem}
 			[ $((at + 8)) -le "$total" ] ||
 				die "$joined: no header of the $part and $pair sizes at offset $at: the file ends at $total; the memory training firmware is missing"
-			hex=$(oei_hex "$joined" "$at" 8)
+			hex=$(oei_hex "$joined" "$at" 8) ||
+				die "$joined: the header at offset $at could not be read"
 			got=$((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
 			[ "$got" -eq "${size[$part]}" ] ||
 				die "$joined: the header at offset $at gives $part $got bytes, $info records ${size[$part]}"
@@ -390,17 +397,17 @@ check_pi_build() {
 		die "$info: uboot_commit is ${bi[uboot_commit]}, boot-container/inputs.lock pins ${pin[uboot_commit]}"
 	[ "${bi[platform_image_dirty]:-}" = no ] ||
 		die "$info: platform_image_dirty is '${bi[platform_image_dirty]:-}', not no; a dirty build is not an input"
-	for f in u-boot.bin u-boot-spl.bin oei.bin; do
+	for k in uboot spl oei; do
+		case "$k" in uboot) f=u-boot.bin ;; spl) f=u-boot-spl.bin ;; oei) f=oei.bin ;; esac
 		[ -s "$d/$f" ] || die "$d/$f: missing or empty"
 		want=$(sums_entry "$sums" "$f")
 		[ -n "$want" ] || die "$sums: no entry for $f"
 		got=$(sha "$d/$f")
 		[ "$got" = "$want" ] || die "$d/$f: SHA-256 $got differs from $sums ($want)"
+		given[$k]=$d/$f
+		build_sum[$k]=$want
 	done
 	check_oei_parts "$d/oei.bin" "$info" bi
-	given[uboot]=$d/u-boot.bin
-	given[spl]=$d/u-boot-spl.bin
-	given[oei]=$d/oei.bin
 }
 [ -z "$pidir" ] || check_pi_build
 
@@ -489,7 +496,7 @@ for i in "${!keys[@]}"; do
 	copied+=("$dir/$name")
 	if [ -n "$src" ]; then
 		cp "$src" "$dir/$name"
-		# The pinned inputs are checked again on the copy: the source can
+		# The checked inputs are checked again on the copy: the source can
 		# change between the check above and the cp.
 		got=$(sha "$dir/$name")
 		case "${keys[$i]}" in
@@ -500,6 +507,10 @@ for i in "${!keys[@]}"; do
 		ele)
 			in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
 				refuse_copy "$label: $src: SHA-256 $got of the copy is not an ele_container_sha256 line of $lock"
+			;;
+		uboot | spl | oei)
+			[ "$got" = "${build_sum[${keys[$i]}]}" ] ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy differs from $pidir/SHA256SUMS (${build_sum[${keys[$i]}]})"
 			;;
 		esac
 		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"
