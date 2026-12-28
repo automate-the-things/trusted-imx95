@@ -75,7 +75,10 @@ STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
 # sm/utilities/monitor/monitor.c:103-183 at sm_commit.
 PROMPT = ">$ "
 LINE_END = re.compile(r"\r\n|\r|\n")
-# Never listed, with every monitor string that ends in ".w".
+# Never listed, with every monitor string that ends in ".w". The monitor compares
+# the first word with each name of its table without regard to case and only over
+# the length of that name, so a longer word that begins with a name runs it too:
+# sm/utilities/monitor/monitor.c:206-224 and monitor_cmds.c:250-251 at sm_commit.
 NEVER_LISTED = ("clock.reset", "ctrl.action", "ctrl.notify", "md.b", "md.w", "mm.b", "mm.w", "fuse.r", "sfuse.r")
 SOURCE = r"[A-Za-z0-9_./-]+:[0-9]+-[0-9]+"
 LIST_LINE = re.compile(rf"([!-~]+(?: [!-~]+)*) \| {SOURCE}(?:, {SOURCE})*")
@@ -383,7 +386,12 @@ def check_reference(config):
 
 
 def never_listed():
-    return {*NEVER_LISTED, *(name for name in monitor_strings() if name.endswith(".w"))}
+    return tuple(name.lower() for name in (*NEVER_LISTED, *(s for s in monitor_strings() if s.endswith(".w"))))
+
+
+def runs_never_listed(word, never):
+    """Whether the monitor runs a never-listed command for this first word."""
+    return word.lower().startswith(never)
 
 
 def listed_commands():
@@ -397,7 +405,7 @@ def listed_commands():
         match = LIST_LINE.fullmatch(line)
         if not match:
             raise Unknown(f"{MONITOR_LIST.name} holds a line without a command and its source: {quoted(line)}")
-        if match.group(1).split(" ")[0] in never:
+        if runs_never_listed(match.group(1).split(" ")[0], never):
             raise Unknown(f"{MONITOR_LIST.name} holds a command that is never listed: {quoted(line)}")
         commands.add(match.group(1))
     if not commands:
@@ -434,7 +442,7 @@ def check_commands(transcript):
     typed = Transcript(transcript)
     never = never_listed()
     for command, _ in typed.commands:
-        if next((word for word in command.split(" ") if word), "") in never:
+        if runs_never_listed(next((word for word in command.split(" ") if word), ""), never):
             return "FAIL", f"a command that is never listed: {quoted(command)}"
     listed = listed_commands()
     if not typed.commands:
@@ -444,7 +452,7 @@ def check_commands(transcript):
             raise Unknown(f"a command line that is not on the list: {quoted(command)}")
     # A damaged prompt or damaged bytes can hide a command.
     for line in typed.others:
-        if PROMPT.strip() in line or never.intersection(line.split()):
+        if PROMPT.strip() in line or any(runs_never_listed(word, never) for word in line.split()):
             raise Unknown(f"a prompt or a command outside a command line: {quoted(line)}")
     if not typed.clean:
         raise Unknown("the transcript is not clean: damaged bytes can hide a command")

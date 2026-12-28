@@ -544,10 +544,15 @@ typed "$typed"$'lm'
 unknown "a last command line that is cut short" "UNKNOWN b2-commands: a command line that is not"
 typed $'S power.w 1\r\n'"$typed"
 unknown "a never-listed command after a damaged prompt" "UNKNOWN b2-commands: a prompt or a command outside"
+typed $'S Power.Write 1\r\n'"$typed"
+unknown "another spelling of it after a damaged prompt" "UNKNOWN b2-commands: a prompt or a command outside"
+typed "$typed"$'fuse 0\r\r\n\r\n>$ '
+unknown "a word that is shorter than a never-listed name" "UNKNOWN b2-commands: a command line that is not"
 typed 'nothing typed'
 unknown "no command line" "UNKNOWN b2-commands: the transcript holds no command line"
 
-for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fuse.r 0'; do
+for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fuse.r 0' \
+	'FUSE.R 0' 'Mm.W 0 0' 'fuse.read 0' 'Clock.Resets 1'; do
 	typed "$typed$command"$'\r\r\n\r\n>$ '
 	failed "the typed command '$command'" "FAIL b2-commands: a command that is never listed: "
 done
@@ -594,6 +599,7 @@ list_case() {
 	unknown "$1" "${@:3}"
 }
 list_case "a never-listed command on the list" 'fuse.r | a/b.c:1-2' "UNKNOWN b2-commands: " "holds a command that is never listed"
+list_case "another spelling of it on the list" 'Fuse.Read | a/b.c:1-2' "UNKNOWN b2-commands: " "holds a command that is never listed"
 list_case "a list line without a source" 'lm info' "UNKNOWN b2-commands: " "without a command and its source"
 list_case "a list without the command of the LM list" 'help | a/b.c:1-2' "UNKNOWN b2-commands: a command line that is not" \
 	"UNKNOWN b2-lm-list: 'lm info' is not on the list"
