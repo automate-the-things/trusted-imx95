@@ -78,7 +78,7 @@ DETECTOR = ("a55/detector*", "a55/reader*")
 # hsm-self-defence/ but the detector's or the reader's.
 BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/(?:detector|reader))")
 
-# <script>.<interpreter tag>[.opt-<level>].pyc, the names Python writes in __pycache__.
+# <script>.<interpreter tag>[.opt-<level>].pyc: the names Python writes in __pycache__.
 BYTE_CODE = re.compile(r"(.+?)\.[^.]+(?:\.opt-[^.]+)?\.pyc")
 
 
@@ -187,22 +187,30 @@ def make_includes(root, rel, seen, variables, unresolved):
                 make_includes(root, os.path.relpath(hit, root), seen, variables, unresolved)
 
 
-def own_byte_code(directory, name):
-    """Whether the file is the byte-code Python keeps of a script beside its
-    __pycache__ directory. It holds the path of the clone, which may match
-    BLOCKED, and the script itself is read. Any other file there is read."""
-    if os.path.basename(directory) != "__pycache__":
-        return False
+def searched_text(root, rel):
+    """The content of a build file as BLOCKED searches it. Byte-code holds the
+    path of its script, and with it the path of the clone, which may match
+    BLOCKED. So in a file of __pycache__ named after a script beside that
+    directory, the exact path of that script is taken out; the rest stays."""
+    with open(os.path.join(root, rel), "rb") as f:
+        data = f.read()
+    directory, name = os.path.split(rel)
     m = BYTE_CODE.fullmatch(name)
-    return bool(m) and os.path.isfile(os.path.join(os.path.dirname(directory), m.group(1) + ".py"))
+    if m and os.path.basename(directory) == "__pycache__":
+        script = os.path.join(os.path.dirname(directory), m.group(1) + ".py")
+        if os.path.isfile(os.path.join(root, script)):
+            paths = {os.path.join(base, script) for base in (root, os.path.abspath(root), os.path.realpath(root))}
+            # The longest first: a relative path may be the end of an absolute one.
+            for path in sorted(paths, key=len, reverse=True):
+                data = data.replace(os.fsencode(path), b"\n")
+    return data.decode("utf-8", errors="replace")
 
 
 def compiling_files(root):
     """The build files that name the A55 sources: the Makefile and what it
-    includes, every file under scripts/ but this checker and the byte-code
-    files own_byte_code names, and the BitBake recipes, appends, classes,
-    configuration files, includes, scripts and systemd units under
-    platform-image/."""
+    includes, every file under scripts/ but this checker, and the BitBake
+    recipes, appends, classes, configuration files, includes, scripts and
+    systemd units under platform-image/."""
     files = set()
     unresolved = []
     make_includes(root, "Makefile", files, {"CURDIR": root}, unresolved)
@@ -218,13 +226,11 @@ def compiling_files(root):
         for d, _, fs in os.walk(top, onerror=fail):
             for f in fs:
                 p = os.path.join(d, f)
-                if keep(f) and os.path.isfile(p) and not own_byte_code(d, f):
+                if keep(f) and os.path.isfile(p):
                     files.add(os.path.relpath(p, root))
     hits = []
     for rel in sorted(files):
-        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        if BLOCKED.search(text):
+        if BLOCKED.search(searched_text(root, rel)):
             hits.append(rel)
     return hits, unresolved
 

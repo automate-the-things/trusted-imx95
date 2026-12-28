@@ -568,7 +568,14 @@ log=$FAKE_SSH_LOG
 echo "ssh: $*" >>"$log"
 case $* in
 "sh -s")
-	cat >/dev/null
+	script=$(cat)
+	if [ -n "${FAKE_PREFLIGHT:-}" ]; then
+		# The preflight runs for real, with the board's /boot and /sys/block
+		# mapped to FAKE_PREFLIGHT and its ip and kexec taken from there.
+		script=${script//\/boot\//$FAKE_PREFLIGHT/boot/}
+		PATH="$FAKE_PREFLIGHT/bin:$PATH" "$FAKE_SH" -c "${script//\/sys\/block\//$FAKE_PREFLIGHT/block/}" || exit 1
+		exit 0
+	fi
 	echo "bytes=${FAKE_BOARD_BYTES}"
 	echo "gw=192.0.2.1"
 	echo "if=eth9"
@@ -919,6 +926,35 @@ ok "restore: the remaining wait is never negative" lacks "$OUT" "wait -"
 # The failed run keeps its session key file ($skey, set above) for a retry:
 # remove it so the runs below start without one.
 rm -f "$skey"
+
+# The preflight's script runs for real on an ip that prints more after the
+# first line than a pipe holds: the first line is the answer, and ip is not cut
+# off in its output (it notes in ip.done each run that wrote all of it).
+pf=$tmp/preflight
+mkdir -p "$pf/boot" "$pf/block/mmcblk0" "$pf/bin"
+: >"$pf/boot/Image"
+echo $((size0 / 512)) >"$pf/block/mmcblk0/size"
+printf '#!/bin/sh\n' >"$pf/bin/kexec"
+for ((i = 0; i < 4000; i++)); do
+	echo "default via 198.51.100.$((i % 250 + 1)) dev later0 inet 198.51.100.9/24"
+done >"$pf/later"
+cat >"$pf/bin/ip" <<'EOS'
+#!/bin/sh
+case "$*" in
+"-4 route show default") echo "default via 192.0.2.1 dev eth9 proto static" ;;
+"-4 -o addr show dev eth9") echo "2: eth9    inet 127.0.0.1/8 scope host eth9" ;;
+*) exit 1 ;;
+esac
+cat "$FAKE_PREFLIGHT/later" && echo "$3" >>"$FAKE_PREFLIGHT/ip.done"
+EOS
+chmod +x "$pf/bin/kexec" "$pf/bin/ip"
+: >"$FAKE_SSH_LOG"
+FAKE_PREFLIGHT=$pf run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "preflight: a run with a long ip output exits 0" test "$RC" -eq 0
+ok "preflight: at least 200 kB follow the first line" test "$(wc -c <"$pf/later")" -ge 200000
+ok "preflight: the first route and the first address are used" has "$(<"$FAKE_SSH_LOG")" "rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.life=21600 rescue.gw=192.0.2.1 rescue.if=eth9 "
+ok "preflight: ip wrote its whole route output" has "$(cat "$pf/ip.done" 2>/dev/null)" "show"
+ok "preflight: ip wrote its whole address output" has "$(cat "$pf/ip.done" 2>/dev/null)" "addr"
 
 # The modules step (board finding F5): the board script runs for real against
 # a fake sysfs and module tree. modrun <sys> <lib> <bin>: a verify-only run.
