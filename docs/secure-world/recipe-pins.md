@@ -70,8 +70,8 @@ hardening and early-TA flags and the event log setting of OP-TEE, which is `off`
 it. Shell task code is not read: a task that edits the fetched tree is listed as `INFO` only.
 
 `ftpm-srcrev` and `mstpm-srcrev` count, in an optee-ftpm bbappend (wildcards included) or a configuration file or class,
-Python code, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from `${...}` as
-lines that may set the revision.
+Python code, `addhandler`, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from
+`${...}` as lines that may set the revision.
 
 ### Against a meta-imx tree (`--meta-imx DIR`)
 

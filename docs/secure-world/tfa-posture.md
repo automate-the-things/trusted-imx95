@@ -1,6 +1,6 @@
 # TF-A BL31 build posture (imx-atf, i.MX 95)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What the BL31 build that `make secure-world` runs resolves to, read from the pinned TF-A tree's makefiles. The release
@@ -126,8 +126,8 @@ than assume what those lines set.
 
 ### The build gate: make's own database
 
-The table above comes from the makefile resolver (`--tree`), which stays for reports. The build itself is judged from
-the values make resolved. `scripts/secure-world-build.sh` runs the BL31 make line a second time with `-p -n` in place
+The makefile resolver (`--tree`) stays for reports: on this tree it gives every item as UNKNOWN, so the table above holds
+make's values. The build itself is also judged from the values make resolved. `scripts/secure-world-build.sh` runs the BL31 make line a second time with `-p -n` in place
 of `-j` (the one `bl31_args` list both calls use, the same `env -i` environment), which prints make's database and builds nothing, and
 judges it:
 
