@@ -19,6 +19,13 @@ hash() {
 	printf '%s' "$h"
 }
 
+# flip FILE OFFSET: replace the byte at OFFSET with its complement.
+flip() {
+	local b
+	b=$(od -An -tu1 -j "$2" -N 1 "$1")
+	printf '%b' "\\0$(printf '%03o' $((b ^ 255)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+
 # disk SYSDIR MAJMIN REMOVABLE: a whole-disk sysfs entry of 2048 sectors.
 disk() {
 	mkdir -p "$1"
@@ -134,7 +141,7 @@ check "an mmcblk device of type SD counts as removable" 0 "is removable (an SD c
 
 # --- Refusal 1: the image hash ---------------------------------------------------
 fresh
-printf X | dd of="$fx/out/$img_name" bs=1 seek=100 conv=notrunc 2>/dev/null
+flip "$fx/out/$img_name" 100
 write "$fx" "$d"
 refused "refusal 1: an image whose hash is not in SHA256SUMS" 1 "$d" "is not the one SHA256SUMS lists"
 
@@ -263,11 +270,13 @@ bin=$TMP_ROOT/bin
 mkdir -p "$bin"
 cat >"$bin/sync" <<'EOF'
 #!/bin/sh
-# Stand-in sync: corrupts the device file after the write.
-printf X | dd of="$PI_SD_TEST_CORRUPT" bs=1 seek=10 conv=notrunc 2>/dev/null
+# Stand-in sync: corrupts the device file after the write. The byte is the
+# complement of the image's byte, so a second call leaves it corrupt.
+b=$(od -An -tu1 -j 10 -N 1 "$PI_SD_TEST_IMAGE")
+printf '%b' "\\0$(printf '%03o' $((b ^ 255)))" | dd of="$PI_SD_TEST_CORRUPT" bs=1 seek=10 conv=notrunc 2>/dev/null
 EOF
 chmod +x "$bin/sync"
-run env PATH="$bin:$okbin:$PATH" PI_SD_TEST_CORRUPT="$d" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+run env PATH="$bin:$okbin:$PATH" PI_SD_TEST_CORRUPT="$d" PI_SD_TEST_IMAGE="$fx/out/$img_name" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
 check "a read-back mismatch fails" 1 "does not match SHA256SUMS" "SUMMARY platform-image-write-sd: FAIL"
 
 # --- The flush and the direct-I/O read-back ---------------------------------------
