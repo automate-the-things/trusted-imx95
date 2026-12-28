@@ -28,7 +28,9 @@
 #   --tee-storage DIR  tee-supplicant's storage directory (default /data/tee)
 #   --build-info FILE  the booted build's build-info.txt, read under --root;
 #                      --ta needs it (no default)
-# Exit 0 on a capture, 2 on a usage error or a refusal (no tar stream then).
+# Exit 0 on a capture, 1 when tar fails (the stream may be incomplete), 2 on a
+# usage error, a refusal or a working directory it cannot make (no tar stream
+# then) and on an INT or TERM signal.
 set -u
 
 usage() {

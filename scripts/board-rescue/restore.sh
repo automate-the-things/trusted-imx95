@@ -462,7 +462,7 @@ command -v kexec >/dev/null || { echo "ERR no kexec"; exit 0; }
 [ -r /sys/block/mmcblk0/size ] || { echo "ERR no mmcblk0"; exit 0; }
 read -r sectors </sys/block/mmcblk0/size
 echo "bytes=$((sectors * 512))"
-route=$(ip -4 route show default 2>/dev/null | head -n 1)
+route=$(ip -4 route show default 2>/dev/null | sed -n 1p)
 set -- $route
 gw=""; dev=""
 while [ $# -gt 0 ]; do
@@ -471,7 +471,7 @@ while [ $# -gt 0 ]; do
 done
 echo "gw=$gw"
 echo "if=$dev"
-[ -z "$dev" ] || echo "ip=$(ip -4 -o addr show dev "$dev" | head -n 1 | { read -r _ _ _ a _; echo "$a"; })"
+[ -z "$dev" ] || echo "ip=$(ip -4 -o addr show dev "$dev" | sed -n 1p | { read -r _ _ _ a _; echo "$a"; })"
 EOS
 	) || die "preflight ssh failed"
 	b_bytes="" b_gw="" b_if="" b_ip=""
