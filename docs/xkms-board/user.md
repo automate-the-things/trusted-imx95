@@ -104,7 +104,8 @@ a rollback needs it.
     scripts/xkms/xkmsd-deploy.sh --barrier-status <board>
 
 The web console is at `/ui/` on the REST port, 8443 by default. You log in with
-the admin client certificate.
+the admin client certificate. A headless build has no console: `/ui/` answers 404,
+and the deploy log says `health: headless build, no console`.
 
 ## Configuration
 
@@ -197,8 +198,8 @@ The scripts expect the REST listener on port 8443. If yours differs, set
 
 ### Check health
 
-Only a deploy runs the full health check; a rollback leaves out the barrier and
-`/ui/` probes. Between deploys, use these read-only commands:
+Only a deploy runs the full health check; a rollback leaves out the barrier
+probe, and prints the answer of `/ui/` without judging it. Between deploys, use these read-only commands:
 
     ssh <board> systemctl is-active xkmsd
     ssh <board> /usr/local/bin/xkmsd --version
