@@ -64,6 +64,9 @@ chmod +x "$tc/arm-none-eabi-gcc"
 tar -C "$TMP_ROOT/tc" -cJf "$TMP_ROOT/tc.tar.xz" .
 tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 
+# The fake AP-NS block; a case adds a line to it.
+NS_LINES=('LMM_1 NOTIFY' 'GPIO2 OWNER')
+
 # cfg <file> <extra M7 line...>: a fake board configuration, an AP LM, then
 # the M7 LM holding the committed allowlist and the extra lines.
 cfg() {
@@ -85,6 +88,8 @@ cfg() {
 		echo 'SCMI_AGENT1 name="AP-S"'
 		echo 'SYS ALL'
 		echo 'PD_HSIO_TOP OWNER'
+		echo 'SCMI_AGENT2 name="AP-NS"'
+		printf '%s\n' "${NS_LINES[@]}"
 		# The one S-EENV LM.
 		echo 'LM1 name="M7", safe=seenv'
 		allowlist
@@ -175,6 +180,8 @@ fixture() {
 	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
 	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
 	printf '# fake\nSYS ALL\nPD_HSIO_TOP OWNER\n' >"$sm/ap-s-grants.txt"
+	# The fake AP-NS block's lines.
+	printf '# fake\nLMM_1 NOTIFY\nGPIO2 OWNER\n' >"$sm/ap-ns-grants.txt"
 	# The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
 	printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$sm/m7-scmi.txt"
 	# The committed power-domain map, its owners moved to fit the fake cfg,
@@ -238,6 +245,24 @@ fixture "$TMP_ROOT/wide" "$TMP_ROOT/wide.cfg"
 run make -s -C "$TMP_ROOT/wide" system-manager
 check "make system-manager: a grant the allowlist lacks stops the build" nonzero \
 	"grants: UNLISTED PD_HSIO_TOP OWNER" "differ from system-manager/m7-grants.txt"
+
+# The same for AP-NS: an unlisted grant, and a right over the M7 that is listed.
+NS_LINES+=('LPUART9 OWNER')
+cfg "$TMP_ROOT/nsw.cfg"
+fixture "$TMP_ROOT/nsw" "$TMP_ROOT/nsw.cfg"
+run make -s -C "$TMP_ROOT/nsw" system-manager
+check "make system-manager: an AP-NS grant the allowlist lacks stops the build" nonzero \
+	"grants: UNLISTED LPUART9 OWNER" "differ from system-manager/ap-ns-grants.txt"
+NS_LINES=('LMM_1 NOTIFY' 'GPIO2 OWNER' 'M7P OWNER')
+cfg "$TMP_ROOT/nsr.cfg"
+fixture "$TMP_ROOT/nsr" "$TMP_ROOT/nsr.cfg"
+printf 'M7P OWNER\n' >>"$TMP_ROOT/nsr/system-manager/ap-ns-grants.txt"
+run make -s -C "$TMP_ROOT/nsr" system-manager
+check "make system-manager: a right of AP-NS over the M7 stops the build, listed or not" nonzero \
+	"grants: REFUSED AP-NS: M7P OWNER" "an A55 agent holds a right over the Cortex-M7"
+expect "make system-manager: the refused build never ran make" \
+	test ! -e "$TMP_ROOT/nsr/out/system-manager/build-1.log"
+NS_LINES=('LMM_1 NOTIFY' 'GPIO2 OWNER')
 
 cfg "$TMP_ROOT/test.cfg" 'PD_M7 test'
 fixture "$TMP_ROOT/test" "$TMP_ROOT/test.cfg"

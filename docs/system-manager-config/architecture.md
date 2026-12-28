@@ -1,6 +1,6 @@
 # system-manager-config — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is the detail of the `system-manager-config` row of [SPEC.md](../SPEC.md): what the System Manager
@@ -124,8 +124,13 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 ### Agent rights
 
 - Rights are deny by default: an agent holds only the grants on the reviewed list. Every `make system-manager`
-  build checks this for the M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 1) and for the secure A55 agent, `AP-S`
-  ([`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt)). A list for `AP-NS` is open.
+  build checks this for the M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 1), for the secure A55 agent, `AP-S`
+  ([`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt)), and for the non-secure one, `AP-NS`
+  ([`system-manager/ap-ns-grants.txt`](../../system-manager/ap-ns-grants.txt)).
+- The M7 is closed to the A55, and `scripts/sm-grants-check.sh` is the proof: it refuses a grant of either A55 agent on
+  the M7's memory, core, power domain, watchdog or messaging units, and a grant on the M7 machine above notify, also
+  when a list holds it ([build.md](build.md), section 7a). It reads the configuration file; no board run has tested it.
+  A development configuration that allows remoteproc, Linux loading and starting the M7, does not exist here.
 - The non-secure A55 agent (AP-NS) holds the system power protocol and the M7 machine (`LMM_1`) at notify or less:
   Linux never resets or powers off the system, and never boots, stops, suspends or re-vectors the M7 (*proposed*).
 - Only the owner of an M7 or System Manager resource holds power, clock, CPU, pin, reset or performance rights on it
@@ -178,7 +183,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - No `test` keys or test-only APIs for any agent in a production configuration. Every `make system-manager` build checks the
   M7 block ([M7 grant delta](#m7-grant-delta-patch-0002), criterion 2). For `AP-S`, a `test` key that is not in
   [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt) stops the `make system-manager` build as an
-  unlisted line; the list holds one, `test=0` on its mailbox line. No check refuses a `test` key on `AP-NS`, and that gap is open.
+  unlisted line; the list holds one, `test=0` on its mailbox line. For `AP-NS`, a `test` key that is not in
+  [`system-manager/ap-ns-grants.txt`](../../system-manager/ap-ns-grants.txt) stops the build too. The keys that list
+  holds, and its `BRD_SM_CTRL_TEST_A` grant, are an open finding.
 - The System Manager's debug UART reveals M33 program counters and enclave reset causes; the product carrier does not
   expose it, and System Manager logs go over SCMI only to the agents that need them (*proposed*).
 - The OEI is built without `DEBUG=1` for release once a non-debug OEI is shown to train the DDR; until then this is
@@ -218,8 +225,8 @@ file and monitor mode, so the firmware in the image is the configuration reviewe
 Every `make system-manager` build stops on a failed gate:
 
 - the digests of the patches and of the patched file (`sm_patch_sha256`, `sm_patched_config_sha256` in `sm.lock`);
-- the M7 grants against [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt), the `AP-S` grants and
-  the secure window (`scripts/sm-grants-check.sh`), and the power-domain map (`scripts/sm-pd-map-check.sh`);
+- the M7 grants against [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt), the `AP-S` and
+  `AP-NS` grants, the refusal of A55 rights over the M7 and the secure window (`scripts/sm-grants-check.sh`), and the power-domain map (`scripts/sm-pd-map-check.sh`);
 - the fault posture: `scripts/sm-fault-posture-check.py --strict` fails on any fault that is not closed
   ([fault-posture.md](fault-posture.md));
 - the SCMI manifest: `scripts/sm-scmi-check.sh` compares the M7 agent's generated permissions with

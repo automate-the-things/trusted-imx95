@@ -194,10 +194,18 @@ build() {
 	"$root/scripts/sm-grants-check.sh" "$tree/${pin[sm_config_file]}" "$patches_dir/../m7-grants.txt" >&2 ||
 		die "the M7 LM's grants differ from system-manager/m7-grants.txt"
 	"$root/scripts/sm-grants-check.sh" --ap-s "$tree/${pin[sm_config_file]}" "$patches_dir/../ap-s-grants.txt" >&2 ||
-		die "the AP-S grants differ from system-manager/ap-s-grants.txt"
+		die "the AP-S grants differ from system-manager/ap-s-grants.txt, or an A55 agent holds a right over the Cortex-M7"
+	"$root/scripts/sm-grants-check.sh" --ap-ns "$tree/${pin[sm_config_file]}" "$patches_dir/../ap-ns-grants.txt" >&2 ||
+		die "the AP-NS grants differ from system-manager/ap-ns-grants.txt, or an A55 agent holds a right over the Cortex-M7"
 	"$root/scripts/sm-grants-check.sh" --secure-window "$tree/${pin[sm_config_file]}" "$win_base" "$win_end" >&2 ||
 		die "a DDR grant other than AP-S's overlaps the secure window $win_base to $win_end"
-	"$root/scripts/sm-pd-map-check.sh" "$patches_dir/../power-domains.txt" "$tree/${pin[sm_config_file]}" >&2 ||
+	# The map is checked beside the M7 and AP-S lists alone: both name each
+	# power domain of their agent, and the AP-NS list names resources instead.
+	# The owner of every AP-NS domain is still checked against the cfg.
+	rm -rf "${out:?}/pd-map"
+	mkdir -p "$out/pd-map"
+	cp "$patches_dir/../power-domains.txt" "$patches_dir/../m7-grants.txt" "$patches_dir/../ap-s-grants.txt" "$out/pd-map/"
+	"$root/scripts/sm-pd-map-check.sh" "$out/pd-map/power-domains.txt" "$tree/${pin[sm_config_file]}" >&2 ||
 		die "system-manager/power-domains.txt does not hold for the patched ${pin[sm_config_file]}"
 	# The fault posture (fault-posture.md): every item closed. Any exit but
 	# 0, an open or unknown item (1) or an unreadable input (2), stops the

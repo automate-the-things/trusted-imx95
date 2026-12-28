@@ -16,13 +16,13 @@ CITES=(
 	"scripts/sm-build.sh|149|160|The source"
 	"scripts/sm-build.sh|156|159|git init"
 	"scripts/sm-build.sh|181|182|clone"
-	"scripts/sm-build.sh|216|217|scripts/sm-perf-check.sh"
-	"scripts/sm-build.sh|240|240|h1=\$(build 1)"
-	"scripts/sm-build.sh|242|242|h2=\$(build 2)"
-	"scripts/sm-build.sh|245|245|reproducible=no"
-	"scripts/sm-build.sh|252|252|m7_perf_m7=ALL"
-	"scripts/sm-build.sh|258|258|reproducible=\$reproducible"
-	"scripts/sm-build.sh|261|261|die \"not reproducible"
+	"scripts/sm-build.sh|224|225|scripts/sm-perf-check.sh"
+	"scripts/sm-build.sh|248|248|h1=\$(build 1)"
+	"scripts/sm-build.sh|250|250|h2=\$(build 2)"
+	"scripts/sm-build.sh|253|253|reproducible=no"
+	"scripts/sm-build.sh|260|260|m7_perf_m7=ALL"
+	"scripts/sm-build.sh|266|266|reproducible=\$reproducible"
+	"scripts/sm-build.sh|269|269|die \"not reproducible"
 	"scripts/sm-perf-placement-check.sh|46|46|variant()"
 	"scripts/sm-perf-placement-check.sh|83|95|run_one()"
 	"scripts/sm-toolchain-check.sh|12|12|make system-manager"
@@ -60,10 +60,10 @@ mapfile -t src <"$ROOT/scripts/sm-build.sh"
 	echo "# inserted"
 	printf '%s\n' "${src[@]:190}"
 } >"$scratch/scripts/sm-build.sh"
-if cite_ok "$scratch" scripts/sm-build.sh 216 217 scripts/sm-perf-check.sh >/dev/null; then
-	fail "a line inserted above sm-build.sh:216 is detected" "the cite still held"
+if cite_ok "$scratch" scripts/sm-build.sh 224 225 scripts/sm-perf-check.sh >/dev/null; then
+	fail "a line inserted above sm-build.sh:224 is detected" "the cite still held"
 else
-	pass "a line inserted above sm-build.sh:216 is detected"
+	pass "a line inserted above sm-build.sh:224 is detected"
 fi
 
 # The System Manager scripts cite docs/system-manager-config/build.md, which a

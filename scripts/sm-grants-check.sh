@@ -8,14 +8,19 @@
 # STALE. Normalisation: comments and blank lines dropped, backslash
 # continuations joined, whitespace collapsed, sorted (C locale), so the order of
 # the file does not matter. The LM header line itself is not a grant.
-# With --ap-s first, the same check runs on the AP-S agent's section instead: the
-# lines after the SCMI_AGENTn name="AP-S" line (inside the LM named "AP") up to
-# the next SCMI_AGENT line or LM header, against system-manager/ap-s-grants.txt.
+# With --ap-s or --ap-ns first, the same check runs on the section of the secure
+# (AP-S) or the non-secure (AP-NS) A55 agent instead: the lines after its
+# SCMI_AGENTn line (inside the LM named "AP") up to the next SCMI_AGENT line or
+# LM header, against system-manager/ap-s-grants.txt or ap-ns-grants.txt.
 # The agent header line is not a grant and is not listed. A define line (DFMT0:,
 # DFMT1:, OWNER:, ACCESS:, EXEC:, DATA:) is a grant of the agent it applies to:
 # the file puts an agent's defines before its SCMI_AGENT line, so the defines
-# met in the LM before the AP-S line are listed, and the defines that end the
-# section (the next agent's, AP-NS) are not.
+# met before that line (since the agent before it) are listed, and the defines
+# that end the section (the next agent's) are not.
+# Before either comparison, a line of LM "AP" that gives the A55 a right over the
+# Cortex-M7 is REFUSED, also when the list holds it: M7MIX, M7P, CPU_M7P, PD_M7,
+# WDOG5, MU5_A and MU_ELE5; LMM_1, but for AP-NS at get or notify; and an OCRAM
+# line that overlaps the M7's memory or whose range cannot be read.
 # sm-grants-check.sh --secure-window <cfg> <base> <end>  refuses any DDR grant
 # that is not the AP-S agent's and overlaps the A55 secure window (end
 # inclusive), and any DDR line whose range it cannot read. A configuration
@@ -28,7 +33,8 @@ die() {
 	exit 1
 }
 
-# grants <cfg>: the normalised grant lines of the M7 LM block, sorted.
+# grants <cfg>: the normalised grant lines of the M7 LM block, or of the section
+# of the A55 agent $sect, sorted.
 grants() {
 	local l acc="" in=0 lm=0 seen=0 out=() pre=() held=() bs=$'\\'
 	[ -r "$1" ] && [ -f "$1" ] || die "cannot read ${1##*/}"
@@ -36,17 +42,17 @@ grants() {
 		l=${l%%#*}
 		if [[ $l =~ ^LM[0-9]+[[:space:]] ]]; then
 			in=0 lm=0 pre=() held=()
-			if [ "$mode" = m7 ] && [[ $l == *'name="M7"'* ]]; then in=1 seen=1; fi
-			if [ "$mode" = aps ] && [[ $l == *'name="AP"'* ]]; then lm=1; fi
+			if [ -z "$sect" ] && [[ $l == *'name="M7"'* ]]; then in=1 seen=1; fi
+			if [ -n "$sect" ] && [[ $l == *'name="AP"'* ]]; then lm=1; fi
 			acc=""
 			continue
 		fi
-		if [ "$mode" = aps ] && [ "$lm" = 1 ] && [[ $l =~ ^[[:space:]]*SCMI_AGENT[0-9]+[[:space:]] ]]; then
+		if [ -n "$sect" ] && [ "$lm" = 1 ] && [[ $l =~ ^[[:space:]]*SCMI_AGENT[0-9]+[[:space:]] ]]; then
 			in=0 acc=""
 			# Defines that closed the section above (see held) open this agent's.
 			[ "${#held[@]}" -eq 0 ] || pre+=("${held[@]}")
 			held=()
-			if [[ $l == *'name="AP-S"'* ]]; then
+			if [[ $l == *"name=\"$sect\""* ]]; then
 				in=1 seen=1
 				[ "${#pre[@]}" -eq 0 ] || out+=("${pre[@]}")
 			fi
@@ -55,10 +61,10 @@ grants() {
 		fi
 		# A define line (DFMT0:, OWNER:, EXEC: ...) sets what the lines after it
 		# mean, and the file puts an agent's defines before its SCMI_AGENT line.
-		# Defines met before the AP-S header are its own (grants); defines that
+		# Defines met before the agent's header are its own (grants); defines that
 		# end the section, with no resource line after them, are the next
 		# agent's and are not. A define in the middle of the section stays in it.
-		if [ "$mode" = aps ] && [ "$lm" = 1 ] && [[ $l =~ ^[[:space:]]*[A-Za-z][A-Za-z0-9_]*:([[:space:]]|$) ]]; then
+		if [ -n "$sect" ] && [ "$lm" = 1 ] && [[ $l =~ ^[[:space:]]*[A-Za-z][A-Za-z0-9_]*:([[:space:]]|$) ]]; then
 			l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
 			l=${l# }
 			l=${l% }
@@ -85,10 +91,10 @@ grants() {
 			out+=("$l")
 		fi
 	done <"$1"
-	# Defines at the very end of the file, with no agent after them, stay AP-S's.
+	# Defines at the very end of the file, with no agent after them, stay the agent's.
 	[ "${#held[@]}" -eq 0 ] || out+=("${held[@]}")
 	if [ "$seen" != 1 ]; then
-		if [ "$mode" = aps ]; then die "no AP-S agent block in LM AP of ${1##*/}"; fi
+		if [ -n "$sect" ]; then die "no $sect agent block in LM AP of ${1##*/}"; fi
 		die "no M7 LM block in ${1##*/}"
 	fi
 	[ -z "$acc" ] || { l=$(printf '%s' "$acc" | tr -s ' '); l=${l% }; [ -z "$l" ] || out+=("$l"); }
@@ -126,13 +132,92 @@ num() {
 	fi
 }
 
+# range <memory line>: its first and last address in decimal (begin= with end= or
+# size=); empty when the range cannot be read.
+range() {
+	local l=$1 b="" e="" s
+	if [[ $l =~ (^|[ ,])begin=([^ ,]+) ]]; then b=$(num "${BASH_REMATCH[2]}"); fi
+	if [[ $l =~ (^|[ ,])end=([^ ,]+) ]]; then
+		e=$(num "${BASH_REMATCH[2]}")
+		if [[ $l =~ (^|[ ,])size= ]]; then e=""; fi
+	elif [[ $l =~ (^|[ ,])size=([^ ,]+) ]] && [ -n "$b" ]; then
+		s=$(num "${BASH_REMATCH[2]}")
+		if [ -n "$s" ] && [ "$s" -gt 0 ]; then e=$((b + s - 1)); fi
+	fi
+	[ -n "$b" ] && [ -n "$e" ] && [ "$e" -ge "$b" ] || return 0
+	echo "$b $e"
+}
+
+# The M7's memory as an OCRAM line could name it, first and last address.
+m7_mem_first=$((0x20380000))
+m7_mem_last=$((0x2047FFFF))
+
+# m7_right <agent> <line>: succeeds when the line of LM "AP" gives that agent
+# ("" before the first one) a right over the M7. A name counts anywhere in the
+# line, because the configuration tool reads every word of it.
+m7_right() {
+	local agent=$1 l=$2 w b e words=()
+	read -ra words <<<"${l//[,:=]/ }"
+	for w in "${words[@]}"; do
+		w=${w#DEV_SM_}
+		case $w in
+		M7MIX | M7P | CPU_M7P | PD_M7 | WDOG5 | MU5_A | MU_ELE5) return 0 ;;
+		OCRAM)
+			read -r b e <<<"$(range "$l")"
+			[ -n "$b" ] || return 0
+			# A key given twice: which one the tool takes is not guessed.
+			[[ ! $l =~ (begin=.*begin=|end=.*end=|size=.*size=) ]] || return 0
+			if [ "$b" -le "$m7_mem_last" ] && [ "$e" -ge "$m7_mem_first" ]; then return 0; fi
+			;;
+		esac
+		if [[ $w =~ ^LMM_0*1$ ]]; then
+			[ "$agent" = AP-NS ] && [[ $l =~ ^LMM_1\ (GET|NOTIFY)$ ]] || return 0
+		fi
+	done
+	return 1
+}
+
+# refused <cfg>: prints each line of LM "AP" that gives the A55 a right over the
+# M7, and fails when there is one. No list is read here.
+refused() {
+	local l acc="" lm=0 agent="" bad=0 bs=$'\\' words=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l%%#*}
+		l=${l//[[:space:]]/ }
+		l=${l%"${l##*[! ]}"}
+		if [[ $l == *"$bs" ]]; then
+			acc+="${l%"$bs"} "
+			continue
+		fi
+		read -ra words <<<"$acc$l"
+		l="${words[*]}"
+		acc=""
+		if [[ $l =~ ^LM[0-9]+\  ]]; then
+			lm=0 agent=""
+			if [[ $l == *'name="AP"'* ]]; then lm=1; fi
+			continue
+		fi
+		[ "$lm" = 1 ] || continue
+		if [[ $l =~ ^SCMI_AGENT[0-9]+\  ]]; then
+			agent=other
+			if [[ $l =~ name=\"([^\"]*)\" ]]; then agent=${BASH_REMATCH[1]}; fi
+			continue
+		fi
+		if m7_right "$agent" "$l"; then
+			echo "grants: REFUSED ${agent:-LM AP}: $l"
+			bad=1
+		fi
+	done < <(cat "$1" && echo)
+	[ "$bad" = 0 ]
+}
+
 # window <cfg> <base> <end>: every DDR grant of the configuration that is not the
 # AP-S agent's (any other agent of LM "AP", such as AP-NS, any other LM, or a
 # line before the first LM) and that overlaps the secure window [base, end]
 # (end inclusive) fails. A DDR line whose range cannot be read fails closed:
 # a grant the check cannot place is never taken as outside the window.
 window() {
-	local cfg=$1 l acc="" lm="" agent="" n=0 bad=0 checked=0 b e s ws we bs=$'\\'
+	local cfg=$1 l acc="" lm="" agent="" n=0 bad=0 checked=0 b e ws we bs=$'\\'
 	[ -r "$cfg" ] && [ -f "$cfg" ] || die "cannot read ${cfg##*/}"
 	ws=$(num "$2")
 	we=$(num "$3")
@@ -166,16 +251,8 @@ window() {
 		# The AP-S agent's own DDR grants are the secure window itself.
 		if [[ $lm == *'name="AP"'* ]] && [[ $agent == *'name="AP-S"'* ]]; then continue; fi
 		checked=$((checked + 1))
-		b="" e=""
-		if [[ $l =~ (^|[ ,])begin=([^ ,]+) ]]; then b=$(num "${BASH_REMATCH[2]}"); fi
-		if [[ $l =~ (^|[ ,])end=([^ ,]+) ]]; then
-			e=$(num "${BASH_REMATCH[2]}")
-			if [[ $l =~ (^|[ ,])size= ]]; then e=""; fi
-		elif [[ $l =~ (^|[ ,])size=([^ ,]+) ]] && [ -n "$b" ]; then
-			s=$(num "${BASH_REMATCH[2]}")
-			if [ -n "$s" ] && [ "$s" -gt 0 ]; then e=$((b + s - 1)); fi
-		fi
-		if [ -z "$b" ] || [ -z "$e" ] || [ "$e" -lt "$b" ]; then
+		read -r b e <<<"$(range "$l")"
+		if [ -z "$b" ]; then
 			echo "window: UNPARSABLE ${cfg##*/}:$n: $l"
 			bad=1
 			continue
@@ -204,21 +281,24 @@ if [ "${1:-}" = "--secure-window" ]; then
 	window "$2" "$3" "$4"
 	exit 0
 fi
-mode=m7
-if [ "${1:-}" = "--ap-s" ]; then
-	mode=aps
-	shift
-fi
+# The A55 agent whose section is read; empty for the M7 LM block.
+sect=""
+case "${1:-}" in
+--ap-s) sect=AP-S ;;
+--ap-ns) sect=AP-NS ;;
+esac
+[ -z "$sect" ] || shift
 if [ "${1:-}" = "--print" ]; then
-	[ $# -eq 2 ] || die "usage: [--ap-s] --print <cfg>"
+	[ $# -eq 2 ] || die "usage: [--ap-s | --ap-ns] --print <cfg>"
 	grants "$2"
 	exit 0
 fi
-[ $# -eq 2 ] || die "usage: sm-grants-check.sh [--ap-s] <patched cfg> <allowlist> | [--ap-s] --print <cfg>"
+[ $# -eq 2 ] || die "usage: sm-grants-check.sh [--ap-s | --ap-ns] <patched cfg> <allowlist> | [--ap-s | --ap-ns] --print <cfg>"
 
 have=$(grants "$1")
 want=$(allow "$2")
 bad=0
+if [ -n "$sect" ]; then refused "$1" || bad=1; fi
 while IFS= read -r l; do
 	[ -n "$l" ] || continue
 	echo "grants: UNLISTED $l"
