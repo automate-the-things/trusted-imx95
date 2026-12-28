@@ -201,7 +201,8 @@ up again with the `rpmb` selection.
 **The event log is on.** `TRUSTED_IMX95_OPTEE_EVENT_LOG` in
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` is the one setting for both sides. With `on`, OP-TEE is
 built with `CFG_CORE_TPM_EVENT_LOG=y`, and the fTPM TA with `CFG_TA_MEASURED_BOOT=y` and a buffer for the whole log.
-`off` builds both without the log. No image has been built with `on`, and it has not run on the board.
+`off` builds both without the log. No image has been built with `on`, and it has not run on the board. Which memory
+holds the log until the TA replays it, and who can write there, is in [measured-boot.md](measured-boot.md#ftpm-ta).
 
 The image states the setting it was built with in `/usr/share/trusted-imx95/ftpm-measured-boot`, mode 0444: one line,
 `ftpm-measured-boot: on` or `ftpm-measured-boot: off`. The TA's recipe writes it and `trusted-imx95-tee-nv` installs it.
@@ -212,8 +213,9 @@ the build, not a measurement.
 
 `make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb] [FTPM_MEASURED_BOOT=off|on]`
 (`scripts/ftpm-capture-check.py`, [cli.md](cli.md#ftpm-capture-check)) checks, on the host, text and files captured on
-the board from read-only tpm2-tools commands. It talks to no TPM and no board. An image built with the event log on is
-checked with `FTPM_MEASURED_BOOT=on`; the default, `off`, is for an image without it. `<dir>` holds:
+the board from read-only tpm2-tools commands. It talks to no TPM and no board. The image
+recipes now build with the event log on, so the caller must state `FTPM_MEASURED_BOOT=on` for a capture of a current
+image; the default, `off`, is for an image without the log. `<dir>` holds:
 
 | File | Command on the board |
 |---|---|

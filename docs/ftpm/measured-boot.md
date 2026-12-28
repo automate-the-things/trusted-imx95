@@ -274,6 +274,16 @@ nothing: the buffer is 1024 bytes by default (`sub.mk:102`), OP-TEE refuses one 
 `core/kernel/tpm.c:118-121`), and the TA goes on without the log (`fTPM.c:235`). The TA has no event of its own: it is
 named as covered by OP-TEE's measurement.
 
+**The log until its replay.** The replay is late: it runs when the TA instance first starts, with the NV on REE FS when
+Linux first opens the TA ([plan 761](../plans/761.md#risks)). Until then the log SPL wrote stays in the secure window
+([address](#the-build-time-address-of-the-log)). In the pinned System Manager configuration only the secure A55 agent
+(AP-S) has a DDR grant there (`system-manager/ap-s-grants.txt:59`). Two build checks hold this: `scripts/sm-build.sh`
+refuses a DDR grant of any other agent that overlaps the window (`:200-201`), and `scripts/secure-world-build.sh`
+refuses a log address outside the window or over BL31 or BL32 (`:390-397`). The grant does not protect the log from the
+secure world's own software: it is read, write and execute (`system-manager/ap-s-grants.txt:12`), and BL31 and OP-TEE,
+which the log measures, lie in the same grant (`:57`). This describes the configuration; it has not been shown on a
+board.
+
 ## U-Boot proper
 
 **Finding:** uboot-imx `bb41975`'s `imx95_19x19_frdm_pro_defconfig` sets no
