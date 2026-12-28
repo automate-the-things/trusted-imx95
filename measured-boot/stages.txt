@@ -15,14 +15,15 @@
 # match, and the check stays UNKNOWN. A cell that does not apply holds a dash.
 # The stages are those of the table in docs/measured-boot-chain/README.md.
 # Read by scripts/measured-boot-check.py.
-enclave-firmware|named|-|-|the ROM and the enclave authenticate the first container and write no event log; covered by the enclave's signed report|Boot ROM and enclave
-system-manager|named|-|-|loaded by the ROM and enclave flow; covered by the enclave's signed report|System Manager
-cortex-m7|named|-|-|in the first container, loaded by the ROM and enclave flow; covered by the enclave's signed report|Cortex-M7 image
+enclave-firmware|named|-|-|the ROM and the enclave authenticate the first container and write no event log; that the enclave's signed report covers it is unconfirmed|Boot ROM and enclave
+oei|named|-|-|runs before SPL, and no earlier stage in this tree measures it; the enclave authenticates it in the first container; that the enclave's signed report covers it is unconfirmed|OEI
+system-manager|named|-|-|loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed|System Manager
+cortex-m7|named|-|-|in the first container, loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed|Cortex-M7 image
 u-boot-spl|named|-|-|loaded by the ROM and enclave flow, and no earlier stage in this tree measures it|U-Boot SPL
-bl31|event|unset|unset|unset|TF-A BL31
-op-tee|event|unset|unset|unset|OP-TEE OS and early TAs
+bl31|event|0|0x00000001|SECURE_RT_EL3|TF-A BL31
+op-tee|event|0|0x00000001|SECURE_RT_EL1_OPTEE|OP-TEE OS and early TAs
 ftpm-ta|event|unset|unset|unset|fTPM TA
-u-boot|event|unset|unset|unset|U-Boot proper
+u-boot|event|0|0x00000001|BL_33|U-Boot proper
 kernel|event|unset|unset|unset|Linux kernel and initramfs
 command-line|event|unset|unset|unset|Linux kernel and initramfs
 initrd|event|unset|unset|unset|Linux kernel and initramfs

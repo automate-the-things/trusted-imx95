@@ -43,7 +43,7 @@ run env MB_CAPTURE="$good" MB_STAGES="$good/stages.txt" make -s -C "$ROOT" measu
 accepted "make measured-boot-check: MB_CAPTURE and MB_STAGES from the environment"
 run env -u MB_STAGES make -s -C "$ROOT" measured-boot-check MB_CAPTURE="$good"
 check "make measured-boot-check: the repository's list has unset stages and is UNKNOWN" nonzero \
-	"PASS log-replay:" "UNKNOWN stage-events: stages.txt does not say yet which event measures: bl31,"
+	"PASS log-replay:" "UNKNOWN stage-events: stages.txt does not say yet which event measures: ftpm-ta,"
 
 run env -u MB_STAGES make -s -C "$ROOT" measured-boot-check MB_CAPTURE=gaps
 check "make measured-boot-check: a capture named gaps is a directory, not the sub-command" 2 "gaps is not a directory"
