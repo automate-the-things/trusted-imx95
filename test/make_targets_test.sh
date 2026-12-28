@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# test/make_targets_test.sh: make clean, ci, all and coverage-report. clean and
-# coverage-report run in scratch repositories only; ci and all are dry runs.
+# test/make_targets_test.sh: make clean, ci, all, coverage-report and the paths of
+# the sm-console targets. ci and all are dry runs; the others run in scratch
+# repositories only, the sm-console targets with stand-in scripts.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -167,5 +168,38 @@ check "coverage: the same tree still fails the threshold" nonzero \
 echo 'exit 1' >>"$t/test/one_test.sh"
 run make -s --no-print-directory -C "$t" coverage-report
 check "coverage-report: a failing test fails it" nonzero "test/one_test.sh failed"
+
+# --- the paths of the sm-console targets ----------------------------------------
+
+t="$TMP_ROOT/console"
+mkdir -p "$t/scripts"
+cp "$ROOT/Makefile" "$t/"
+cp "$ROOT/scripts/tool-pins.sh" "$t/scripts/"
+# The stand-ins open nothing: they print the paths they are given.
+printf '%s\n' 'import sys' 'print("\n".join(sys.argv[1:]))' >"$t/scripts/sm-console-check.py"
+cat >"$t/scripts/sm-console-capture.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$SM_CONSOLE_DEV" "$SM_AP_CONSOLE_DEV" "$SM_CONSOLE_CAPTURE"
+EOF
+chmod +x "$t/scripts/sm-console-capture.sh"
+console=(env -u MAKEFLAGS -u MAKELEVEL SM_CONSOLE_STEP=b2 SM_CONSOLE_ROUTE=ram SM_CONSOLE_SECONDS=1 SM_CONSOLE_CAPTURE=/unit/capture
+	SM_CONSOLE_DEV=/unit/sm SM_AP_CONSOLE_DEV=/unit/ap)
+# The dollar sign must reach make as it is.
+dollar='$'
+for target in "sm-console-check SM_CONSOLE_CAPTURE SM_CONSOLE_IMAGE_OUT SM_CONSOLE_PROOF SM_CONSOLE_TRANSCRIPT SM_CONSOLE_CONFIG" \
+	"sm-console-capture SM_CONSOLE_DEV SM_AP_CONSOLE_DEV SM_CONSOLE_CAPTURE"; do
+	read -r -a names <<<"$target"
+	for name in "${names[@]:1}"; do
+		value="/unit/$dollar(shell touch $t/ran)$dollar{HOME}x"
+		run "${console[@]}" make -s --no-print-directory -C "$t" "${names[0]}" "$name=$value"
+		check "${names[0]}: a command-line $name with a dollar sign is refused" 2 \
+			"a command-line $name holding a dollar sign is refused"
+		run "${console[@]}" "$name=$value" make -s --no-print-directory -C "$t" "${names[0]}"
+		check "${names[0]}: $name from the environment stays literal" 0 "$value"
+		run "${console[@]}" make -s --no-print-directory -C "$t" "${names[0]}" "$name=/unit/plain"
+		check "${names[0]}: a plain command-line $name is passed on" 0 "/unit/plain"
+	done
+done
+if [ -e "$t/ran" ]; then fail "no value of a path is run"; else pass "no value of a path is run"; fi
 
 finish
