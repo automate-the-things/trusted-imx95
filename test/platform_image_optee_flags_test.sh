@@ -257,5 +257,9 @@ expect "event log on: optee-os refuses a TA built without measured boot" conf_re
 deploy none
 expect "optee-os refuses a TA that deployed no measured-boot statement" conf_refused good \
 	"optee-ftpm deployed no measured-boot statement"
+deploy empty
+: >"${ck_deploy:?}/optee-ftpm/ftpm-measured-boot"
+expect "optee-os refuses a TA whose measured-boot statement is empty" conf_refused good \
+	"<empty>, but OP-TEE is built with $ev=on"
 
 finish
