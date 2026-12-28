@@ -20,11 +20,12 @@ inherit systemd
 
 RDEPENDS:${PN} = "optee-client"
 
-# The fTPM NV protection level, one line, comes from optee-ftpm's deploy: the TA
-# build states the level of the selection it was built with (docs/ftpm/README.md,
-# "NV storage"). This recipe sets no selector of its own. The file is a statement
-# of the build's selection; it observes nothing at run time. It comes from a
-# machine's deploy directory, so the package is the machine's.
+# The fTPM NV protection level and the measured-boot setting, one line each, come
+# from optee-ftpm's deploy: the TA build states the selections it was built with
+# (docs/ftpm/README.md, "NV storage" and "Measured boot"). This recipe sets no
+# selector of its own. The files are statements of the build's selections; they
+# observe nothing at run time. They come from a machine's deploy directory, so
+# the package is the machine's.
 do_install[depends] += "optee-ftpm:do_deploy"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 
@@ -54,7 +55,10 @@ do_install() {
     [ -f ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ] || bbfatal "${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level: optee-ftpm deployed no NV protection level"
     install -d ${D}${datadir}/trusted-imx95
     install -m 0444 ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv-level ${D}${datadir}/trusted-imx95/ftpm-nv-level
+    # Whether the image's TA replays the event log of the boot, read-only.
+    [ -f ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-measured-boot ] || bbfatal "${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-measured-boot: optee-ftpm deployed no measured-boot statement"
+    install -m 0444 ${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-measured-boot ${D}${datadir}/trusted-imx95/ftpm-measured-boot
 }
 
-FILES:${PN} += "${datadir}/trusted-imx95/ftpm-nv-level"
+FILES:${PN} += "${datadir}/trusted-imx95/ftpm-nv-level ${datadir}/trusted-imx95/ftpm-measured-boot"
 FILES:${PN} += "/data ${sbindir}/tee-data-mount ${systemd_system_unitdir} ${sysconfdir}/systemd/system ${sysconfdir}/default"

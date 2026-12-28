@@ -54,14 +54,22 @@ TRUSTED_IMX95_OPTEE_HARDENING = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG
 EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_HARDENING}"
 # The measured-boot event log at a build-time address, off or on, set here only.
 # On builds OP-TEE without device-tree support; off adds no flag.
-TRUSTED_IMX95_OPTEE_EVENT_LOG = "off"
+TRUSTED_IMX95_OPTEE_EVENT_LOG = "on"
 TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[off] = ""
 TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on] = "CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000"
-EXTRA_OEMAKE += "${@bb.fatal('TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not %s' % d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) if d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) is None else d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG'))}"
+# The fTPM TA's flags of the same selection, used by optee-ftpm_4.10.0.bb. The TA
+# copies the whole log into its buffer, whose size in bytes is therefore at
+# least CFG_TPM_MAX_LOG_SIZE; the TA's default is 1024.
+TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[off] = ""
+TRUSTED_IMX95_FTPM_EVENT_LOG_FLAGS[on] = "CFG_TA_MEASURED_BOOT=y CFG_TA_EVENT_LOG_SIZE=4096"
+TRUSTED_IMX95_OPTEE_EVENT_LOG_CONF = "${@bb.fatal('TRUSTED_IMX95_OPTEE_EVENT_LOG must be off or on, not %s' % d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) if d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG')) is None else d.getVarFlag('TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS', d.getVar('TRUSTED_IMX95_OPTEE_EVENT_LOG'))}"
+EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_EVENT_LOG_CONF}"
 # The production gate: the conf.mk OP-TEE generated in ${B}, after its platform
-# and upstream defaults, must show each of these and each word of the NV
-# selection's TRUSTED_IMX95_OPTEE_NV_CONF, or the build stops. A pin or
-# platform default that turns one back on cannot reach the image.
+# and upstream defaults, must show each of these, each word of the NV
+# selection's TRUSTED_IMX95_OPTEE_NV_CONF and each setting of the selected
+# event-log set, or the build stops. A pin or platform default that turns one
+# back on cannot reach the image. optee-os also refuses a TA deployed for the
+# other event-log selection.
 TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 trusted_imx95_optee_conf_check() {
 	conf="${B}/conf.mk"
@@ -76,5 +84,18 @@ trusted_imx95_optee_conf_check() {
 		v=$(sed -n "s/^$name=//p" "$conf" | tail -n 1)
 		[ "$name=$v" = "$want" ] || bbfatal "$conf: $name=${v:-<unset>}, the ${TRUSTED_IMX95_FTPM_NV} NV storage needs $want"
 	done
+	event_log="${TRUSTED_IMX95_OPTEE_EVENT_LOG_CONF}"
+	for want in $event_log; do
+		name="${want%%=*}"
+		v=$(sed -n "s/^$name=//p" "$conf" | tail -n 1)
+		[ "$name=$v" = "$want" ] || bbfatal "$conf: $name=${v:-<unset>}, the event log needs $want"
+	done
+	if [ "${PN}" = optee-os ]; then
+		f="${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-measured-boot"
+		[ -f "$f" ] || bbfatal "$f: optee-ftpm deployed no measured-boot statement"
+		ta=
+		read -r ta <"$f" || true
+		[ "$ta" = "ftpm-measured-boot: ${TRUSTED_IMX95_OPTEE_EVENT_LOG}" ] || bbfatal "$f: ${ta:-<empty>}, but OP-TEE is built with TRUSTED_IMX95_OPTEE_EVENT_LOG=${TRUSTED_IMX95_OPTEE_EVENT_LOG}: one value must reach both recipes"
+	fi
 }
 do_compile[postfuncs] += "trusted_imx95_optee_conf_check"
