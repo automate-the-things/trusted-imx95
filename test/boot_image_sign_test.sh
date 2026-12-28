@@ -112,9 +112,11 @@ done <"$lock"
 	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
 for f in m7.bin sm.bin bl31.bin tee.bin; do rnd 4096 "$fx/$f"; done
-printf 'm7_repo=https://example.invalid/trusted-firmware\nm7_commit=1111111111111111111111111111111111111111\n' >>"$lock"
-echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)" >>"$lock"
-echo "ele_container_sha256=$(sha256sum "$fx/ele.bin" | cut -d' ' -f1)" >>"$lock"
+{
+	printf 'm7_repo=https://example.invalid/trusted-firmware\nm7_commit=1111111111111111111111111111111111111111\n'
+	echo "m7_sha256=$(sha256sum "$fx/m7.bin" | cut -d' ' -f1)"
+	echo "ele_container_sha256=$(sha256sum "$fx/ele.bin" | cut -d' ' -f1)"
+} >>"$lock"
 real=(--platform-image "$pi" --m7 "$fx/m7.bin" --ele "$fx/ele.bin" --accept-ele-licence
 	--system-manager "$fx/sm.bin" --bl31 "$fx/bl31.bin" --tee "$fx/tee.bin" --lock "$lock")
 run "$ROOT/scripts/boot-image-inputs.sh" --check --require-real "${real[@]}"
