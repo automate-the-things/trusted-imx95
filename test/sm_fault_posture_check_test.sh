@@ -237,6 +237,10 @@ check "an included macro is expanded" 0 \
 cfg include-missing sys_reset 'include inc/missing.cfg' yes "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/include-missing.cfg"
 check "a missing include exits 2" 2 "inc/missing.cfg"
+mkfifo "$TMP_ROOT/inc/pipe.cfg"
+cfg include-pipe sys_reset 'include inc/pipe.cfg' yes "$AP_WDOGS"
+run timeout 20 python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/include-pipe.cfg"
+check "an include that is a pipe exits 2 at once" 2 "inc/pipe.cfg: not a regular file"
 # a macro whose head is a fault name hides a second FAULT_WDOG3 line.
 cfg macro-head sys_reset '' yes "$AP_WDOGS
 APWD:               FAULT_WDOG3
