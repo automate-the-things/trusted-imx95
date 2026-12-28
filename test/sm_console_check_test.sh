@@ -612,6 +612,21 @@ except m.Unknown as err:
 check "the LM reading of a configuration that includes a pipe" 0 "UNKNOWN --config cannot be read: " "not a regular file"
 config_case $'NPU OWNER\n' ''
 reference "a configuration with another power-domain owner" "sm-pd-map-check.sh exit 1"
+# Another output directory, whose map and board file give the NPU to another owner.
+OTHER_UNIT=$T/build-b/tree-1/configs/other/mx95frdm-pro.cfg
+mkdir -p "${OTHER_UNIT%/*}"
+cp -R "$MAP" "$T/build-b/"
+edit "$T/build-b/pd-map/power-domains.txt" 'NPU PD_NPU on NPU R0:func - AP-NS ' 'NPU PD_NPU on NPU R0:func - SM '
+cp "$UNIT" "$OTHER_UNIT"
+edit "$OTHER_UNIT" $'NPU OWNER\n' ''
+monitor --transcript "$T/typed.log" --config "$OTHER_UNIT"
+unknown "a build in another output directory is judged by its own map" "PASS b2-reference: " "PASS b2-lm-list: "
+cp "$UNIT" "$OTHER_UNIT"
+monitor --transcript "$T/typed.log" --config "$OTHER_UNIT"
+reference "a board file that only the map of the default build fits" "sm-pd-map-check.sh exit 1"
+cp "$UNIT" "$T/alone.cfg"
+monitor --transcript "$T/typed.log" --config "$T/alone.cfg"
+reference "a board file outside a build" "so no map belongs to it"
 monitor --transcript "$T/typed.log"
 reference "no --config" "UNKNOWN b2-reference: no --config" "PASS b2-commands: "
 monitor --transcript "$T/typed.log" --config "$T"

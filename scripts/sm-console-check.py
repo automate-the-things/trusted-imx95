@@ -37,7 +37,9 @@ POSTURE_CHECK = SCRIPTS / "sm-fault-posture-check.py"
 PD_MAP_CHECK = SCRIPTS / "sm-pd-map-check.sh"
 SM_LOCK = SCRIPTS.parent / "system-manager" / "sm.lock"
 MONITOR_LIST = SCRIPTS.parent / "system-manager" / "monitor-readonly-commands.txt"
-PD_MAP = SCRIPTS.parent / "out" / "system-manager" / "pd-map" / "power-domains.txt"
+# scripts/sm-build.sh writes tree-<n>/ and the map copy side by side in its output directory.
+BUILD_TREE = re.compile(r"tree-[0-9]+")
+PD_MAP = Path("pd-map", "power-domains.txt")
 CHILD_SECONDS = 120
 
 STEPS = ("b1", "b2", "b4-wdog", "b4-lockup", "b6")
@@ -378,13 +380,22 @@ def run_reference(script, *command):
         raise Unknown(f"scripts/{script.name} exit {done.returncode} on --config")
 
 
+def build_map(path):
+    """The power-domain map of the build whose tree holds the file."""
+    tree = next((parent for parent in path.resolve().parents if BUILD_TREE.fullmatch(parent.name)), None)
+    if not tree:
+        raise Unknown("--config is not in a tree-<n> directory of a `make system-manager` build, so no map belongs to it")
+    found = tree.parent / PD_MAP
+    if not found.is_file():
+        raise Unknown(f"the build of --config has no {PD_MAP}: `make system-manager` writes it")
+    return found
+
+
 def check_reference(config):
     path = config_path(config)
     run_reference(POSTURE_CHECK, sys.executable, "-I", "-B", str(POSTURE_CHECK), "--strict",
                   "--lock", str(SM_LOCK), str(path))
-    if not PD_MAP.is_file():
-        raise Unknown("no out/system-manager/pd-map/power-domains.txt: `make system-manager` writes it")
-    run_reference(PD_MAP_CHECK, str(PD_MAP_CHECK), str(PD_MAP), str(path))
+    run_reference(PD_MAP_CHECK, str(PD_MAP_CHECK), str(build_map(path)), str(path))
     return "PASS", f"scripts/{POSTURE_CHECK.name} --strict and scripts/{PD_MAP_CHECK.name} pass on --config"
 
 
