@@ -734,6 +734,12 @@ status) printf '%s' "${FAKE_STATUS:-}" ;;
 esac
 EOF
 for tool in go gcc pkg-config; do printf '#!/bin/sh\nexit 0\n' >"$smk/bin/$tool"; done
+# Stand-in sync, alone in a directory for the runs without the other stubs: the
+# provisioning step runs on this host, whose disks it must not flush.
+mkdir -p "$scratch/syncbin"
+printf '#!/bin/sh\necho sync >>"%s"\nexit 0\n' "$scratch/sync.log" >"$scratch/syncbin/sync"
+chmod +x "$scratch/syncbin/sync"
+cp "$scratch/syncbin/sync" "$smk/bin/sync"
 cat >"$sx/files/xkmsd-build.sh" <<'EOF'
 #!/bin/sh
 if [ "${FAKE_BUILD:-}" = fail ]; then echo "stub: build failed" >&2; exit 1; fi
@@ -790,6 +796,7 @@ smoke_run() {
 if [ "$(id -u)" = 0 ]; then
 	fail "the smoke script runs under stubs" "run as a non-root user: the script refuses root"
 else
+	: >"$scratch/sync.log"
 	smoke_run clean
 	check "smoke: a stubbed clean build-and-start passes" 0 "xkmsd-smoke: all passed" \
 		"ok   xkmsd reaches its ready state" \
@@ -798,6 +805,11 @@ else
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
+	if [ -s "$scratch/sync.log" ]; then
+		pass "smoke: the provisioning step flushes the new state to disk"
+	else
+		fail "smoke: the provisioning step flushes the new state to disk" "sync was not called"
+	fi
 	# SIGTERM (go-xkms v0.67.0-alpha): a sealed node exits 0 with the exact
 	# sealed-wait line, an unsealed one exits 0 with 'Server shutdown
 	# complete'; anything else fails. A failed stop must not hide the two
@@ -1081,7 +1093,7 @@ else
 		printf '%s\n' '#!/usr/bin/env bash' 'echo "stub-burnin: ${0##*/} $* | $XKMS_CTL_ARGS"' >"$scratch/nfburnin/$s"
 	done
 	nf_run() {
-		run env XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" XKMSD_NETFACE_BURNIN="$scratch/nfburnin" \
+		run env PATH="$scratch/syncbin:$PATH" XKMSD_NETFACE_BIN_DIR="$scratch/nfbin" XKMSD_NETFACE_BURNIN="$scratch/nfburnin" \
 			XKMSD_NETFACE_ISOLATE=env XKMSD_NETFACE_UNSEAL_WAIT=5 \
 			XKMSD_NETFACE_REST_PORT="$(free_port)" XKMSD_NETFACE_GRPC_PORT="$(free_port)" "$@" \
 			bash "${NF_TREE:-$smk}/scripts/platform-image-xkmsd-netface.sh"
@@ -1324,7 +1336,7 @@ prov_run() {
 	local d=$1
 	shift
 	mkdir -p "$d/state"
-	env PROV_LOG="$d/log" "$@" sh "$ROOT/$provision_rel" "$pv/xkmsd" /dev/null "$d/state" >"$d/out" 2>&1
+	env PATH="$scratch/syncbin:$PATH" PROV_LOG="$d/log" "$@" sh "$ROOT/$provision_rel" "$pv/xkmsd" /dev/null "$d/state" >"$d/out" 2>&1
 }
 prov_inits() { [ -f "$1/log" ] && wc -l <"$1/log" | tr -d ' ' || echo 0; }
 prov_done() { # DIR: the three files are there and no pending mark is left
