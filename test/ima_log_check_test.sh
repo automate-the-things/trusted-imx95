@@ -151,7 +151,8 @@ done
 # template data is each field as a u32 length then its bytes
 # (ima_template_lib.c): ima-ng is d-ng|n-ng, ima-sig d-ng|n-ng|sig; d-ng is
 # "<algo>:" NUL then the digest; n-ng the path then NUL, a space written as
-# "_"; sig the signature, empty when the file has none. The template digests
+# "_"; sig the file's IMA signature, else its portable EVM signature, else
+# empty. The template digests
 # and PCR 10 are worked out here with sha1sum.
 hexbin() { local h=$1 i; for ((i = 0; i < ${#h}; i += 2)); do printf '%b' "\\x${h:i:2}"; done; }
 sha1hex() { hexbin "$1" | sha1sum | cut -c1-40; }

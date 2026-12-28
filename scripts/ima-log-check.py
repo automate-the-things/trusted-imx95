@@ -21,8 +21,8 @@ The list layout: each entry is the PCR index (u32), the template digest, the
 template name (u32 length, then the name) and the template data (u32 length,
 then the data). The data is a run of fields, each a u32 length then the
 bytes: ima-ng is d-ng|n-ng, ima-sig is d-ng|n-ng|sig. d-ng is `<algo>:` NUL
-then the file digest, n-ng is the path then NUL, sig is the file signature
-(empty when the file has none). The kernel writes a space in a path as `_`,
+then the file digest, n-ng is the path then NUL, sig is the file's IMA
+signature, else its portable EVM signature, else empty. The kernel writes a space in a path as `_`,
 so a manifest path is compared in that form. The template digest is the bank's hash of the template data. Integers
 are little-endian, as on the board. The legacy binary file carries SHA-1
 template digests; newer kernels add per-bank files (`..._sha256`), so the
