@@ -46,8 +46,8 @@ touch "$T/used/scripts/__pycache__/unit.pyc" "$T/used/scripts/ahab/__pycache__/u
 scripts_copy "$T/fresh" "$T/used"
 CACHES=$(find "$T/fresh" -name __pycache__)
 if [ -z "$CACHES" ]; then pass "a copy of a used clone holds no byte code"; else fail "a copy of a used clone holds no byte code" "$CACHES"; fi
-expect "the used clone keeps its own" [ -e "$T/used/scripts/__pycache__/unit.pyc" ] &&
-	expect "the used clone keeps its nested one" [ -e "$T/used/scripts/ahab/__pycache__/unit.pyc" ]
+expect "the used clone keeps its own" [ -e "$T/used/scripts/__pycache__/unit.pyc" ]
+expect "the used clone keeps its nested one" [ -e "$T/used/scripts/ahab/__pycache__/unit.pyc" ]
 rm -rf "${T:?}/used" "${T:?}/fresh"
 
 # The rules are tested on a copy with made-up tables: they do not depend on
