@@ -382,8 +382,18 @@ for b in xkmsd xkmsctl; do
 			-ldflags "$ldflags" -o "$out/$b" "./cmd/$b"
 	)
 done
-embeds=0
-if grep -qaF -- "$uititle" "$out/xkmsd"; then embeds=1; fi
+# grep answers 0 for a match and 1 for none; any other status proves neither.
+scan=0
+grep -qaF -- "$uititle" "$out/xkmsd" || scan=$?
+case $scan in
+0) embeds=1 ;;
+1) embeds=0 ;;
+*)
+	echo "xkmsd-build: refusing: the scan of the built xkmsd for the console ($uititle) failed (grep exit $scan)" >&2
+	rm -f "${out:?}/xkmsd" "${out:?}/xkmsctl" "${out:?}/manifest.txt"
+	exit 1
+	;;
+esac
 if [ "$embeds" != "$ui" ]; then
 	if [ "$ui" = 1 ]; then
 		echo "xkmsd-build: refusing: tags include webui but the built xkmsd does not embed web/dist (no $uititle in the binary)" >&2

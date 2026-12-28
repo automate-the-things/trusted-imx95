@@ -339,6 +339,21 @@ rm -f "$gobin/embed"
 ok "headless: a binary that embeds the console is refused" [ "$RC" != 0 ]
 ok "headless: and the console is named" out_has "$tmp/bld-hle.log" "tags do not include webui but the built xkmsd embeds web/dist (<title>xKMS Test Console</title>"
 ok "headless: and no binary is left" [ ! -e "$tmp/bld-hle/$gxc/xkmsd" ]
+# a grep that cannot read the built xkmsd: the console is neither present nor absent
+realgrep=$(command -v grep)
+cat >"$gobin/grep" <<EOF
+#!/bin/bash
+for a; do case \$a in */xkmsd) exit 2 ;; esac; done
+exec "$realgrep" "\$@"
+EOF
+chmod +x "$gobin/grep"
+BLD "$tmp/bld-hls.log" "$tmp/bld-hls" "$pin" XKMSD_TAGS="$core"
+rm -f "${gobin:?}/grep"
+ok "headless: a console scan that fails refuses the build" [ "$RC" != 0 ]
+ok "headless: and the failed scan is named" out_has "$tmp/bld-hls.log" "the scan of the built xkmsd for the console (<title>xKMS Test Console</title>) failed (grep exit 2)"
+for f in xkmsd xkmsctl manifest.txt; do
+	ok "headless: a failed scan leaves no $f" [ ! -e "$tmp/bld-hls/$gxc/$f" ]
+done
 RP "$tmp/rp-hl.log" "$tmp/rp-hl" "$pin" XKMSD_TAGS="$core"
 ok "headless: --repro passes" [ "$RC" = 0 ]
 ok "headless: --repro writes ui: none in both manifests" test "$(grep -cx 'ui: none' "$tmp/rp-hl/repro-1/$gxc/manifest.txt")$(grep -cx 'ui: none' "$tmp/rp-hl/repro-2/$gxc/manifest.txt")" = 11
