@@ -17,7 +17,7 @@ The grammar below comes from linux-imx tag lf-6.18.37-2.1.0, commit
 Only keyword, value, template, algorithm and config symbol names are taken
 from those files.
 
-Output lines are "PASS|FAIL|INFO <check> <line>: <detail>"; the last line is
+Output lines are "FAIL|INFO <check> <line>: <detail>"; the last line is
 "SUMMARY ima-policy-check: PASS|FAIL". Exit 0 on pass, 1 on any FAIL, 2 on a
 usage error or a file it cannot read.
 """

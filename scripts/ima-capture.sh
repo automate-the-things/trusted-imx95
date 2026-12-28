@@ -81,7 +81,7 @@ grab() {
 }
 
 # pcr BANK BYTES: PCR 10 of BANK as one line of lowercase hex, from the TPM's
-# sysfs PCR file, else from tpm2_pcrread (the debug image); returns 1 when
+# sysfs PCR file, else from tpm2_pcrread (in both images); returns 1 when
 # neither answers with BYTES bytes of hex.
 pcr() {
 	local out line v=''

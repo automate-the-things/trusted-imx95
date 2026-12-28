@@ -11,9 +11,9 @@ out=${SM_OUT:-out/system-manager}
 
 make system-manager
 
-gcc=$(find "$out" -type f -name arm-none-eabi-gcc | head -n 1)
+gcc=$(find "$out" -type f -name arm-none-eabi-gcc | sed -n 1p)
 [ -n "$gcc" ] || { echo "sm-toolchain-check: no arm-none-eabi-gcc under $out" >&2; exit 1; }
-"$gcc" --version | head -n 1
+"$gcc" --version | sed -n 1p
 
 bin="$out/m33_image.bin"
 [ -s "$bin" ] || { echo "sm-toolchain-check: $bin is missing or empty" >&2; exit 1; }
@@ -26,7 +26,7 @@ scripts/sm-perf-placement-check.sh "$out/tree-1"
 
 # The linked System Manager ELF must be an ARM ELF: the magic, then e_machine
 # 0x28 (EM_ARM) at offset 18.
-elf=$(find "$out/tree-1/build" -type f -name '*.elf' | head -n 1)
+elf=$(find "$out/tree-1/build" -type f -name '*.elf' | sed -n 1p)
 [ -n "$elf" ] || { echo "sm-toolchain-check: no linked .elf under $out/tree-1/build" >&2; exit 1; }
 magic=$(od -An -tx1 -N4 "$elf" | tr -d ' \n')
 machine=$(od -An -tx1 -j18 -N1 "$elf" | tr -d ' \n')

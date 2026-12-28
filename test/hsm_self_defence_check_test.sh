@@ -205,6 +205,34 @@ printf '#!/bin/sh\ncc -o /tmp/q hsm-self-defence/a55/quarantine.c\n' >"$b/script
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: an unrelated script that compiles an A55 source fails" 1 "$MSG" "named by scripts/pack.sh"
 
+b=$(fixture pycache)
+mkdir -p "$b/scripts/lib/__pycache__"
+printf 'build:\n\t@true\n' >"$b/Makefile"
+printf '/clone/hsm-self-defence/a55/quarantine.c\n' >"$b/scripts/lib/__pycache__/x.cpython-312.pyc"
+cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/__pycache__/x.cpython-312.opt-1.pyc"
+echo 'print(1)' >"$b/scripts/lib/x.py"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: the byte-code of a script passes with the name of an A55 source in it" 0
+rm "$b/scripts/lib/x.py"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a byte-code file with no script beside __pycache__ fails" 1 "$MSG" \
+	"scripts/lib/__pycache__/x.cpython-312.pyc"
+echo 'print(1)' >"$b/scripts/lib/x.py"
+for f in build.sh cc-a55.mk x.py x.sh.pyc.sh; do
+	cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/__pycache__/$f"
+	run python3 "$CHECK" "$b"
+	check "hsm-self-defence-check: $f in __pycache__ that names an A55 source fails" 1 "$MSG" \
+		"named by scripts/lib/__pycache__/$f"
+	rm "$b/scripts/lib/__pycache__/$f"
+done
+cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/x.cpython-312.pyc"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a byte-code file outside __pycache__ fails" 1 "$MSG" "named by scripts/lib/x.cpython-312.pyc"
+rm "$b/scripts/lib/x.cpython-312.pyc"
+cp "$b/scripts/lib/__pycache__/x.cpython-312.pyc" "$b/scripts/lib/x.py"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a script with the content of that byte-code file fails" 1 "$MSG" "named by scripts/lib/x.py"
+
 b=$(fixture bbappend)
 mkdir -p "$b/platform-image/meta/recipes"
 printf 'SRC_URI += "file://hsm-self-defence/a55/tamper_event.c"\n' >"$b/platform-image/meta/recipes/x.bbappend"
