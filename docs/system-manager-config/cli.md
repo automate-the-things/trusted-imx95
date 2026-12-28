@@ -66,6 +66,9 @@ Runs `scripts/sm-console-check.py` on the host; it opens no device.
 | `SM_CONSOLE_TRANSCRIPT` | not passed on | `--transcript` |
 | `SM_CONSOLE_CONFIG` | not passed on | `--config` |
 
+A path given after `make`, on its command line, must not hold a dollar sign: it is refused, because Make would expand it.
+Set it in the environment instead. The same holds for the paths of `make sm-console-capture`.
+
 `make` exits 2 for every verdict but `PASS`, and for a usage error. The `SUMMARY` line tells them apart.
 
 ## The build
@@ -192,7 +195,7 @@ The output has a title line, one line for each item and a `SUMMARY` line. The it
 [fault-posture.md](fault-posture.md).
 
 Exit codes: 0 without `--strict`, whatever the items say, or with `--strict` when every item is closed; 1 with
-`--strict` when an item is OPEN or UNKNOWN; 2 for wrong usage, an unreadable file, a missing include, a
+`--strict` when an item is OPEN or UNKNOWN; 2 for wrong usage, an unreadable file, a missing include, a file or include that is not a regular file, a
 macro it cannot follow or a file with no `LM` line.
 
 ```sh
@@ -364,7 +367,7 @@ byte to a console, reads no fuse and writes no file. It has judged no capture of
 | `--image-out` | none | The image build's output directory. Step `b1` needs it; the other steps do not read it |
 | `--proof` | none | A capture directory of step `b2`. Step `b6` needs it; the other steps do not read it |
 | `--transcript` | none | The log of the terminal program in which a person typed the monitor commands. Step `b2` needs it; the other steps do not read it |
-| `--config` | none | The patched board file of a `make system-manager` build. Step `b2` needs it, and `out/system-manager/pd-map/` of that build; the other steps do not read it |
+| `--config` | none | The patched board file of a `make system-manager` build. Step `b2` needs it in the `tree-<n>` directory of the build, with the `pd-map/` directory beside that tree; the other steps do not read it |
 
 It prints one line per check, `PASS`, `FAIL` or `UNKNOWN`, the check's name and a detail. `PASS` needs evidence that is
 in the record; a check that could not be made is `UNKNOWN`. A log is clean when it holds only tab, line feed, carriage
@@ -379,9 +382,9 @@ return, escape and the bytes 0x20 to 0x7e.
 | `b1-linux` | `b1` | `scripts/platform-image-bootlog-check.py` passes on the last boot for the capture's route, and the log is clean | It fails |
 | `b1-ele-error`, `b1-v2x-error` | `b1` | No line names the component with an error word, and the log is clean | Such a line is in the last boot, or in a log with one boot or none |
 | `b2-monitor` | `b2` | The System Manager log of the capture holds a monitor string | never |
-| `b2-reference` | `b2` | `scripts/sm-fault-posture-check.py --strict` with `system-manager/sm.lock`, and `scripts/sm-pd-map-check.sh` with the map copy in `out/system-manager/pd-map/`, both exit 0 on `--config`. Otherwise the three lines after `b2-commands` are `UNKNOWN` | never |
-| `b2-commands` | `b2` | Every command line of the transcript is, byte for byte, a command of `system-manager/monitor-readonly-commands.txt`, and the transcript is clean and holds no escape | A command that is never listed is typed: one that ends in `.w`, or `clock.reset`, `ctrl.action`, `ctrl.notify`, `md.b`, `mm.b`, `fuse.r` or `sfuse.r` |
-| `b2-lm-list` | `b2` | Every answer of `lm info` parses in full and holds the LMs of `--config`, by number and name | An answer that parses holds another LM name, or an LM too many |
+| `b2-reference` | `b2` | `scripts/sm-fault-posture-check.py --strict` with `system-manager/sm.lock`, and `scripts/sm-pd-map-check.sh` with the map copy in `pd-map/` of the build that holds `--config`, both exit 0 on `--config`. Otherwise the three lines after `b2-commands` are `UNKNOWN` | never |
+| `b2-commands` | `b2` | Every command line of the transcript is, byte for byte, a command of `system-manager/monitor-readonly-commands.txt`, the lines before the first prompt are lines the monitor prints there, and the transcript is clean and holds no escape | A command that is never listed is typed: one that ends in `.w`, or `clock.reset`, `ctrl.action`, `ctrl.notify`, `md.b`, `mm.b`, `fuse.r` or `sfuse.r`. Upper and lower case count as the same, and so does a longer word that begins with such a name, because the monitor runs both |
+| `b2-lm-list` | `b2` | Every answer of `lm info` parses in full and holds the LMs of `--config`, by number and name | An answer that parses holds another LM name, or an LM too many, whatever the other answers are |
 | `b2-fault-reactions` | `b2` | never: no listed command prints the fault reactions | never |
 | `b2-pd-owners` | `b2` | never: no listed command prints the power-domain owners | never |
 | `b4-system-reset` | `b4-wdog`, `b4-lockup` | The log holds two boots or more, and the second gives the expected reset reason | The second gives another reason |

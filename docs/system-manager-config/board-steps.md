@@ -14,8 +14,8 @@ This page is for the person at the board. It gives the order of the board steps 
   observation only: its verdict is `OBSERVED` at best, and it does not count as a RAM pass.
 - No step writes the eMMC, the RPMB or a fuse, sends a life-cycle command, arms tamper detection or needs rework of the
   board. Removing the card and a power cycle return the board to what it had.
-- The person who runs the step takes the fuse readings, one before the capture starts and one after it ends. They are
-  read only. The method is that of steps F1 and F2 of the
+- The person who runs the step takes the fuse readings, one before the capture starts and one after it ends; in step
+  B2 the second one comes after the terminal session. They are read only. The method is that of steps F1 and F2 of the
   [device-lifecycle board validation](../device-lifecycle/board-validation.md#steps): the same command, the same words
   and the same order both times. The commands on this page read no fuse. No page names the words to read for these
   steps, so the run record names them.
@@ -33,7 +33,8 @@ This page is for the person at the board. It gives the order of the board steps 
    ```
 
 3. Power the board or load the container. Type nothing while the capture runs.
-4. When the capture has ended, take the second fuse reading.
+4. When the capture has ended, take the second fuse reading. In step B2, take it later:
+   [The typed commands of B2](#the-typed-commands-of-b2).
 5. Put the readings into the capture directory as `fuses-before.txt` and `fuses-after.txt`.
 6. Judge the capture:
 
@@ -55,7 +56,9 @@ the next time, and step `b6` does not accept it.
 | `SM_CONSOLE_IMAGE_OUT` | check, step `b1` | The image build's output directory |
 | `SM_CONSOLE_PROOF` | check, step `b6` | The capture directory of step `b2` |
 | `SM_CONSOLE_TRANSCRIPT` | check, step `b2` | The log of the terminal program in which the monitor commands were typed |
-| `SM_CONSOLE_CONFIG` | check, step `b2` | The patched board file of a `make system-manager` build |
+| `SM_CONSOLE_CONFIG` | check, step `b2` | The patched board file of a `make system-manager` build, in the `tree-<n>` directory of its output |
+
+Give a path that holds a dollar sign through the environment, as above. After `make` it is refused.
 
 [cli.md](cli.md#record-of-the-serial-consoles) describes both commands in full.
 
@@ -82,16 +85,23 @@ A person types; no script does. Only the commands of
 [`system-manager/monitor-readonly-commands.txt`](../../system-manager/monitor-readonly-commands.txt) are allowed, exactly
 as they stand there. Today that is one command, `lm info`. Another monitor command may change the board.
 
-1. Take the capture with label `b2` and both fuse readings as above, and wait until it has ended. Two readers of one device split its bytes, so
-   the terminal program must not be open while the capture runs. Leave the board powered: the commands belong to the same
-   boot.
+In mode 2 the System Manager prints the line `Press key to enter monitor mode.` at boot, before any input (imx-sm at
+`sm_commit` of [`sm.lock`](../../system-manager/sm.lock), `sm/boot/sm.c:116-118`). It is the monitor string to expect in
+the passive capture. That the line is received on the board is not verified.
+
+1. Take the first fuse reading and the capture with label `b2` as above, and wait until the capture has ended. Two readers
+   of one device split its bytes, so the terminal program must not be open while the capture runs. Leave the board
+   powered: the commands belong to the same boot.
 2. Open the System Manager console in your terminal program with its log switched on. The log file is the transcript.
    Keep it outside this repository; it is never committed.
 3. Type a command of the list and press Enter. Do not correct a typing error in the line: a corrected line does not
    match the list.
 4. Wait for the next prompt, `>$ `, before you stop the log. An answer with no prompt after it counts as cut short, and
-   so does one after which the terminal program writes a closing line of its own.
-5. Judge the step, with the board file of the build that the image was made from:
+   so does one after which the terminal program writes a closing line of its own. Before the first prompt the log may hold
+   only the lines the monitor prints there: an opening line of the terminal program makes `b2-commands` `UNKNOWN`.
+5. Close the terminal program. When the session has ended, take the second fuse reading, and put both readings into the
+   capture directory as `fuses-before.txt` and `fuses-after.txt`.
+6. Judge the step, with the board file of the build that the image was made from:
 
    ```sh
    SM_CONSOLE_STEP=b2 SM_CONSOLE_CAPTURE=<directory> SM_CONSOLE_TRANSCRIPT=<terminal log> \

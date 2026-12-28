@@ -76,14 +76,14 @@ STABLE_DEVICE = re.compile(r"/dev/serial/by-(?:id|path)/[^/]+")
 # What the monitor prints at the start of a line before it reads a command:
 # sm/utilities/monitor/monitor.c:103-183 at sm_commit.
 PROMPT = ">$ "
-# The other whole lines it prints before it reads a command: sm/boot/sm.c:115-117,
-# 173-176 and 213-216 at sm_commit.
+# The other whole lines it prints before it reads a command: sm/boot/sm.c:116-118,
+# 174-177 and 216 at sm_commit.
 BEFORE_PROMPT = ("Press key to enter monitor mode.", "*** SM Debug Monitor ***")
 LINE_END = re.compile(r"\r\n|\r|\n")
 # Never listed, with every monitor string that ends in ".w". The monitor compares
 # the first word with each name of its table without regard to case and only over
 # the length of that name, so a longer word that begins with a name runs it too:
-# sm/utilities/monitor/monitor.c:206-224 and monitor_cmds.c:250-251 at sm_commit.
+# sm/utilities/monitor/monitor.c:209-225 and monitor_cmds.c:250-251 at sm_commit.
 NEVER_LISTED = ("clock.reset", "ctrl.action", "ctrl.notify", "md.b", "md.w", "mm.b", "mm.w", "fuse.r", "sfuse.r")
 SOURCE = r"[A-Za-z0-9_./-]+:[0-9]+-[0-9]+"
 LIST_LINE = re.compile(rf"([!-~]+(?: [!-~]+)*) \| {SOURCE}(?:, {SOURCE})*")
