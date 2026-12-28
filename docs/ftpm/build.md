@@ -51,16 +51,19 @@ variables are in [cli.md](cli.md).
 
 ## Measured-boot gaps
 
-None is closed by this configuration; `CFG_TA_MEASURED_BOOT` stays off. The gaps listed in
-[README.md](README.md#measured-boot) all stand, read at the pinned sources in
-[measured-boot.md](measured-boot.md):
+This configuration turns on the event log: `CFG_CORE_TPM_EVENT_LOG` in OP-TEE and `CFG_TA_MEASURED_BOOT` in the TA. It
+has not run on the board, and a new image is checked with `make ftpm-capture-check FTPM_MEASURED_BOOT=on`. For each
+stage, read at the pinned sources in [measured-boot.md](measured-boot.md):
 
 - Boot ROM and enclave (AHAB): no event log known; verification is not a measurement. **unconfirmed (board)**.
 - System Manager (M33): no event log at the pinned imx-sm; nothing measures it.
 - Cortex-M7 image: loaded by the ROM and enclave flow; no stage measures it.
-- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs nothing; there is no BL2.
-- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2).
-- OP-TEE OS and early TAs: not measured by any stage; `CFG_CORE_TPM_EVENT_LOG` is off, so no log is forwarded.
+- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs one event for each, with this
+  repository's patch. Nothing measures SPL itself; there is no BL2.
+- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2);
+  SPL's event covers BL31.
+- OP-TEE OS and early TAs: SPL's event for `tee.bin` covers them. OP-TEE forwards the log and the fTPM TA extends its
+  events.
 - U-Boot proper: the BSP's defconfig does not build `CONFIG_TPM2_FTPM_TEE`, and with REE FS it has no NV path.
 - Linux kernel and initramfs: measured only once `/dev/tpmrm0` exists, so anything before `tee-supplicant` is
   measured only if U-Boot extended it; no firmware event log reaches the kernel.
