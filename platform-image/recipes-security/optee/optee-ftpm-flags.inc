@@ -72,6 +72,8 @@ EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_EVENT_LOG_CONF}"
 # other event-log selection.
 TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 trusted_imx95_optee_conf_check() {
+	# The TA recipe takes this file for its selectors and has no conf.mk of OP-TEE.
+	[ "${PN}" != optee-ftpm ] || return 0
 	conf="${B}/conf.mk"
 	[ -f "$conf" ] || bbfatal "$conf: OP-TEE wrote no conf.mk"
 	for want in ${TRUSTED_IMX95_OPTEE_CONF_REQUIRED}; do
@@ -93,8 +95,7 @@ trusted_imx95_optee_conf_check() {
 	if [ "${PN}" = optee-os ]; then
 		f="${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-measured-boot"
 		[ -f "$f" ] || bbfatal "$f: optee-ftpm deployed no measured-boot statement"
-		ta=
-		read -r ta <"$f" || true
+		ta=$(cat "$f")
 		[ "$ta" = "ftpm-measured-boot: ${TRUSTED_IMX95_OPTEE_EVENT_LOG}" ] || bbfatal "$f: ${ta:-<empty>}, but OP-TEE is built with TRUSTED_IMX95_OPTEE_EVENT_LOG=${TRUSTED_IMX95_OPTEE_EVENT_LOG}: one value must reach both recipes"
 	fi
 }
