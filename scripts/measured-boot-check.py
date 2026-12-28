@@ -142,6 +142,7 @@ STAGE_TYPE = re.compile(r"0x[0-9a-f]{8}")
 # The first column of the design page's stage table -> the stages the row covers.
 STAGE_ROWS = {
     "Boot ROM, enclave firmware": ("enclave-firmware",),
+    "OEI": ("oei",),
     "System Manager": ("system-manager",),
     "Cortex-M7 image": ("cortex-m7",),
     "First boot loader (U-Boot SPL)": ("u-boot-spl",),

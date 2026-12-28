@@ -1,6 +1,6 @@
 # Key chain from key exchange to import, against an enclave double
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page belongs to the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). [cli.md](cli.md) lists the commands.
@@ -35,8 +35,8 @@ the output and that the clone is unchanged), in a `mktemp -d` directory outside 
    algorithm, salt flags and user fixed info digest, checks the peer public key digest against the OEM public key before any derivation,
    checks that the blob's last two items carry the wrapped-key and signature tags, derives the master key (P-256 ECDH,
    then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
-   the key (RFC 3394) and compares its SHA-256. It prints no key: only that it accepted the blob, or
-   the step that refused it, with the reason.
+   the key (RFC 3394) and compares its SHA-256. It prints no key: only that it accepted the blob, the
+   name of the step that refused it, or why an input is unusable.
 
 Six wrong inputs must each be refused:
 

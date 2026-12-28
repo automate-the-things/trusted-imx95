@@ -1,6 +1,6 @@
 # secure-world — the board check of a captured boot log
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How a captured boot of the board is checked against [bsp.lock](../../secure-world/bsp.lock). The build is
@@ -68,8 +68,10 @@ writes the runtime transcript (`runtime.txt`: each command after a `$ ` prompt l
 `exit status: <n>` line) into one working directory under `--work` (default `/run`). procfs files report no size,
 so they are copied, never archived in place. The script refuses to start unless that directory is on tmpfs, writes
 the directory as one tar stream to standard output, and removes it. `--root` (default `/`) prefixes every path it
-reads; the tests use it on a scratch root. It refuses to write the stream to a terminal. The exit status is 0 on a
-capture, 1 when the final `tar` fails, 2 on a usage error or a refusal.
+reads, but not `--work` or `--tee-storage`; the tests use it on a scratch root. It refuses to write the stream to a
+terminal. The exit status is 0 on a capture, 1 when the final `tar` fails, 2 on a usage error or a refusal. A source
+that is absent or cannot be copied is only named on standard error: the exit status stays 0, and the host script then
+stops on the missing file.
 
 - **Without `--ta`** (the default) the transcript is `ls -l /dev/tee0 /dev/teepriv0 /dev/tpmrm0` only. No session
   with a trusted application is opened, so `pkcs11-slot` and `ftpm-device` are SKIP.
@@ -121,12 +123,12 @@ on a scratch `--root` with stub commands.
 
 | Step (c) check | Decided by |
 | --- | --- |
-| 1, the two banners | `bl31-version`, `optee-version` |
+| 1, the two banners | `bl31-version`, `optee-version`; no check reads the build date |
 | 2, `/dev/tee0` and `/dev/teepriv0` | `tee-devices` |
 | 3, the PKCS#11 slot list | `pkcs11-slot` (`--ta`) |
 | 4, the fTPM answers | `ftpm-device` (`--ta`); needs the image's fTPM kernel driver, the `ftpm` row's |
 | 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row |
-| 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes |
+| 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes; no check compares the shared memory range or the second DDR bank |
 | 7, `xtest` | only on a boot of this build in RAM, with tee-supplicant storage on tmpfs; never on the board's own storage. `xtest` stays SKIP until such a run is captured |
 
 ## Expected result on the board

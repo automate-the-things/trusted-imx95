@@ -211,13 +211,45 @@ for st in \
 	'socket|[FAILED] Failed to listen on example.socket - Example Socket.|example.socket' \
 	'dep|[DEPEND] Dependency failed for demo-z.service - Demo Z.|demo-z.service' \
 	'swap|[FAILED] Failed to activate swap demo.swap - Demo Swap.|demo.swap' \
-	'device|[ TIME ] Timed out waiting for device dev-demo.device - /dev/demo.|dev-demo.device'; do
+	'device|[ TIME ] Timed out waiting for device dev-demo.device - /dev/demo.|dev-demo.device' \
+	'unmount|[FAILED] Failed unmounting example.mount - Example.|example.mount' \
+	'socket-stop|[FAILED] Failed stopping example.socket - Example Socket.|example.socket' \
+	'swap-off|[FAILED] Failed deactivating swap demo.swap - Demo Swap.|demo.swap' \
+	'automount-unset|[FAILED] Failed to unset automount example.automount - Example.|example.automount' \
+	"stop-error|[${esc}[0;1;31mFAILED${esc}[0m] Stopped ${esc}[0;1;39mdemo-z.service${esc}[0m - Demo Z with error.|demo-z.service" \
+	'stop-error-id|[FAILED] Stopped demo-z.service with error.|demo-z.service' \
+	'stop-error-unnamed|[FAILED] Stopped Some Daemon with error.|unnamed: Some Daemon' \
+	'reload|[    6.000000] systemd[1]: Reload failed for demo-z.service - Demo Z.|demo-z.service' \
+	'mount-time|[ TIME ] Timed out mounting example.mount - Example.|example.mount' \
+	'unmount-time|[ TIME ] Timed out unmounting example.mount - Example.|example.mount' \
+	'swap-time|[ TIME ] Timed out activating swap demo.swap - Demo Swap.|demo.swap' \
+	'swap-off-time|[ TIME ] Timed out deactivating swap demo.swap - Demo Swap.|demo.swap' \
+	'reload-time|[    6.000000] systemd[1]: Timed out reloading demo-z.service - Demo Z.|demo-z.service' \
+	'unsupported|[UNSUPP] Starting of example.automount - Example unsupported.|example.automount' \
+	'once|[ ONCE ] Unit demo-z.service - Demo Z has been started before and cannot be started again.|demo-z.service' \
+	'frozen-start|[FROZEN] Cannot start frozen unit demo-z.service - Demo Z.|demo-z.service' \
+	'frozen-stop|[FROZEN] Cannot stop frozen unit demo-z.service - Demo Z.|demo-z.service' \
+	'frozen-reload|[    6.000000] systemd[1]: Cannot reload frozen unit demo-z.service - Demo Z.|demo-z.service' \
+	'concurrency|[CONCUR] Hard concurrency limit hit for slice of unit demo-z.service - Demo Z.|demo-z.service'; do
 	name=${st%%|*}
 	rest=${st#*|}
 	{ media_log; printf '%s\r\n' "${rest%|*}"; } >"$T/status-$name.log"
 	run_chk --log "$T/status-$name.log" --out "$T/out" --route media
 	check "failed-status-$name" 1 "UNIT failed: ${rest##*|}" 'failed outside the route' 'FAIL (route media)'
 done
+# The status lines of jobs that succeed, or that only begin, name no failed unit.
+{
+	media_log
+	printf '%s\r\n' '         Stopping demo-z.service - Demo Z...' \
+		"[  ${esc}[0;32m  OK  ${esc}[0m] Stopped ${esc}[0;1;39mdemo-z.service${esc}[0m - Demo Z." \
+		'[  OK  ] Stopped demo-e.service - Restart units with errors.' \
+		'[  OK  ] Unmounted example.mount - Example.' \
+		'[  OK  ] Deactivated swap demo.swap - Demo Swap.' \
+		'[  OK  ] Unset automount example.automount - Example.' \
+		'[    6.000000] systemd[1]: Reloaded demo-z.service - Demo Z.'
+} >"$T/status-ok.log"
+run_chk --log "$T/status-ok.log" --out "$T/out" --route media
+check successful-status 0 'STAGE units: no failed unit' 'PASS (route media)'
 
 # 7. The RAM route: init from the initramfs, no block root.
 ram_root() {

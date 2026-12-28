@@ -19,7 +19,7 @@ BUNDLE_DIR=test/fixtures/golden/evidence-bundle
 RECORD_DIR=test/fixtures/golden/station-record
 COLLECT=scripts/device-lifecycle/collect-evidence.sh
 READER=scripts/device-lifecycle-capture-check.py
-RECCHK=test/okp/record-check.py
+RECCHK=scripts/okp-record-check.py
 SIX="d3-args.txt d3-bundle.json d3-ek.tss d3-nonce.hex fuses-after.txt fuses-before.txt "
 W="$TMP_ROOT/w"
 BIN="$W/bin"
@@ -108,10 +108,10 @@ load_cases() {
 	fi
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
-		"#"* | "release "* | "surface "*) continue ;;
+		"#"* | "release "* | "surface "* | "pin "*) continue ;;
 		"golden "*) ;;
 		*[![:space:]]*)
-			fault "$FREEZE: not a release, surface or golden line: $line"
+			fault "$FREEZE: not a release, surface, pin or golden line: $line"
 			continue
 			;;
 		*) continue ;;
@@ -315,9 +315,20 @@ plain_tree() {
 	done
 }
 
-# frozen_tree <name>: plain_tree with the output of --freeze-record as its record.
+# stable_pin <tree>: the scratch list names a go-xkms release that --freeze-record accepts.
+stable_pin() {
+	local list=public-surface/surfaces.lock line
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in hdp_device_side_release=*) line=hdp_device_side_release=v1.2.3 ;; esac
+		printf '%s\n' "$line"
+	done <"$1/$list" >"$W/list"
+	cp "$W/list" "$1/$list"
+}
+
+# frozen_tree <name>: plain_tree on a 1.x go-xkms release, with the output of --freeze-record as its record.
 frozen_tree() {
 	plain_tree "$1"
+	stable_pin "$TREE"
 	record_section "$TREE" example-release || fail "$1: the scratch tree is recorded"
 }
 
@@ -557,7 +568,7 @@ printf 'image x\n' >>"$TREE/$FREEZE"
 for part in reader_part writer_part record_part; do
 	run "$part" "$TREE"
 	check "a line of no known kind fails the $part" 1 \
-		"fault $FREEZE: not a release, surface or golden line: image x"
+		"fault $FREEZE: not a release, surface, pin or golden line: image x"
 done
 
 # blank lines and # lines are skipped, a # line that holds a golden line included

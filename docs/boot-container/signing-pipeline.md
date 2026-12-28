@@ -1,6 +1,6 @@
 # Boot-container signing pipeline (test PKI)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page describes how the host builds, signs and checks AHAB containers for the `boot-container` row
@@ -393,7 +393,7 @@ for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 ## MISSING
 
 - The container's anti-rollback `fuse_version` and header version for a real device (IMX95RM §13.5), and a real
-  device's SRK hash fuse values (IMX95RM §13.6.1.5) and the fuse words that hold them. See the
-  comments in `container.yaml`.
+  device's SRK hash fuse values (IMX95RM §13.6.1.5) and the fuse words that hold them. The
+  comment in `container.yaml` says that its `fuse_version` of 0 is for the test container only.
 - The custody back end behind an HSM signer (go-xkms) and a cross-check with NXP's Code Signing Tool are
   out of scope here.

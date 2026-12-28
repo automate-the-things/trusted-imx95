@@ -96,8 +96,37 @@ printf 'real m7 bytes' >"$TMP_ROOT/m7.bin"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-unpinned" --m7 "$TMP_ROOT/m7.bin"
 check "collect: an M7 image on no m7_sha256 line is refused" nonzero "is not an m7_sha256 line"
 m7lock=$TMP_ROOT/m7.lock
-cp "$LOCK" "$m7lock"
-chmod u+w "$m7lock"
+nom7lock=$TMP_ROOT/nom7.lock
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in m7_*=*) ;; *) echo "$line" ;; esac
+done <"$LOCK" >"$nom7lock"
+# The pin of a Cortex-M7 image is its source and its digest: m7_repo, m7_commit
+# and an m7_sha256 line stand together or not at all.
+m7_repo_line=m7_repo=https://example.invalid/trusted-firmware
+m7_commit_line=m7_commit=1111111111111111111111111111111111111111
+m7_digest_line=m7_sha256=$(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)
+m7_case() { # m7_case <label> <0 or nonzero> <message> <lock line...>
+	local label=$1 rc=$2 msg=$3
+	shift 3
+	cp "$nom7lock" "$TMP_ROOT/m7case.lock"
+	[ $# -eq 0 ] || printf '%s\n' "$@" >>"$TMP_ROOT/m7case.lock"
+	run "$SCRIPT" --check --lock "$TMP_ROOT/m7case.lock"
+	check "check: $label" "$rc" "$msg"
+}
+m7_case "a lock with no Cortex-M7 pin passes" 0 "pins OK"
+m7_case "a Cortex-M7 digest with its source passes" 0 "pins OK" "$m7_repo_line" "$m7_commit_line" "$m7_digest_line"
+m7_case "a Cortex-M7 digest without m7_commit is refused" nonzero "m7_commit missing" "$m7_repo_line" "$m7_digest_line"
+m7_case "a Cortex-M7 digest without m7_repo is refused" nonzero "m7_repo missing" "$m7_commit_line" "$m7_digest_line"
+m7_case "a Cortex-M7 source without a digest is refused" nonzero "m7_sha256 missing" "$m7_repo_line" "$m7_commit_line"
+m7_case "an m7_repo line alone is refused" nonzero "m7_commit missing" "$m7_repo_line"
+m7_case "an empty m7_commit is refused" nonzero "m7_commit missing or empty" "$m7_repo_line" m7_commit= "$m7_digest_line"
+m7_case "a short m7_commit is refused" nonzero "m7_commit is not 40 hex" "$m7_repo_line" m7_commit=1111111 "$m7_digest_line"
+m7_case "a tag in m7_commit is refused" nonzero "m7_commit is not 40 hex" "$m7_repo_line" m7_commit=v1.0.0 "$m7_digest_line"
+m7_case "a repeated m7_commit is refused" nonzero "m7_commit appears twice" "$m7_repo_line" "$m7_commit_line" "$m7_commit_line" "$m7_digest_line"
+m7_case "an m7_repo that is not https is refused" nonzero "m7_repo is not an https URL" \
+	m7_repo=http://example.invalid/trusted-firmware "$m7_commit_line" "$m7_digest_line"
+cp "$nom7lock" "$m7lock"
+printf '%s\n' "$m7_repo_line" "$m7_commit_line" >>"$m7lock"
 echo "m7_sha256=$(printf 'other m7 bytes' | sha256sum | cut -d' ' -f1)" >>"$m7lock"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-wrong" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
 check "collect: an M7 image with a wrong digest is refused" nonzero "Cortex-M7 image" "is not an m7_sha256 line"
@@ -106,7 +135,7 @@ if [ ! -e "$TMP_ROOT/m7-wrong/inputs.txt" ]; then
 else
 	fail "collect: a refused M7 image leaves no inputs.txt"
 fi
-echo "m7_sha256=$(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)" >>"$m7lock"
+echo "$m7_digest_line" >>"$m7lock"
 run "$SCRIPT" --check --lock "$m7lock" --m7 "$TMP_ROOT/m7.lock.none"
 check "check: a missing --m7 file is refused" nonzero "no such file"
 printf 'm7_sha256=%s\n' 0123 >"$TMP_ROOT/m7bad.lock"
@@ -283,7 +312,16 @@ pi=$TMP_ROOT/pi
 mkdir -p "$pi"
 printf 'u-boot fixture bytes' >"$pi/u-boot.bin"
 printf 'spl fixture bytes' >"$pi/u-boot-spl.bin"
-printf 'oei fixture bytes' >"$pi/oei.bin"
+# The joined OEI: sizes that need padding after the plain OEI and at the end.
+parts=$TMP_ROOT/oei-parts
+mkdir "$parts"
+printf 'plain-oei-x' >"$parts/oei-m33-ddr.bin"
+printf 'imem-fixture1' >"$parts/fx_imem.bin"
+printf 'dmem-fixtu' >"$parts/fx_dmem.bin"
+printf 'imemqb-fi' >"$parts/fx_imem_qb.bin"
+printf 'dmemqb-fixture' >"$parts/fx_dmem_qb.bin"
+joined_oei "$pi/oei.bin" "$parts/oei-m33-ddr.bin" "$parts/fx_imem.bin" "$parts/fx_dmem.bin" \
+	"$parts/fx_imem_qb.bin" "$parts/fx_dmem_qb.bin" >"$TMP_ROOT/oei-lines"
 (cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
 uboot_pin=
 while IFS= read -r line || [ -n "$line" ]; do
@@ -296,6 +334,7 @@ done <"$LOCK"
 	done <"$ROOT/platform-image/manifest.lock"
 	echo "uboot_commit=$uboot_pin"
 	echo "platform_image_dirty=no"
+	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
 run "$SCRIPT" --collect "$TMP_ROOT/pi-in" --platform-image "$pi"
 check "platform-image: a build output whose revisions equal the locks is accepted" 0 "collected into"
@@ -331,6 +370,71 @@ pi_refused "a dirty build" "set_info platform_image_dirty yes" "platform_image_d
 pi_refused "a changed u-boot.bin byte" "printf 'X' | dd of=u-boot.bin bs=1 seek=1 conv=notrunc 2>/dev/null" "u-boot.bin: SHA-256"
 pi_refused "a SHA256SUMS with no oei.bin entry" "sha256sum u-boot.bin u-boot-spl.bin >SHA256SUMS" "no entry for oei.bin"
 pi_refused "a build output with no build-info.txt" "rm build-info.txt" "build-info.txt: missing"
+# The joined OEI: each case makes SHA256SUMS again, so only the part check can refuse it.
+resum() { sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS; }
+# put_byte <offset>: write an X over the byte of oei.bin at that offset.
+put_byte() { printf 'X' | dd of=oei.bin bs=1 seek="$1" conv=notrunc 2>/dev/null; }
+# drop_info <pattern>: remove the build-info.txt lines that start with it.
+drop_info() {
+	local line
+	while IFS= read -r line; do
+		case "$line" in "$1"*) ;; *) echo "$line" ;; esac
+	done <build-info.txt >build-info.new
+	mv build-info.new build-info.txt
+}
+zeros=$(printf '%064d' 0)
+pi_refused "a plain oei.bin" "cp '$parts/oei-m33-ddr.bin' oei.bin; resum" "the padding after the plain OEI is cut short: the file ends at 11"
+pi_refused "a plain oei.bin, padded" "{ cat '$parts/oei-m33-ddr.bin'; head -c 1 /dev/zero; } >oei.bin; resum" "the memory training firmware is missing"
+pi_refused "a build-info.txt with no part lines" "drop_info oei_part_" "no oei_part_oei line"
+pi_refused "a build-info.txt with no dmem_qb part line" "drop_info oei_part_dmem_qb=" "no oei_part_dmem_qb line"
+pi_refused "a part with another digest" "set_info oei_part_dmem 'fx_dmem.bin 33 10 $zeros'" "the dmem part has SHA-256"
+pi_refused "a changed training byte" "put_byte 52; resum" "the imem_qb part has SHA-256"
+pi_refused "a part line with a malformed offset" "set_info oei_part_imem 'fx_imem.bin 0x14 13 $zeros'" "oei_part_imem is 'fx_imem.bin 0x14 13"
+pi_refused "a part line with a malformed size" "set_info oei_part_imem 'fx_imem.bin 20 013 $zeros'" "oei_part_imem is 'fx_imem.bin 20 013"
+pi_refused "a part line with an upper-case digest" "set_info oei_part_imem 'fx_imem.bin 20 13 A${zeros#0}'" "oei_part_imem is 'fx_imem.bin 20 13 A"
+pi_refused "a part at another offset" "set_info oei_part_imem 'fx_imem.bin 24 13 $zeros'" "oei_part_imem is at offset 24, the layout puts it at 20"
+pi_refused "a first header with another size" "put_byte 12; resum" "the header at offset 12 gives imem 88 bytes"
+pi_refused "a second header with another size" "put_byte 47; resum" "the header at offset 43 gives dmem_qb 88 bytes"
+pi_refused "a byte in the padding of the plain OEI" "put_byte 11; resum" "the padding after the plain OEI is not zero"
+pi_refused "a byte in the last padding" "put_byte 79; resum" "the padding after the dmem_qb part is not zero"
+pi_refused "a trailing byte" "printf '\\0' >>oei.bin; resum" "1 bytes after the last part and its padding"
+# A range of oei.bin that cannot be read. A tail first on PATH fails, or gives
+# only READ_KEEP bytes, for the range at READ_AT; an od first on PATH gives its
+# digits and fails.
+readbin=$TMP_ROOT/readbin
+mkdir -p "$readbin"
+cat >"$readbin/tail" <<'SH'
+#!/bin/bash
+if [ "${2:-}" = "+$((READ_AT + 1))" ]; then
+	case "$READ_CASE" in
+	fail) exit 1 ;;
+	short) "$REAL_TAIL" "$@" | { head -c "$READ_KEEP"; cat >/dev/null; }; exit 0 ;;
+	esac
+fi
+exec "$REAL_TAIL" "$@"
+SH
+cat >"$readbin/od" <<'SH'
+#!/bin/bash
+"$REAL_OD" "$@" || exit 1
+[ "$READ_CASE" != od ]
+SH
+chmod +x "$readbin/tail" "$readbin/od"
+# read_refused <what> <READ_CASE> <READ_AT> <READ_KEEP> <message>
+read_refused() {
+	rm -rf "${TMP_ROOT:?}/read-in"
+	run env READ_CASE="$2" READ_AT="$3" READ_KEEP="$4" REAL_TAIL="$(command -v tail)" REAL_OD="$(command -v od)" \
+		PATH="$readbin:$PATH" "$SCRIPT" --collect "$TMP_ROOT/read-in" --platform-image "$pi"
+	check "platform-image: $1 is refused" nonzero "$pi/oei.bin: $5"
+	expect "platform-image: $1 leaves no inputs.txt" [ ! -e "$TMP_ROOT/read-in/inputs.txt" ]
+}
+read_refused "a failed read of the padding of the plain OEI" fail 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a failed read of the first header" fail 12 0 "the header at offset 12 could not be read"
+read_refused "a failed read of the last padding" fail 74 0 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an empty read of the padding of the plain OEI" short 11 0 "the padding after the plain OEI at offset 11 could not be read"
+read_refused "a short read of the first header" short 12 4 "the header at offset 12 could not be read"
+read_refused "a short read of the second header" short 43 7 "the header at offset 43 could not be read"
+read_refused "a short read of the last padding" short 74 3 "the padding after the dmem_qb part at offset 74 could not be read"
+read_refused "an od that fails after its digits" od 0 0 "the padding after the plain OEI at offset 11 could not be read"
 run "$SCRIPT" --collect "$TMP_ROOT/pi3-in" --uboot "$pi/u-boot.bin"
 check "collect: --uboot outside a platform-image build output is refused" nonzero "come only from a platform-image build output"
 # make boot-image-inputs hands BI_PLATFORM_IMAGE to --platform-image, never --uboot
@@ -468,6 +572,19 @@ swap_collect "$TMP_ROOT/swap-ok" none
 check "collect: ELE and M7 copies equal to their pins are collected" 0 "collected into"
 expect "collect: inputs.txt lists the pinned ELE and M7 copies as real" \
 	[ "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'ele.bin real')" -eq 1 -a "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'm7_image.bin real')" -eq 1 ]
+
+# The files of a platform-image build output, against its SHA256SUMS.
+for spec in "u-boot.bin u-boot.bin" "u-boot-spl.bin spl.bin" "oei.bin oei.bin"; do
+	read -r f nm <<<"$spec"
+	rm -rf "${TMP_ROOT:?}/swap-pi"
+	cp -R "$pi" "$TMP_ROOT/swap-pi"
+	run env SWAP_NAME="$nm" REAL_CP="$(command -v cp)" PATH="$swapbin:$PATH" "$SCRIPT" \
+		--collect "$TMP_ROOT/swap-pi-$nm" --platform-image "$TMP_ROOT/swap-pi"
+	check "collect: a $f copy that differs from the checked source is refused" nonzero \
+		"$TMP_ROOT/swap-pi/$f: SHA-256" "of the copy differs from $TMP_ROOT/swap-pi/SHA256SUMS"
+	left=$(ls -A "$TMP_ROOT/swap-pi-$nm" 2>/dev/null || true)
+	expect "collect: a refused $f copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
 
 # --- a copy that fails removes what the collection wrote ---
 # A cp first on PATH writes part of $FAIL_NAME and exits 1 (a full disk, an

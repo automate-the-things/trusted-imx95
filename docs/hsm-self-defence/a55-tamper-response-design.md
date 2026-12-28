@@ -1,6 +1,6 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-> **Status: NORMATIVE** · Scope: trusted-imx95; the message contract and the A55 reaction are a design note, **proposed, pending owner approval** · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95; the message contract and the A55 reaction are a design note, **proposed, pending owner approval** · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The message contract takes effect with the owner's approval, and the A55 parser implements it as
@@ -89,6 +89,12 @@ write, so that an unprivileged A55 process cannot inject a record. For an adapte
 (source `0x02`) the adapter in the service computes the CRC itself, so it protects nothing
 on that path. In the board's SM configuration the M7's SCMI channels carry a CRC-32 check and the
 AP channels carry none.
+
+Meaning: the record is the board's notice and causes quarantine only. It never locks the key store beyond the A55's
+reset and never has a key deleted. Only the M7's signed request to go-xkms (its row `ele-cross-domain-lock`) does either.
+
+The M7 sends `TAMPER_ASSERTED` and `SHUTDOWN_IMMINENT` (trusted-firmware `docs/plans/50.md`, slices 1 and 5). It sends
+neither zeroisation code: in a wipe the A55 is off before a key is deleted. The parser accepts them all the same.
 
 ### Event codes
 

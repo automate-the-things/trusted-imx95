@@ -1,6 +1,6 @@
 # Linux reservations over the A55 secure window
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `scripts/dtb-secure-window-check.py` is an offline check that a device tree keeps Linux off the A55 secure

@@ -6,7 +6,9 @@
 #       Validate the pins of boot-container/inputs.lock offline: every name
 #       known, single names present once, commits of 40 hex digits, digests of
 #       64, https URLs, no UNREAD or MISSING, and meta_imx_commit equal to the
-#       one secure-world/bsp.lock pins. Then resolve every input as --collect
+#       one secure-world/bsp.lock pins. The Cortex-M7 pin is optional, but
+#       m7_repo, m7_commit and an m7_sha256 line stand together or not at all.
+#       Then resolve every input as --collect
 #       would, copy nothing, and print one "<file> real|STAND-IN <source>" line
 #       per input. Nothing is fetched.
 #   boot-image-inputs.sh --fetch DIR [--accept-ele-licence] [--lock FILE]
@@ -25,8 +27,12 @@
 #       each listed with its digest in D/SHA256SUMS, and D/build-info.txt
 #       recording machine, manifest_commit and every layer_<name>_commit equal
 #       to platform-image/manifest.lock, uboot_commit equal to the uboot_commit
-#       of the lock here, and platform_image_dirty=no. Anything else is
-#       refused. Without D the three are STAND-INs; --uboot is refused.
+#       of the lock here, and platform_image_dirty=no. oei.bin must be the OEI
+#       joined with its memory training firmware: build-info.txt has one line
+#       for each part (oei_part_oei, _imem, _dmem, _imem_qb and _dmem_qb, each
+#       "<file name> <offset> <size> <sha256>"), and oei.bin holds those parts
+#       in that layout and nothing else. Anything else is refused. Without D
+#       the three are STAND-INs; --uboot is refused.
 #   --m7 F: trusted-firmware's Cortex-M7 image (docs/SPEC.md); refused unless
 #       its SHA-256 is an m7_sha256 line of the lock. Without it, a STAND-IN.
 #   --ele F: the ELE firmware container, unpacked from the installer --fetch
@@ -63,6 +69,8 @@ require_real=0
 ele_licence=0
 [ "${BI_ELE_LICENCE:-}" != accepted ] || ele_licence=1
 declare -A given=()
+# build_sum: the SHA256SUMS digest of each input a platform-image build gives.
+declare -A build_sum=()
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -101,6 +109,8 @@ declare -A pin=()
 m7_pins=()
 ele_pins=()
 names="meta_imx_commit uboot_repo uboot_branch uboot_commit uboot_archive_url uboot_archive_sha256 ele_version ele_installer_url ele_installer_sha256"
+# m7_names: the source of the m7_sha256 images. The lock may lack them, but only with no m7_sha256 line.
+m7_names="m7_repo m7_commit"
 
 # parse_lock: read $lock into pin[] (and the repeatable digest lines into
 # m7_pins and ele_pins) without sourcing it; fail closed on an unknown,
@@ -124,7 +134,7 @@ parse_lock() {
 			;;
 		esac
 		found=
-		for n in $names; do [ "$n" = "$k" ] && found=1; done
+		for n in $names $m7_names; do [ "$n" = "$k" ] && found=1; done
 		[ -n "$found" ] || die "unknown name in $lock: $k"
 		[ -z "${pin[$k]+x}" ] || die "$k appears twice in $lock"
 		pin[$k]=$v
@@ -143,6 +153,14 @@ parse_lock() {
 		[[ "${pin[$n]}" =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "$n is not an https URL"
 	done
 	[[ "${pin[ele_version]}" =~ ^[0-9.]+$ ]] || die "ele_version is not a version"
+	if [ "${#m7_pins[@]}" -gt 0 ] || [ -n "${pin[m7_repo]+x}" ] || [ -n "${pin[m7_commit]+x}" ]; then
+		for n in $m7_names; do
+			[ -n "${pin[$n]:-}" ] || die "$n missing or empty in $lock: m7_repo, m7_commit and m7_sha256 stand together"
+		done
+		[ "${#m7_pins[@]}" -gt 0 ] || die "m7_sha256 missing in $lock: m7_repo, m7_commit and m7_sha256 stand together"
+		[[ "${pin[m7_commit]}" =~ ^[0-9a-f]{40}$ ]] || die "m7_commit is not 40 hex digits"
+		[[ "${pin[m7_repo]}" =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "m7_repo is not an https URL"
+	fi
 }
 
 # check_bsp: meta_imx_commit must be the commit secure-world/bsp.lock pins.
@@ -287,11 +305,82 @@ read_kv() {
 	done <"$2"
 }
 
+# oei_bytes <file> <offset> <size>: that range of the file.
+oei_bytes() { tail -c "+$(($2 + 1))" "$1" | { head -c "$3"; cat >/dev/null; }; }
+# oei_hex <file> <offset> <size>: that range as hex digits, without spaces;
+# fails when the read fails or does not give <size> bytes.
+oei_hex() {
+	local h
+	h=$(oei_bytes "$@" | od -An -v -tx1) || return 1
+	h=${h//[[:space:]]/}
+	[ "${#h}" -eq $((2 * $3)) ] || return 1
+	printf '%s' "$h"
+}
+# oei_padding <file> <total> <from> <align> <what>: zeros from <from> to the
+# next multiple of <align>, which oei_next is set to.
+oei_padding() {
+	local hex
+	oei_next=$((($3 + $4 - 1) / $4 * $4))
+	[ "$oei_next" -le "$2" ] || die "$1: the padding after $5 is cut short: the file ends at $2"
+	hex=$(oei_hex "$1" "$3" $((oei_next - $3))) ||
+		die "$1: the padding after $5 at offset $3 could not be read"
+	[ -z "${hex//0/}" ] || die "$1: the padding after $5 is not zero"
+}
+# check_oei_parts <oei.bin> <build-info.txt> <array of its lines>: the file is
+# the five recorded parts in the layout scripts/platform-image-build.sh checks
+# (check_oei): the plain OEI, zeros to 4 bytes; two little-endian 32-bit sizes,
+# imem, dmem; two sizes, imem_qb, dmem_qb; zeros to 8 bytes.
+check_oei_parts() {
+	local joined=$1 info=$2 parts="oei imem dmem imem_qb dmem_qb" part pair total at=0 hex got
+	local -n lines=$3
+	local -A off=() size=() sum=()
+	for part in $parts; do
+		[ -n "${lines[oei_part_$part]+x}" ] ||
+			die "$info: no oei_part_$part line; oei.bin is not recorded as the OEI joined with its memory training firmware; rebuild with make platform-image"
+		[[ ${lines[oei_part_$part]} =~ ^[A-Za-z0-9._+-]+\ (0|[1-9][0-9]{0,9})\ ([1-9][0-9]{0,9})\ ([0-9a-f]{64})$ ]] ||
+			die "$info: oei_part_$part is '${lines[oei_part_$part]}', not '<file name> <offset> <size> <sha256>'"
+		off[$part]=${BASH_REMATCH[1]}
+		size[$part]=${BASH_REMATCH[2]}
+		sum[$part]=${BASH_REMATCH[3]}
+	done
+	total=$(($(wc -c <"$joined")))
+	for part in $parts; do
+		case $part in imem*)
+			pair=dmem${part#imem}
+			[ $((at + 8)) -le "$total" ] ||
+				die "$joined: no header of the $part and $pair sizes at offset $at: the file ends at $total; the memory training firmware is missing"
+			hex=$(oei_hex "$joined" "$at" 8) ||
+				die "$joined: the header at offset $at could not be read"
+			got=$((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
+			[ "$got" -eq "${size[$part]}" ] ||
+				die "$joined: the header at offset $at gives $part $got bytes, $info records ${size[$part]}"
+			got=$((16#${hex:14:2}${hex:12:2}${hex:10:2}${hex:8:2}))
+			[ "$got" -eq "${size[$pair]}" ] ||
+				die "$joined: the header at offset $at gives $pair $got bytes, $info records ${size[$pair]}"
+			at=$((at + 8))
+			;;
+		esac
+		[ "${off[$part]}" -eq "$at" ] || die "$info: oei_part_$part is at offset ${off[$part]}, the layout puts it at $at"
+		[ $((at + size[$part])) -le "$total" ] || die "$joined: the $part part is cut short: the file ends at $total"
+		got=$(oei_bytes "$joined" "$at" "${size[$part]}" | sha256sum)
+		got=${got%% *}
+		[ "$got" = "${sum[$part]}" ] || die "$joined: the $part part has SHA-256 $got, $info records ${sum[$part]}"
+		at=$((at + size[$part]))
+		case $part in
+		oei) oei_padding "$joined" "$total" "$at" 4 "the plain OEI" ;;
+		dmem_qb) oei_padding "$joined" "$total" "$at" 8 "the $part part" ;;
+		*) continue ;;
+		esac
+		at=$oei_next
+	done
+	[ "$at" -eq "$total" ] || die "$joined: $((total - at)) bytes after the last part and its padding"
+}
+
 # check_pi_build: U-Boot, SPL and OEI from the platform-image build output
 # $pidir, refused unless the source revisions that build recorded in
 # build-info.txt are the ones platform-image/manifest.lock pins (and the
-# U-Boot commit the one this lock pins), the build was clean, and each file
-# matches the build's SHA256SUMS.
+# U-Boot commit the one this lock pins), the build was clean, each file
+# matches the build's SHA256SUMS, and oei.bin is the recorded parts.
 check_pi_build() {
 	local d=$pidir pl=$root/platform-image/manifest.lock sums info k f want got
 	local -A bi=() pm=()
@@ -320,16 +409,17 @@ check_pi_build() {
 		die "$info: uboot_commit is ${bi[uboot_commit]}, boot-container/inputs.lock pins ${pin[uboot_commit]}"
 	[ "${bi[platform_image_dirty]:-}" = no ] ||
 		die "$info: platform_image_dirty is '${bi[platform_image_dirty]:-}', not no; a dirty build is not an input"
-	for f in u-boot.bin u-boot-spl.bin oei.bin; do
+	for k in uboot spl oei; do
+		case "$k" in uboot) f=u-boot.bin ;; spl) f=u-boot-spl.bin ;; oei) f=oei.bin ;; esac
 		[ -s "$d/$f" ] || die "$d/$f: missing or empty"
 		want=$(sums_entry "$sums" "$f")
 		[ -n "$want" ] || die "$sums: no entry for $f"
 		got=$(sha "$d/$f")
 		[ "$got" = "$want" ] || die "$d/$f: SHA-256 $got differs from $sums ($want)"
+		given[$k]=$d/$f
+		build_sum[$k]=$want
 	done
-	given[uboot]=$d/u-boot.bin
-	given[spl]=$d/u-boot-spl.bin
-	given[oei]=$d/oei.bin
+	check_oei_parts "$d/oei.bin" "$info" bi
 }
 [ -z "$pidir" ] || check_pi_build
 
@@ -418,7 +508,7 @@ for i in "${!keys[@]}"; do
 	copied+=("$dir/$name")
 	if [ -n "$src" ]; then
 		cp "$src" "$dir/$name"
-		# The pinned inputs are checked again on the copy: the source can
+		# The checked inputs are checked again on the copy: the source can
 		# change between the check above and the cp.
 		got=$(sha "$dir/$name")
 		case "${keys[$i]}" in
@@ -429,6 +519,10 @@ for i in "${!keys[@]}"; do
 		ele)
 			in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
 				refuse_copy "$label: $src: SHA-256 $got of the copy is not an ele_container_sha256 line of $lock"
+			;;
+		uboot | spl | oei)
+			[ "$got" = "${build_sum[${keys[$i]}]}" ] ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy differs from $pidir/SHA256SUMS (${build_sum[${keys[$i]}]})"
 			;;
 		esac
 		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"

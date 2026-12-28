@@ -3,15 +3,18 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `measured-boot-chain`, in progress · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-**Built: the host check of a captured event log and quote. Not built: the measuring.** This page is the target of the
-`measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). Today no boot stage
-measures the next or writes an event log, OP-TEE does not forward one, the firmware TPM does not replay one, and no
-capture of the board is stored as a fixture. The "Today" column below gives the state of each stage.
+**Built: the host check of a captured event log and quote. In the tree but not booted: a U-Boot patch that makes SPL
+measure BL31, OP-TEE and U-Boot proper.** This page is the target of the
+`measured-boot-chain` row of [SPEC.md](../SPEC.md); the slices are in [plan 761](../plans/761.md). No image with the
+patch has been built. OP-TEE does not forward an event log, the firmware TPM does not replay one, and no capture of the
+board is stored as a fixture. The "Today" column below gives the state of each stage.
 
 ## The host check
 
 `make measured-boot-check MB_CAPTURE=<dir>` (`scripts/measured-boot-check.py`) runs on a host, with no board and no
-TPM. `<dir>` holds six files:
+TPM. No script in this repository writes `<dir>`, and the check cannot read a capture of
+[collect-layers.sh](../manifest-board-layers/cli.md#the-capture-directory), which has other names and formats. `<dir>`
+holds six files:
 
 | File | Content |
 |---|---|
@@ -54,10 +57,10 @@ checks then judge what is left.
 
 ### The list of stages
 
-[stages.txt](../../measured-boot/stages.txt) is the stage table below as a file, with twelve stages:
+[stages.txt](../../measured-boot/stages.txt) is the stage table below as a file, with thirteen stages:
 
-- four `named` stages, for which no event is expected: the enclave firmware, the System Manager, the Cortex-M7 image and
-  U-Boot SPL;
+- five `named` stages, for which no event is expected: the enclave firmware, the OEI, the System Manager, the Cortex-M7
+  image and U-Boot SPL;
 - seven `event` stages: BL31, OP-TEE, the firmware TPM's trusted application, U-Boot proper, the kernel, its command
   line and the initrd;
 - one `ima-list` stage, IMA, which is recorded in the kernel's IMA list and not in this log.
@@ -65,8 +68,8 @@ checks then judge what is left.
 The stage table names the firmware TPM's trusted application with no event of its own. The file still lists it as an event
 stage; slice 10 of [plan 761](../plans/761.md) changes that.
 
-The seven event stages have no register, event type or event data yet. So with this list `stage-events` is `UNKNOWN`,
-and the check fails on every capture. The comments of the file give its format.
+BL31, OP-TEE and U-Boot proper have the register, event type and event data that the U-Boot SPL patch writes. The other
+four event stages have none yet. So with this list `stage-events` is `UNKNOWN`, and the check fails on every capture. The comments of the file give its format.
 
 `python3 -I scripts/measured-boot-check.py gaps` reads no capture. It prints one line, which is `PASS` when the list has
 the stages of the stage table, and when the list and the stage sections of [measured-boot.md](../ftpm/measured-boot.md)
@@ -114,19 +117,21 @@ initrd is three stages, with one event each. IMA records in its own list, not in
 
 | Stage | Measured by | What is recorded | Today (pinned sources) |
 |---|---|---|---|
-| Boot ROM, enclave firmware | nothing in this tree | named, with the reason: the ROM and the enclave authenticate the first container and write no event log; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#boot-rom-and-enclave) |
-| System Manager | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#system-manager) |
-| Cortex-M7 image | nothing in this tree | named, with the reason: in the first container, loaded by the ROM and enclave flow; covered by the enclave's signed report | [measured-boot.md](../ftpm/measured-boot.md#cortex-m7-image) |
-| First boot loader (U-Boot SPL) | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow, and no earlier stage in this tree measures it | loads BL31, OP-TEE and U-Boot proper and measures none of them ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
-| Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | not measured |
-| Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | not measured, forwarding off |
+| Boot ROM, enclave firmware | nothing in this tree | named, with the reason: the ROM and the enclave authenticate the first container and write no event log; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#boot-rom-and-enclave) |
+| OEI | nothing in this tree | named, with the reason: runs before SPL, and no earlier stage in this tree measures it; the enclave authenticates it in the first container; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#oei) |
+| System Manager | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#system-manager) |
+| Cortex-M7 image | nothing in this tree | named, with the reason: in the first container, loaded by the ROM and enclave flow; that the enclave's signed report covers it is unconfirmed | [measured-boot.md](../ftpm/measured-boot.md#cortex-m7-image) |
+| First boot loader (U-Boot SPL) | nothing in this tree | named, with the reason: loaded by the ROM and enclave flow, and no earlier stage in this tree measures it | a patch makes it write the event log of BL31, OP-TEE and U-Boot proper; not built into an image and not booted yet ([measured-boot.md](../ftpm/measured-boot.md#u-boot-spl)) |
+| Secure monitor (TF-A BL31) | its loader | its digest, in the event log handed on | SPL's patch writes its event, `SECURE_RT_EL3`; nothing reads the log |
+| Secure OS (OP-TEE OS) | its loader | its digest, in the event log handed on; OP-TEE forwards the log to the firmware TPM | SPL's patch writes its event, `SECURE_RT_EL1_OPTEE`; forwarding off |
 | Firmware TPM trusted application | its loader, inside the OP-TEE image | named, with the reason: an early application, whose bytes are part of the measured `tee.bin`; it replays the handed log into its registers at start | replay off |
-| Boot loader (U-Boot proper) | its loader | its digest | not measured |
+| Boot loader (U-Boot proper) | its loader | its digest | SPL's patch writes its event, `BL_33`; nothing reads the log |
 | Kernel, command line, initrd | the boot loader, on a board whose firmware TPM storage is in replay-protected memory | one event each, extended into the firmware TPM and appended to the log the kernel reads; on any other board the three are stated as not measured | no log; the boot loader has no firmware TPM driver, and reaching the TPM from it needs the TPM's storage outside the REE file system |
 | User space (IMA) | the kernel | the IMA list, extended into the firmware TPM once the TPM is present when IMA starts | TPM-bypass: the list is a log checked against the built image ([ima.md](../hsm-self-defence/ima.md)) |
 
-The first OEM container, which holds the System Manager, the Cortex-M7 image and U-Boot SPL, also holds the OEI
-([boot-image.yaml](../../scripts/ahab/boot-image.yaml)), which has no row in this table and no line in the list of stages.
+The first OEM container holds the OEI, the System Manager, the Cortex-M7 image and U-Boot SPL
+([boot-image.yaml](../../scripts/ahab/boot-image.yaml)). Nothing reads SPL's log until OP-TEE is built with
+`TRUSTED_IMX95_OPTEE_EVENT_LOG` on. No image with the patch has been built or booted yet.
 
 ## Event log
 

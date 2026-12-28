@@ -248,9 +248,9 @@ add repo/platform-image/recipes-security/optee/optee-os_%.bbappend 'SRC_URI = "g
 chk "an optee-os bbappend replacing SRC_URI fails" 1 "FAIL layer-overrides:" "replaces SRC_URI for optee-os"
 
 fresh
-add repo/platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend 'SRC_URI += "file://local.cfg"'
+add repo/platform-image/recipes-bsp/u-boot/u-boot-imx_2026.%.bbappend 'SRC_URI += "file://local.cfg"'
 chk "a u-boot-imx bbappend adding a local file passes, listed as INFO" 0 \
-	"INFO layer-overrides: platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend:1 (u-boot-imx)" \
+	"INFO layer-overrides: platform-image/recipes-bsp/u-boot/u-boot-imx_2026.%.bbappend:1 (u-boot-imx)" \
 	"PASS layer-overrides:"
 
 fresh

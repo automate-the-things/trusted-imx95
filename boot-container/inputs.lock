@@ -31,7 +31,9 @@ ele_installer_url=https://www.nxp.com/lgfiles/NMG/MAD/YOCTO/firmware-ele-imx-2.0
 ele_installer_sha256=a24f0e6be783a09281d44b0c2fb26ed719038387441e7ef325b9d4c514592b1d
 
 # Digest lines of the images the script takes as files, repeatable:
-#   m7_sha256=<64 hex>             a Cortex-M7 image --m7 may name
+#   m7_sha256=<64 hex>             a Cortex-M7 image --m7 may name; it stands
+#                                  only with its source, m7_repo=<https URL>
+#                                  and m7_commit=<40 hex>, one line each
 #   ele_container_sha256=<64 hex>  an ELE container --ele may name; the
 #                                  container comes from the installer above
 #                                  once the NXP licence is accepted, and is

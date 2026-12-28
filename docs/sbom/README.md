@@ -1,6 +1,6 @@
 # The licences of the pinned dependencies
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 [`sbom/pin-licences.txt`](../../sbom/pin-licences.txt) holds one reviewed licence row for every dependency that this
@@ -21,8 +21,10 @@ The table records what a licence file says. It does not say whether a licence is
 | `platform-image/recipes-security/xkmsd/xkmsd_git.bb` | go-xkms at its tag and commit, and the Go archive that builds it at its version and SHA-256 |
 | `scripts/platform-image-hosttools.sh` | The archive of the Yocto build tools at its version and its default SHA-256 |
 
-A dependency that two files pin has a row for each file. The other keys of these files describe a pin, such as its
-address or tag, or set an option. [`scripts/pin-licences.py`](../../scripts/pin-licences.py) lists them by name.
+A dependency that two files pin has a row for each file. A remote action has one row for all workflows, under the key
+`.github/workflows:<action>`. The other keys of these files describe a pin, such as its
+address or tag, or set an option. [`scripts/pin-licences.py`](../../scripts/pin-licences.py) knows them by name, and those
+of the layers and the tools by their ending.
 
 The recipe and the build tools script hold more than pins, so the check reads only the assignments it knows by name. One
 that is missing, set twice or not a plain value is an error. The licences of the Go runtime and the Go modules inside
@@ -64,9 +66,11 @@ One tab separates the columns. Lines that start with `#` are comments.
 
 Two words stand for a missing licence:
 
-- `NOASSERTION`: the whole pinned tree was read, and it holds no licence file. The path is then `-`. The check accepts
-  this row. It is a statement about the tree, not a permission.
-- `UNREAD`: nobody has read the licence yet. The check refuses this row, so it can only stand in unfinished work.
+- `NOASSERTION`: the whole pinned tree was read, and it holds no licence file. The path is then `-`.
+  `make pin-licences-check` accepts this row. It is a statement about the tree, not a permission: `make licence-check`
+  refuses it.
+- `UNREAD`: nobody has read the licence yet. `make pin-licences-check` refuses this row, so it can only stand in
+  unfinished work.
 
 ## Add or move a pin
 
@@ -85,17 +89,25 @@ that describes one. A new layer or tool that follows the naming of the others do
 
 ## What the check refuses
 
+`make pin-licences-check` refuses:
+
 - a pin or a part without a row, and a row without a pin
 - a row that was read at another value than the pin
 - a row with a missing, extra or empty column, or an unknown scope, and a second row for one key
-- the licence `UNREAD`
+- the licence `UNREAD`, and a licence with a character that no SPDX expression has
 - the licence `-` in any scope but `environment`
 - the path `-`, except in scope `environment` or with the licence `NOASSERTION`
 - `NOASSERTION` with a path, or inside an expression
 - a key that the script does not know, and one action pinned at two commits
+- a pin that is missing or has no value, a second value for a key that takes one, and a line of a lock file, a
+  requirements file or the tool pins that the script cannot read
+- a `FROM` line of the Dockerfile that uses an argument without a pinned image
 - a source file that is missing, cannot be read or holds no pin
 
-Each error names the source file and the key. The check prints all errors and then exits 1.
+Each error names the file, and the key when it is about one. The script prints all errors and then exits 1.
+
+`make lint` does not run this check. `test/pin_licences_test.sh` runs it on the tree, so it is part of `make coverage` and
+of the unit tests in CI. CI skips those for a change of documentation alone.
 
 ## The inventory
 
@@ -106,7 +118,7 @@ sorted, with one tab between the columns.
 | Column | Content |
 |---|---|
 | 1 | The name |
-| 2 | The version. For a pin it is the whole pin value, with its digest or commit. It is `-` when there is none |
+| 2 | The version. For a pin it is the whole pin value, with the digest or commit if it has one. It is `-` when there is none |
 | 3 | The SPDX licence expression, `-` in scope `environment`, or `pending` |
 | 4 | The scope |
 | 5 | The source file, or several joined with a comma |
@@ -158,8 +170,8 @@ reader. Each exception needs the owner's approval, and the list has none yet.
 
 These fail:
 
-- an identifier that is not on the list, also when it differs only in letter case
-- an identifier that starts with `LicenseRef-` and has no exception
+- an identifier that is not on the list, in an entry without an exception. This holds also when it differs only in letter
+  case, and for one that starts with `LicenseRef-`
 - an empty licence, an expression that does not parse, and the words `NONE`, `NOASSERTION`, `CLOSED` and `UNREAD`. No line
   of the list can admit one of these words
 - a source that is still `pending`
@@ -168,11 +180,11 @@ These fail:
 - a missing list
 - an inventory that fails or prints nothing. A pin without a row and a row read at another value are such failures
 
-The check prints all failures and then exits 1. Each entry that fails is one line with its name, version, licence, scope,
+The script prints all failures and then exits 1. Each entry that fails is one line with its name, version, licence, scope,
 source and reason. The lines are sorted, with one tab between the columns.
 
-This repository does not pass the check yet: two sources are `pending`, and some licences are not on the list. No CI job
-runs the check yet, and `make lint` does not run it.
+This repository does not pass the check yet: two sources are `pending`, some licences are not on the list, and two
+layers have no licence file (`NOASSERTION`). No CI job requires it to pass yet, and `make lint` does not run it.
 
 ## What the table leaves out
 
@@ -180,3 +192,6 @@ runs the check yet, and `make lint` does not run it.
 - the packages that the layers build into the Linux image; the [SBOM check](../platform-image/sbom-check.md) covers
   the SBOM of that image
 - whether a licence row is right: the check compares values, and a person reads the licence
+
+The [plan](../plans/885.md) also has CycloneDX files for the images and the firmware, and a release bundle that holds them.
+None of these is built yet.

@@ -171,7 +171,9 @@ On a build host (the build is not run in CI):
    not pass the variable through the environment and refuses configuration it did not
    write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
 2. `ALLOW_DIRTY=1 make platform-image`.
-3. Expect the build to stop at the device-tree gate (see [Build check](#build-check)).
+3. Expect the build to stop at the device-tree gate (see [Build check](#build-check)). The
+   output directory (`PLATFORM_IMAGE_OUT`, default `.platform-image/out` in the clone) is
+   then left as it was: files in it are from an earlier build.
 4. Remove `conf/auto.conf` before the next release build.
 
 ### Build check

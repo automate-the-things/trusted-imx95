@@ -18,9 +18,9 @@ The caller names the key type on the `ele_client` command line, in `gen <key-par
 | `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87` | none | none | refused: `ele_client: unsupported <name>`, exit 4 |
 | any other name | | | usage error, exit 2 |
 
-- The table of names is `secure-key-handling/client/ele_client.c:67-73`.
-- The refusal is `secure-key-handling/client/ele_client_cli.c:359-360`. It comes before any call to the enclave.
-- The mapping to the enclave library's size, permitted algorithm and signature scheme is `gen_key_params` and `sign_key_params`, `secure-key-handling/client/ele_hsm_backend.c:437` and `:454`.
+- The table of names is `ele_key_table` in `secure-key-handling/client/ele_client.c`.
+- The refusal is in `run_command` of `secure-key-handling/client/ele_client_cli.c`. It comes before any call to the enclave.
+- The mapping to the enclave library's size, permitted algorithm and signature scheme is `gen_key_params` and `sign_key_params` in `secure-key-handling/client/ele_hsm_backend.c`.
 
 `gen` also needs `--split-confirmed`; without it the client refuses to generate any key.
 

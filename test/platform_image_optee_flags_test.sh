@@ -49,6 +49,60 @@ for f in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_
 done
 expect "the conf.mk gate carries no CFG_INSECURE" not_has_prefix "$gate" CFG_INSECURE=
 
+# The measured-boot event log at a build-time address: off as committed, set in
+# one place, and any value but off and on refused.
+ev=TRUSTED_IMX95_OPTEE_EVENT_LOG
+# lines_with TEXT: how many lines of the inc start with TEXT.
+lines_with() {
+	local l n=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in "$1"*) n=$((n + 1)) ;; esac
+	done <"$flags"
+	echo "$n"
+}
+# ev_eval VALUE: what the inc's EXTRA_OEMAKE line of the event log adds for a
+# selection of VALUE, evaluated with stand-ins for BitBake's d and bb.
+ev_eval() {
+	python3 -I - "$flags" "$1" <<'EOF'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+name = "TRUSTED_IMX95_OPTEE_EVENT_LOG"
+line = re.findall(r'^EXTRA_OEMAKE \+= "\$\{@(.*%s.*)\}"$' % name, text, re.M)
+if len(line) != 1:
+    sys.exit("%d event-log lines on EXTRA_OEMAKE" % len(line))
+
+
+class D:
+    flags = dict(re.findall(r'^%s_FLAGS\[(\w+)\] = "(.*)"$' % name, text, re.M))
+
+    def getVar(self, var):
+        return sys.argv[2] if var == name else None
+
+    def getVarFlag(self, var, flag):
+        return self.flags.get(flag) if var == name + "_FLAGS" else None
+
+
+class BB:
+    def fatal(self, *args):
+        sys.exit("bb.fatal: " + "".join(args))
+
+
+print(eval(line[0], {"d": D(), "bb": BB()}))
+EOF
+}
+ev_adds() { [ "$(ev_eval "$1" 2>&1)" = "$2" ]; }
+ev_words="CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000"
+expect "the event log is off" [ "$(incval "$ev" || echo unset)" = off ]
+expect "the event log is selected on one line only, with =" [ "$(lines_with "$ev ") $(lines_with "$ev = ") $(lines_with "$ev:")" = "1 1 0" ]
+expect "the event log has two sets, off and on" [ "$(lines_with "${ev}_FLAGS")" = 2 ]
+expect "event log off: OP-TEE's make call takes no further word" ev_adds off ""
+expect "event log on: OP-TEE's make call takes its four words" ev_adds on "$ev_words"
+for v in yes ON 1 ""; do
+	expect "an event-log selection of '$v' stops the build" ev_adds "$v" "bb.fatal: $ev must be off or on, not $v"
+done
+
 # conf_check DIR: run the inc's conf.mk check on DIR/conf.mk, reefs selection.
 conf_check() {
 	local l body='' on=0

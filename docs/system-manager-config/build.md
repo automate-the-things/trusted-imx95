@@ -1,6 +1,6 @@
 # System Manager build: pins, command and reproducibility
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 NXP's System Manager (SM) is the Cortex-M33 firmware and stays NXP's code. This repository pins it, builds it, and
@@ -40,7 +40,7 @@ What the script does, in order:
 3. Fetches the tag once into a bare cache and fails unless it names the pinned commit.
 4. Builds twice, each in its own fresh clone (`tree-1/`, `tree-2/`), and stops at the first failed step:
    1. checks the `.cfg` against its SHA-256, applies the patches in name order, and checks the patched file's SHA-256;
-   2. checks the grants of the patched file: no `test` key in the M7 block (section 7), the M7 and `AP-S` allowlists
+   2. checks the grants of the patched file: no `test` key in the M7 block (section 7), the M7, `AP-S` and `AP-NS` allowlists
       (section 7a), and the secure window (section 7b);
    3. checks the power-domain map ([power-domain-map.md](power-domain-map.md));
    4. checks the fault posture: every item must be closed ([fault-posture.md](fault-posture.md));
@@ -230,7 +230,20 @@ diff that needs the owner's approval; it is not digest-pinned in `sm.lock`. `tes
 offline, with a fake build whose patched file widens the M7 block.
 
 The secure A55 agent, `AP-S`, has a list too: [`system-manager/ap-s-grants.txt`](../../system-manager/ap-s-grants.txt)
-(41 lines), checked in every `make system-manager` build with `scripts/sm-grants-check.sh --ap-s`. `AP-NS` has no list.
+(41 lines), checked in every `make system-manager` build with `scripts/sm-grants-check.sh --ap-s`. The non-secure one, `AP-NS`,
+has [`system-manager/ap-ns-grants.txt`](../../system-manager/ap-ns-grants.txt) (453 lines), checked with `--ap-ns`. It
+marks the lines that [architecture.md](architecture.md) leaves open; listing a line does not settle it.
+
+Before it compares either list, the script refuses a line of the AP LM that gives the A55 a right over the M7, and no
+list can lift that (`grants: REFUSED`):
+
+- `M7MIX`, `M7P`, `CPU_M7P`, `PD_M7`, `WDOG5`, `MU5_A` or `MU_ELE5`, with any permission or range;
+- `LMM_1`, the M7 machine, except for `AP-NS` at get or notify;
+- an `OCRAM` line that overlaps `0x20380000` to `0x2047FFFF`, or whose range the script cannot read.
+
+`AP-NS` gets its power domains through the device definitions of its resources, so its list does not name each one. The
+build therefore runs the power-domain map check on a copy of the map beside the M7 and `AP-S` lists, in
+`out/system-manager/pd-map/`. The owner of each `AP-NS` domain is still checked against the patched file.
 
 ## 7b. This repository's third delta: no DDR grant over the secure window
 

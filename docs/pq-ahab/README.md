@@ -1,6 +1,6 @@
 # pq-ahab
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 A hybrid SRK set gives an AHAB container two signatures, one classical and one post-quantum, each checked against its
@@ -27,7 +27,7 @@ two host tests sign hybrid containers with throwaway keys. `test/ahab_hsm_test.s
 | `test/ahab_policy_test.sh` | runs the policy check on hybrid and classical test containers, with and without that key |
 | `scripts/ahab/accept.sh` | rejects a mismatch of the second SRK table's hash at stage 2.2, class `anchor` |
 | `test/ahab_accept_test.sh` | checks that a classical image under a policy with `PQC_SRK_TABLE_HASH` is rejected at stage 2.2 |
-| `test/okp/record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
+| `scripts/okp-record-check.py` | takes the optional `pqc_srk_hash` of a provisioning record (B0 only, [record-format.md](../oem-key-provisioning/record-format.md)) |
 
 `scripts/ahab/boot-image-sign.sh` runs `key-set.py` on its four public keys, without `--pqc`, before it signs, so `make boot-image` cannot
 sign with an ML-DSA key.
@@ -47,9 +47,10 @@ SPSDK must hash the data the same way first.
 
 - The board acceptance needs both SRK hashes in the fuses. A fuse write is permanent: it needs the owner's approval,
   and no script or step of this repository makes it.
-- Signing with real keys needs a go-xkms release that signs with an ML-DSA key through an SPSDK signature provider.
-- Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, how the signer reaches
-  go-xkms, and what counts as a refusal by the enclave ([plan 763](../plans/763.md#open-questions)).
+- Signing with real keys goes through go-xkms's PKCS#11 module, for both signatures. It needs a go-xkms release whose
+  module signs with an ML-DSA key.
+- Open: the manifest that states the SRK set, the ML-DSA parameter set of the real keys, and what counts as a refusal
+  by the enclave ([plan 763](../plans/763.md#open-questions)).
 - Not confirmed on a board: the place of the second signature, how the post-quantum SRK hash is computed, and the fuse
   words that hold it. The layout check takes the second signature to start where the first ends, as the pinned SPSDK
   3.15.0 writes it, and the hash to be the SHA-512 of the whole second table (IMX95RM §13.6.1.1, §13.6.1.3). The

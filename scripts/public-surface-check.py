@@ -22,10 +22,12 @@ Three more checks run only when the tree holds a freeze record,
 <tree>/public-surface/freeze.lock (parsed, never sourced). Without one, each
 line above ends with `pre-freeze`:
 
-  F1 no removal   the record is well formed, and every surface of its first
-                  section is in the list
+  F1 no removal   the record is well formed, its first section holds the
+                  go-xkms release line, and every surface of that section is
+                  in the list
   F2 majors       every surface of the first section has the major the list
-                  has now; the go-xkms release and commit are not compared
+                  has now; the go-xkms release and commit are not compared here:
+                  B6 of scripts/hdp-boundary-check.py holds the release line
   F3 golden digests
                   every golden of every section is a regular file of the tree
                   with the recorded digest; a golden the record does not name
@@ -33,10 +35,12 @@ line above ends with `pre-freeze`:
 
 `--freeze-record <release> <tree>` prints one section of a freeze record for
 the tree to standard output and writes no file: the release name, the listed
-value of each surface, and the SHA-256 of every file under
-test/fixtures/golden/, sorted by path. When L1 or G1 fails, or an entry there
-cannot be recorded, it prints the faults to standard error and nothing to
-standard output.
+value of each surface, the go-xkms release line (the MAJOR of
+hdp_device_side_release), and the SHA-256 of every file under
+test/fixtures/golden/, sorted by path. When L1 or G1 fails, the go-xkms release
+is not vMAJOR.MINOR.PATCH with an optional pre-release suffix or is below v1.0.0
+and no candidate v1.0.0-rc.N, or a golden entry cannot be recorded, it prints
+the faults to standard error and nothing to standard output.
 
 Exit 0 when no check fails or the section is printed, 1 when a check fails or
 the tree cannot be recorded, 2 on a usage error or when the tree, the list or
@@ -78,14 +82,17 @@ SURFACES = (
     ("provisioning record", ("station_record_version",)),
     ("update interface", ("update_interface_version",)),
 )
-# F2 does not compare the device side of hsm-device-protocol: the boundary
-# check's own rule (scripts/hdp-boundary-check.py) is to hold these two.
+# F2 does not compare the device side of hsm-device-protocol: B6 of
+# scripts/hdp-boundary-check.py holds the pin to the MAJOR of the record's pin line.
 MAJOR_SKIP = ("hdp_device_side_release", "hdp_device_side_commit")
 LINE = re.compile(r"^([A-Za-z0-9_]+)=(.*)$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 NUMBER = re.compile(r"^[1-9][0-9]*$")
 KEY = re.compile(r"[A-Za-z0-9_]+")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+PIN_NAME = "go-xkms"
+RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+CANDIDATE = re.compile(r"v1\.0\.0-rc\.(0|[1-9][0-9]*)")
 
 
 class Section(NamedTuple):
@@ -94,6 +101,7 @@ class Section(NamedTuple):
     release: str
     surfaces: dict  # key: value
     goldens: list  # (sha256, path)
+    pins: dict  # name: MAJOR
 
 
 class Freeze(NamedTuple):
@@ -275,13 +283,13 @@ def load_freeze(tree):
             continue
         where = f"{FREEZE_PATH} line {number}"
         kind, _, rest = line.partition(" ")
-        if kind not in ("release", "surface", "golden"):
-            faults.append(f"{where}: not a release, surface or golden line")
+        if kind not in ("release", "surface", "pin", "golden"):
+            faults.append(f"{where}: not a release, surface, pin or golden line")
             continue
         if kind == "release":
             if not release_ok(rest):
                 faults.append(f"{where}: malformed release line")
-            sections.append(Section(rest, {}, []))
+            sections.append(Section(rest, {}, [], {}))
             continue
         if not sections:
             faults.append(f"{where}: {kind} line before the first release line")
@@ -296,6 +304,15 @@ def load_freeze(tree):
                 faults.append(f"{where}: surface {first} recorded twice in one section")
             else:
                 sections[-1].surfaces[first] = second
+        elif kind == "pin":
+            if not first or not NUMBER.fullmatch(second):
+                faults.append(f"{where}: malformed pin line")
+            elif first != PIN_NAME:
+                faults.append(f"{where}: the pin is not of {PIN_NAME}")
+            elif first in sections[-1].pins:
+                faults.append(f"{where}: pin {first} recorded twice in one section")
+            else:
+                sections[-1].pins[first] = second
         elif not DIGEST.fullmatch(first):
             faults.append(f"{where}: the digest is not 64 lowercase hex digits")
         else:
@@ -309,6 +326,8 @@ def load_freeze(tree):
     else:
         if not sections[0].surfaces:
             faults.append(f"{FREEZE_PATH}: the first section has no surface line")
+        if PIN_NAME not in sections[0].pins:
+            faults.append(f"{FREEZE_PATH}: the first section has no pin line of {PIN_NAME}")
         if not sections[0].goldens:
             faults.append(f"{FREEZE_PATH}: the first section has no golden line")
     return Freeze(sections, faults)
@@ -397,6 +416,18 @@ def golden_files(tree):
     return sorted(files), sorted(faults + empty)
 
 
+def pin_major(release):
+    """The MAJOR of a go-xkms release, and the faults that keep it out of a record."""
+    found = RELEASE.fullmatch(release)
+    if found is None:
+        return "", [f"hdp_device_side_release {release} is not vMAJOR.MINOR.PATCH with an optional pre-release suffix"]
+    major, minor, patch, suffix = found.groups()
+    before_one = major == "0" or ((major, minor, patch) == ("1", "0", "0") and suffix)
+    if before_one and not CANDIDATE.fullmatch(release):
+        return "", [f"hdp_device_side_release {release} is below v1.0.0 and is no candidate v1.0.0-rc.N"]
+    return major, []
+
+
 def freeze_record(tree, release):
     """One section of a freeze record for the tree as text, and the faults that refuse it."""
     try:
@@ -408,12 +439,16 @@ def freeze_record(tree, release):
     faults = l1_surfaces(tree, entries) + g1_goldens(tree, entries)
     if faults:
         return "", faults
+    values = {key: value for _, key, value in entries}
+    major, faults = pin_major(values["hdp_device_side_release"])
+    if faults:
+        return "", faults
     files, faults = golden_files(tree)
     if faults:
         return "", faults
-    values = {key: value for _, key, value in entries}
     lines = [f"release {release}"]
     lines += [f"surface {key} {values[key]}" for _, keys in SURFACES for key in keys]
+    lines.append(f"pin {PIN_NAME} {major}")
     lines += [f"golden {digest(tree, rel)} {rel}" for rel in files]
     return "\n".join(lines) + "\n", []
 

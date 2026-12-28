@@ -1,6 +1,6 @@
 # IMA measurement log in the platform image
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The platform image carries Linux IMA as a measurement log only. It has no
@@ -51,8 +51,9 @@ boot (systemd v259.5 `src/core/ima-setup.c:18`, `IMA_POLICY_PATH
 
 This covers xkmsd's binary `/usr/bin/xkmsd` (by the first and third rules) and
 its configuration `/etc/xkms/xkmsd.yaml` (by the third). The writable
-partitions, `/var/lib/xkms` (xkmsd's state) and `/data` (the fTPM NV), are not
-measured: their contents change at run time and a hash would only record that.
+partitions are `/var/lib/xkms` (xkmsd's state) and `/data` (the fTPM NV). Files
+read there are not measured: their contents change at run time and a hash would
+only record that. A program run from them is measured, by the first two rules.
 
 Why this policy and not `ima_policy=tcb`:
 
@@ -97,8 +98,9 @@ a09269b (`secure-world/bsp.lock`).
 
 What follows, also from source:
 
-- IMA runs in TPM-bypass for the whole boot. The extend paths return before
-  `tpm_pcr_extend` when `ima_tpm_chip` is NULL (`ima_queue.c:149`, `:269`).
+- IMA runs in TPM-bypass for the whole boot. `ima_pcr_extend`, the only caller
+  of `tpm_pcr_extend` in IMA, returns before that call when `ima_tpm_chip` is
+  NULL (`ima_queue.c:149`).
   **PCR 10 is never extended.**
 - The `boot_aggregate` entry, which should hash the boot PCRs, is all zeros
   (`ima_init.c:74`, `ima_add_boot_aggregate` computes it only with a chip).
@@ -220,7 +222,8 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Without the TPM anchor (above), even an honest list cannot be told apart from
   a forged one by a remote verifier.
 - Measurement only: a changed file is recorded, then runs anyway.
-- Writable partitions are not measured.
+- Files read on the writable partitions are not measured, only programs and
+  libraries run from them.
 - Files read before the policy loads are not measured: the kernel's default
   policy is empty, so the earliest userspace, up to systemd's IMA setup, is not
   in the list. The gap is accepted: the image sets no built-in policy on the kernel command line to cover those files
@@ -372,7 +375,7 @@ This document names no fuse bank or word: the same words are read both times
 and are chosen by the operator. No step writes a fuse.
 
 Each read is one ssh call running POSIX `sh -s` fed on standard input (the
-image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
+production image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
 `dmesg`, `systemd-analyze time`, the securityfs files
 of the table, `/proc/uptime`, and PCR 10 of both banks from the TPM's sysfs PCR
 files (`/sys/class/tpm/tpm0/pcr-<bank>/10`) where the kernel has them, else from

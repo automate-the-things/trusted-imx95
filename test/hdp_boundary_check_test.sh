@@ -294,6 +294,69 @@ printf 'hdp_device_side_release=none\n' >"$t/public-surface/surfaces.lock"
 run python3 "$CHK" "$t"
 check "B6: a list without the commit key fails" 1 "FAIL B6 version" "has no hdp_device_side_commit"
 
+# With a freeze record the recipe's tag stays on the MAJOR of the first section's pin line.
+FREEZE=public-surface/freeze.lock
+
+# pinned <name> <tag> <record>: runs the check on a tree whose recipe and list pin <tag> and whose record is <record>.
+pinned() {
+	b5_recipe "$1" "SRC_URI = \"git://example.invalid/go-xkms;protocol=https;tag=$2;nobranch=1\"\nSRCREV = \"0123\"\n"
+	list_pin "$t" "$2" 0123
+	printf '%b' "$3" >"$t/$FREEZE"
+	run python3 "$CHK" "$t"
+}
+
+line1='release r1\nsurface station_record_version 1\npin go-xkms 1\n'
+for tag in v1.2.3 v1.3.0 v1.2.4 v1.4.0-rc.1; do
+	pinned "b6-line-$tag" "$tag" "$line1"
+	check "B6: $tag on the recorded MAJOR 1 passes" 0 "ok B6 version"
+done
+for tag in v2.0.0 v0.67.0-alpha v11.0.0 v2.0.0-rc.1; do
+	pinned "b6-line-$tag" "$tag" "$line1"
+	check "B6: $tag leaves the recorded MAJOR 1 and fails" 1 "FAIL B6 version" \
+		"pins tag $tag, which leaves go-xkms 1" "1 of 6 checks break"
+done
+pinned b6-line-no-major v1 "$line1"
+check "B6: a tag without a MAJOR.MINOR.PATCH fails with a record" 1 "FAIL B6 version" "pins tag v1, which has no MAJOR"
+
+t="$TMP_ROOT/b6-line-none"
+tree "$t"
+printf '%b' "$line1" >"$t/$FREEZE"
+run python3 "$CHK" "$t"
+check "B6: no recipe fails with a record" 1 "FAIL B6 version" "pins tag none, which has no MAJOR"
+
+pinned b6-second-section v1.2.3 "${line1}release r2\npin go-xkms 2\n"
+check "B6: only the first section's pin line counts" 0 "ok B6 version"
+pinned b6-second-only v1.2.3 'release r1\nrelease r2\npin go-xkms 1\n'
+check "B6: a record whose first section has no pin line fails" 1 "FAIL B6 version" "the first section has no pin line"
+pinned b6-empty-record v1.2.3 ''
+check "B6: an empty record fails" 1 "FAIL B6 version" "the first section has no pin line"
+pinned b6-early v1.2.3 "pin go-xkms 1\n$line1"
+check "B6: a pin line before the first release line fails" 1 "FAIL B6 version" "pin line before the first release line"
+pinned b6-twice v1.2.3 "${line1}pin go-xkms 1\n"
+check "B6: a repeated pin line fails" 1 "FAIL B6 version" "more than one pin line"
+n=0
+for bad in 'pin' 'pin go-xkms' 'pin go-xkms v1' 'pin go-xkms 0' 'pin go-xkms 1 ' 'pin  go-xkms 1' ' pin go-xkms 1' 'pin other 1'; do
+	n=$((n + 1))
+	pinned "b6-malformed-$n" v1.2.3 "release r1\n$bad\n"
+	check "B6: the malformed line '$bad' fails" 1 "FAIL B6 version" "$FREEZE line 2: malformed pin line"
+done
+
+# The same record passes as a file, so each case fails only because of what the record is.
+pinned b6-record-kind v1.2.3 "$line1"
+check "B6: the record as a regular file passes" 0 "ok B6 version"
+mv "$t/$FREEZE" "$t/public-surface/other.lock"
+for kind in link dangling directory pipe; do
+	case $kind in
+	link) ln -s other.lock "$t/$FREEZE" ;;
+	dangling) ln -s gone "$t/$FREEZE" ;;
+	directory) mkdir "$t/$FREEZE" ;;
+	pipe) mkfifo "$t/$FREEZE" ;;
+	esac
+	run python3 "$CHK" "$t"
+	check "B6: a record that is a $kind fails" 1 "FAIL B6 version" "$FREEZE is not a regular file of the tree"
+	rm -r "${t:?}/${FREEZE:?}"
+done
+
 t="$TMP_ROOT/b4-nested"
 tree "$t"
 mkdir -p "$t/docs/hsm-device-protocol/design"

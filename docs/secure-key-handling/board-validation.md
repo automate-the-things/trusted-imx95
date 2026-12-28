@@ -1,6 +1,6 @@
 # secure-key-handling: board validation
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 These are the steps that only the board can settle for the enclave client. Each has the command, the file it writes into
@@ -155,8 +155,10 @@ summary. The options are in [cli.md](cli.md).
 | 1 | a check is `FAIL`, or `UNKNOWN` because the access rule cannot be read or parsed |
 | 2 | a usage error, or the capture is not a directory |
 
-A trace record passes only when its `exit` is the JSON integer the step expects: 0 for B2, B4 and K1, and 4 for K2.
-`false`, `0.0`, `"0"` and a missing `exit` fail, and the line names the value and its type.
+The record a step looks for counts only when its `exit` is the JSON integer the step expects: 0 for B2, B4 and K1, and 4
+for K2. On that record `false`, `0.0`, `"0"` and a missing `exit` fail the check, and the line names the value found. A
+B2 or B4 trace may also hold a record with another integer: that record does not count, and one that exited 0 is still
+needed.
 
 **How files are read.** The `files` check takes an inventory first: which steps were captured, and each file's device,
 inode, size and times. A step in the inventory is judged even if its files are gone later: a missing file then fails the
@@ -177,10 +179,10 @@ after the inventory, or is over its bound.
 | Check | Fails when |
 |---|---|
 | `files` | a file the steps do not name, a missing file of B1 or B2, a step captured in part, an entry that is not a regular file |
-| `enclave-node` | another node name, not a character device, another owner, group or mode than the access rule, or an access control list. The line names the rule file: the default, or the one given with `--rule` |
-| `daemon-unit` | no service unit, or one that is not loaded, active and running |
+| `enclave-node` | a listing that is not one `ls -l` line, another node name, not a character device, another owner, group or mode than the access rule, or an access control list. The line names the rule file: the default, or the one given with `--rule` |
+| `daemon-unit` | a line that is not `Property=value`, a property given twice, no service unit, or one that is not loaded, active and running |
 | `attestation` | a B2 condition above on the challenge, the signed region, the signature or the version |
-| `trace` | a B2 or B4 trace that `scripts/skh-policy-check.py` refuses, a record whose `exit` is not a JSON integer, or no `attest` (B2) or `sign` (B4) record that exited 0 |
+| `trace` | a B2 or B4 trace that `scripts/skh-policy-check.py` refuses, an `attest` (B2) or `sign` (B4) record whose `exit` is not a JSON integer, or no `attest` (B2) or `sign` (B4) record that exited 0 |
 | `counter-split` | B3 in another form than the one line above (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes (skipped without it) |
 | `k1-signature` | a K1 condition above on the message, the signature, the public key, the trace or `b3-split.txt` (skipped without K1) |

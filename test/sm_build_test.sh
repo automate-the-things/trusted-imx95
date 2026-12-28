@@ -176,6 +176,7 @@ has_line() {
 # board line and its four faults.
 printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+printf '# fake\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/ap-ns-grants.txt"
 # The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
 printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 # The power-domain map sits there too: the committed map with every owner SM,
@@ -218,6 +219,16 @@ lock
 run env SM_OUT="$TMP_ROOT/out4b" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose AP-S block is not on the allowlist" nonzero "grants: UNLISTED SYS ALL" "the AP-S grants differ from system-manager/ap-s-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The same for the AP-NS agent, before make runs.
+cp "$TMP_ROOT/ap-ns-grants.txt" "$TMP_ROOT/apns.keep"
+printf '# fake\nDDR EXEC, begin=0x090000000, end=0x0EFFFFFFF\n' >"$TMP_ROOT/ap-ns-grants.txt"
+lock
+run env SM_OUT="$TMP_ROOT/out4d" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build.sh stops a build whose AP-NS block is not on the allowlist" nonzero \
+	"grants: UNLISTED DDR EXEC, begin=0x090000000, end=0x0FFFFFFFF" "the AP-NS grants differ from system-manager/ap-ns-grants.txt"
+expect "the unlisted AP-NS build never ran make" [ ! -e "$TMP_ROOT/out4d/build-1.log" ]
+expect "the unlisted AP-NS build writes no manifest" [ ! -e "$TMP_ROOT/out4d/sm-manifest.txt" ]
+cp "$TMP_ROOT/apns.keep" "$TMP_ROOT/ap-ns-grants.txt"
 # The power-domain map: an M7 slice the M7 grants do not name stops the build.
 cp "$TMP_ROOT/power-domains.txt" "$TMP_ROOT/pd.keep"
 awk '$3 == "PD_M7" { $8 = "M7" } { print }' "$TMP_ROOT/pd.keep" >"$TMP_ROOT/power-domains.txt"
@@ -236,6 +247,16 @@ posture_build() {
 		"sm_patched_config_sha256=$(sha256sum "$TMP_ROOT/pv/configs/other/fakepro.cfg" | cut -d' ' -f1)"
 	run env SM_OUT="$TMP_ROOT/$1" bash "$sm" "$TMP_ROOT/lock"
 }
+# A right over the M7 for AP-NS, with the AP-NS allowlist agreeing.
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed
+printf 'CPU_M7P ALL\n' >>"$TMP_ROOT/pv/configs/other/fakepro.cfg"
+printf 'CPU_M7P ALL\n' >>"$TMP_ROOT/ap-ns-grants.txt"
+posture_build out-m7r
+check "sm-build.sh stops a build that gives AP-NS a right over the M7, listed or not" nonzero \
+	"grants: REFUSED AP-NS: CPU_M7P ALL" "an A55 agent holds a right over the Cortex-M7"
+expect "the refused AP-NS build never ran make" [ ! -e "$TMP_ROOT/out-m7r/build-1.log" ]
+expect "the refused AP-NS build writes no manifest" [ ! -e "$TMP_ROOT/out-m7r/sm-manifest.txt" ]
+cp "$TMP_ROOT/apns.keep" "$TMP_ROOT/ap-ns-grants.txt"
 # An M7 fault back on lm_reset, with the M7 allowlist agreeing, so only the
 # posture gate can stop it.
 m7_lm=${m7_faults/FAULT_M7_LOCKUP OWNER, reaction=sys_reset/FAULT_M7_LOCKUP OWNER, reaction=lm_reset}
@@ -557,6 +578,97 @@ check "grants --ap-s --print shows the AP-S grants" 0 "PERF_A55 ALL, x=1"
 # shellcheck disable=SC2016 # expands in the child shell
 expect "grants: the committed AP-S allowlist is non-empty and lists no M7 right" \
 	bash -c '[ -s "$1" ] && ! grep -Eq "^(LMM_|CPU_M7P|PD_M7)" "$1"' _ "$ROOT/system-manager/ap-s-grants.txt"
+
+# --ap-ns: the AP-NS agent's section, with the same parser.
+# apns_cfg <name> <AP-S lines> <AP-NS lines>: a configuration with both A55 agents.
+apns_cfg() {
+	printf 'LM1 name="M7"\nSCMI_AGENT0 name="M7"\nM7P OWNER\nLM2 name="AP"\nOWNER: perm=sec_rw, api=all\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\n%sOWNER: perm=rw, api=all\nSCMI_AGENT2 name="AP-NS"\nLMM_1 NOTIFY\nGPIO2 OWNER\n%s' "$2" "$3" >"$g/$1.cfg"
+}
+ns_ddr='DDR EXEC, begin=0x08E000000, end=0x87FFFFFFF'
+ns_ocram='OCRAM EXEC, begin=0x0204C0000, size=96K'
+apns_cfg apns "" "$ns_ddr"$'\n'"$ns_ocram"$'\n'
+printf '%s\n' '# list' 'OWNER: perm=rw, api=all' 'LMM_1 NOTIFY' 'GPIO2 OWNER' "$ns_ddr" "$ns_ocram" >"$g/apns-ok.txt"
+printf '%s\n' 'SYS ALL' 'OWNER: perm=sec_rw, api=all' >"$g/apns-s-ok.txt"
+run "$gc" --ap-ns "$g/apns.cfg" "$g/apns-ok.txt"
+check "grants --ap-ns: a block matching the allowlist passes (AP-S and the M7 LM ignored)" 0 "grants: OK (5 lines)"
+run "$gc" --ap-s "$g/apns.cfg" "$g/apns-s-ok.txt"
+check "grants --ap-s: the same file passes for AP-S" 0 "grants: OK (2 lines)"
+run "$gc" --ap-ns --print "$g/apns.cfg"
+check "grants --ap-ns --print shows the AP-NS grants" 0 "GPIO2 OWNER" "$ns_ocram" "OWNER: perm=rw, api=all"
+apns_cfg apns-new "" "$ns_ddr"$'\n'"$ns_ocram"$'\nLPUART9 OWNER\n'
+run "$gc" --ap-ns "$g/apns-new.cfg" "$g/apns-ok.txt"
+check "grants --ap-ns: a new OWNER line is UNLISTED" 1 "grants: UNLISTED LPUART9 OWNER" "grants: FAILED"
+apns_cfg apns-wide "" 'DDR EXEC, begin=0x086000000, end=0x87FFFFFFF'$'\n'"$ns_ocram"$'\n'
+run "$gc" --ap-ns "$g/apns-wide.cfg" "$g/apns-ok.txt"
+check "grants --ap-ns: a widened memory range is UNLISTED, and the listed one STALE" 1 \
+	"grants: UNLISTED DDR EXEC, begin=0x086000000, end=0x87FFFFFFF" "grants: STALE $ns_ddr"
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\n' >"$g/apns-none.cfg"
+run "$gc" --ap-ns "$g/apns-none.cfg" "$g/apns-ok.txt"
+check "grants --ap-ns: an absent AP-NS block fails by name" 1 "no AP-NS agent block in LM AP"
+# A domain header does not end the section: the tool keeps the agent after it.
+apns_cfg apns-dom "" "$ns_ddr"$'\n'"$ns_ocram"$'\nDOM9 did=9\nLPUART9 OWNER\n'
+run "$gc" --ap-ns "$g/apns-dom.cfg" "$g/apns-ok.txt"
+check "grants --ap-ns: a domain header hides no line after it" 1 "grants: UNLISTED DOM9 did=9" "grants: UNLISTED LPUART9 OWNER"
+
+# A right over the M7 is REFUSED for both A55 agents, also when the list holds it.
+# m7_refused <agent> <line>: the line added to that agent's section and list.
+nr=0
+m7_refused() {
+	local flag list
+	nr=$((nr + 1))
+	if [ "$1" = AP-S ]; then
+		flag=--ap-s list="$g/apns-s-ok.txt"
+		apns_cfg "ref$nr" "$2"$'\n' "$ns_ddr"$'\n'"$ns_ocram"$'\n'
+	else
+		flag=--ap-ns list="$g/apns-ok.txt"
+		apns_cfg "ref$nr" "" "$ns_ddr"$'\n'"$ns_ocram"$'\n'"$2"$'\n'
+	fi
+	run "$gc" "$flag" "$g/ref$nr.cfg" "$list"
+	check "grants $flag: '$2' is REFUSED" 1 "grants: REFUSED $1: $2" "grants: FAILED"
+	{ cat "$list"; printf '%s\n' "$2"; } >"$g/ref$nr.txt"
+	run "$gc" "$flag" "$g/ref$nr.cfg" "$g/ref$nr.txt"
+	check "grants $flag: '$2' is REFUSED when the list holds it too" 1 "grants: REFUSED $1: $2" "grants: FAILED"
+	if [[ $OUT == *UNLISTED* || $OUT == *STALE* ]]; then
+		fail "grants $flag: only the refusal stops '$2' when it is listed" "$OUT"
+	else
+		pass "grants $flag: only the refusal stops '$2' when it is listed"
+	fi
+}
+for a in AP-S AP-NS; do
+	for l in 'M7MIX DATA, begin=0x020400000, end=0x02043FFFF' 'M7MIX READONLY' 'M7P OWNER' 'CPU_M7P ALL' 'PD_M7 GET' \
+		'LMM_1 ALL' 'WDOG5 OWNER' 'MU5_A OWNER' 'MU_ELE5 OWNER' 'OCRAM EXEC, begin=0x020380000, end=0x02047FFFF' \
+		'OCRAM DATA, begin=0x02047FFFF, size=4K' 'OCRAM DATA, begin=0x020300000, end=0x020380000' \
+		'OCRAM EXEC, begin=0x020480000' 'OCRAM EXEC, begin=0x020480000, size=4K, begin=0x020400000' \
+		'DEV_SM_CPU_M7P ALL'; do
+		m7_refused "$a" "$l"
+	done
+done
+m7_refused AP-S 'LMM_1 NOTIFY'
+m7_refused AP-NS 'LMM_1 SET'
+m7_refused AP-NS 'LMM_1 PRIV'
+m7_refused AP-NS 'LMM_01 ALL'
+m7_refused AP-NS 'X: M7P OWNER'
+# A right over the M7 before the first agent of the LM belongs to the A55 too.
+printf 'LM2 name="AP"\nPD_M7 start=1\nSCMI_AGENT2 name="AP-NS"\nGPIO2 OWNER\n' >"$g/ref-lm.cfg"
+printf 'GPIO2 OWNER\n' >"$g/ref-lm.txt"
+run "$gc" --ap-ns "$g/ref-lm.cfg" "$g/ref-lm.txt"
+check "grants --ap-ns: a right over the M7 before the first agent is REFUSED" 1 "grants: REFUSED LM AP: PD_M7 start=1"
+# A name and its permission on two lines, joined by a backslash, are one line.
+apns_cfg ref-cont "" "$ns_ddr"$'\n'"$ns_ocram"$'\nM7P \\\n  OWNER\n'
+{ cat "$g/apns-ok.txt"; printf 'M7P OWNER\n'; } >"$g/ref-cont.txt"
+run "$gc" --ap-ns "$g/ref-cont.cfg" "$g/ref-cont.txt"
+check "grants --ap-ns: a continued line with a right over the M7 is REFUSED" 1 "grants: REFUSED AP-NS: M7P OWNER"
+# The memory on either side of the M7's is not refused.
+apns_cfg apns-edge "" 'OCRAM EXEC, begin=0x020480000, size=256K'$'\nOCRAM DATA, begin=0x020300000, end=0x02037FFFF\nLMM_1 GET\n'
+"$gc" --ap-ns --print "$g/apns-edge.cfg" >"$g/apns-edge.txt"
+run "$gc" --ap-ns "$g/apns-edge.cfg" "$g/apns-edge.txt"
+check "grants --ap-ns: OCRAM beside the M7's memory and LMM_1 GET are not refused" 0 "grants: OK (6 lines)"
+# lmm_notify_only <list>: its one machine grant is LMM_1 at notify.
+lmm_notify_only() {
+	[ "$(grep -E '^LMM_' "$1")" = "LMM_1 NOTIFY" ]
+}
+expect "grants: the committed AP-NS allowlist is non-empty and gives LMM_1 at notify only" \
+	lmm_notify_only "$ROOT/system-manager/ap-ns-grants.txt"
 
 # --secure-window: no DDR grant but AP-S's may overlap [base, end] (end inclusive).
 # win_cfg <name> <AP-NS DDR line>: a configuration whose AP-S agent holds the

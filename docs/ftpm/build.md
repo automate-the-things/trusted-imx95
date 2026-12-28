@@ -1,6 +1,6 @@
 # ftpm — image configuration
 
-> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-23
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-12-27
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
 > are defects in this file. Issue #378. The NV selector, the EK template and tpm2-tools in
 > the production image are decided. No board has run this configuration, the defaults marked provisional below can
@@ -17,8 +17,8 @@ variables are in [cli.md](cli.md).
 |---|---|---|
 | Kernel driver | `platform-image/recipes-kernel/linux/files/ftpm.cfg`, listed in the `linux-imx` bbappend | `CONFIG_TCG_TPM=y` and `CONFIG_TCG_FTPM_TEE=y`, built in, so `/dev/tpmrm0` exists once `tee-supplicant` has started. Both symbols are in `platform-image/kernel-required.txt` |
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
-| OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`, and the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`, `CFG_INSECURE=y`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n`, `CFG_INSECURE=n`. Under both: `CFG_REE_FS_TA=n`, `CFG_SECSTOR_TA_MGMT_PTA=n` and the hardening flags of `TRUSTED_IMX95_OPTEE_HARDENING` ([why each](../secure-world/build.md#the-flags)). After `do_compile`, `trusted_imx95_optee_conf_check` stops the build when the generated `conf.mk` is missing or does not show the production flags and the selection's storage flags. Before it, `trusted_imx95_ftpm_nv_match` stops `optee-os` when the TA was built with another selection |
-| NV storage on the board | `trusted-imx95-tee-nv_1.0.bb` | `tee-data-mount.service`, which mounts the `tee-data` partition on `/data`; the `tee-supplicant` drop-in that requires it and sets `--fs-parent-path=/data/tee`; `/usr/share/trusted-imx95/ftpm-nv-level` |
+| OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | In `optee-os` alone, `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`. In both, the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`, `CFG_INSECURE=y`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n`, `CFG_INSECURE=n`. Under both selections: `CFG_REE_FS_TA=n`, `CFG_SECSTOR_TA_MGMT_PTA=n` and the hardening flags of `TRUSTED_IMX95_OPTEE_HARDENING` ([why each](../secure-world/build.md#the-flags)). After `do_compile`, `trusted_imx95_optee_conf_check` stops the build when the generated `conf.mk` is missing or does not show the production flags and the selection's storage flags. Before it, `trusted_imx95_ftpm_nv_match` stops `optee-os` when the TA was built with another selection |
+| NV storage on the board | `trusted-imx95-tee-nv_1.0.bb` | `tee-data-mount.service`, which mounts the `tee-data` partition on `/data`; the `tee-supplicant` drop-in that requires it; `/etc/default/tee-supplicant`, which sets `--fs-parent-path=/data/tee`; `/usr/share/trusted-imx95/ftpm-nv-level` |
 | Endorsement key | `platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb` | The `trusted-imx95-ftpm-ek` unit, which creates an RSA 2048 EK at 0x81010001 on first boot ([EK lifecycle](README.md#ek-lifecycle)); in the production image, with tpm2-tools |
 | TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=tpm2.target sysinit.target`, in imx-optee-client `0a2b1e95ba33` `tee-supplicant/tee-supplicant@.service.in`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
 | Debug image | `trusted-imx95-image-debug.bb` | Everything of the production image, the EK unit and tpm2-tools included, and tpm2-tools named again |
@@ -113,7 +113,8 @@ Freescale EULA accepted: `local.conf.template` sets `ACCEPT_FSL_EULA`.
 | `bitbake optee-os` (fTPM and PKCS#11 early TAs) | 0: `early_ta_` objects for `bc50d971-…` and `fd02c9da-…` are in the build |
 | `bitbake trusted-imx95-image-debug` | 0, with `optee-client`, `trusted-imx95-tee-nv` and the wic image |
 
-The debug image was built with an earlier wks than the one on this page. A debug build needs
+This debug build used an earlier wks than the one on this page. Later debug builds are in
+[real-build-checks.md](../platform-image/real-build-checks.md#the-debug-image-on-a-real-build). A debug build needs
 `TRUSTED_IMX95_DEBUG_SSH_PUBKEY` set.
 
 `tee-supplicant` is enabled at boot by `trusted-imx95-tee-nv`, which also mounts the `tee-data` partition on `/data`
@@ -135,7 +136,7 @@ full-image flash recreates `tee-data` empty and so erases it.
 
 ### The `rpmb` selection built
 
-Only the secure world is built with `rpmb` (`bl31.bin` and `tee.bin`,
+This run built the secure world alone with `rpmb` (`bl31.bin` and `tee.bin`,
 [secure-world/build.md](../secure-world/build.md)): no Yocto build of the image used it, and nothing was flashed, copied
 to a board or signed. Each `make secure-world` is two clean builds compared byte for byte.
 
@@ -226,26 +227,34 @@ fTPM's parts, read from the wks (`platform-image/files/wic/trusted-imx95.wks.in`
     file by file.
 
   So neither copy of `tee.bin` embeds anything per build.
-- The kernel `Image` and the device tree `imx95-19x19-frdm-pro-trusted.dtb`, with `ftpm.cfg` in the kernel's configuration: they are
+- The kernel `Image` and the board's device tree, with `ftpm.cfg` in the kernel's configuration: they are
   in the FAT `boot` partition, which is identical (its volume id is the wks's fixed `--fsuuid`).
 - The rootfs, with `trusted-imx95-tee-nv` and the `/data` mountpoint: the ext4 `root` partition is identical.
 - GPT GUIDs and the disk GUID: fixed in the wks, and the GPT at both ends of the image is identical. The empty
   `tee-data` partition is identical too.
+
+The debug image, `trusted-imx95-image-debug`, was built twice too, under `reefs`, and its two builds are identical
+([the run](../platform-image/real-build-checks.md#a-second-run-with-the-imx-test-fix)).
 
 The IMA inputs change only the kernel `Image` and the added `/etc/ima/ima-policy`, so the fTPM's parts stay
 reproducible with them. The image is provisional (#14).
 
 Still open:
 
-- `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>` ([what it compares](../platform-image/build.md)) has
-  run only on synthetic deploy directories (`test/platform_image_repro_check_test.sh`), never on a real build's deploy
-  directories. So its deploy paths (`optee-ftpm/<uuid>.stripped.elf` from the recipe's `do_deploy`, `tee.bin`, `Image`
-  and the DTBs directly in the deploy directory; the checker fails if one is absent), the rootfs archive of each image
-  (`IMAGE_FSTYPES += "tar"`, provisional; none, or two of one image, fails) and that archive's xattrs, ACLs and
-  capabilities (`IMAGE_CMD_TAR` with `--format=posix --xattrs --xattrs-include='*' --acls`) are unconfirmed.
-- The debug image, `trusted-imx95-image-debug` (tpm2-tools): no run built it twice.
-- The image under `rpmb`: the runs above used `reefs`; no Yocto build used `rpmb` (the secure world alone was built
-  with it, [above](#the-rpmb-selection-built); the Yocto parse took it, [rpmb-parse.md](rpmb-parse.md)).
+- `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>` ([what it compares](../platform-image/build.md)) passed
+  on the deploy directories of a real build of the production image, the fTPM TA's stripped ELF, `tee.bin`, the
+  `tee-data` partition and the rootfs archive among them
+  ([the run](../platform-image/real-build-checks.md#reproducibility-check)). On directories that hold the debug image
+  too, the recorded runs matched the TA and `tee.bin` and stopped at the wic and rootfs steps; the check has been
+  corrected since, and no run of it on a real debug build is recorded.
+- The device tree `imx95-19x19-frdm-pro-trusted.dtb`: the recorded comparisons of two builds name the board's
+  `imx95-19x19-frdm-pro.dtb`, not this one. A build that deployed this one is recorded
+  ([dma-posture.md](../secure-world/dma-posture.md#the-gate-on-a-real-deploy-directory)), but no comparison of two such
+  builds is.
+- The image under `rpmb`: the runs above used `reefs`; no Yocto build built the image with `rpmb` (the
+  secure world, [above](#the-rpmb-selection-built), and the [`trusted-imx95-tee-nv`
+  package](#the-nv-protection-level-in-the-package) were built with it; the Yocto parse took it,
+  [rpmb-parse.md](rpmb-parse.md)).
 - The board check ([secure-world/build.md](../secure-world/build.md#step-c-on-the-board)).
 
 ## Effective OP-TEE storage flags and the device tree's fTPM node
