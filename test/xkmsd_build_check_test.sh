@@ -127,7 +127,7 @@ EOF
 commit=$(printf 'c%.0s' $(seq 40))
 other=$(printf 'd%.0s' $(seq 40))
 version=v0.0.0-test-$(printf 'e%.0s' $(seq 12))
-tags="codec_cbor codec_json codec_msgpack pkcs8 frost ui"
+tags="codec_cbor codec_json codec_msgpack pkcs8 frost qrdb_vlog webui"
 ldflags="-w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
 title="<title>xkms test console</title>"
 envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
@@ -204,7 +204,7 @@ run python3 "$CHK" "$D"
 check "a good xkmsd and xkmsctl pass every check" 0 \
 	"OK sha256 xkmsd got=" "OK elf xkmsd got=class=2 data=1 machine=183 type=2 want=class=2 data=1 machine=183 type=2" \
 	"OK static xkmsd got=none want=none" "OK buildinfo-go xkmsd got=go1.27.4 want=go1.27.4" \
-	"OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui" \
+	"OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,qrdb_vlog,webui" \
 	"INFO buildinfo-ldflags xkmsd got=(not-recorded-under-trimpath)" \
 	"OK buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
 	"OK buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true" \
@@ -322,10 +322,10 @@ run python3 "$CHK" "$D"
 check "a manifest flags: without -tags fails" 1 \
 	"FAIL buildinfo-tags xkmsd got=${tags// /,} want=(not-in-manifest)"
 
-case_dir tag --set="-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,ui"
+case_dir tag --set="-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,qrdb_vlog,webui"
 run python3 "$CHK" "$D"
 check "one tag missing fails" 1 \
-	"FAIL buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,ui want=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui"
+	"FAIL buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,qrdb_vlog,webui want=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,qrdb_vlog,webui"
 
 case_dir gover --go go1.27.3
 run python3 "$CHK" "$D"
@@ -343,7 +343,7 @@ gen "$d/xkmsctl"
 manifest "$d"
 run python3 "$CHK" "$d"
 check "a -trimpath binary without the commit and version bytes fails the stamp" 1 \
-	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=(absent),Version=(absent)" "INFO ui xkmsd got=(no-ui-line)"
+	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=(absent),Version=(absent)" "FAIL ui xkmsd got=(no-ui-line) want=<title>(tag-webui)"
 
 # The stamp is bound to its variable: an expected value found only inside
 # another string, or as the prefix of the stamped one, does not pass.
@@ -409,6 +409,28 @@ manifest "$D" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
 run python3 "$CHK" "$D"
 check "a ui line whose title is absent from xkmsd fails" 1 "FAIL ui xkmsd got=(absent) want=$title"
 
+# The ui: line and the tag webui agree, in both directions.
+case_dir uinone
+manifest "$D" "ui: none"
+run python3 "$CHK" "$D"
+check "ui: none beside the tag webui fails" 1 "FAIL ui xkmsd got=none want=<title>(tag-webui)" ", 1 failed, "
+
+alltags=$tags
+tags="${alltags% webui} noui"
+case_dir headless --set="-tags=${tags// /,}"
+gen "$D/xkmsctl" --path example.invalid/cmd/xkmsctl --set="-tags=${tags// /,}"
+manifest "$D" "ui: none"
+run python3 "$CHK" "$D"
+check "ui: none beside tags without webui passes" 0 "OK ui xkmsd got=none want=none" ", 0 failed, "
+manifest "$D" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
+run python3 "$CHK" "$D"
+check "a console line beside tags without webui fails" 1 \
+	"FAIL ui xkmsd got=web/dist embedded in xkmsd ($title), served at /ui/ want=none(no-tag-webui)" ", 1 failed, "
+manifest "$D"
+run python3 "$CHK" "$D"
+check "no ui: line beside tags without webui is INFO" 0 "INFO ui xkmsd got=(no-ui-line)"
+tags=$alltags
+
 case_dir nosection --no-section
 run python3 "$CHK" "$D"
 check "the blob is found by its aligned magic when the section header is absent" 1 \
@@ -418,7 +440,8 @@ check "the blob is found by its aligned magic when the section header is absent"
 case_dir hostctl
 mkdir -p "$D/host"
 gen "$D/host/xkmsctl" --machine 62
-manifest "$D" "host-xkmsctl: GOOS/GOARCH linux/amd64, CGO_ENABLED=0, same flags and ldflags"
+manifest "$D" "ui: web/dist embedded in xkmsd ($title), served at /ui/" \
+	"host-xkmsctl: GOOS/GOARCH linux/amd64, CGO_ENABLED=0, same flags and ldflags"
 run python3 "$CHK" "$D"
 check "a listed host/xkmsctl with its hash passes" 0 "OK sha256 host/xkmsctl got="
 printf 'x' >>"$D/host/xkmsctl"

@@ -410,7 +410,7 @@ REFUSED "a commit without a Makefile" "has no CORE_TAGS := line"
 COMMIT Makefile "CORE_TAGS := $core
 CORE_TAGS += more"
 REFUSED "a second CORE_TAGS line" "sets CORE_TAGS more than once"
-for odd in 'frost $(MORE)' 'frost \' 'frost # note' ''; do
+for odd in "frost \$(MORE)" "frost \\" "frost # note" ""; do
 	COMMIT Makefile "CORE_TAGS := $odd"
 	REFUSED "CORE_TAGS := $odd" "is not plain words"
 done

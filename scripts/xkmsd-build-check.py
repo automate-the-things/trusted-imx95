@@ -69,6 +69,8 @@ FLAGS_VERSION_INL = 0x2
 REQUIRED_KEYS = ("go-xkms-commit", "version", "go-pinned", "go-version", "env", "flags", "sha256")
 # Every key xkmsd-build.sh writes; any other key is a line nothing checks.
 MANIFEST_KEYS = REQUIRED_KEYS + ("build-date", "source", "ui", "host-xkmsctl")
+# The build tag of the web console; the ui: line is `none` without it.
+CONSOLE_TAG = "webui"
 # The files whose sha256 lines are verified, relative to the build directory.
 SHA_FILES = ("xkmsd", "xkmsctl", "host/xkmsctl")
 # Build settings the board requires, in report order; GOARM64's value is the one
@@ -689,10 +691,18 @@ def check_binary(rep, name, elf, info, exp):
     rep.add("INFO", "buildinfo-where", name, where.replace(" ", "-"), "-")
 
 
-def check_ui(rep, elf, keys):
+def check_ui(rep, elf, keys, tags):
+    """The ui: line against the tags of the manifest and, for a console, against the binary."""
     ui = keys.get("ui")
-    if ui is None:
+    console = CONSOLE_TAG in (tags or ())
+    if ui is None and not console:
         rep.add("INFO", "ui", "xkmsd", "(no-ui-line)", "-")
+        return
+    if ui is None or ui == "none":
+        rep.cmp("ui", "xkmsd", ui or "(no-ui-line)", "<title>(tag-%s)" % CONSOLE_TAG if console else "none")
+        return
+    if not console:
+        rep.add("FAIL", "ui", "xkmsd", ui, "none(no-tag-%s)" % CONSOLE_TAG)
         return
     m = re.search(r"<title>[^<]*</title>", ui)
     if not m:
@@ -773,7 +783,7 @@ def main(argv=None):
     for name, elf, info in loaded:
         check_binary(rep, name, elf, info, exp)
         if name == "xkmsd":
-            check_ui(rep, elf, keys)
+            check_ui(rep, elf, keys, exp["tags"])
     if host_listed:
         rep.cmp("sha256", "host/xkmsctl", sha256_of(host), shas.get("host/xkmsctl", "(no sha256 line)"))
     elif os.path.isfile(host):
