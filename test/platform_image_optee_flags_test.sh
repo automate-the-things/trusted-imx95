@@ -277,7 +277,7 @@ done
 # The normal world cannot write the log before the fTPM replays it: every byte
 # is in the secure agent's DDR grant, whose rights are secure-only, and in no DDR
 # grant of the normal world's agent or of the M7.
-log_base=$(word_value "$ev_words" CFG_TPM_LOG_BASE_ADDR)
+log_base=$(word_value "$(incval "${ev}_FLAGS[on]" || true)" CFG_TPM_LOG_BASE_ADDR || true)
 # log_protected BASE SIZE AP_S AP_NS M7: judged on these three grant lists.
 log_protected() {
 	local first=$(($1)) last=$(($1 + $2 - 1)) f l b e in_s=0 sec=0 n own=1
