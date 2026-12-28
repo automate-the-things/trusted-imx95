@@ -175,7 +175,8 @@ image recipes and for `scripts/secure-world-build.sh`. It is `on`, which adds fo
 configuration it generated lacks one of the four, or when the TA was built with the other setting.
 
 The points below compare two builds of the pins of `secure-world/bsp.lock`, one `off` and one `on`. Both have the fTPM
-TA without its two words; `tee.bin` has not been built with them. Nothing of this was run on the board. OP-TEE's `.c`
+TA without its two words. `tee.bin` has since been built with them for both NV selections
+([build.md](../secure-world/build.md#reproducibility)), but not compared here. Nothing of this was run on the board. OP-TEE's `.c`
 lines come from the debug information and the symbols of the two builds. The text of its C files was read only for
 `tpm.c`, for `ele.c:615-629` and for the static shared memory in (d).
 
@@ -232,7 +233,8 @@ default (`core/arch/arm/plat-imx/conf.mk:718`). Two objects leave the core, `dt.
 - **PKCS#11 and firmware TPM TAs: hold.** Each stripped TA is the same file in both builds, which leave out the
   firmware TPM TA's two words for the log.
 - **RPMB: holds for this image.** Its `reefs` selection sets `CFG_RPMB_FS=n`, so neither build has the RPMB code
-  (`core/tee/sub.mk:41`). The `rpmb` selection was not built with this setting.
+  (`core/tee/sub.mk:41`). The `rpmb` selection builds with this setting
+  ([build.md](../secure-world/build.md#reproducibility)); its RPMB code was not compared.
 - **OP-TEE node and reserved memory: hold in the sources.** With device-tree support OP-TEE adds nodes to the overlay BL31
   passes, among them the reservations of its secure memory and of the static shared memory
   (`core/arch/arm/kernel/boot.c:812`, `:830`). With the setting on it writes none.
