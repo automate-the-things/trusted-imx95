@@ -562,6 +562,23 @@ unknown "a changed character in such a line" "UNKNOWN b2-commands: a line before
 typed 'nothing typed'
 unknown "no command line" "UNKNOWN b2-commands: the transcript holds no command line"
 
+# The good transcript up to its last prompt, and what follows its first prompt.
+FIRST=${typed%'>$ '}
+NEXT=${typed#*'>$ '}
+typed "$FIRST>\$ $NEXT"
+unknown "two valid exchanges" "PASS b2-commands: 2 command line(s)" "PASS b2-lm-list: "
+typed "$FIRST>S $NEXT"
+unknown "a damaged prompt after a valid exchange" "UNKNOWN b2-commands: a line that is not of an answer" \
+	"UNKNOWN b2-lm-list: a line of the answer"
+typed "${FIRST%$'\r\n\r\n'}>S $NEXT"
+unknown "a damaged prompt at the end of an answer line" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST>S "
+unknown "a damaged last prompt" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST${NEXT#*$'\r\r\n'}"
+unknown "a second answer without its command line" "UNKNOWN b2-commands: a line that is not of an answer"
+typed "$FIRST>S $NEXT"$'fuse.r 0\r\r\n\r\n>$ '
+failed "a never-listed command after a damaged prompt and a valid one" "FAIL b2-commands: a command that is never listed: "
+
 for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fuse.r 0' \
 	'FUSE.R 0' 'Mm.W 0 0' 'fuse.read 0' 'Clock.Resets 1'; do
 	typed "$typed$command"$'\r\r\n\r\n>$ '

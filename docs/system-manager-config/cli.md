@@ -383,7 +383,7 @@ return, escape and the bytes 0x20 to 0x7e.
 | `b1-ele-error`, `b1-v2x-error` | `b1` | No line names the component with an error word, and the log is clean | Such a line is in the last boot, or in a log with one boot or none |
 | `b2-monitor` | `b2` | The System Manager log of the capture holds a monitor string | never |
 | `b2-reference` | `b2` | `scripts/sm-fault-posture-check.py --strict` with `system-manager/sm.lock`, and `scripts/sm-pd-map-check.sh` with the map copy in `pd-map/` of the build that holds `--config`, both exit 0 on `--config`. Otherwise the three lines after `b2-commands` are `UNKNOWN` | never |
-| `b2-commands` | `b2` | Every command line of the transcript is, byte for byte, a command of `system-manager/monitor-readonly-commands.txt`, the lines before the first prompt are lines the monitor prints there, and the transcript is clean and holds no escape | A command that is never listed is typed: one that ends in `.w`, or `clock.reset`, `ctrl.action`, `ctrl.notify`, `md.b`, `mm.b`, `fuse.r` or `sfuse.r`. Upper and lower case count as the same, and so does a longer word that begins with such a name, because the monitor runs both |
+| `b2-commands` | `b2` | Every command line of the transcript is, byte for byte, a command of `system-manager/monitor-readonly-commands.txt`, the lines before the first prompt are lines the monitor prints there, every line after a command line has the form of an answer line of `lm info`, with rising numbers, and the transcript is clean and holds no escape | A command that is never listed is typed: one that ends in `.w`, or `clock.reset`, `ctrl.action`, `ctrl.notify`, `md.b`, `mm.b`, `fuse.r` or `sfuse.r`. Upper and lower case count as the same, and so does a longer word that begins with such a name, because the monitor runs both |
 | `b2-lm-list` | `b2` | Every answer of `lm info` parses in full and holds the LMs of `--config`, by number and name | An answer that parses holds another LM name, or an LM too many, whatever the other answers are |
 | `b2-fault-reactions` | `b2` | never: no listed command prints the fault reactions | never |
 | `b2-pd-owners` | `b2` | never: no listed command prints the power-domain owners | never |
@@ -395,8 +395,10 @@ from the pinned sources. Until they are, `b4-system-reset`, `b1-ele-error` and `
 `b1`, `b4-wdog` and `b4-lockup` cannot pass. Step `b2` cannot pass either, because two of its checks are always `UNKNOWN`.
 
 In a transcript, a line that starts with the monitor's prompt `>$ ` is a command line, and the lines up to the next prompt
-are its answer. An answer with no prompt after it is cut short, and `b2-lm-list` is `UNKNOWN`. The script repairs no
-damaged character and guesses none.
+are its answer. An answer with no prompt after it is cut short, and `b2-lm-list` is `UNKNOWN`. A line that is not of an
+answer can be a command line with a damaged prompt, and an answer whose numbers start again can have lost one:
+`b2-commands` is then `UNKNOWN`. A wrong state in an answer line, such as `0n`, is a matter of `b2-lm-list` alone. The
+script repairs no damaged character and guesses none.
 
 The last line is `SUMMARY sm-console <step>: <verdict>`: `FAIL` when a line is `FAIL`, else `UNKNOWN` when a line is
 `UNKNOWN`, else `PASS` for a `route=ram` capture and `OBSERVED` for a `route=media` one.
