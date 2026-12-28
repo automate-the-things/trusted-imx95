@@ -113,8 +113,8 @@ NV_LEVELS = {
 }
 
 # The image's statement of whether its boot stages are measured, one line per
-# --measured-boot value; the first key is the default. No image carries the file
-# (/usr/share/trusted-imx95/ftpm-measured-boot) yet, so a capture may lack it.
+# --measured-boot value; the first key is the default. An image built before
+# /usr/share/trusted-imx95/ftpm-measured-boot was added gives a capture without it.
 MEASURED_BOOT_LEVELS = {
     "off": "ftpm-measured-boot: off",
     "on": "ftpm-measured-boot: on",

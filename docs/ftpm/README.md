@@ -183,9 +183,9 @@ forward and replayed.
 | Boot ROM, enclave (AHAB) | No: runs before OP-TEE | No TCG event log from the ROM or the enclave is known; AHAB verification is not a measurement. The enclave's own attestation (RM00284 §3.12) is a separate root |
 | System Manager (M33) | No: runs before OP-TEE, on another core | No event log at the pinned imx-sm ([measured-boot.md](measured-boot.md#system-manager)); nothing measures it |
 | Cortex-M7 image | No: another core | Loaded by the ROM and enclave flow, measured by no stage ([measured-boot.md](measured-boot.md#cortex-m7-image)) |
-| U-Boot SPL | No: before BL31 and OP-TEE | Loads BL31, OP-TEE and U-Boot and logs nothing ([measured-boot.md](measured-boot.md#u-boot-spl)) |
-| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default). The i.MX 95 BL31 port does not build it and there is no BL2 ([measured-boot.md](measured-boot.md#tf-a-bl31)) |
-| OP-TEE OS and early TAs | Not by itself | Not measured by any stage; its event-log forwarding is off ([measured-boot.md](measured-boot.md#op-tee-os-and-early-tas)) |
+| U-Boot SPL | Not directly: runs before BL31 and OP-TEE | Loads BL31, OP-TEE and U-Boot and writes one event for each into a log, with this repository's patch; nothing measures SPL itself ([measured-boot.md](measured-boot.md#u-boot-spl)) |
+| TF-A BL31 | Not directly | Measured by SPL's event. The i.MX 95 BL31 port does not build TF-A's own measured boot and there is no BL2 ([measured-boot.md](measured-boot.md#tf-a-bl31)) |
+| OP-TEE OS and early TAs | Yes: OP-TEE hands SPL's log to the fTPM TA, which extends its events | Measured by SPL's event; the early TAs, the fTPM TA among them, are part of the measured `tee.bin` ([measured-boot.md](measured-boot.md#op-tee-os-and-early-tas)) |
 | U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; the BSP does not build the driver ([measured-boot.md](measured-boot.md#u-boot-proper)) |
 | Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it; no firmware log reaches it ([measured-boot.md](measured-boot.md#linux-kernel-and-initramfs)) |
 | Linux user space (IMA) | Yes | IMA starts in TPM-bypass ([measured-boot.md](measured-boot.md#linux-user-space-ima)) |
@@ -194,16 +194,26 @@ The per-stage reading at the pinned sources, with what closing each gap would ta
 [measured-boot.md](measured-boot.md). What source cannot settle is marked **unconfirmed (board)** there.
 
 **The depth accepted for device-attest-01.** On development boards every stage before Linux user space is accepted as a
-listed gap. `CFG_CORE_TPM_EVENT_LOG` and `CFG_TA_MEASURED_BOOT` stay off until a stage writes an event log. The
-`hsm-self-defence` row decides the IMA anchor
+listed gap. The `hsm-self-defence` row decides the IMA anchor
 ([ima.md](../hsm-self-defence/ima.md#init-order-ima-starts-before-the-firmware-tpm-exists)). U-Boot measurement is taken
 up again with the `rpmb` selection.
+
+**The event log is on.** `TRUSTED_IMX95_OPTEE_EVENT_LOG` in
+`platform-image/recipes-security/optee/optee-ftpm-flags.inc` is the one setting for both sides. With `on`, OP-TEE is
+built with `CFG_CORE_TPM_EVENT_LOG=y`, and the fTPM TA with `CFG_TA_MEASURED_BOOT=y` and a buffer for the whole log.
+`off` builds both without the log. No image has been built with `on`, and it has not run on the board.
+
+The image states the setting it was built with in `/usr/share/trusted-imx95/ftpm-measured-boot`, mode 0444: one line,
+`ftpm-measured-boot: on` or `ftpm-measured-boot: off`. The TA's recipe writes it and `trusted-imx95-tee-nv` installs it.
+`optee-os` stops the build when the TA was built with the other setting. Like `ftpm-nv-level`, the file is the word of
+the build, not a measurement.
 
 ## Checking a capture
 
 `make ftpm-capture-check FTPM_CAPTURE=<dir> [FTPM_NV=reefs|rpmb] [FTPM_MEASURED_BOOT=off|on]`
 (`scripts/ftpm-capture-check.py`, [cli.md](cli.md#ftpm-capture-check)) checks, on the host, text and files captured on
-the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
+the board from read-only tpm2-tools commands. It talks to no TPM and no board. An image built with the event log on is
+checked with `FTPM_MEASURED_BOOT=on`; the default, `off`, is for an image without it. `<dir>` holds:
 
 | File | Command on the board |
 |---|---|
@@ -217,7 +227,7 @@ the board from read-only tpm2-tools commands. It talks to no TPM and no board. `
 | `fuses-before.txt` | read-only fuse read; command not yet recorded. Read before the first boot command of the run |
 | `fuses-after.txt` | the same read after the last boot command of the run |
 | `nv-level.txt` | `cat /usr/share/trusted-imx95/ftpm-nv-level > nv-level.txt` |
-| `measured-boot-level.txt` | `cat /usr/share/trusted-imx95/ftpm-measured-boot > measured-boot-level.txt`; only on an image that carries the file, and no image does yet |
+| `measured-boot-level.txt` | `cat /usr/share/trusted-imx95/ftpm-measured-boot > measured-boot-level.txt`; only on an image that carries the file |
 
 The image's EK is at 0x81010001 ([EK lifecycle](#ek-lifecycle)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
@@ -234,8 +244,8 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`. It 
 - `ek-stable`: the EK public area is byte-for-byte the same after the reboot;
 - `device-node`: `/dev/tpm0` and `/dev/tpmrm0` are both character devices;
 - `tpm-target`: `trusted-imx95-tpm.target` and `tee-supplicant@teepriv0.service` are both `active`;
-- `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
-  of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
+- `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as expected of an image built with the event log off; a
+  `FAIL` names the extended PCRs;
 - `pcr-measured`, in place of `pcr-unextended` with `FTPM_MEASURED_BOOT=on` (the checker's `--measured-boot on`), for
   an image that measures its boot: at least one of SHA-256 PCRs 0 to 16 is extended. It does not judge the values;
   that is for `make measured-boot-check` ([measured-boot-chain](../measured-boot-chain/README.md));
