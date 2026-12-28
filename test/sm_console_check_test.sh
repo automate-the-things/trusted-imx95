@@ -565,6 +565,15 @@ for command in 'power.w 1 0' 'mm.w 0 0' 'fuse.r 0' 'md.b 0' 'clock.reset 1' ' fu
 done
 typed "${typed/M7 =/M4 =}"
 failed "an LM name that differs" "FAIL b2-lm-list: not the LMs of --config: LM1 is 'M4'"
+OTHER=${typed/M7 =/M4 =}
+typed "$OTHER${typed#*'>$ '}"
+failed "an LM name that differs, then a good answer" "FAIL b2-lm-list: not the LMs of --config: LM1 is 'M4'"
+typed "$OTHER"$'lm info\r\r\n000: SM = on\r\n'
+failed "an LM name that differs, then an answer cut short" "FAIL b2-lm-list: not the LMs of --config: LM1 is 'M4'"
+typed $'\r\n>$ lm info\r\r\n000: SM = 0n\r\n'"$OTHER"
+failed "an answer that does not parse, then an LM name that differs" "FAIL b2-lm-list: not the LMs of --config: LM1 is 'M4'"
+typed "$typed"$'lm info\r\r\n000: SM = on\r\n'
+unknown "a good answer, then one cut short" "PASS b2-commands: " "UNKNOWN b2-lm-list: the answer of 'lm info' is cut short"
 typed "${typed/$' (default)\r\n'/$' (default)\r\n003: XX = off\r\n'}"
 failed "an LM too many" "FAIL b2-lm-list: not the LMs of --config: LM3 is 'XX'"
 

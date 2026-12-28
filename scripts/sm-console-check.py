@@ -501,16 +501,25 @@ def check_lm_list(transcript, config):
     if LM_COMMAND not in listed_commands():
         raise Unknown(f"'{LM_COMMAND}' is not on the list")
     want = reference_lms(config)
-    answers = [lm_answer(lines) for command, lines in typed.commands if command == LM_COMMAND]
+    answers = [lines for command, lines in typed.commands if command == LM_COMMAND]
     if not answers:
         raise Unknown(f"the transcript holds no '{LM_COMMAND}'")
-    for names in answers:
+    # Each answer is judged on its own: an unreadable one does not hide another that differs.
+    unread = None
+    for lines in answers:
+        try:
+            names = lm_answer(lines)
+        except Unknown as err:
+            unread = unread or err
+            continue
         differs = [f"LM{index} is {quoted(name)}" for index, name in enumerate(names)
                    if index >= len(want) or name != want[index]]
         if differs:
             return "FAIL", f"not the LMs of --config: {', '.join(differs)}"
-    if any(len(names) < len(want) for names in answers):
-        raise Unknown(f"an answer of '{LM_COMMAND}' has fewer than the {len(want)} LMs of --config")
+        if len(names) < len(want):
+            unread = unread or Unknown(f"an answer of '{LM_COMMAND}' has fewer than the {len(want)} LMs of --config")
+    if unread:
+        raise unread
     return "PASS", f"{len(want)} LMs with the names of --config"
 
 
