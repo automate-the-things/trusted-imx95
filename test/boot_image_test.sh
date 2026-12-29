@@ -333,6 +333,7 @@ done <"$LOCK"
 		case "$line" in machine=* | manifest_commit=* | layer_*_commit=*) echo "$line" ;; esac
 	done <"$ROOT/platform-image/manifest.lock"
 	echo "uboot_commit=$uboot_pin"
+	echo "uboot_ftpm_nv=reefs"
 	echo "platform_image_dirty=no"
 	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
@@ -382,6 +383,47 @@ drop_info() {
 	done <build-info.txt >build-info.new
 	mv build-info.new build-info.txt
 }
+pi_refused "a build-info.txt with no uboot_ftpm_nv line" "drop_info uboot_ftpm_nv=" "no uboot_ftpm_nv line"
+for value in "" RPMB "reefs rpmb"; do
+	pi_refused "the fTPM storage selection '$value'" "set_info uboot_ftpm_nv '$value'" "uboot_ftpm_nv is '$value', not reefs or rpmb"
+done
+
+# U-Boot from the platform-image output with tee.bin from the make secure-world output.
+# nv_case <selection of U-Boot> <ftpm-nv lines of the secure-world record> [option...]
+nv_case() {
+	local uboot=$1 record=$2
+	shift 2
+	rm -rf "${TMP_ROOT:?}/pi-nv" "${TMP_ROOT:?}/sw-nv" "${TMP_ROOT:?}/nv-in"
+	cp -R "$pi" "$TMP_ROOT/pi-nv"
+	cp -R "$TMP_ROOT/sw" "$TMP_ROOT/sw-nv"
+	(cd "$TMP_ROOT/pi-nv" && set_info uboot_ftpm_nv "$uboot")
+	printf '%s' "$record" >>"$TMP_ROOT/sw-nv/build-info.txt"
+	run env SW_OUT="$TMP_ROOT/sw-nv" "$SCRIPT" --collect "$TMP_ROOT/nv-in" --platform-image "$TMP_ROOT/pi-nv" "$@"
+}
+for value in reefs rpmb; do
+	nv_case "$value" "ftpm-nv: $value (TRUSTED_IMX95_FTPM_NV; CFG_REE_FS=y)
+"
+	check "fTPM storage: U-Boot and tee.bin of $value are accepted" 0 "collected into"
+	expect "fTPM storage: tee.bin and u-boot.bin of $value are real" [ "$(count_in "$TMP_ROOT/nv-in/inputs.txt" 'tee.bin real')$(count_in "$TMP_ROOT/nv-in/inputs.txt" 'u-boot.bin real')" = 11 ]
+done
+# nv_refused <label> <selection of U-Boot> <ftpm-nv lines> <message>
+nv_refused() {
+	nv_case "$2" "$3"
+	check "fTPM storage: $1 is refused" nonzero "$4"
+	expect "fTPM storage: $1 leaves no inputs.txt" [ ! -e "$TMP_ROOT/nv-in/inputs.txt" ]
+}
+nv_refused "a U-Boot of reefs with a tee.bin of rpmb" reefs "ftpm-nv: rpmb (x)
+" "uboot_ftpm_nv is reefs, but tee.bin has ftpm-nv: rpmb ("
+nv_refused "a U-Boot of rpmb with a tee.bin of reefs" rpmb "ftpm-nv: reefs (x)
+" "uboot_ftpm_nv is rpmb, but tee.bin has ftpm-nv: reefs ("
+nv_refused "a secure-world record without the ftpm-nv: line" reefs "" "sw-nv/build-info.txt: no ftpm-nv: line"
+nv_refused "a secure-world record with two ftpm-nv: lines" reefs "ftpm-nv: rpmb (x)
+ftpm-nv: reefs (x)
+" "sw-nv/build-info.txt: ftpm-nv: appears twice"
+nv_case rpmb "" --tee "$TMP_ROOT/sw/tee.bin"
+check "fTPM storage: a --tee file has no record to compare" 0 "collected into"
+run env SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$TMP_ROOT/nv-in2" --platform-image "$pi"
+check "fTPM storage: a stand-in tee.bin has no record to compare" 0 "collected into"
 zeros=$(printf '%064d' 0)
 pi_refused "a plain oei.bin" "cp '$parts/oei-m33-ddr.bin' oei.bin; resum" "the padding after the plain OEI is cut short: the file ends at 11"
 pi_refused "a plain oei.bin, padded" "{ cat '$parts/oei-m33-ddr.bin'; head -c 1 /dev/zero; } >oei.bin; resum" "the memory training firmware is missing"
