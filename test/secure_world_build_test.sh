@@ -509,6 +509,10 @@ conf_mk() {
 	mkdir -p "$1"
 	{
 		echo "# auto-generated TEE configuration file"
+		# mk/config.mk sets both to n by default; STUB_CONF_DROP names one to leave out.
+		for a in CFG_RPMB_WRITE_KEY CFG_RPMB_TESTKEY; do
+			[ "$a" = "${STUB_CONF_DROP:-}" ] || echo "$a=n"
+		done
 		for a in "${args[@]}"; do
 			[[ "$a" == CFG_*=* ]] || continue
 			echo "$a"
@@ -587,7 +591,7 @@ fullrun() {
 		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
 		local a
 		for a in "$@"; do
-			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=* | STUB_TFA_DB_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=* | STUB_CONF_DROP=* | STUB_TFA_DB_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
@@ -689,7 +693,7 @@ expect "a reefs make log with CFG_INSECURE=n fails the reefs check" not_insecure
 # storage flags (reefs: CFG_INSECURE=y, no RPMB integrity), and the build says
 # it checked them.
 check "the build checks the generated OP-TEE conf.mk" 0 \
-	"secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+	"secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
 for c in optee optee-devkit; do
 	expect "the passing $c conf.mk fixture is production with the reefs storage" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
@@ -722,6 +726,14 @@ conf_refused conf-reefs-rpmbint reefs CFG_REE_FS_INTEGRITY_RPMB=y \
 	"CFG_REE_FS_INTEGRITY_RPMB=y, the reefs NV storage needs CFG_REE_FS_INTEGRITY_RPMB=n"
 conf_refused conf-unset reefs CFG_INSECURE= \
 	"CFG_INSECURE=<unset>, the reefs NV storage needs CFG_INSECURE=y"
+for d in CFG_RPMB_WRITE_KEY CFG_RPMB_TESTKEY; do
+	for v in reefs rpmb; do
+		conf_refused "conf-$v-$d" "$v" "$d=y" "$d=y, the $v NV storage needs $d=n"
+	done
+	fullrun "conf-drop-$d" "$oklock" STUB_CONF_DROP="$d"
+	check "a conf.mk without $d fails the build" nonzero "$d=<unset>, the reefs NV storage needs $d=n" "nothing published"
+	expect "a conf.mk without $d publishes nothing" nothing_published "conf-drop-$d"
+done
 conf_refused conf-rpmb-insecure rpmb CFG_INSECURE=y \
 	"CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
 conf_refused conf-rpmb-noint rpmb CFG_REE_FS_INTEGRITY_RPMB=n \

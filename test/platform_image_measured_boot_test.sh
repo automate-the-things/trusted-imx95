@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # test/platform_image_measured_boot_test.sh: the U-Boot append that makes SPL write the
-# event log. The patches are those of the pinned commit and have the pinned SHA-256, the
+# event log and gives U-Boot proper the driver of the firmware TPM. The patches are those of the pinned commit and have the pinned SHA-256, the
 # digest selection and the fragments agree with the patch, the log's place agrees with
 # OP-TEE's flags and lies in the secure window, the events agree with the list of stages,
-# and the log writer, built for the host, writes logs measured-boot-check.py reads. Each
+# and the log writer, built for the host, writes logs measured-boot-check.py reads. The
+# driver and its device tree node are in the rpmb selection of the TPM's NV only, and the RPMB relay,
+# built for the host, passes on three request types. Each
 # rule also runs on a copy that breaks it. No bitbake, no network, no board.
 set -uo pipefail
 
@@ -64,12 +66,25 @@ def new_files():
     return files
 
 
-def configs():
-    """{option: value} of the base fragment."""
-    text = (FILES / "measured-boot.cfg").read_text()
-    values = dict(re.findall(r"^(CONFIG_\w+)=(\S+)$", text, re.M))
-    values.update((name, None) for name in re.findall(r"^# (CONFIG_\w+) is not set$", text, re.M))
+def configs(name="measured-boot.cfg"):
+    """{option: value} of a fragment, None for an option that is off."""
+    values = {}
+    for line in (FILES / name).read_text().splitlines():
+        m = re.fullmatch(r"(CONFIG_\w+)=(\S+)|# (CONFIG_\w+) is not set", line)
+        if m:
+            option = m.group(1) or m.group(3)
+            need(option not in values, f"{name} sets {option} twice")
+            values[option] = m.group(2)
     return values
+
+
+def recipe_function(name, values):
+    """Runs a shell function of the append by sh, as the recipe does, and exits with its status."""
+    body = one(rf"^({name}\(\) \{{\n(?:.*\n)*?\}}\n)", APPEND, name)
+    for key, value in values.items():
+        body = body.replace("${" + key + "}", value)
+    script = 'bbfatal() { echo "bbfatal: $*"; exit 1; }\n' + body + name + "\n"
+    sys.exit(subprocess.run(["sh", "-c", script], check=False).returncode)
 
 
 def case_directory():
@@ -80,38 +95,34 @@ def case_directory():
 def case_pin(rev=None):
     """The append's check, run by sh as the recipe's function is."""
     name = "trusted_imx95_uboot_patch_check"
-    body = one(rf"^({name}\(\) \{{\n(?:.*\n)*?\}}\n)", APPEND, name)
     need(f'do_fetch[prefuncs] += "{name}"\n' in APPEND, "do_fetch does not run the check")
-    values = {
+    recipe_function(name, {
         "SRCREV": commit() if rev is None else rev,
         "TRUSTED_IMX95_UBOOT_FILES": str(FILES),
         "TRUSTED_IMX95_UBOOT_PATCH_SHA256": one(
             r'^TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "([0-9a-f]{64})"$', APPEND, "the pin"),
-    }
-    for key, value in values.items():
-        body = body.replace("${" + key + "}", value)
-    script = 'bbfatal() { echo "bbfatal: $*"; exit 1; }\n' + body + name + "\n"
-    sys.exit(subprocess.run(["sh", "-c", script], check=False).returncode)
+    })
 
 
 def case_sources():
     base = re.findall(r'^SRC_URI \+= "file://(\S+)"$', APPEND, re.M)
     patches = [commit() + "/" + p.name for p in sorted((FILES / commit()).iterdir())]
-    need(base == patches + ["measured-boot.cfg", "measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"],
+    need(base == patches + ["measured-boot.cfg", "measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg",
+                            "ftpm-${TRUSTED_IMX95_FTPM_NV}.cfg"],
          f"SRC_URI += has {base}")
     need(len(re.findall(r"^SRC_URI", APPEND, re.M)) == len(base), "another SRC_URI line")
 
 
-def case_digests(value=None):
-    """The append's check of a value of the build variable; prints the options of its fragment."""
+def selection(variable, value):
+    """The value, or the append's default, after the append's check of it."""
     if value is None:
-        value = one(r'^TRUSTED_IMX95_MEASURED_BOOT_ALGS \?= "(.*)"$', APPEND, "the default")
-    expression = one(r'^OVERRIDES \.= "\$\{@(.*)\}"$', APPEND, "OVERRIDES")
+        value = one(rf'^{variable} \?= "(.*)"$', APPEND, "the default of " + variable)
+    expression = one(rf"^OVERRIDES \.= \"\$\{{@(.*'{variable}'.*)\}}\"$", APPEND, "the check of " + variable)
 
     class Data:
         @staticmethod
         def getVar(name):
-            need(name == "TRUSTED_IMX95_MEASURED_BOOT_ALGS", f"reads {name}")
+            need(name == variable, f"reads {name}")
             return value
 
     class Bb:
@@ -120,6 +131,12 @@ def case_digests(value=None):
             sys.exit("fatal: " + text)
 
     need(eval(expression, {"d": Data, "bb": Bb}) == "", "the check adds an override")
+    return value
+
+
+def case_digests(value=None):
+    """The append's check of a digest selection; prints the options of its fragment."""
+    value = selection("TRUSTED_IMX95_MEASURED_BOOT_ALGS", value)
     print("digests " + " ".join((FILES / f"measured-boot-{value}.cfg").read_text().split()) + ";")
 
 
@@ -136,8 +153,138 @@ def case_options():
     have = {p.name: p.read_text() for p in FILES.glob("measured-boot-*.cfg")}
     need(have == want, f"the digest fragments are {have}")
     for name in want:
-        need(f"'{name[len('measured-boot-'):-len('.cfg')]}'" in one(r"^OVERRIDES .*$", APPEND, "OVERRIDES"),
-             f"the append refuses the selection of {name}")
+        selection("TRUSTED_IMX95_MEASURED_BOOT_ALGS", name[len("measured-boot-"):-len(".cfg")])
+
+
+NV = "TRUSTED_IMX95_FTPM_NV"
+NODE = "imx95-19x19-frdm-pro-ftpm.dtsi"
+DRIVER = ("TEE", "OPTEE", "TPM", "TPM_V2", "TPM2_FTPM_TEE", "SUPPORT_EMMC_RPMB")
+OFF = ("CMD_MMC_RPMB", "CMD_OPTEE_RPMB", "CMD_OPTEE", "CMD_TPM", "SCP03", "TPM_V1", "OPTEE_TA_AVB",
+       "OPTEE_TA_SCP03", "OPTEE_SERVICE_DISCOVERY", "CHIMP_OPTEE", "SCMI_AGENT_OPTEE", "EFI_TCG2_PROTOCOL")
+
+
+def case_ftpm_nv(value=None):
+    """The append's check of an NV selection, whose default is that of OP-TEE's flags."""
+    default = one(rf'^{NV} \?= "(.*)"$', FLAGS, "OP-TEE's default")
+    need(default == "reefs", f"OP-TEE's default is {default}")
+    need(selection(NV, None) == default, "the append has another default than OP-TEE's flags")
+    fragment = FILES / f"ftpm-{selection(NV, value)}.cfg"
+    need(fragment.is_file(), f"the append takes a selection without {fragment.name}")
+    print(f"fragment {fragment.name};")
+
+
+def case_ftpm_match(work, value, record=None):
+    """The append's comparison of U-Boot's selection with the record the TA deployed."""
+    name = "trusted_imx95_ftpm_nv_match"
+    need('do_compile[depends] += "optee-ftpm:do_deploy"\n' in APPEND, "do_compile does not wait for the TA's record")
+    need(f'do_compile[prefuncs] += "{name}"\n' in APPEND, "do_compile does not compare the selections")
+    if record is not None:
+        Path(work, "optee-ftpm").mkdir()
+        Path(work, "optee-ftpm/ftpm-nv").write_text(record)
+    recipe_function(name, {"DEPLOY_DIR_IMAGE": work, NV: value})
+
+
+def case_ftpm_options():
+    have = sorted(p.name for p in FILES.glob("ftpm-*.cfg"))
+    need(have == ["ftpm-reefs.cfg", "ftpm-rpmb.cfg"], f"the NV fragments are {have}")
+    lines = (FILES / "ftpm-reefs.cfg").read_text().splitlines()
+    need(all(line.startswith("# ") for line in lines) and not configs("ftpm-reefs.cfg"), "reefs changes an option")
+    rpmb = configs("ftpm-rpmb.cfg")
+    on = {key: value for key, value in rpmb.items() if value is not None}
+    want = {"CONFIG_" + name: "y" for name in DRIVER} | {"CONFIG_DEVICE_TREE_INCLUDES": f'"{NODE}"'}
+    need(on == want, f"rpmb turns on {sorted(on)}")
+    left = sorted("CONFIG_" + name for name in OFF if rpmb.get("CONFIG_" + name, "") is not None)
+    need(not left, f"rpmb does not turn off {left}")
+
+
+def case_ftpm_node():
+    trees = {name: text for name, text in new_files().items() if "microsoft,ftpm" in text}
+    need(list(trees) == ["arch/arm/dts/" + NODE], f"the node is in {sorted(trees)}")
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", trees["arch/arm/dts/" + NODE], flags=re.S)
+    need(" ".join(body.split()) == '/ { ftpm { compatible = "microsoft,ftpm"; }; };', "the node has other content")
+    need(not re.search(r'^\+#include .*ftpm', patch_text(), re.M), "a patch includes the node")
+    users = sorted(p.name for p in FILES.glob("*.cfg") if NODE in p.read_text())
+    need(users == ["ftpm-rpmb.cfg"], f"the node is included by {users}")
+
+
+RELAY = "drivers/tee/optee/rpmb.c"
+RELAY_C = """
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef unsigned long ulong;
+#define debug(...) do { } while (0)
+#define TEE_SUCCESS 0
+#define TEE_ERROR_BAD_PARAMETERS 0xffff0006
+#define TEE_ERROR_NOT_SUPPORTED 0xffff000a
+struct s_rpmb { u8 other[510]; u16 request; };
+static inline u16 get_unaligned_be16(const void *p)
+{
+	const u8 *b = p;
+	return b[0] << 8 | b[1];
+}
+@CODE@
+static u8 mem[3 * 512 + 1];
+static u32 send(ulong size, int a, int b, int c)
+{
+	int types[] = { a, b, c }, i;
+
+	memset(mem, 0, sizeof(mem));
+	for (i = 0; i < 3; i++) {
+		mem[1 + i * 512 + 510] = types[i] >> 8;
+		mem[1 + i * 512 + 511] = types[i];
+	}
+	return rpmb_check_frames(mem + 1, size);
+}
+int main(void)
+{
+	int type;
+
+	for (type = 0; type < 0x10000; type++)
+		if (!send(512, type, 0, 0))
+			printf("%d ", type);
+	printf("alone, ");
+	for (type = 0; type < 0x10000; type++)
+		if (!send(1536, 3, 3, type))
+			printf("%d ", type);
+	printf("last, ");
+	for (type = 0; type < 0x10000; type++)
+		if (!send(1536, type, 3, 3))
+			printf("%d ", type);
+	printf("first, ");
+	for (type = 0; type < 1536; type++)
+		if (!send(type, 3, 3, 3))
+			printf("%d ", type);
+	printf("bytes\\n");
+	return 0;
+}
+"""
+
+
+def case_relay(work):
+    """Patch 0003's check of the RPMB frames, built for the host, and its place before the eMMC."""
+    parts = re.findall(rf"^diff --git a/{RELAY} b/{RELAY}\n(.*?)(?=^diff --git |\Z)", patch_text(), re.M | re.S)
+    need(len(parts) == 1, f"{len(parts)} patches change the RPMB relay")
+    call = ("\n \tcase RPMB_CMD_DATA_REQ:\n"
+            "+\t\tres = rpmb_check_frames(RPMB_REQ_DATA(req),\n"
+            "+\t\t\t\t\treq_size - sizeof(struct rpmb_req));\n"
+            "+\t\tif (res != TEE_SUCCESS)\n"
+            "+\t\t\treturn res;\n"
+            " \t\tmmc = get_mmc(")
+    need(call in parts[0], "the relay does not check the frames before it selects the eMMC")
+    code = "\n".join(re.findall(r"^\+(#define RPMB_FRAME_.*)$", parts[0], re.M))
+    body = one(r"^(\+static u32 rpmb_check_frames\((?:.*\n)*?\+\}\n)", parts[0], "rpmb_check_frames")
+    need(all(line.startswith("+") for line in body.splitlines()), "rpmb_check_frames is not all added lines")
+    code += "\n" + "".join(line[1:] + "\n" for line in body.splitlines())
+    source, binary = Path(work) / "relay.c", Path(work) / "relay"
+    source.write_text(RELAY_C.replace("@CODE@", code))
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-o", str(binary), str(source)], check=True)
+    passed = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout.strip()
+    need(passed == "2 3 4 alone, 2 3 4 last, 2 3 4 first, 512 1024 bytes", f"the relay passes on {passed}")
 
 
 def case_hashes():
@@ -363,17 +510,17 @@ broken pin "$PATCH" "SECURE_RT_EL3" "SECURE_RT_EL4"
 on "$T" pin
 check "an altered patch breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 tree second
-SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0002-x.patch"
+SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0004-x.patch"
 [ ! -e "$SECOND" ] || fail "second: the copy already has the file"
 echo x >"${SECOND:?}"
 [ -s "$SECOND" ] || fail "second: the copy is not altered"
 on "$T" pin
-check "a second patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
+check "another patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 on "$T" sources
 check "a patch file that SRC_URI does not name is refused" 1 "SRC_URI += has"
 
 on "$ROOT" sources
-check "SRC_URI has every patch, then the base fragment, then the digest fragment" 0
+check "SRC_URI has every patch, the base fragment, the digest fragment and the NV fragment" 0
 broken order "$APPEND" "SRC_URI += \"file://measured-boot-" "SRC_URI =+ \"file://measured-boot-"
 on "$T" sources
 check "a digest fragment before the base fragment is refused" 1 "SRC_URI += has"
@@ -402,6 +549,96 @@ check "a digest that the base fragment sets is refused" 1 "measured-boot.cfg set
 broken fragment "$U/files/measured-boot-sha256-sha512.cfg" "_SHA512=y" "_SHA384=y"
 on "$T" options
 check "a fragment with another digest than its name is refused" 1 "the digest fragments are"
+
+on "$ROOT" ftpm_nv
+check "the NV of the firmware TPM is reefs by default, as in OP-TEE's flags" 0 "fragment ftpm-reefs.cfg;"
+on "$ROOT" ftpm_nv rpmb
+check "the NV can be rpmb" 0 "fragment ftpm-rpmb.cfg;"
+for value in RPMB "" "reefs rpmb"; do
+	on "$ROOT" ftpm_nv "$value"
+	check "another NV selection ('$value') stops the parse" 1 "fatal: TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not $value"
+done
+broken nv-default "$APPEND" 'TRUSTED_IMX95_FTPM_NV ?= "reefs"' 'TRUSTED_IMX95_FTPM_NV ?= "rpmb"'
+on "$T" ftpm_nv
+check "an append with another default is refused" 1 "another default than OP-TEE's flags"
+broken nv-flags "$INC" 'TRUSTED_IMX95_FTPM_NV ?= "reefs"' 'TRUSTED_IMX95_FTPM_NV ?= "rpmb"'
+on "$T" ftpm_nv
+check "OP-TEE's flags with another default are refused" 1 "OP-TEE's default is rpmb"
+broken nv-check "$APPEND" "in ('reefs', 'rpmb')" "in ('reefs', 'rpmb', 'none')"
+on "$T" ftpm_nv none
+check "an append that takes a selection without a fragment is refused" 1 "a selection without ftpm-none.cfg"
+
+# match <tree> <selection of U-Boot> [record of the TA]: the comparison, with a new deploy directory.
+match() {
+	local tree=$1
+	shift
+	on "$tree" ftpm_match "$(mktemp -d "$TMP_ROOT/match.XXXXXX")" "$@"
+}
+for value in reefs rpmb; do
+	match "$ROOT" "$value" "$value
+"
+	check "a U-Boot and a TA of $value are built" 0
+done
+for pair in reefs:rpmb rpmb:reefs; do
+	match "$ROOT" "${pair%:*}" "${pair#*:}
+"
+	check "a U-Boot of ${pair%:*} with a TA of ${pair#*:} is refused" 1 \
+		"bbfatal: the fTPM TA was built with TRUSTED_IMX95_FTPM_NV=${pair#*:}, U-Boot with TRUSTED_IMX95_FTPM_NV=${pair%:*}:"
+done
+match "$ROOT" reefs ""
+check "an empty record of the TA is refused" 1 "TRUSTED_IMX95_FTPM_NV=<empty>, U-Boot with"
+match "$ROOT" reefs
+check "a missing record of the TA is refused" 1 "optee-ftpm/ftpm-nv: optee-ftpm deployed no NV selection"
+broken match-run "$APPEND" 'do_compile[prefuncs] += "trusted_imx95_ftpm_nv_match"' "#"
+match "$T" reefs "reefs
+"
+check "an append that does not run the comparison is refused" 1 "do_compile does not compare the selections"
+broken match-order "$APPEND" 'do_compile[depends] += "optee-ftpm:do_deploy"' "#"
+match "$T" reefs "reefs
+"
+check "an append that does not wait for the TA is refused" 1 "do_compile does not wait for the TA's record"
+
+on "$ROOT" ftpm_options
+check "rpmb turns on the driver and no command, reefs changes no option" 0
+broken nv-reefs "$U/files/ftpm-reefs.cfg" "# The" "CONFIG_TEE=y
+# The"
+on "$T" ftpm_options
+check "a reefs fragment that turns an option on is refused" 1 "reefs changes an option"
+for option in TEE OPTEE TPM TPM_V2 TPM2_FTPM_TEE SUPPORT_EMMC_RPMB; do
+	broken "nv-$option" "$U/files/ftpm-rpmb.cfg" "CONFIG_$option=y" "# CONFIG_$option is not set"
+	on "$T" ftpm_options
+	check "an rpmb fragment without $option is refused" 1 "rpmb turns on"
+done
+for option in CMD_MMC_RPMB CMD_OPTEE_RPMB CMD_OPTEE CMD_TPM SCP03 EFI_TCG2_PROTOCOL; do
+	broken "nv-$option" "$U/files/ftpm-rpmb.cfg" "# CONFIG_$option is not set" "CONFIG_$option=y"
+	on "$T" ftpm_options
+	check "an rpmb fragment with $option is refused" 1 "rpmb turns on"
+	broken "nv-no-$option" "$U/files/ftpm-rpmb.cfg" "# CONFIG_$option is not set" "#"
+	on "$T" ftpm_options
+	check "an rpmb fragment that leaves $option at its default is refused" 1 "rpmb does not turn off ['CONFIG_$option']"
+done
+
+tree nv-twice
+echo "CONFIG_CMD_TPM=y" >>"${T:?}/${U:?}/files/ftpm-rpmb.cfg"
+on "$T" ftpm_options
+check "a fragment that sets an option again at its end is refused" 1 "ftpm-rpmb.cfg sets CONFIG_CMD_TPM twice"
+
+NODE_PATCH="$U/files/$COMMIT/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
+on "$ROOT" ftpm_node
+check "the node of the firmware TPM is in the patch, and only rpmb includes it" 0
+broken node "$NODE_PATCH" '"microsoft,ftpm"' '"microsoft,tpm"'
+on "$T" ftpm_node
+check "a patch without the node is refused" 1 "the node is in []"
+broken node-property "$NODE_PATCH" '"microsoft,ftpm";' '"microsoft,ftpm"; status = "okay";'
+on "$T" ftpm_node
+check "a node with another property is refused" 1 "the node has other content"
+broken node-reefs "$U/files/ftpm-reefs.cfg" "# The" 'CONFIG_DEVICE_TREE_INCLUDES="imx95-19x19-frdm-pro-ftpm.dtsi"
+# The'
+on "$T" ftpm_node
+check "a reefs fragment that includes the node is refused" 1 "the node is included by"
+broken node-rpmb "$U/files/ftpm-rpmb.cfg" "frdm-pro-ftpm.dtsi" "frdm-pro.dtsi"
+on "$T" ftpm_node
+check "an rpmb fragment that does not include the node is refused" 1 "the node is included by []"
 
 on "$ROOT" hashes
 check "each digest option selects the hash code it calls" 0
@@ -456,5 +693,38 @@ if command -v cc >/dev/null 2>&1; then
 else
 	fail "the log writer: no C compiler (cc) on PATH"
 fi
+
+RELAY_PATCH="$U/files/$COMMIT/0003-tee-optee-pass-on-only-RPMB-reads-and-writes.patch"
+# relay <tree>: the relay's check of a tree, in a new directory.
+relay() { on "$1" relay "$(mktemp -d "$TMP_ROOT/relay.XXXXXX")"; }
+relay "$ROOT"
+check "the RPMB relay passes on counter reads, authenticated writes and reads only" 0
+broken relay-source "$APPEND" "SRC_URI += \"file://$COMMIT/${RELAY_PATCH##*/}\"" "#"
+on "$T" sources
+check "an append without the relay's patch is refused" 1 "SRC_URI += has"
+tree relay-none
+rm -f "${T:?}/${RELAY_PATCH:?}"
+relay "$T"
+check "a tree without the relay's patch is refused" 1 "0 patches change the RPMB relay"
+broken relay-key "$RELAY_PATCH" "+		case RPMB_FRAME_READ_COUNTER:" "+		case 1:
++		case RPMB_FRAME_READ_COUNTER:"
+relay "$T"
+check "a relay that passes on a key programming request is refused" 1 "the relay passes on 1 2 3 4 alone"
+broken relay-unknown "$RELAY_PATCH" "+			return TEE_ERROR_NOT_SUPPORTED;" "+			if (get_unaligned_be16(type + pos) == 1)
++				return TEE_ERROR_NOT_SUPPORTED;"
+relay "$T"
+check "a relay that passes on an unknown type is refused" 1 "the relay passes on 0 2 3 4 5 6"
+broken relay-first "$RELAY_PATCH" "pos < size; pos" "pos < 1; pos"
+relay "$T"
+check "a relay that looks at the first frame only is refused" 1 "the relay passes on 2 3 4 alone, 0 1 2 3"
+broken relay-order "$RELAY_PATCH" "get_unaligned_be16(type + pos)" "*(const u8 *)(type + pos)"
+relay "$T"
+check "a relay that reads another byte of the type is refused" 1 "the relay passes on 512 513"
+broken relay-short "$RELAY_PATCH" "if (!size || size % sizeof(struct s_rpmb))" "if (!size)"
+relay "$T"
+check "a relay that takes a part of a frame is refused" 1 "the relay passes on 2 3 4 alone"
+broken relay-call "$RELAY_PATCH" "+		if (res != TEE_SUCCESS)" "+		if (0)"
+relay "$T"
+check "a relay that does not act on the check is refused" 1 "does not check the frames before"
 
 finish

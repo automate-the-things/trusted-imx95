@@ -266,7 +266,7 @@ default (`core/arch/arm/plat-imx/conf.mk:718`). Two objects leave the core, `dt.
       (`core/arch/arm/tee/entry_fast.c:117-120`). The Linux driver then takes its pool from the kernel's own pages
       (linux-imx `drivers/tee/optee/smc_abi.c:1788`, `:1807`). It maps the static range only when it has no such pool
       (`:1813`, `:1828`): OP-TEE announced no dynamic shared memory, or the allocation of the pool's small descriptor
-      failed. The pinned U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
+      failed. Under `reefs` U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
     - Linux can therefore use the static range as ordinary memory. OP-TEE accepts pages from it as shared memory like
       any other non-secure page (`core/arch/arm/mm/core_mmu.c:90-94`, `:1740-1742`).
     - The image's device tree has no OP-TEE node either (linux-imx `imx95.dtsi:368`). U-Boot adds one at boot, also
@@ -303,27 +303,36 @@ Linux first opens the TA ([plan 761](../plans/761.md#risks)). Who can change the
 
 ## U-Boot proper
 
-**Finding:** uboot-imx `bb41975`'s `imx95_19x19_frdm_pro_defconfig` sets no
-TPM, TEE, OP-TEE, RPMB, `MEASURED_BOOT` or TCG2 option, and the i.MX 9 Kconfig
-selects none. The EFI loader is built, because it is on by default for Armv8
-(`lib/efi_loader/Kconfig:18`), but its TCG2 protocol depends on `TPM_V2`
-(`:437-440`), which is off. The fTPM driver needs `TEE`, `OPTEE` and `TPM_V2`
-(`drivers/tpm/Kconfig:179-181`) and a `microsoft,ftpm` node
-(`drivers/tpm/tpm2_ftpm_tee.c:241`); no i.MX device tree in this U-Boot has
-one. U-Boot's OP-TEE supplicant serves no REE FS
-(`drivers/tee/optee/supplicant.c:85-86`), only RPMB (`:89`, built with
-`SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the
-TA's NV setup fails and the TA panics at creation (optee_ftpm
-`fTPM.c:167-168`), so U-Boot cannot open the fTPM. The BSP does not
-build the driver either. The patched [SPL](#u-boot-spl) records U-Boot proper as `BL_33`.
+**What is built:** the U-Boot append in [`recipes-bsp/u-boot`](../../platform-image/recipes-bsp/u-boot/) takes
+the selector `TRUSTED_IMX95_FTPM_NV` of OP-TEE and the TA and adds the configuration fragment of the selection. Another
+value stops the parse. The patched [SPL](#u-boot-spl) records U-Boot proper as `BL_33` in both selections.
 
-**Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
-`TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
-the `microsoft,ftpm` node, and the NV on RPMB (the `rpmb` selection),
-which needs the RPMB key programmed: a permanent hardware change that needs
-explicit owner approval. Under `reefs` this gap cannot close, and the kernel, its
-command line and the initramfs are stated as not measured ([plan 761](../plans/761.md),
-slices 11 and 12).
+| Selection | Fragment | U-Boot proper |
+|---|---|---|
+| `reefs` (the default) | [`ftpm-reefs.cfg`](../../platform-image/recipes-bsp/u-boot/files/ftpm-reefs.cfg) | No option changes. The board's defconfig sets no TPM, TEE, OP-TEE or RPMB option, so there is no TPM driver. |
+| `rpmb` | [`ftpm-rpmb.cfg`](../../platform-image/recipes-bsp/u-boot/files/ftpm-rpmb.cfg) | The fTPM driver with what it needs: `TEE`, `OPTEE`, `TPM`, `TPM_V2`, `TPM2_FTPM_TEE` and `SUPPORT_EMMC_RPMB`. The device tree has a `microsoft,ftpm` node and U-Boot's own `linaro,optee-tz` node. |
+
+In uboot-imx `bb41975` the driver depends on `TEE`, `OPTEE` and `TPM_V2` (`drivers/tpm/Kconfig:179-181`) and binds to
+the `microsoft,ftpm` node (`drivers/tpm/tpm2_ftpm_tee.c:241`). Patch `0002` of the append adds the node in a file of its
+own, and only the `rpmb` fragment includes that file. U-Boot's RPMB relay passes on only reads of the write counter and
+authenticated reads and writes, by patch `0003`.
+
+**Why `reefs` has no driver:** U-Boot's OP-TEE supplicant serves no REE FS (`drivers/tee/optee/supplicant.c:85-86`),
+only RPMB (`:89`, built with `SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the TA's NV
+setup fails and the TA panics at creation (optee_ftpm `fTPM.c:167-168`), so U-Boot cannot open the fTPM.
+
+**What `rpmb` leaves off:** the console commands for the RPMB, OP-TEE and the TPM (`CMD_MMC_RPMB`, `CMD_OPTEE_RPMB`,
+`CMD_OPTEE`, `CMD_TPM`, `SCP03`), and `EFI_TCG2_PROTOCOL`. The EFI protocol extends PCR 0 with a version event of its own
+(`lib/efi_loader/efi_tcg2.c`), which the log of SPL does not hold.
+
+**What is still open:**
+
+- No code of U-Boot opens the fTPM yet. The kernel, its command line and the initramfs are measured by no stage until
+  slice 12 of [plan 761](../plans/761.md). Under `reefs` they stay not measured, because this gap cannot close there.
+- The `rpmb` selection needs the RPMB key programmed: a permanent hardware change that needs the explicit approval of
+  the owner. No build of this repository programs it.
+- Nothing of this section has run on the board. The resolved configuration and the device tree of both selections were
+  checked on the pinned source.
 
 ## Linux kernel and initramfs
 
@@ -361,7 +370,7 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event covers it; no patch on TF-A | No: decided, plan 761 Q3 |
 | OP-TEE OS, early TAs | No; forwards SPL's log to the TA | On in the configuration; the board run is open | No: plan 761, slice 9 |
 | fTPM TA | Yes: extends the events of SPL's log | On in the configuration; the board run is open. The list of stages names the TA: its bytes are in `tee.bin`, which SPL measures | No: plan 761, slice 9 |
-| U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
+| U-Boot proper | No. The `rpmb` selection builds the driver, and nothing in U-Boot opens the TPM yet; impossible under `reefs`, which has no driver | Code that opens the TPM; RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
 

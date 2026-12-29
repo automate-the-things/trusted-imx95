@@ -161,6 +161,12 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
   with `no <key> line`. A layer the manifest lock does not pin is refused.
 - `uboot_commit` must equal `uboot_commit` of `inputs.lock`: `uboot_commit is <value>,
   boot-container/inputs.lock pins <pin>`.
+- `uboot_ftpm_nv`, the storage of the firmware TPM that U-Boot was built for, must be `reefs` or `rpmb`: `no uboot_ftpm_nv line`, or
+  `uboot_ftpm_nv is '<value>', not reefs or rpmb`. The output of an older build has no such line and is refused.
+- When `tee.bin` is taken from the `make secure-world` output, the `ftpm-nv:` line of that output's `build-info.txt`
+  must name the same storage: `uboot_ftpm_nv is reefs, but tee.bin has ftpm-nv: rpmb (<file>); build both with one
+  TRUSTED_IMX95_FTPM_NV`. A record without the line fails with `no ftpm-nv: line`, one with two with
+  `ftpm-nv: appears twice`. A file given with `--tee` and a stand-in have no record and are not compared.
 - `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
 - `oei_part_oei`, `oei_part_imem`, `oei_part_dmem`, `oei_part_imem_qb` and `oei_part_dmem_qb` must each be
   `<file name> <offset> <size> <sha256>`: `no oei_part_imem line`, or `oei_part_imem is '<value>', not ...`.
@@ -174,7 +180,7 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
   `u-boot.bin: SHA-256 ...`, a `SHA256SUMS` without a file with `no entry for oei.bin`.
 
 `make platform-image` (`scripts/platform-image-build.sh`) publishes `u-boot.bin`, `u-boot-spl.bin` and
-`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` and the five
+`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit`, `uboot_ftpm_nv` and the five
 part lines in its `build-info.txt` ([platform-image build](../platform-image/build.md)). A platform build
 has published the joined `oei.bin`; no boot image with it has been started on the board.
 
