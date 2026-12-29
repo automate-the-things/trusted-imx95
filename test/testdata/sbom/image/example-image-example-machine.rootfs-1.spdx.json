@@ -1,0 +1,309 @@
+{
+ "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+ "@graph": [
+  {
+   "@id": "_:C1",
+   "type": "CreationInfo",
+   "created": "2026-01-01T00:00:00Z"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/rootfs",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "name": "example-image",
+   "software_primaryPurpose": "archive"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/sbom",
+   "type": "software_Sbom",
+   "creationInfo": "_:C1",
+   "rootElement": [
+    "https://example.invalid/spdxdocs/image/rootfs"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/build/rootfs",
+   "type": "build_Build",
+   "creationInfo": "_:C1",
+   "build_buildType": "https://example.invalid/bitbake/do_create_rootfs_spdx/rootfs"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/out",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasOutput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/rootfs",
+   "to": [
+    "https://example.invalid/spdxdocs/image/rootfs"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/agent/supplier",
+   "type": "Organization",
+   "creationInfo": "_:C1",
+   "name": "Example Supplier"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/text/example",
+   "type": "simplelicensing_SimpleLicensingText",
+   "creationInfo": "_:C1",
+   "name": "LicenseRef-Example",
+   "simplelicensing_licenseText": "Example licence text that the conversion leaves out."
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/package/kernel-image-6.1.0",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "name": "kernel-image-6.1.0",
+   "software_packageVersion": "6.1.0",
+   "software_primaryPurpose": "install",
+   "software_packageUrl": "pkg:yocto/example/linux-example@6.1.0",
+   "externalIdentifier": [
+    {
+     "type": "ExternalIdentifier",
+     "externalIdentifierType": "packageUrl",
+     "identifier": "pkg:yocto/example/linux-example@6.1.0"
+    },
+    {
+     "type": "ExternalIdentifier",
+     "externalIdentifierType": "cpe23",
+     "identifier": "cpe:2.3:*:*:example_kernel:6.1.0:*:*:*:*:*:*:*"
+    },
+    {
+     "type": "ExternalIdentifier",
+     "externalIdentifierType": "cpe23",
+     "identifier": "cpe:2.3:*:example:kernel:6.1.0:*:*:*:*:*:*:*"
+    }
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/build/kernel-image-6.1.0",
+   "type": "build_Build",
+   "creationInfo": "_:C1",
+   "build_buildType": "https://example.invalid/bitbake/do_create_spdx/kernel-image-6.1.0"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/source/kernel-image-6.1.0/0",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "software_primaryPurpose": "source",
+   "name": "linux-example",
+   "software_downloadLocation": "git+https://example.invalid/linux.git@0123456789abcdef0123456789abcdef01234567"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/src-kernel-image-6.1.0",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasInput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/kernel-image-6.1.0",
+   "to": [
+    "https://example.invalid/spdxdocs/image/source/kernel-image-6.1.0/0"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/pout-kernel-image-6.1.0",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasOutput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/kernel-image-6.1.0",
+   "to": [
+    "https://example.invalid/spdxdocs/image/package/kernel-image-6.1.0"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/license/kernel-image-6.1.0",
+   "type": "simplelicensing_LicenseExpression",
+   "creationInfo": "_:C1",
+   "simplelicensing_licenseExpression": "GPL-2.0-only WITH Linux-syscall-note"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/lic-kernel-image-6.1.0",
+   "type": "Relationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasDeclaredLicense",
+   "from": "https://example.invalid/spdxdocs/image/package/kernel-image-6.1.0",
+   "to": [
+    "https://example.invalid/spdxdocs/image/license/kernel-image-6.1.0"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/package/libexample",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "name": "libexample",
+   "software_packageVersion": "2.4",
+   "software_primaryPurpose": "install",
+   "suppliedBy": "https://example.invalid/spdxdocs/image/agent/supplier",
+   "verifiedUsing": [
+    {
+     "type": "Hash",
+     "algorithm": "sha512",
+     "hashValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   ],
+   "software_packageUrl": "pkg:yocto/example/libexample@2.4",
+   "externalIdentifier": [
+    {
+     "type": "ExternalIdentifier",
+     "externalIdentifierType": "packageUrl",
+     "identifier": "pkg:yocto/example/libexample@2.4"
+    },
+    {
+     "type": "ExternalIdentifier",
+     "externalIdentifierType": "cpe23",
+     "identifier": "cpe:2.3:*:*:libexample:2.4:*:*:*:*:*:*:*"
+    }
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/build/libexample",
+   "type": "build_Build",
+   "creationInfo": "_:C1",
+   "build_buildType": "https://example.invalid/bitbake/do_create_spdx/libexample"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/source/libexample/0",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "software_primaryPurpose": "source",
+   "name": "libexample-2.4.tar.gz",
+   "software_downloadLocation": "https://example.invalid/libexample-2.4.tar.gz",
+   "verifiedUsing": [
+    {
+     "type": "Hash",
+     "algorithm": "sha256",
+     "hashValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/src-libexample",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasInput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/libexample",
+   "to": [
+    "https://example.invalid/spdxdocs/image/source/libexample/0"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/pout-libexample",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasOutput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/libexample",
+   "to": [
+    "https://example.invalid/spdxdocs/image/package/libexample"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/license/libexample",
+   "type": "simplelicensing_LicenseExpression",
+   "creationInfo": "_:C1",
+   "simplelicensing_licenseExpression": "MIT AND LicenseRef-Example"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/lic-libexample",
+   "type": "Relationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasDeclaredLicense",
+   "from": "https://example.invalid/spdxdocs/image/package/libexample",
+   "to": [
+    "https://example.invalid/spdxdocs/image/license/libexample"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/package/base-example",
+   "type": "software_Package",
+   "creationInfo": "_:C1",
+   "name": "base-example",
+   "software_packageVersion": "1.0",
+   "software_primaryPurpose": "install"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/build/base-example",
+   "type": "build_Build",
+   "creationInfo": "_:C1",
+   "build_buildType": "https://example.invalid/bitbake/do_create_spdx/base-example"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/pout-base-example",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasOutput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/base-example",
+   "to": [
+    "https://example.invalid/spdxdocs/image/package/base-example"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/license/base-example",
+   "type": "simplelicensing_LicenseExpression",
+   "creationInfo": "_:C1",
+   "simplelicensing_licenseExpression": "MIT"
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/lic-base-example",
+   "type": "Relationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasDeclaredLicense",
+   "from": "https://example.invalid/spdxdocs/image/package/base-example",
+   "to": [
+    "https://example.invalid/spdxdocs/image/license/base-example"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/file/libexample.so",
+   "type": "software_File",
+   "creationInfo": "_:C1",
+   "name": "usr/lib/libexample.so.2",
+   "verifiedUsing": [
+    {
+     "type": "Hash",
+     "algorithm": "sha256",
+     "hashValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/files",
+   "type": "Relationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "contains",
+   "from": "https://example.invalid/spdxdocs/image/package/libexample",
+   "to": [
+    "https://example.invalid/spdxdocs/image/file/libexample.so"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/dep",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "dependsOn",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/package/libexample",
+   "to": [
+    "https://example.invalid/spdxdocs/image/package/base-example"
+   ]
+  },
+  {
+   "spdxId": "https://example.invalid/spdxdocs/image/relationship/in",
+   "type": "LifecycleScopedRelationship",
+   "creationInfo": "_:C1",
+   "relationshipType": "hasInput",
+   "scope": "build",
+   "from": "https://example.invalid/spdxdocs/image/build/rootfs",
+   "to": [
+    "https://example.invalid/spdxdocs/image/package/kernel-image-6.1.0",
+    "https://example.invalid/spdxdocs/image/package/libexample",
+    "https://example.invalid/spdxdocs/image/package/base-example"
+   ]
+  }
+ ]
+}

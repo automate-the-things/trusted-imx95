@@ -186,6 +186,67 @@ source and reason. The lines are sorted, with one tab between the columns.
 This repository does not pass the check yet: two sources are `pending`, some licences are not on the list, and two
 layers have no licence file (`NOASSERTION`). No CI job requires it to pass yet, and `make lint` does not run it.
 
+## The image SBOM
+
+`make platform-image-cyclonedx` writes a CycloneDX 1.6 JSON file for one platform image:
+
+```sh
+make platform-image-verify OUT=<output directory>
+make platform-image-cyclonedx OUT=<output directory> SOURCE_DATE_EPOCH=<seconds> CYCLONEDX=<file>
+```
+
+`SOURCE_DATE_EPOCH` is in the `build-info.txt` of the output directory. The file goes outside that directory, because
+`make platform-image-verify` refuses a file there that `SHA256SUMS` does not list.
+[The commands page](../platform-image/cli.md#platform-image-cyclonedx) has every input.
+[`scripts/platform-image-cyclonedx.py`](../../scripts/platform-image-cyclonedx.py) makes the file from the SPDX 3.0 file
+that Yocto wrote. It does not compute the digest of the image: it takes it from `SHA256SUMS`, which the verify checks.
+The same inputs give the same bytes.
+
+### What it keeps
+
+| Entry | Content |
+|---|---|
+| The image (`metadata.component`) | The `.wic` file with its SHA-256. It depends on every package and on the device tree |
+| One component per installed package | Name, version, declared licence, checksums, CPE, package URL and supplier, and for each source its download location, checksums and git commit. A field that the SPDX file does not have is absent |
+| The device tree | Its SHA-256 from `SHA256SUMS`, the kernel commit, and the licence of the kernel's row in the table |
+| One component per layer, scope `excluded` | The pinned commit, the repository and the licence of its row. The image does not depend on it. A layer whose row says `NOASSERTION` has no licence and a property that says why |
+
+The kernel and its module are installed packages of the SPDX file. The device tree is in no package there, so it comes
+from the table. CycloneDX has one CPE per component. More CPEs of a package are properties named `trusted-imx95:cpe`,
+and the git commits of its sources are properties named `trusted-imx95:source-revision`.
+
+### What it drops
+
+The original `.spdx.json` stays the full record. The conversion leaves these out. The last column says what the
+CycloneDX 1.6 schema has for them.
+
+| Left out | In the schema |
+|---|---|
+| Build steps with their inputs and outputs | `formulation` could hold a part. It is not used |
+| The types and scopes of relationships, and the dependencies between packages | A dependency has only `dependsOn` and `provides`, with no type or scope. Dependencies between packages would fit and are not converted |
+| Single files and their checksums | A component of type `file` could hold them. They are not converted |
+| The text of licences that start with `LicenseRef-` | An entry with a licence expression has no field for a text. The identifier stays in the expression |
+| A licence `NONE` or `NOASSERTION` | The schema takes any text as an expression, so it does not refuse these words. The script does |
+| Concluded licences | `acknowledgement` can be `declared` or `concluded`. The script writes only `declared` |
+
+The SPDX file also has the state of known vulnerabilities. That is left out too.
+
+U-Boot, SPL and OEI are not in this SBOM. They are in the boot container, which has no SBOM yet. The Go modules
+inside xkmsd are missing as well, because the SPDX file does not have them.
+
+### What it refuses
+
+- an SPDX file that fails the [SBOM check](../platform-image/sbom-check.md), and one without a kernel package
+- a package with the licence `NONE` or `NOASSERTION`, with no licence or with more than one
+- a number of packages that differs from the number of lines in the manifest
+- no `.wic` file of the image in `SHA256SUMS`, or more than one, and no device tree
+- a kernel or layer pin without a row, or with a row read at another commit
+- a source whose download location is a local path
+- a `SOURCE_DATE_EPOCH` that is not set or not a number
+
+After an error there is no file at the output path. `test/platform_image_cyclonedx_test.sh` checks the output against
+the published schema, which is in `test/testdata/sbom/`.
+
 ## What the table leaves out
 
 - the distribution packages in the base images, and those the Dockerfile installs into them
@@ -193,5 +254,5 @@ layers have no licence file (`NOASSERTION`). No CI job requires it to pass yet, 
   the SBOM of that image
 - whether a licence row is right: the check compares values, and a person reads the licence
 
-The [plan](../plans/885.md) also has CycloneDX files for the images and the firmware, and a release bundle that holds them.
-None of these is built yet.
+The [plan](../plans/885.md) also has a CycloneDX file for the boot container and a release bundle that holds the SBOMs.
+Neither is built yet.
