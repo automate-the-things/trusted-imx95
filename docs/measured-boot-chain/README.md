@@ -66,7 +66,9 @@ checks then judge what is left.
 
 Nothing in the boot measures the first five named stages. The firmware TPM's trusted application is measured with the
 stage that holds it: it is an early application, and its bytes are part of `tee.bin`, which SPL measures as OP-TEE. An
-event of its own in the log belongs to no stage, and `stage-events` is then a `FAIL`.
+event of its own in the log belongs to no stage. `stage-events` is a `FAIL` for such an event only when every `event`
+stage of the list has its register, event type and event data. While one of them is `unset`, the check returns `UNKNOWN`
+before it reads the log. It does not judge events of the type `EV_NO_ACTION`.
 
 BL31, OP-TEE and U-Boot proper have the register, event type and event data that the U-Boot SPL patch writes. The other
 three event stages have none yet. So with this list `stage-events` is `UNKNOWN`, and the check fails on every capture.
