@@ -503,13 +503,15 @@ mkbin() { # mkbin <file> <commit> [marker...]: a fake xkmsd
 	chmod 755 "$f"
 }
 
-mkbuild() { # mkbuild <dir> <commit> [marker...]
+# mkbuild <dir> <commit> [marker...]: a fake build; MKUI is the value of its
+# manifest's ui: line, the console by default
+mkbuild() {
 	local d=$1 c=$2 h
 	shift 2
 	mkdir -p "$d"
 	mkbin "$d/xkmsd" "$c" "$@"
 	h=$(sha256sum "$d/xkmsd" | cut -d' ' -f1)
-	printf 'go-xkms-commit: %s\nsha256: %s  xkmsd\n' "$c" "$h" >"$d/manifest.txt"
+	printf 'go-xkms-commit: %s\nui: %s\nsha256: %s  xkmsd\n' "$c" "${MKUI-web/dist embedded in xkmsd (<title>xKMS Console</title>), served at /ui/}" "$h" >"$d/manifest.txt"
 }
 
 mkboard() { # mkboard <root>: the old build, a config, keys and storage

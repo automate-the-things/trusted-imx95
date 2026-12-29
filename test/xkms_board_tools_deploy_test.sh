@@ -23,6 +23,10 @@ XKMS_STAMP=20260101T000000Z D "$tmp/dry.log" --dry-run board.invalid "$tmp/b-new
 ok "deploy --dry-run exits 0" [ "$RC" = 0 ]
 ok "deploy --dry-run prints a plan" out_has "$tmp/dry.log" "plan:"
 ok "deploy --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
+ok "deploy --dry-run: what /ui/ must answer for each kind of build" out_has "$tmp/dry.log" "/ui/ must answer 200 with a <title> for a build with the console, or 404 for a headless one (ui: none in the manifest)"
+D "$tmp/dry-rb.log" --dry-run --rollback 20260101T000000Z board.invalid
+ok "--rollback --dry-run: /ui/ is printed, not judged" out_has "$tmp/dry-rb.log" "/ui/ of the restored build is printed, not judged"
+ok "deploy --help: a headless build must answer 404" out_has "$tmp/u.log" "for a build with the console, or 404 for a headless one"
 D "$tmp/bad.log" onlyone
 ok "deploy with one argument is a usage error" [ "$RC" = 2 ]
 U() { # U <name> <message> <args...>: a usage error, exit 2 with the message and no ssh call
@@ -310,6 +314,7 @@ ok "fresh init, sealed, /ui/ 404: exit 1" [ "$RC" = 1 ]
 ok "fresh init, sealed, /ui/ 404: says why" out_has "$tmp/fresh-noui.log" "health: GET /ui/ answered 404"
 ok "fresh init, sealed, /ui/ 404: rolls back" out_has "$tmp/fresh-noui.log" "FAILED: health check failed"
 ok "fresh init, sealed, /ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapFN"
+ok "fresh init, sealed, /ui/ 404: the restored build answers through the bootstrap pin" out_has "$tmp/fresh-noui.log" "restored build: GET /ui/ answered 200; not judged"
 R=$tmp/board-fresh-sealed
 export XKMS_FAKE_ROOT=$R
 D "$tmp/fresh-status.log" --barrier-status board.invalid
@@ -463,6 +468,57 @@ ok "/ui/ 404: exit 1" [ "$RC" = 1 ]
 ok "/ui/ 404: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 404"
 ok "/ui/ 404: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
 ok "/ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+
+# --- a headless build (ui: none): /ui/ must answer 404 ---------------------------
+R=$tmp/board-headless
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+MKUI=none mkbuild "$tmp/b-headless" HEADLESSCOMMIT NOUI
+XKMS_STAMP=20260101T000060Z D "$tmp/headless.log" board.invalid "$tmp/b-headless"
+ok "headless, /ui/ 404: exit 0" [ "$RC" = 0 ]
+ok "headless, /ui/ 404: installed" cmp -s "$tmp/b-headless/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "headless, /ui/ 404: the log says so" out_has "$tmp/headless.log" "health: headless build, no console"
+ok "headless, /ui/ 404: the barrier is still checked" out_has "$tmp/headless.log" "health: barrier sealed"
+# HLBAD <name> <reason> [marker...]: a headless build that fails its check and rolls back
+HLBAD() {
+	local name=$1 why=$2
+	shift 2
+	R=$tmp/board-hlbad
+	rm -rf "${tmp:?}/board-hlbad"
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	snap "$R" "$tmp/snapN"
+	MKUI=none mkbuild "$tmp/b-hlbad" HLBADCOMMIT "$@"
+	XKMS_STAMP=20260101T000061Z D "$tmp/hlbad.log" board.invalid "$tmp/b-hlbad"
+	ok "headless, $name: exit 1" [ "$RC" = 1 ]
+	ok "headless, $name: says why" out_has "$tmp/hlbad.log" "$why"
+	ok "headless, $name: rolls back" out_has "$tmp/hlbad.log" "FAILED: health check failed"
+	ok "headless, $name: restored byte for byte" restored "$R" "$tmp/snapN"
+}
+HLBAD "the board serves a page" "health: GET /ui/ answered 200, not 404"
+HLBAD "a 404 cut short" "health: GET /ui/ failed (curl exit 18)" NOUI PARTIALUI
+HLBAD "no barrier status" "health: no barrier status from https://" NOUI PARTIALSTATUS
+
+# --- the manifest must say once whether the build has the console ----------------
+R=$tmp/board-uiline
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+# UILINE <name> <reason> <ui lines>: b-new with these ui lines at the end of its manifest
+UILINE() {
+	mkdir -p "$tmp/b-uiline"
+	cp "$tmp/b-new/xkmsd" "$tmp/b-uiline/xkmsd"
+	{ grep -v '^ui:' "$tmp/b-new/manifest.txt"; printf '%s' "$3"; } >"$tmp/b-uiline/manifest.txt"
+	: >"$FAKE_SSH_LOG"
+	D "$tmp/uiline.log" board.invalid "$tmp/b-uiline"
+	ok "manifest with $1: exit 1" [ "$RC" = 1 ]
+	ok "manifest with $1: says why" out_has "$tmp/uiline.log" "$2"
+	ok "manifest with $1: nothing is sent" [ ! -s "$FAKE_SSH_LOG" ]
+	ok "manifest with $1: board untouched" restored "$R" "$tmp/snapN"
+}
+UILINE "no ui: line" "manifest.txt has 0 ui: lines" ""
+UILINE "two ui: lines" "manifest.txt has 2 ui: lines" $'ui: none\nui: none'
+UILINE "an empty ui: line" "manifest.txt has an empty ui: line" $'ui: \n'
 
 # --- a transfer curl did not finish is a failed check, whatever arrived first
 R=$tmp/board-partui
