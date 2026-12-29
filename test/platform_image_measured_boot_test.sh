@@ -68,10 +68,23 @@ def new_files():
 
 def configs(name="measured-boot.cfg"):
     """{option: value} of a fragment, None for an option that is off."""
-    text = (FILES / name).read_text()
-    values = dict(re.findall(r"^(CONFIG_\w+)=(\S+)$", text, re.M))
-    values.update((name, None) for name in re.findall(r"^# (CONFIG_\w+) is not set$", text, re.M))
+    values = {}
+    for line in (FILES / name).read_text().splitlines():
+        m = re.fullmatch(r"(CONFIG_\w+)=(\S+)|# (CONFIG_\w+) is not set", line)
+        if m:
+            option = m.group(1) or m.group(3)
+            need(option not in values, f"{name} sets {option} twice")
+            values[option] = m.group(2)
     return values
+
+
+def recipe_function(name, values):
+    """Runs a shell function of the append by sh, as the recipe does, and exits with its status."""
+    body = one(rf"^({name}\(\) \{{\n(?:.*\n)*?\}}\n)", APPEND, name)
+    for key, value in values.items():
+        body = body.replace("${" + key + "}", value)
+    script = 'bbfatal() { echo "bbfatal: $*"; exit 1; }\n' + body + name + "\n"
+    sys.exit(subprocess.run(["sh", "-c", script], check=False).returncode)
 
 
 def case_directory():
@@ -82,18 +95,13 @@ def case_directory():
 def case_pin(rev=None):
     """The append's check, run by sh as the recipe's function is."""
     name = "trusted_imx95_uboot_patch_check"
-    body = one(rf"^({name}\(\) \{{\n(?:.*\n)*?\}}\n)", APPEND, name)
     need(f'do_fetch[prefuncs] += "{name}"\n' in APPEND, "do_fetch does not run the check")
-    values = {
+    recipe_function(name, {
         "SRCREV": commit() if rev is None else rev,
         "TRUSTED_IMX95_UBOOT_FILES": str(FILES),
         "TRUSTED_IMX95_UBOOT_PATCH_SHA256": one(
             r'^TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "([0-9a-f]{64})"$', APPEND, "the pin"),
-    }
-    for key, value in values.items():
-        body = body.replace("${" + key + "}", value)
-    script = 'bbfatal() { echo "bbfatal: $*"; exit 1; }\n' + body + name + "\n"
-    sys.exit(subprocess.run(["sh", "-c", script], check=False).returncode)
+    })
 
 
 def case_sources():
@@ -163,6 +171,17 @@ def case_ftpm_nv(value=None):
     fragment = FILES / f"ftpm-{selection(NV, value)}.cfg"
     need(fragment.is_file(), f"the append takes a selection without {fragment.name}")
     print(f"fragment {fragment.name};")
+
+
+def case_ftpm_match(work, value, record=None):
+    """The append's comparison of U-Boot's selection with the record the TA deployed."""
+    name = "trusted_imx95_ftpm_nv_match"
+    need('do_compile[depends] += "optee-ftpm:do_deploy"\n' in APPEND, "do_compile does not wait for the TA's record")
+    need(f'do_compile[prefuncs] += "{name}"\n' in APPEND, "do_compile does not compare the selections")
+    if record is not None:
+        Path(work, "optee-ftpm").mkdir()
+        Path(work, "optee-ftpm/ftpm-nv").write_text(record)
+    recipe_function(name, {"DEPLOY_DIR_IMAGE": work, NV: value})
 
 
 def case_ftpm_options():
@@ -549,6 +568,36 @@ broken nv-check "$APPEND" "in ('reefs', 'rpmb')" "in ('reefs', 'rpmb', 'none')"
 on "$T" ftpm_nv none
 check "an append that takes a selection without a fragment is refused" 1 "a selection without ftpm-none.cfg"
 
+# match <tree> <selection of U-Boot> [record of the TA]: the comparison, with a new deploy directory.
+match() {
+	local tree=$1
+	shift
+	on "$tree" ftpm_match "$(mktemp -d "$TMP_ROOT/match.XXXXXX")" "$@"
+}
+for value in reefs rpmb; do
+	match "$ROOT" "$value" "$value
+"
+	check "a U-Boot and a TA of $value are built" 0
+done
+for pair in reefs:rpmb rpmb:reefs; do
+	match "$ROOT" "${pair%:*}" "${pair#*:}
+"
+	check "a U-Boot of ${pair%:*} with a TA of ${pair#*:} is refused" 1 \
+		"bbfatal: the fTPM TA was built with TRUSTED_IMX95_FTPM_NV=${pair#*:}, U-Boot with TRUSTED_IMX95_FTPM_NV=${pair%:*}:"
+done
+match "$ROOT" reefs ""
+check "an empty record of the TA is refused" 1 "TRUSTED_IMX95_FTPM_NV=<empty>, U-Boot with"
+match "$ROOT" reefs
+check "a missing record of the TA is refused" 1 "optee-ftpm/ftpm-nv: optee-ftpm deployed no NV selection"
+broken match-run "$APPEND" 'do_compile[prefuncs] += "trusted_imx95_ftpm_nv_match"' "#"
+match "$T" reefs "reefs
+"
+check "an append that does not run the comparison is refused" 1 "do_compile does not compare the selections"
+broken match-order "$APPEND" 'do_compile[depends] += "optee-ftpm:do_deploy"' "#"
+match "$T" reefs "reefs
+"
+check "an append that does not wait for the TA is refused" 1 "do_compile does not wait for the TA's record"
+
 on "$ROOT" ftpm_options
 check "rpmb turns on the driver and no command, reefs changes no option" 0
 broken nv-reefs "$U/files/ftpm-reefs.cfg" "# The" "CONFIG_TEE=y
@@ -568,6 +617,11 @@ for option in CMD_MMC_RPMB CMD_OPTEE_RPMB CMD_OPTEE CMD_TPM SCP03 EFI_TCG2_PROTO
 	on "$T" ftpm_options
 	check "an rpmb fragment that leaves $option at its default is refused" 1 "rpmb does not turn off ['CONFIG_$option']"
 done
+
+tree nv-twice
+echo "CONFIG_CMD_TPM=y" >>"${T:?}/${U:?}/files/ftpm-rpmb.cfg"
+on "$T" ftpm_options
+check "a fragment that sets an option again at its end is refused" 1 "ftpm-rpmb.cfg sets CONFIG_CMD_TPM twice"
 
 NODE_PATCH="$U/files/$COMMIT/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
 on "$ROOT" ftpm_node

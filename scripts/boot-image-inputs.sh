@@ -376,11 +376,29 @@ check_oei_parts() {
 	[ "$at" -eq "$total" ] || die "$joined: $((total - at)) bytes after the last part and its padding"
 }
 
+# check_ftpm_nv <platform-image build-info.txt> <its uboot_ftpm_nv>: the
+# ftpm-nv: line of the make secure-world output names the same selection.
+check_ftpm_nv() {
+	local swinfo=$sw_default/build-info.txt l nv=
+	while IFS= read -r l || [ -n "$l" ]; do
+		case "$l" in "ftpm-nv: "*)
+			[ -z "$nv" ] || die "$swinfo: ftpm-nv: appears twice"
+			nv=${l#ftpm-nv: }
+			nv=${nv%% *}
+			;;
+		esac
+	done <"$swinfo"
+	[ -n "$nv" ] || die "$swinfo: no ftpm-nv: line; the build must record the fTPM storage of tee.bin; rebuild with make secure-world"
+	[ "$nv" = "$2" ] ||
+		die "$1: uboot_ftpm_nv is $2, but tee.bin has ftpm-nv: $nv ($swinfo); build both with one TRUSTED_IMX95_FTPM_NV"
+}
+
 # check_pi_build: U-Boot, SPL and OEI from the platform-image build output
 # $pidir, refused unless the source revisions that build recorded in
 # build-info.txt are the ones platform-image/manifest.lock pins (and the
 # U-Boot commit the one this lock pins), the build was clean, each file
-# matches the build's SHA256SUMS, and oei.bin is the recorded parts.
+# matches the build's SHA256SUMS, and oei.bin is the recorded parts. A tee.bin
+# from the make secure-world output must have U-Boot's fTPM storage selection.
 check_pi_build() {
 	local d=$pidir pl=$root/platform-image/manifest.lock sums info k f want got
 	local -A bi=() pm=()
@@ -407,6 +425,13 @@ check_pi_build() {
 	[ -n "${bi[uboot_commit]+x}" ] || die "$info: no uboot_commit line; the build must record the U-Boot revision it built"
 	[ "${bi[uboot_commit]}" = "${pin[uboot_commit]}" ] ||
 		die "$info: uboot_commit is ${bi[uboot_commit]}, boot-container/inputs.lock pins ${pin[uboot_commit]}"
+	[ -n "${bi[uboot_ftpm_nv]+x}" ] ||
+		die "$info: no uboot_ftpm_nv line; the build must record the fTPM storage U-Boot was built for; rebuild with make platform-image"
+	case "${bi[uboot_ftpm_nv]}" in
+	reefs | rpmb) ;;
+	*) die "$info: uboot_ftpm_nv is '${bi[uboot_ftpm_nv]}', not reefs or rpmb" ;;
+	esac
+	case " ${sw_used[*]:-} " in *" tee.bin "*) check_ftpm_nv "$info" "${bi[uboot_ftpm_nv]}" ;; esac
 	[ "${bi[platform_image_dirty]:-}" = no ] ||
 		die "$info: platform_image_dirty is '${bi[platform_image_dirty]:-}', not no; a dirty build is not an input"
 	for k in uboot spl oei; do

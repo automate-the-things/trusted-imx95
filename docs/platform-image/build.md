@@ -441,7 +441,10 @@ A deploy directory that lacks any of these six files fails the build.
 `SHA256SUMS` lists them, so `make platform-image-verify` covers them and
 `--repro` requires them equal. `build-info.txt` records the U-Boot revision bitbake builds,
 `uboot_commit=<40 hex>`, read before the build from the effective `SRCREV` of `bitbake -e u-boot-imx`; a
-value that is not 40 lower-case hex digits fails the build before bitbake builds anything.
+value that is not 40 lower-case hex digits fails the build before bitbake builds anything. It also records the
+storage of the firmware TPM that U-Boot is built for, `uboot_ftpm_nv=<reefs|rpmb>`, the effective
+`TRUSTED_IMX95_FTPM_NV` of the same query. A value that is empty or differs from that of `optee-ftpm` fails the build
+at the same point, and the `do_compile` of `u-boot-imx` makes the same comparison with the deployed TA.
 
 The layers and the build tree go in the script's `DIR` argument, by default `$PLATFORM_IMAGE_DIR`, else
 `trusted-imx95/platform-image` under `$XDG_CACHE_HOME` or `~/.cache`. It must be outside the checkout, and the build
@@ -466,7 +469,7 @@ with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
 `platform-image/` differs from it, untracked and ignored files included
 (`platform_image_dirty=yes`, with the sha256 of the status and diff; dirty inputs are recorded, not refused), the U-Boot
-revision (`uboot_commit`), the five parts of `oei.bin` (`oei_part_*`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
+revision (`uboot_commit`) and fTPM storage (`uboot_ftpm_nv`), the five parts of `oei.bin` (`oei_part_*`), the manifest commit and every layer commit). The `.wic.bmap` is published too, but
 a target without a real wic or rootfs image fails the build.
 
 Before it builds, the script checks what bitbake will use, not only the
@@ -627,7 +630,7 @@ provisional (#14).
 empty or `0` is off, any other value is an error), checks that
 an output directory came from this checkout's pins. It is offline and needs no
 bitbake. It fails, naming every problem, when: `SHA256SUMS` does not verify or OUT holds an unlisted file (the compare script's own check, which
-it calls); `build-info.txt` lacks a required key (`uboot_commit` and the
+it calls); `build-info.txt` lacks a required key (`uboot_commit`, `uboot_ftpm_nv` and the
 `oei_part_*` keys are not among them) or has a key twice; `platform_image_dirty=` is neither `yes` nor `no`;
 `targets=` names an unknown target or omits the production one; a target has no
 wic or rootfs image; `machine=`,

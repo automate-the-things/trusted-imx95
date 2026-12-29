@@ -23,6 +23,19 @@ TRUSTED_IMX95_FTPM_NV ?= "reefs"
 SRC_URI += "file://ftpm-${TRUSTED_IMX95_FTPM_NV}.cfg"
 OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_FTPM_NV') in ('reefs', 'rpmb') else bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))}"
 
+# U-Boot is built only for the NV storage of the deployed TA. optee-ftpm deploys the
+# TRUSTED_IMX95_FTPM_NV it was built with beside the TA; a value set for one recipe alone
+# (:pn-optee-ftpm, :pn-u-boot-imx) stops here, before the compile. optee-os has the same check.
+do_compile[depends] += "optee-ftpm:do_deploy"
+trusted_imx95_ftpm_nv_match() {
+	f="${DEPLOY_DIR_IMAGE}/optee-ftpm/ftpm-nv"
+	[ -f "$f" ] || bbfatal "$f: optee-ftpm deployed no NV selection"
+	ta=
+	read -r ta <"$f" || true
+	[ "$ta" = "${TRUSTED_IMX95_FTPM_NV}" ] || bbfatal "the fTPM TA was built with TRUSTED_IMX95_FTPM_NV=${ta:-<empty>}, U-Boot with TRUSTED_IMX95_FTPM_NV=${TRUSTED_IMX95_FTPM_NV}: one value must reach both recipes"
+}
+do_compile[prefuncs] += "trusted_imx95_ftpm_nv_match"
+
 # The SHA-256 of the patches of the commit's directory, concatenated in name order.
 TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "6b0aff0d2cd5dada3cb70f23907017a2e152355b0a9b2a9735da57a10d33ab7c"
 TRUSTED_IMX95_UBOOT_FILES := "${THISDIR}/files"

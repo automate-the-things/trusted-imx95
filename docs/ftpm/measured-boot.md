@@ -366,7 +366,7 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event covers it; no patch on TF-A | No: decided, plan 761 Q3 |
 | OP-TEE OS, early TAs | No; forwards SPL's log to the TA | On in the configuration; the board run is open | No: plan 761, slice 9 |
 | fTPM TA | Yes: extends the events of SPL's log | On in the configuration; the board run is open. Named, covered by OP-TEE's measurement | No: plan 761, slice 9 |
-| U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
+| U-Boot proper | No. The `rpmb` selection builds the driver, and nothing in U-Boot opens the TPM yet; impossible under `reefs`, which has no driver | Code that opens the TPM; RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
 

@@ -108,6 +108,7 @@ done <"$lock"
 		case "$line" in machine=* | manifest_commit=* | layer_*_commit=*) echo "$line" ;; esac
 	done <"$ROOT/platform-image/manifest.lock"
 	echo "uboot_commit=$uboot_pin"
+	echo "uboot_ftpm_nv=reefs"
 	echo "platform_image_dirty=no"
 	cat "$TMP_ROOT/oei-lines"
 } >"$pi/build-info.txt"
