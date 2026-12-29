@@ -1,11 +1,13 @@
 # U-Boot SPL writes a TCG event log of TF-A BL31, OP-TEE and U-Boot proper
-# (docs/ftpm/measured-boot.md, "U-Boot SPL").
+# (docs/ftpm/measured-boot.md, "U-Boot SPL"). With the firmware TPM's NV in the RPMB,
+# U-Boot proper has the driver of that TPM (the same page, "U-Boot proper").
 #
 # files/<commit>/ holds the patches for the U-Boot commit of that name. The check below
 # stops the build of any other commit. It is no parse error, because meta-freescale has a
 # u-boot-imx of another commit, which is parsed and not built.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0001-spl-imx-measure-the-container-images.patch"
+SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
 SRC_URI += "file://measured-boot.cfg"
 
 # The digests of the log: sha256, sha384, sha512, or two or three of them in this order
@@ -14,8 +16,14 @@ TRUSTED_IMX95_MEASURED_BOOT_ALGS ?= "sha256"
 SRC_URI += "file://measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"
 OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS') in ('sha256', 'sha384', 'sha512', 'sha256-sha384', 'sha256-sha512', 'sha384-sha512', 'sha256-sha384-sha512') else bb.fatal('TRUSTED_IMX95_MEASURED_BOOT_ALGS: %r is not a selection of sha256, sha384 and sha512' % d.getVar('TRUSTED_IMX95_MEASURED_BOOT_ALGS'))}"
 
+# The NV storage of the firmware TPM, the selector of optee-ftpm-flags.inc: reefs (the
+# default) or rpmb. Each has its fragment; another value stops the parse.
+TRUSTED_IMX95_FTPM_NV ?= "reefs"
+SRC_URI += "file://ftpm-${TRUSTED_IMX95_FTPM_NV}.cfg"
+OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_FTPM_NV') in ('reefs', 'rpmb') else bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))}"
+
 # The SHA-256 of the patches of the commit's directory, concatenated in name order.
-TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "a3fd6ce711931b11b293da552537e22bb6413fbb9f04700b1a2f33f15d23a0cb"
+TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "f781ad23cb5a6764a27768cc64ef5b5a0573722c15d8943a379afe6927dc1e8e"
 TRUSTED_IMX95_UBOOT_FILES := "${THISDIR}/files"
 trusted_imx95_uboot_patch_check() {
 	dir="${TRUSTED_IMX95_UBOOT_FILES}/${SRCREV}"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # test/platform_image_measured_boot_test.sh: the U-Boot append that makes SPL write the
-# event log. The patches are those of the pinned commit and have the pinned SHA-256, the
+# event log and gives U-Boot proper the driver of the firmware TPM. The patches are those of the pinned commit and have the pinned SHA-256, the
 # digest selection and the fragments agree with the patch, the log's place agrees with
 # OP-TEE's flags and lies in the secure window, the events agree with the list of stages,
-# and the log writer, built for the host, writes logs measured-boot-check.py reads. Each
+# and the log writer, built for the host, writes logs measured-boot-check.py reads. The
+# driver and its device tree node are in the rpmb selection of the TPM's NV only. Each
 # rule also runs on a copy that breaks it. No bitbake, no network, no board.
 set -uo pipefail
 
@@ -64,9 +65,9 @@ def new_files():
     return files
 
 
-def configs():
-    """{option: value} of the base fragment."""
-    text = (FILES / "measured-boot.cfg").read_text()
+def configs(name="measured-boot.cfg"):
+    """{option: value} of a fragment, None for an option that is off."""
+    text = (FILES / name).read_text()
     values = dict(re.findall(r"^(CONFIG_\w+)=(\S+)$", text, re.M))
     values.update((name, None) for name in re.findall(r"^# (CONFIG_\w+) is not set$", text, re.M))
     return values
@@ -97,21 +98,22 @@ def case_pin(rev=None):
 def case_sources():
     base = re.findall(r'^SRC_URI \+= "file://(\S+)"$', APPEND, re.M)
     patches = [commit() + "/" + p.name for p in sorted((FILES / commit()).iterdir())]
-    need(base == patches + ["measured-boot.cfg", "measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg"],
+    need(base == patches + ["measured-boot.cfg", "measured-boot-${TRUSTED_IMX95_MEASURED_BOOT_ALGS}.cfg",
+                            "ftpm-${TRUSTED_IMX95_FTPM_NV}.cfg"],
          f"SRC_URI += has {base}")
     need(len(re.findall(r"^SRC_URI", APPEND, re.M)) == len(base), "another SRC_URI line")
 
 
-def case_digests(value=None):
-    """The append's check of a value of the build variable; prints the options of its fragment."""
+def selection(variable, value):
+    """The value, or the append's default, after the append's check of it."""
     if value is None:
-        value = one(r'^TRUSTED_IMX95_MEASURED_BOOT_ALGS \?= "(.*)"$', APPEND, "the default")
-    expression = one(r'^OVERRIDES \.= "\$\{@(.*)\}"$', APPEND, "OVERRIDES")
+        value = one(rf'^{variable} \?= "(.*)"$', APPEND, "the default of " + variable)
+    expression = one(rf"^OVERRIDES \.= \"\$\{{@(.*'{variable}'.*)\}}\"$", APPEND, "the check of " + variable)
 
     class Data:
         @staticmethod
         def getVar(name):
-            need(name == "TRUSTED_IMX95_MEASURED_BOOT_ALGS", f"reads {name}")
+            need(name == variable, f"reads {name}")
             return value
 
     class Bb:
@@ -120,6 +122,12 @@ def case_digests(value=None):
             sys.exit("fatal: " + text)
 
     need(eval(expression, {"d": Data, "bb": Bb}) == "", "the check adds an override")
+    return value
+
+
+def case_digests(value=None):
+    """The append's check of a digest selection; prints the options of its fragment."""
+    value = selection("TRUSTED_IMX95_MEASURED_BOOT_ALGS", value)
     print("digests " + " ".join((FILES / f"measured-boot-{value}.cfg").read_text().split()) + ";")
 
 
@@ -136,8 +144,47 @@ def case_options():
     have = {p.name: p.read_text() for p in FILES.glob("measured-boot-*.cfg")}
     need(have == want, f"the digest fragments are {have}")
     for name in want:
-        need(f"'{name[len('measured-boot-'):-len('.cfg')]}'" in one(r"^OVERRIDES .*$", APPEND, "OVERRIDES"),
-             f"the append refuses the selection of {name}")
+        selection("TRUSTED_IMX95_MEASURED_BOOT_ALGS", name[len("measured-boot-"):-len(".cfg")])
+
+
+NV = "TRUSTED_IMX95_FTPM_NV"
+NODE = "imx95-19x19-frdm-pro-ftpm.dtsi"
+DRIVER = ("TEE", "OPTEE", "TPM", "TPM_V2", "TPM2_FTPM_TEE", "SUPPORT_EMMC_RPMB")
+OFF = ("CMD_MMC_RPMB", "CMD_OPTEE_RPMB", "CMD_OPTEE", "CMD_TPM", "SCP03", "TPM_V1", "OPTEE_TA_AVB",
+       "OPTEE_TA_SCP03", "OPTEE_SERVICE_DISCOVERY", "CHIMP_OPTEE", "SCMI_AGENT_OPTEE", "EFI_TCG2_PROTOCOL")
+
+
+def case_ftpm_nv(value=None):
+    """The append's check of an NV selection, whose default is that of OP-TEE's flags."""
+    default = one(rf'^{NV} \?= "(.*)"$', FLAGS, "OP-TEE's default")
+    need(default == "reefs", f"OP-TEE's default is {default}")
+    need(selection(NV, None) == default, "the append has another default than OP-TEE's flags")
+    fragment = FILES / f"ftpm-{selection(NV, value)}.cfg"
+    need(fragment.is_file(), f"the append takes a selection without {fragment.name}")
+    print(f"fragment {fragment.name};")
+
+
+def case_ftpm_options():
+    have = sorted(p.name for p in FILES.glob("ftpm-*.cfg"))
+    need(have == ["ftpm-reefs.cfg", "ftpm-rpmb.cfg"], f"the NV fragments are {have}")
+    lines = (FILES / "ftpm-reefs.cfg").read_text().splitlines()
+    need(all(line.startswith("# ") for line in lines) and not configs("ftpm-reefs.cfg"), "reefs changes an option")
+    rpmb = configs("ftpm-rpmb.cfg")
+    on = {key: value for key, value in rpmb.items() if value is not None}
+    want = {"CONFIG_" + name: "y" for name in DRIVER} | {"CONFIG_DEVICE_TREE_INCLUDES": f'"{NODE}"'}
+    need(on == want, f"rpmb turns on {sorted(on)}")
+    left = sorted("CONFIG_" + name for name in OFF if rpmb.get("CONFIG_" + name, "") is not None)
+    need(not left, f"rpmb does not turn off {left}")
+
+
+def case_ftpm_node():
+    trees = {name: text for name, text in new_files().items() if "microsoft,ftpm" in text}
+    need(list(trees) == ["arch/arm/dts/" + NODE], f"the node is in {sorted(trees)}")
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", trees["arch/arm/dts/" + NODE], flags=re.S)
+    need(" ".join(body.split()) == '/ { ftpm { compatible = "microsoft,ftpm"; }; };', "the node has other content")
+    need(not re.search(r'^\+#include .*ftpm', patch_text(), re.M), "a patch includes the node")
+    users = sorted(p.name for p in FILES.glob("*.cfg") if NODE in p.read_text())
+    need(users == ["ftpm-rpmb.cfg"], f"the node is included by {users}")
 
 
 def case_hashes():
@@ -363,17 +410,17 @@ broken pin "$PATCH" "SECURE_RT_EL3" "SECURE_RT_EL4"
 on "$T" pin
 check "an altered patch breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 tree second
-SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0002-x.patch"
+SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0003-x.patch"
 [ ! -e "$SECOND" ] || fail "second: the copy already has the file"
 echo x >"${SECOND:?}"
 [ -s "$SECOND" ] || fail "second: the copy is not altered"
 on "$T" pin
-check "a second patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
+check "another patch file breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 on "$T" sources
 check "a patch file that SRC_URI does not name is refused" 1 "SRC_URI += has"
 
 on "$ROOT" sources
-check "SRC_URI has every patch, then the base fragment, then the digest fragment" 0
+check "SRC_URI has every patch, the base fragment, the digest fragment and the NV fragment" 0
 broken order "$APPEND" "SRC_URI += \"file://measured-boot-" "SRC_URI =+ \"file://measured-boot-"
 on "$T" sources
 check "a digest fragment before the base fragment is refused" 1 "SRC_URI += has"
@@ -402,6 +449,61 @@ check "a digest that the base fragment sets is refused" 1 "measured-boot.cfg set
 broken fragment "$U/files/measured-boot-sha256-sha512.cfg" "_SHA512=y" "_SHA384=y"
 on "$T" options
 check "a fragment with another digest than its name is refused" 1 "the digest fragments are"
+
+on "$ROOT" ftpm_nv
+check "the NV of the firmware TPM is reefs by default, as in OP-TEE's flags" 0 "fragment ftpm-reefs.cfg;"
+on "$ROOT" ftpm_nv rpmb
+check "the NV can be rpmb" 0 "fragment ftpm-rpmb.cfg;"
+for value in RPMB "" "reefs rpmb"; do
+	on "$ROOT" ftpm_nv "$value"
+	check "another NV selection ('$value') stops the parse" 1 "fatal: TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not $value"
+done
+broken nv-default "$APPEND" 'TRUSTED_IMX95_FTPM_NV ?= "reefs"' 'TRUSTED_IMX95_FTPM_NV ?= "rpmb"'
+on "$T" ftpm_nv
+check "an append with another default is refused" 1 "another default than OP-TEE's flags"
+broken nv-flags "$INC" 'TRUSTED_IMX95_FTPM_NV ?= "reefs"' 'TRUSTED_IMX95_FTPM_NV ?= "rpmb"'
+on "$T" ftpm_nv
+check "OP-TEE's flags with another default are refused" 1 "OP-TEE's default is rpmb"
+broken nv-check "$APPEND" "in ('reefs', 'rpmb')" "in ('reefs', 'rpmb', 'none')"
+on "$T" ftpm_nv none
+check "an append that takes a selection without a fragment is refused" 1 "a selection without ftpm-none.cfg"
+
+on "$ROOT" ftpm_options
+check "rpmb turns on the driver and no command, reefs changes no option" 0
+broken nv-reefs "$U/files/ftpm-reefs.cfg" "# The" "CONFIG_TEE=y
+# The"
+on "$T" ftpm_options
+check "a reefs fragment that turns an option on is refused" 1 "reefs changes an option"
+for option in TEE OPTEE TPM TPM_V2 TPM2_FTPM_TEE SUPPORT_EMMC_RPMB; do
+	broken "nv-$option" "$U/files/ftpm-rpmb.cfg" "CONFIG_$option=y" "# CONFIG_$option is not set"
+	on "$T" ftpm_options
+	check "an rpmb fragment without $option is refused" 1 "rpmb turns on"
+done
+for option in CMD_MMC_RPMB CMD_OPTEE_RPMB CMD_OPTEE CMD_TPM SCP03 EFI_TCG2_PROTOCOL; do
+	broken "nv-$option" "$U/files/ftpm-rpmb.cfg" "# CONFIG_$option is not set" "CONFIG_$option=y"
+	on "$T" ftpm_options
+	check "an rpmb fragment with $option is refused" 1 "rpmb turns on"
+	broken "nv-no-$option" "$U/files/ftpm-rpmb.cfg" "# CONFIG_$option is not set" "#"
+	on "$T" ftpm_options
+	check "an rpmb fragment that leaves $option at its default is refused" 1 "rpmb does not turn off ['CONFIG_$option']"
+done
+
+NODE_PATCH="$U/files/$COMMIT/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
+on "$ROOT" ftpm_node
+check "the node of the firmware TPM is in the patch, and only rpmb includes it" 0
+broken node "$NODE_PATCH" '"microsoft,ftpm"' '"microsoft,tpm"'
+on "$T" ftpm_node
+check "a patch without the node is refused" 1 "the node is in []"
+broken node-property "$NODE_PATCH" '"microsoft,ftpm";' '"microsoft,ftpm"; status = "okay";'
+on "$T" ftpm_node
+check "a node with another property is refused" 1 "the node has other content"
+broken node-reefs "$U/files/ftpm-reefs.cfg" "# The" 'CONFIG_DEVICE_TREE_INCLUDES="imx95-19x19-frdm-pro-ftpm.dtsi"
+# The'
+on "$T" ftpm_node
+check "a reefs fragment that includes the node is refused" 1 "the node is included by"
+broken node-rpmb "$U/files/ftpm-rpmb.cfg" "frdm-pro-ftpm.dtsi" "frdm-pro.dtsi"
+on "$T" ftpm_node
+check "an rpmb fragment that does not include the node is refused" 1 "the node is included by []"
 
 on "$ROOT" hashes
 check "each digest option selects the hash code it calls" 0
