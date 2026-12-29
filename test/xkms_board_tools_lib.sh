@@ -217,9 +217,13 @@ cat >"$fakebin/curl" <<'EOF'
 # with -k/--insecure, or without --cacert naming the server's CA,
 # storage/unified-tls/ca-bundle.pem (present; storage/unified-tls/cert.pem and
 # storage/ca-bundle.pem do not count), fails like a certificate error: exit 60, no answer,
-# and a request body is never read.
+# and a request body is never read. run/curlrc is the default configuration
+# file: unless the first argument is -q, a line "fail" in it makes an answer of
+# 400 or more print no body, still print the -w text, and exit 22.
 R=$XKMS_FAKE_ROOT
 printf '%s\n' "$*" >>"$R/run/curl.argv"
+fail=0
+if [ "${1:-}" != -q ] && [ -e "$R/run/curlrc" ] && grep -qx fail "$R/run/curlrc"; then fail=1; fi
 url="" w="" o="" data=0 cert=0 key=0 ca=0 insecure=0 pin=""
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -313,6 +317,7 @@ case $(cat "$R/usr/local/bin/xkmsd") in *"$part"*)
 	rc=18
 	;;
 esac
+if [ "$fail" = 1 ] && [ "$code" -ge 400 ]; then body="" rc=22; fi
 if [ -n "$o" ]; then printf '%s' "$body" >"$o"; else printf '%s' "$body"; fi
 [ -z "$w" ] || printf '%b' "${w//'%{http_code}'/$code}"
 exit "$rc"

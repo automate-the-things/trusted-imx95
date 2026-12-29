@@ -396,7 +396,8 @@ r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against CURL
 		set -- "${uargs[@]}"
 	fi
 	# xkmsd is probed by its own address: a proxy in the environment is never used
-	curl -s --noproxy '*' --cacert "$ca" "${pin[@]}" "$@"
+	# -q, which curl honours only as the first argument: no default curl configuration file is read
+	curl -q -s --noproxy '*' --cacert "$ca" "${pin[@]}" "$@"
 }
 
 r_bootname() { # r_bootname <cert>: the host name the cert proves (first SAN DNS name, else the subject CN); 1 when it has none

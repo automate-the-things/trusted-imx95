@@ -537,6 +537,20 @@ MKUI=none mkbuild "$tmp/b-headless404" HEADLESS404COMMIT NOUI SEALEDUI404
 XKMS_STAMP=20260101T000065Z D "$tmp/headless404.log" board.invalid "$tmp/b-headless404"
 ok "headless, sealed, /ui/ 404: exit 0" [ "$RC" = 0 ]
 ok "headless, sealed, /ui/ 404: the log says so" out_has "$tmp/headless404.log" "health: headless build, no console"
+# a default curl configuration with "fail" on the board changes neither answer
+unsealboard "$tmp/board-headless"
+echo fail >"$R/run/curlrc"
+XKMS_STAMP=20260101T000066Z D "$tmp/headlessrc.log" --unseal-file "$pf" board.invalid "$tmp/b-headless"
+ok "headless, curlrc fail, /ui/ 404: exit 0" [ "$RC" = 0 ]
+ok "headless, curlrc fail, /ui/ 404: installed" cmp -s "$tmp/b-headless/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "headless, curlrc fail, /ui/ 404: the log says so" out_has "$tmp/headlessrc.log" "health: headless build, no console"
+unsealboard "$tmp/board-headless"
+echo fail >"$R/run/curlrc"
+XKMS_STAMP=20260101T000067Z D "$tmp/headlessrc503.log" board.invalid "$tmp/b-headless"
+ok "headless, curlrc fail, sealed, /ui/ 503: exit 0" [ "$RC" = 0 ]
+ok "headless, curlrc fail, sealed, /ui/ 503: installed" cmp -s "$tmp/b-headless/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "headless, curlrc fail, sealed, /ui/ 503: says it was not checked" out_has "$tmp/headlessrc503.log" "$notchecked"
+rm -f "${R:?}/run/curlrc"
 # HLBAD <name> <reason> <sealed|unsealed> [marker...]: a headless build that fails its check and rolls back
 HLBAD() {
 	local name="$3, $1" why=$2 st=$3
