@@ -1,0 +1,23 @@
+From: trusted-imx95 <noreply@example.invalid>
+Subject: [PATCH] arm: dts: imx95-19x19-frdm-pro: add a firmware TPM fragment
+
+A new fragment holds the node that the firmware TPM driver binds to. No
+device tree includes it; CONFIG_DEVICE_TREE_INCLUDES names it in a build
+that has the driver.
+
+Upstream-Status: Inappropriate [board integration]
+---
+diff --git a/arch/arm/dts/imx95-19x19-frdm-pro-ftpm.dtsi b/arch/arm/dts/imx95-19x19-frdm-pro-ftpm.dtsi
+new file mode 100644
+index 0000000..1c3030f
+--- /dev/null
++++ b/arch/arm/dts/imx95-19x19-frdm-pro-ftpm.dtsi
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: GPL-2.0+
++/* The firmware TPM, a trusted application of OP-TEE. */
++
++/ {
++	ftpm {
++		compatible = "microsoft,ftpm";
++	};
++};
