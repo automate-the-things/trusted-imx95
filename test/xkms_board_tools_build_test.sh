@@ -333,12 +333,19 @@ ok "headless: the manifest says ui: none" out_has "$tmp/bld-hl/$gxc/manifest.txt
 ok "headless: the manifest records the tags of the build" out_has "$tmp/bld-hl/$gxc/manifest.txt" "-tags '$core noui'"
 BLD "$tmp/bld-hl2.log" "$tmp/bld-hl2" "$pin" XKMSD_TAGS="$core noui"
 ok "headless: a noui of the caller is not added twice" out_has "$gobin/build.args" "-tags $core noui -ldflags"
+BLD "$tmp/bld-hle0.log" "$tmp/bld-hle" "$pin" XKMSD_TAGS="$core" XKMSCTL_HOST=1
+ok "headless: a build with the host client comes before the wrong console" test "$RC" = 0 -a -s "$tmp/bld-hle/$gxc/host/xkmsctl"
 touch "$gobin/embed"
 BLD "$tmp/bld-hle.log" "$tmp/bld-hle" "$pin" XKMSD_TAGS="$core"
 rm -f "$gobin/embed"
 ok "headless: a binary that embeds the console is refused" [ "$RC" != 0 ]
 ok "headless: and the console is named" out_has "$tmp/bld-hle.log" "tags do not include webui but the built xkmsd embeds web/dist (<title>xKMS Test Console</title>"
 ok "headless: and no binary is left" [ ! -e "$tmp/bld-hle/$gxc/xkmsd" ]
+for f in host xkmsctl manifest.txt; do
+	ok "headless: a wrong console leaves no $f of the earlier build" [ ! -e "$tmp/bld-hle/$gxc/$f" ]
+done
+BLD "$tmp/bld-hls0.log" "$tmp/bld-hls" "$pin" XKMSD_TAGS="$core" XKMSCTL_HOST=1
+ok "headless: a build with the host client comes before the failed scan" test "$RC" = 0 -a -s "$tmp/bld-hls/$gxc/host/xkmsctl"
 # a grep that cannot read the built xkmsd: the console is neither present nor absent
 realgrep=$(command -v grep)
 cat >"$gobin/grep" <<EOF
@@ -351,7 +358,7 @@ BLD "$tmp/bld-hls.log" "$tmp/bld-hls" "$pin" XKMSD_TAGS="$core"
 rm -f "${gobin:?}/grep"
 ok "headless: a console scan that fails refuses the build" [ "$RC" != 0 ]
 ok "headless: and the failed scan is named" out_has "$tmp/bld-hls.log" "the scan of the built xkmsd for the console (<title>xKMS Test Console</title>) failed (grep exit 2)"
-for f in xkmsd xkmsctl manifest.txt; do
+for f in host xkmsd xkmsctl manifest.txt; do
 	ok "headless: a failed scan leaves no $f" [ ! -e "$tmp/bld-hls/$gxc/$f" ]
 done
 RP "$tmp/rp-hl.log" "$tmp/rp-hl" "$pin" XKMSD_TAGS="$core"

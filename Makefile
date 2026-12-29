@@ -84,7 +84,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	okp-policy-check okp-record-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	measured-boot-check integration-test-measured-boot \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit platform-image-cyclonedx \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check platform-image-ram-bundle
 
@@ -421,6 +421,13 @@ platform-image-audit: ## Run every image checker on an output directory (OUT=dir
 	@[ -n "$$OUT" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
 	@scripts/platform-image-audit.sh "$$OUT"
 
+platform-image-cyclonedx: export OUT := $(value OUT)
+platform-image-cyclonedx: export CYCLONEDX := $(value CYCLONEDX)
+platform-image-cyclonedx: export IMAGE := $(value IMAGE)
+platform-image-cyclonedx: ## Write the CycloneDX 1.6 SBOM of an output directory's image from its Yocto SPDX file (OUT=<dir> SOURCE_DATE_EPOCH=<seconds>, CYCLONEDX=<file> outside OUT, default .platform-image/platform-image.cdx.json; IMAGE=<image>-<machine> when OUT holds two images; docs/sbom/README.md; offline)
+	@[ -n "$$OUT" ] || { echo "platform-image-cyclonedx: set OUT=<output directory>" >&2; exit 2; }
+	@set --; if [ -n "$$IMAGE" ]; then set -- --image "$$IMAGE"; fi; python3 -I scripts/platform-image-cyclonedx.py --out "$$OUT" --output "$${CYCLONEDX:-.platform-image/platform-image.cdx.json}" "$$@"
+
 .PHONY: platform-image-write-sd
 platform-image-write-sd: export OUT := $(value OUT)
 platform-image-write-sd: export PI_SD_DEVICE := $(value PI_SD_DEVICE)
@@ -447,7 +454,8 @@ ROUTE ?= media
 # Paths reach the platform-image operator targets through the environment, never
 # expanded into a recipe's shell source (the HSD_ROOT pattern): LOG, OUT and ROUTE
 # (bootlog-check), OUT (verify, audit), OUT, PI_SD_DEVICE and PI_SD_IMAGE (write-sd),
-# REPRO_A and REPRO_B (repro-check), OUT, BUNDLE and IMAGE (ram-bundle). A command-line
+# REPRO_A and REPRO_B (repro-check), OUT, BUNDLE and IMAGE (ram-bundle), OUT,
+# CYCLONEDX and IMAGE (cyclonedx). A command-line
 # value holding a dollar sign is refused before anything runs, an environment value
 # is passed on as it is.
 ifeq ($(origin LOG),command line)
@@ -467,7 +475,12 @@ endif
 endif
 ifeq ($(origin IMAGE),command line)
 ifneq ($(findstring $$,$(value IMAGE)),)
-$(error platform-image-ram-bundle: a command-line IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: IMAGE='<image>-<machine>' make platform-image-ram-bundle)
+$(error platform-image targets: a command-line IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: IMAGE='<image>-<machine>' make <target>)
+endif
+endif
+ifeq ($(origin CYCLONEDX),command line)
+ifneq ($(findstring $$,$(value CYCLONEDX)),)
+$(error platform-image-cyclonedx: a command-line CYCLONEDX holding a dollar sign is refused, Make would expand it; set it in the environment instead: CYCLONEDX='<file>' make platform-image-cyclonedx)
 endif
 endif
 ifeq ($(origin REPRO_A),command line)

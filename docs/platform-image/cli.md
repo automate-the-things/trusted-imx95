@@ -27,6 +27,7 @@ This page lists every `make` target and script of the platform image. For the or
 | [`platform-image`](#platform-image) | Build the image | none |
 | [`platform-image-verify`](#platform-image-verify) | Check an output against the pins | `OUT` |
 | [`platform-image-audit`](#platform-image-audit) | Run every offline checker on an output | `OUT` |
+| [`platform-image-cyclonedx`](#platform-image-cyclonedx) | Write the CycloneDX SBOM of an image | `OUT`, `SOURCE_DATE_EPOCH` |
 | [`platform-image-write-sd`](#platform-image-write-sd) | Write an image to a card; **erases it** | `OUT`, `PI_SD_DEVICE` |
 | [`platform-image-bootlog-check`](#platform-image-bootlog-check) | Check a serial log of a boot | `LOG`, `OUT` |
 | [`platform-image-target-check`](#platform-image-target-check) | Check a running image over ssh | `PI_TARGET_HOST` |
@@ -269,6 +270,27 @@ verify and in the root file system audit (`debug-tools` lines for `tpm2` and `tp
 
 ```sh
 make platform-image-audit OUT=.platform-image/out
+```
+
+### `platform-image-cyclonedx`
+
+Writes the CycloneDX 1.6 SBOM of an image from its Yocto SPDX file. It runs the SBOM check first and stops when that
+fails. After an error there is no file at the output path, also not an older one.
+[The image SBOM](../sbom/README.md#the-image-sbom) says what it holds. It works offline.
+
+Script: `python3 -I scripts/platform-image-cyclonedx.py --out DIR --output FILE [--image NAME]`.
+
+| Input | Type | Default | Meaning |
+|---|---|---|---|
+| `OUT` (`--out`) | directory | required | The output directory |
+| `SOURCE_DATE_EPOCH` | seconds | required | The time stamp of the SBOM; `build-info.txt` of the build holds it |
+| `CYCLONEDX` (`--output`) | file | `.platform-image/platform-image.cdx.json` | Where the SBOM goes; not inside `OUT`. The script has no default |
+| `IMAGE` (`--image`) | `<image>-<machine>` | the only image in `OUT` | Needed when `OUT` holds two images |
+
+The script exits 0 when the file is written, 1 on an error and 2 on wrong usage.
+
+```sh
+make platform-image-cyclonedx OUT=.platform-image/out SOURCE_DATE_EPOCH=<seconds>
 ```
 
 ### `platform-image-dt-check`

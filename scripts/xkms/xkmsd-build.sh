@@ -382,6 +382,8 @@ for b in xkmsd xkmsctl; do
 			-ldflags "$ldflags" -o "$out/$b" "./cmd/$b"
 	)
 done
+# A host client of an earlier build goes first, so that no refusal below leaves it.
+rm -rf "${out:?}/host"
 # grep answers 0 for a match and 1 for none; any other status proves neither.
 scan=0
 grep -qaF -- "$uititle" "$out/xkmsd" || scan=$?
@@ -408,7 +410,6 @@ fi
 # stamp, built for the build host's own GOOS/GOARCH, still without cgo.
 hostplat=""
 shas=(xkmsd xkmsctl)
-rm -rf "$out/host"
 if [ "$hostctl" = 1 ]; then
 	hostplat=$(cleango env GOHOSTOS GOHOSTARCH | tr '\n' '/')
 	hostplat=${hostplat%/}
