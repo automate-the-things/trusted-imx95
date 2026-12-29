@@ -602,7 +602,7 @@ seam_uc=$(sed -n 's/^uboot_commit=//p' "$tmp/seam-inputs.lock")
 rm -rf "$tmp/d" "$tmp/out"
 BB_SRCREV=$seam_uc brun "$stub:$tools"
 check "seam: a build of the lock's U-Boot revision passes" 0 "OK, 13 artefacts"
-run "$real_bash" "$ROOT/scripts/boot-image-inputs.sh" --check --platform-image "$tmp/out" --lock "$tmp/seam-inputs.lock"
+run env SM_OUT="$tmp/no-sm" SW_OUT="$tmp/no-sw" "$real_bash" "$ROOT/scripts/boot-image-inputs.sh" --check --platform-image "$tmp/out" --lock "$tmp/seam-inputs.lock"
 check "seam: boot-image-inputs.sh --check takes U-Boot, SPL and OEI from the published OUT" 0 \
 	"u-boot.bin real $tmp/out/u-boot.bin" "spl.bin real $tmp/out/u-boot-spl.bin" "oei.bin real $tmp/out/oei.bin"
 rm -rf "$tmp/d" "$tmp/out"
