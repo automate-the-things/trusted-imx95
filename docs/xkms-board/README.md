@@ -129,8 +129,13 @@ below). `XKMS_UI_HOST` replaces the listener's address in either case, and with
 `XKMS_PORT` it names the listener when no address is found.
 For a build with the console, `GET /ui/` must answer 200 with a `<title>`. For a
 headless build, whose manifest says `ui: none`, it must answer 404, and the log
-says `health: headless build, no console`. Any other answer, or none, fails the
-deploy and restores the backup. A manifest without exactly one `ui:` line, or
+says `health: headless build, no console`. That request carries the board's admin
+client certificate, because an unsealed xkmsd answers 401 without one on a path it
+does not have. While the barrier is sealed, 503 passes too, for both kinds of
+build, and the log says
+`health: console not checked, the barrier is sealed (GET /ui/ answered 503)`.
+Any other answer, or none, fails the
+deploy and restores the backup. No headless build has been deployed to a board. A manifest without exactly one `ui:` line, or
 with an empty one, is refused before the board is contacted. `GET /v1/barrier/status` is called with the board's admin
 client certificate from `/var/lib/xkms/storage/` and must answer 200. A
 transfer curl does not finish (its exit status is not 0) is a failed check

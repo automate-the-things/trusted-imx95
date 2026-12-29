@@ -210,7 +210,10 @@ cat >"$fakebin/curl" <<'EOF'
 # Stub curl on the fake board: every argv goes to run/curl.argv. The barrier
 # status needs the admin client cert (else 401) and is sealed until an unseal
 # whose body is {"secret":"<base64 of run/pass>"} with the cert; the body is
-# kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI. A call
+# kept in run/unseal.body. /ui/ of a build marked NOUI answers 503 while
+# sealed (404 when also marked SEALEDUI404); unsealed, 404 with the admin
+# client cert and 401 without it. /ui/ of any other build answers 200, but 503
+# while sealed when marked SEALEDUI503. A call
 # with -k/--insecure, or without --cacert naming the server's CA,
 # storage/unified-tls/ca-bundle.pem (present; storage/unified-tls/cert.pem and
 # storage/ca-bundle.pem do not count), fails like a certificate error: exit 60, no answer,
@@ -283,8 +286,13 @@ https://*/v1/barrier/unseal)
 		code=200 body='{"sealed": false}'
 	else code=400 body='{"error":"invalid secret"}'; fi ;;
 https://*/ui/)
-	case $(cat "$R/usr/local/bin/xkmsd") in
-	*NOUI*) code=404 body='404 page not found' ;;
+	sealed=1
+	[ ! -e "$R/run/unsealed" ] || sealed=0
+	case $sealed:$auth:$(cat "$R/usr/local/bin/xkmsd") in
+	1:*SEALEDUI503*) code=503 body='{"error":"sealed"}' ;;
+	1:*NOUI*SEALEDUI404* | 0:1:*NOUI*) code=404 body='404 page not found' ;;
+	1:*NOUI*) code=503 body='{"error":"sealed"}' ;;
+	0:0:*NOUI*) code=401 body='{"error":"client certificate required"}' ;;
 	*) code=200 body='<!doctype html><html><head><title>xKMS Console</title></head></html>' ;;
 	esac ;;
 *) exit 7 ;;

@@ -104,8 +104,12 @@ a rollback needs it.
     scripts/xkms/xkmsd-deploy.sh --barrier-status <board>
 
 The web console is at `/ui/` on the REST port, 8443 by default. You log in with
-the admin client certificate. A headless build has no console: `/ui/` answers 404,
-and the deploy log says `health: headless build, no console`.
+the admin client certificate. A headless build has no console: once unsealed,
+`/ui/` answers 404 to the admin client certificate, and the deploy log says
+`health: headless build, no console`. If the deploy leaves the barrier sealed and
+`/ui/` answers 503, the log says
+`health: console not checked, the barrier is sealed (GET /ui/ answered 503)`.
+No headless build has been deployed to a board.
 
 ## Configuration
 

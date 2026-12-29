@@ -118,7 +118,12 @@ failure.
 
 The manifest's `ui:` line decides what `GET /ui/` must answer: 200 with a
 `<title>` for a build with the console, 404 for a headless build (`ui: none`).
-For a headless build the log says `health: headless build, no console`.
+For a headless build the request carries the board's admin client certificate,
+and the log says `health: headless build, no console`. While the barrier is
+sealed, 503 passes too, for both kinds of build, and the log says
+`health: console not checked, the barrier is sealed (GET /ui/ answered 503)`.
+Use `--unseal-file` to have the console checked. No headless build has been
+deployed to a board.
 
     scripts/xkms/xkmsd-deploy.sh --dry-run <board> build/xkms/<commit>
     scripts/xkms/xkmsd-deploy.sh --unseal-file <file> <board> build/xkms/<commit>

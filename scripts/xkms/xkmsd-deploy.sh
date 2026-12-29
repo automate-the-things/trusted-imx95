@@ -15,7 +15,8 @@
 #
 # The health check follows the ui: line of the build's manifest.txt: a build
 # with the console must serve it at /ui/, one with ui: none must answer 404
-# there. After a rollback the answer of /ui/ is printed and not judged.
+# there to the admin client certificate. A sealed daemon may answer 503, and
+# the console is then not checked. After a rollback the answer of /ui/ is printed and not judged.
 #
 # Environment (all optional):
 #   XKMS_SSH_OPTS     ssh options, in place of the default ones
@@ -54,7 +55,9 @@ commit, the hash and one ui: line, else nothing is sent:
      failed unseal rolls back; without --unseal-file a sealed barrier is
      reported, not a failure) and GET /ui/ must answer 200 with a <title>
      for a build with the console, or 404 for a headless one, whose manifest
-     says ui: none. The probes go to the REST
+     says ui: none. The request for a headless build carries the admin client
+     certificate. While the barrier is sealed 503 passes too, for both kinds,
+     and the console is reported as not checked. The probes go to the REST
      listener, XKMS_PORT (default 8443), not the gRPC one. Every request
      checks the server, never skipping the check: while the barrier is sealed xkmsd serves its
      persisted self-signed bootstrap certificate, so the sealed-window
@@ -666,15 +669,23 @@ r_unseal_only() { # r_unseal_only: r_unseal (the passphrase is the next stdin li
 
 r_probe() { # r_probe <1 when unsealed by this deploy|0> <console|none>: barrier status and /ui/, by the build's kind
 	local a s out code rc ca
+	local -a auth=()
 	r_barrier "$1" || return 1
 	# a transfer curl did not finish is a failed check, whatever arrived
 	# first. A sealed daemon still serves its bootstrap certificate, so the UI
 	# check pins the one the status was verified against; once unsealed it is
 	# the CA bundle.
 	[ "$s" = false ] && ca=$TLSCA || ca=${s#true }
-	out=$(CURLCA=$ca r_curl --max-time 10 -w '\n%{http_code}' "https://$a/ui/" 2>/dev/null) ||
+	# without the admin client certificate an unsealed daemon answers 401, not
+	# 404, on a route it does not have
+	[ "$2" != none ] || auth=(--cert "$ADMINCERT" --key "$ADMINKEY")
+	out=$(CURLCA=$ca r_curl --max-time 10 -w '\n%{http_code}' ${auth[@]+"${auth[@]}"} "https://$a/ui/" 2>/dev/null) ||
 		{ rc=$?; echo "health: GET /ui/ failed (curl exit $rc)"; return 1; }
 	code=${out##*$'\n'}
+	if [ "$s" != false ] && [ "$code" = 503 ]; then
+		echo "health: console not checked, the barrier is sealed (GET /ui/ answered 503)"
+		return 0
+	fi
 	if [ "$2" = none ]; then
 		[ "$code" = 404 ] || { echo "health: GET /ui/ answered ${code:-nothing}, not 404 (the manifest says ui: none)"; return 1; }
 		echo "health: headless build, no console"
@@ -897,7 +908,7 @@ if [ "$dry" = 1 ]; then
 		else
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
-		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title> for a build with the console, or 404 for a headless one (ui: none in the manifest), else roll back"
+		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title> for a build with the console, or 404 for a headless one (ui: none in the manifest; asked with the admin client certificate); while the barrier is sealed 503 passes and the console is not checked; else roll back"
 		echo "plan: REST listener: port $port (XKMS_PORT), never the gRPC one"
 		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem (freshly initialised data gains it at the first unseal); with neither file nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart, then print the restored build's answer to GET /ui/ without judging it; keep the newest $keep backups"
@@ -1002,7 +1013,8 @@ while IFS= read -r l || [ -n "$l" ]; do
 	"ui:"*)
 		uilines=$((uilines + 1))
 		ui=${l#ui:}
-		ui=${ui//[[:space:]]/}
+		ui=${ui#"${ui%%[![:space:]]*}"}
+		ui=${ui%"${ui##*[![:space:]]}"}
 		;;
 	esac
 done <"$builddir/manifest.txt"

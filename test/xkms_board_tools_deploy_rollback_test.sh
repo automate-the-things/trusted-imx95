@@ -77,11 +77,16 @@ uiboard() {
 	mkboard "$R"
 	mkbin "$R/usr/local/bin/xkmsd" OLDCOMMIT "$@"
 	export XKMS_FAKE_ROOT=$R
+	printf '%s' "$pp" >"$R/run/pass"
 	snap "$R" "$tmp/snapUI"
 }
+pp=pp-$RANDOM$RANDOM
+pf=$tmp/unseal.pp
+printf '%s\n' "$pp" >"$pf"
+chmod 600 "$pf"
 MKUI=none mkbuild "$tmp/b-hl" HLCOMMIT NOUI
 MKUI=none mkbuild "$tmp/b-hl-page" HLPAGE
-mkbuild "$tmp/b-con-404" CON404 NOUI
+mkbuild "$tmp/b-con-none" CONNONE NOUI
 uiboard "$tmp/boardUI1"
 XKMS_STAMP=20260101T000050Z D "$tmp/ui1.log" board.invalid "$tmp/b-hl-page"
 ok "console restored after a failed headless deploy: exit 1" [ "$RC" = 1 ]
@@ -89,10 +94,11 @@ ok "console restored after a failed headless deploy: byte for byte" restored "$R
 ok "console restored after a failed headless deploy: its /ui/ is printed" out_has "$tmp/ui1.log" "restored build: GET /ui/ answered 200; not judged"
 ok "console restored after a failed headless deploy: not called unhealthy" out_lacks "$tmp/ui1.log" "unhealthy"
 uiboard "$tmp/boardUI2" NOUI
-XKMS_STAMP=20260101T000051Z D "$tmp/ui2.log" board.invalid "$tmp/b-con-404"
+XKMS_STAMP=20260101T000051Z D "$tmp/ui2.log" --unseal-file "$pf" board.invalid "$tmp/b-con-none"
 ok "headless restored after a failed console deploy: exit 1" [ "$RC" = 1 ]
+ok "headless restored after a failed console deploy: the console was missing" out_has "$tmp/ui2.log" "health: GET /ui/ answered 401, not 200"
 ok "headless restored after a failed console deploy: byte for byte" restored "$R" "$tmp/snapUI"
-ok "headless restored after a failed console deploy: its /ui/ is printed" out_has "$tmp/ui2.log" "restored build: GET /ui/ answered 404; not judged"
+ok "headless restored after a failed console deploy: its /ui/ is printed" out_has "$tmp/ui2.log" "restored build: GET /ui/ answered 503; not judged"
 ok "headless restored after a failed console deploy: not called unhealthy" out_lacks "$tmp/ui2.log" "unhealthy"
 # RBUI <name> <new build> <exit status> <printed text> [marker...]: deploy the
 # build over an old one with the markers, then go back by hand
@@ -109,7 +115,7 @@ RBUI() {
 	ok "--rollback to $name: its /ui/ is printed" out_has "$tmp/ui3r.log" "restored build: GET /ui/ $text"
 }
 RBUI "a console build" "$tmp/b-hl" 0 "answered 200; not judged"
-RBUI "a headless build" "$tmp/b-new" 0 "answered 404; not judged" NOUI
+RBUI "a headless build" "$tmp/b-new" 0 "answered 503; not judged" NOUI
 RBUI "a build whose /ui/ gives no whole answer" "$tmp/b-new" 0 "got no answer (curl exit 18); not judged" PARTIALUI
 RBUI "a build without a listener" "$tmp/b-new" 1 "got no answer (no listener address for xkmsd); not judged" NOLISTEN
 ok "--rollback to a build without a listener: the health check judges it" out_has "$tmp/ui3r.log" "but the health check failed"
