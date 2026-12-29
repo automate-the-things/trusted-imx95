@@ -184,6 +184,12 @@ printf 'zlib aarch64 1.3-r0\n' >>"$T/extra/$S.manifest"
 convert extra
 refused "an SBOM that disagrees with the manifest" extra "zlib 1.3-r0 is not in the SBOM"
 
+out_dir version
+printf 'kernel-image-6.1.0 aarch64 6.1.0-r0\nlibexample aarch64 2.5-r0\nbase-example aarch64 1.0-r0\n' >"$T/version/$S.manifest"
+sums version
+convert version
+refused "a package of another version than the manifest" version "the SPDX file fails the check above"
+
 out_dir twice
 printf 'libexample aarch64 2.4-r0\n' >>"$T/twice/$S.manifest"
 convert twice
@@ -282,9 +288,15 @@ error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-d
 error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-e"}, "MIT AND (NONE)"))
 error(lambda b: (b.add_dependency("image", "missing"), b.document()))
 error(lambda b: (b.add_dependency("lost", "a"), b.document()))
+def listed(properties):
+    bom = new()
+    bom.add_component({"bom-ref": "b", "type": "file", "name": "part-f", "properties": properties}, "MIT")
+    return bom.document()
+items = [{"name": "x", "value": "1"}, {"name": "x", "value": "2"}]
+print("lists are sorted" if listed(items) == listed(items[::-1]) else "lists keep their order")
 EOF
 run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
-check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "unknown reference missing" "unknown reference lost"
+check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "unknown reference missing" "unknown reference lost" "lists are sorted"
 
 # --- the Makefile target -----------------------------------------------------
 
