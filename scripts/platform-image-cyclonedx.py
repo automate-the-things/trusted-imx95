@@ -37,6 +37,7 @@ SUM_LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
 COMMIT_KEY = re.compile(r"manifest_commit|layer_.*_commit")
 KERNEL_ROW = f"{pins.MANIFEST}:kernel_commit"
 PROPERTY = "trusted-imx95:"
+PATCHES = "Local patches are in the layers of this SBOM and in platform-image/ of trusted-imx95."
 HASHES = {
     "md5": "MD5",
     "sha1": "SHA-1",
@@ -80,11 +81,21 @@ def hashes(element):
         algorithm = HASHES.get(item.get("algorithm"))
         if not algorithm:
             raise Error(f"{element.get('name')}: unknown checksum algorithm {item.get('algorithm')!r}")
-        found.append({"alg": algorithm, "content": item["hashValue"]})
+        found.append({"alg": algorithm, "content": item.get("hashValue")})
     return found
 
 
-def add_sources(sbom, package, component):
+def source_references(location, checksums, licence):
+    """The references of one source. A GPL or LGPL component also names it as its source distribution."""
+    reference = {"type": "vcs" if check.GIT_LOCATION.match(location) else "distribution", "url": location}
+    if checksums:
+        reference["hashes"] = checksums
+    if not cyclonedx.needs_source(licence):
+        return [reference]
+    return [reference, {**reference, "type": "source-distribution", "comment": PATCHES}]
+
+
+def add_sources(sbom, package, component, licence):
     """Adds the download locations, checksums and revisions of the sources of the package's own recipe."""
     references, properties = {}, component["properties"]
     rootfs = set(sbom.rootfs_builds())
@@ -97,16 +108,13 @@ def add_sources(sbom, package, component):
             if location.startswith(("/", "file:")):
                 raise Error(f"{component['name']}: a source has a local path as its download location")
             revision = check.GIT_LOCATION.match(location)
-            reference = {"type": "vcs" if revision else "distribution", "url": location}
-            if element.get("verifiedUsing"):
-                reference["hashes"] = hashes(element)
-            references[source] = reference
+            references[source] = source_references(location, hashes(element), licence)
             if revision:
                 properties.append({"name": PROPERTY + "source-revision", "value": revision[1]})
-    component["externalReferences"] = list(references.values())
+    component["externalReferences"] = [item for items in references.values() for item in items]
 
 
-def package_component(sbom, package, element):
+def package_component(sbom, package, element, licence):
     """The component of one installed package."""
     name = element["name"]
     component = {
@@ -133,7 +141,7 @@ def package_component(sbom, package, element):
         if not agent.get("name"):
             raise Error(f"{name}: the supplier has no name in the SPDX file")
         component["supplier"] = {"name": agent["name"]}
-    add_sources(sbom, package, component)
+    add_sources(sbom, package, component, licence)
     return {key: value for key, value in component.items() if value}
 
 
@@ -167,7 +175,7 @@ def pin_row(rows, key, value):
     return row
 
 
-def add_device_trees(bom, image, sums, row):
+def add_device_trees(bom, image, sums, row, repository):
     """Adds each published device tree. The kernel recipe builds them and no package holds them."""
     trees = [(name, digest) for name, digest in sums if name.endswith(".dtb")]
     if not trees:
@@ -179,6 +187,7 @@ def add_device_trees(bom, image, sums, row):
             "name": name,
             "version": row["value"],
             "hashes": [{"alg": "SHA-256", "content": digest}],
+            "externalReferences": source_references(f"git+{repository}@{row['value']}", [], row["licence"]),
         }
         bom.add_component(component, row["licence"])
         bom.add_dependency(image, component["bom-ref"])
@@ -228,13 +237,19 @@ def convert(out, image, root, epoch):
         raise Error(f"{stem}: the SPDX file fails the check above")
     sbom = check.Sbom(check.read_graph(spdx))
     installed = sbom.installed()
+    sourceless = []
     for package, element in installed.items():
-        component = package_component(sbom, package, element)
         licences = sbom.licence(package)
         if len(licences) != 1:
             raise Error(f"{element['name']}: {len(licences)} declared licences, want one")
+        component = package_component(sbom, package, element, licences[0])
+        if cyclonedx.needs_source(licences[0]) and "externalReferences" not in component:
+            sourceless.append(component["name"])
         bom.add_component(component, licences[0])
         bom.add_dependency(artifact["bom-ref"], component["bom-ref"])
+    if sourceless:
+        names = ", ".join(sorted(sourceless))
+        print(f"NOTE {len(sourceless)} GPL or LGPL package(s) without a source location: {names}", file=sys.stderr)
     with open(manifest, encoding="utf-8") as handle:
         lines = sum(1 for line in handle if line.strip())
     if len(installed) != lines:
@@ -251,7 +266,7 @@ def convert(out, image, root, epoch):
         raise Error("the SPDX file has no installed kernel-image package")
     if not any(name.startswith("kernel-devicetree") for name in names):
         row = pin_row(rows, KERNEL_ROW, lock["kernel_commit"][0])
-        add_device_trees(bom, artifact["bom-ref"], sums, row)
+        add_device_trees(bom, artifact["bom-ref"], sums, row, lock["kernel_repo"][0])
     add_layers(bom, lock, rows)
     return bom
 

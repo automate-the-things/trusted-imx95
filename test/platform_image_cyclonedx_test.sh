@@ -81,6 +81,8 @@ layers = {r: c for r, c in parts.items() if r.startswith("layer:")}
 packages = [r for r in parts if r.startswith("package:")]
 contents = sorted(packages + ["devicetree:example.dtb"])
 revision = "0123456789abcdef" * 2 + "01234567"
+patches = "Local patches are in the layers of this SBOM and in platform-image/ of trusted-imx95."
+kernel_source = f"git+{lock['kernel_repo']}@{lock['kernel_commit']}"
 def declared(expression):
     return [{"acknowledgement": "declared", "expression": expression}]
 text = json.dumps(bom)
@@ -96,7 +98,12 @@ cases = [
     ("kernel licence", kernel["licenses"], declared("GPL-2.0-only WITH Linux-syscall-note")),
     ("LicenseRef- licence", lib["licenses"], declared("MIT AND LicenseRef-Example")),
     ("git location", kernel["externalReferences"],
-     [{"type": "vcs", "url": f"git+https://example.invalid/linux.git@{revision}"}]),
+     [{"type": "source-distribution", "url": f"git+https://example.invalid/linux.git@{revision}", "comment": patches},
+      {"type": "vcs", "url": f"git+https://example.invalid/linux.git@{revision}"}]),
+    ("device tree source", tree["externalReferences"],
+     [{"type": "source-distribution", "url": kernel_source, "comment": patches}, {"type": "vcs", "url": kernel_source}]),
+    ("only GPL components have a source distribution", sorted(r for r, c in parts.items() if "source-distribution" in
+     [e["type"] for e in c.get("externalReferences", [])]), ["devicetree:example.dtb", "package:kernel-image-6.1.0"]),
     ("source revision and second CPE", {p["name"]: p["value"] for p in kernel["properties"]},
      {"trusted-imx95:source-revision": revision, "trusted-imx95:cpe": "cpe:2.3:*:example:kernel:6.1.0:*:*:*:*:*:*:*"}),
     ("archive location and checksum", lib["externalReferences"],
@@ -156,6 +163,27 @@ broken(lambda bom: bom["metadata"]["component"]["hashes"][0].update(content="x")
 EOF
 run "$VENV/bin/python" -I "$T/validate.py" "$DATA/cyclonedx-1.6" "$T/ok.json"
 check "the output validates and a broken copy does not" 0 "valid" "refused: data.components[0].type" "refused: data.serialNumber" "refused: data.metadata.component.hashes[0].content"
+
+# --- the source of GPL and LGPL packages --------------------------------------
+
+out_dir lgpl
+edit lgpl 'el("license/libexample")["simplelicensing_licenseExpression"] = "MIT AND (BSD-3-Clause OR LGPL-2.1-or-later)"; el("license/base-example")["simplelicensing_licenseExpression"] = "GPL-3.0-only"'
+convert lgpl
+check "a GPL package without a source is named and is no error" 0 "NOTE 1 GPL or LGPL package(s) without a source location: base-example" "wrote"
+cat >"$T/source.py" <<'EOF'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    parts = {c["name"]: c for c in json.load(f)["components"]}
+hashes = [{"alg": "SHA-256", "content": "a" * 64}]
+url = "https://example.invalid/libexample-2.4.tar.gz"
+comment = "Local patches are in the layers of this SBOM and in platform-image/ of trusted-imx95."
+want = [{"type": "distribution", "url": url, "hashes": hashes},
+        {"type": "source-distribution", "url": url, "hashes": hashes, "comment": comment}]
+got = sorted(parts["libexample"]["externalReferences"], key=lambda r: r["type"])
+sys.exit(f"{got!r}" if got != want or "externalReferences" in parts["base-example"] else 0)
+EOF
+expect "an LGPL archive is a source distribution with its checksum" python3 -I "$T/source.py" "$T/lgpl.json"
+expect "that SBOM validates too" "$VENV/bin/python" -I "$T/validate.py" "$DATA/cyclonedx-1.6" "$T/lgpl.json"
 
 # --- the same bytes ----------------------------------------------------------
 
@@ -239,6 +267,21 @@ out_dir hash
 edit hash 'el("package/libexample")["verifiedUsing"][0]["algorithm"] = "crc32"'
 convert hash
 refused "an unknown checksum algorithm" hash "libexample: unknown checksum algorithm 'crc32'"
+
+# The element, its algorithm in the message, and a value that is wrong only in length or in one character.
+n=0
+while read -r element name algorithm value; do
+	n=$((n + 1))
+	out_dir "digest$n"
+	edit "digest$n" "el('$element')['verifiedUsing'][0]['hashValue'] = $value"
+	convert "digest$n"
+	refused "the checksum $value of $element" "digest$n" "$name: not a $algorithm of"
+done <<'EOF'
+package/libexample libexample SHA-512 'b'*127
+package/libexample libexample SHA-512 'b'*127+'B'
+source/libexample/0 libexample SHA-256 'a'*63
+source/libexample/0 libexample SHA-256 'a'*63+'g'
+EOF
 
 out_dir supplier
 edit supplier 'el("package/libexample")["suppliedBy"] = "https://example.invalid/unknown"'
@@ -376,10 +419,22 @@ def listed(properties):
     bom.add_component({"bom-ref": "b", "type": "file", "name": "part-f", "properties": properties}, "MIT")
     return bom.document()
 items = [{"name": "x", "value": "1"}, {"name": "x", "value": "2"}]
+def hashed(algorithm, content):
+    return {"bom-ref": "b", "type": "file", "name": "part-h", "hashes": [{"alg": algorithm, "content": content}]}
+error(lambda b: b.add_component(hashed("CRC-32", "0" * 8), "MIT"))
+error(lambda b: b.add_component(hashed("MD5", None), "MIT"))
+error(lambda b: c.Bom({**hashed("MD5", ""), "externalReferences": [hashed("SHA-1", "0" * 41)]}, "0" * 64, "0"))
+for algorithm, digits in c.HASH_DIGITS.items():
+    new().add_component(hashed(algorithm, "0f" * (digits // 2)), "MIT")
+gpl = ["GPL-2.0-only", "GPL-2.0+", "GPL-3.0-or-later WITH GCC-exception-3.1", "LGPL-2.1-only", "LGPL-3.0-or-later",
+       "MIT AND (Zlib OR GPL-2.0-or-later)", "gpl-2.0-only", "LicenseRef-GPL-2.0-with-OpenSSL-exception", "GPL"]
+other = ["MIT", "AGPL-3.0-only", "GFDL-1.3-only", "NGPL", "LicenseRef-Example", "Apache-2.0 WITH LLVM-exception"]
+wrong = [e for e in gpl if not c.needs_source(e)] + [e for e in other if c.needs_source(e)]
+print("GPL and LGPL need a source" if not wrong else f"wrong: {wrong}")
 print("lists are sorted" if listed(items) == listed(items[::-1]) else "lists keep their order")
 EOF
 run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
-check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "lists are sorted"
+check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "part-h: unknown checksum algorithm 'CRC-32'" "part-h: not a MD5 of 32" "part-h: not a SHA-1 of 40" "GPL and LGPL need a source" "lists are sorted"
 
 # --- the Makefile target -----------------------------------------------------
 

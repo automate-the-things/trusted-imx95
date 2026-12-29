@@ -20,17 +20,55 @@ SCHEMA = "http://cyclonedx.org/schema/bom-1.6.schema.json"
 NO_LICENCE = {"NONE", "NOASSERTION"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EPOCH = re.compile(r"[0-9]{1,11}")
+HEX = re.compile(r"[0-9a-f]+")
+# The number of hexadecimal digits of each checksum algorithm.
+HASH_DIGITS = {
+    "MD5": 32,
+    "SHA-1": 40,
+    "SHA-256": 64,
+    "SHA-384": 96,
+    "SHA-512": 128,
+    "SHA3-256": 64,
+    "SHA3-384": 96,
+    "SHA3-512": 128,
+}
+# A GPL or LGPL identifier. A name outside the SPDX list has the prefix LicenseRef-.
+GPL = re.compile(r"(?:LicenseRef-)?L?GPL(?:-.*|v?[0-9].*)?", re.IGNORECASE)
 
 
 class Error(Exception):
     """An SBOM that must not be written."""
 
 
+def identifiers(expression):
+    """The words of an SPDX licence expression: its identifiers and operators."""
+    return [word for word in re.split(r"[\s()]+", expression) if word]
+
+
+def needs_source(expression):
+    """Whether a licence expression names the GPL or the LGPL, whose components get a source reference."""
+    return any(GPL.fullmatch(word) for word in identifiers(expression))
+
+
+def check_hashes(component):
+    """Refuses a checksum of the component or of its references that its algorithm cannot give."""
+    for holder in (component, *component.get("externalReferences", [])):
+        for item in holder.get("hashes", []):
+            algorithm, content = item["alg"], item["content"]
+            digits = HASH_DIGITS.get(algorithm)
+            if not digits:
+                raise Error(f"{component['name']}: unknown checksum algorithm {algorithm!r}")
+            if not isinstance(content, str) or len(content) != digits or not HEX.fullmatch(content):
+                raise Error(
+                    f"{component['name']}: not a {algorithm} of {digits} lower-case hexadecimal digits: {content!r}"
+                )
+
+
 def licence_choice(expression):
     """The CycloneDX licences of one declared SPDX licence expression."""
     if not isinstance(expression, str) or not expression.strip():
         raise Error("the licence is empty")
-    missing = NO_LICENCE.intersection(re.split(r"[\s()]+", expression))
+    missing = NO_LICENCE.intersection(identifiers(expression))
     if missing:
         raise Error(f"the licence is {sorted(missing)[0]}")
     return [{"expression": expression.strip(), "acknowledgement": "declared"}]
@@ -63,6 +101,7 @@ class Bom:
         self.timestamp = timestamp(epoch)
         self.serial = uuid.uuid5(uuid.NAMESPACE_URL, f"sha256:{sha256}")
         self.artifact = {**artifact, "hashes": [{"alg": "SHA-256", "content": sha256}]}
+        check_hashes(self.artifact)
         self.components = {}
         self.dependencies = {}
 
@@ -71,6 +110,7 @@ class Bom:
         ref = component["bom-ref"]
         if ref == self.artifact["bom-ref"] or ref in self.components:
             raise Error(f"{component['name']}: a second component with the reference {ref}")
+        check_hashes(component)
         component = dict(component)
         if licence is not None or component.get("scope") != "excluded":
             try:
