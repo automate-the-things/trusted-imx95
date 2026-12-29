@@ -283,6 +283,26 @@ expect "and its files are kept" test -s "$T/ok/$S.wic"
 mkdir "$T/folder"
 run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/folder"
 check "an output that is a directory is refused" 2 "--output is not a regular file"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/newfolder/"
+check "an output that ends in a slash is refused" 2 "--output is not a regular file"
+
+# A link at the output path: neither the link nor its target changes, whatever the inputs are.
+printf 'another file\n' >"$T/target"
+for name in ok none; do
+	ln -s "$T/target" "$T/$name-link.json"
+	run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/$name" --output "$T/$name-link.json"
+	check "an output that is a link is refused ($name)" 2 "--output is a symbolic link"
+	expect "the link is kept ($name)" test "$(readlink "$T/$name-link.json")" = "$T/target"
+	expect "the linked file is kept ($name)" test "$(cat "$T/target")" = "another file"
+done
+ln -s "$T/absent" "$T/dangling.json"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/dangling.json"
+check "an output that is a dangling link is refused" 2 "--output is a symbolic link"
+expect "the dangling link is kept" test -L "$T/dangling.json"
+if [ -e "$T/absent" ]; then fail "the target of a dangling link is not made"; else pass "the target of a dangling link is not made"; fi
+ln -s "$T/ok" "$T/linked-out"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/linked-out/x.json"
+check "an output inside the directory through a link is refused" 2 "--output is inside --out"
 
 # --- the writer --------------------------------------------------------------
 

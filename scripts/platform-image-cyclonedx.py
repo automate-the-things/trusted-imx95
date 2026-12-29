@@ -246,7 +246,13 @@ def main(argv):
     parser.add_argument("--image", metavar="NAME", help="<image>-<machine>, needed when DIR holds several")
     parser.add_argument("--root", metavar="DIR", default=os.path.dirname(HERE), help="the tree with the pins")
     args = parser.parse_args(argv)
-    out, output = os.path.realpath(args.out), os.path.realpath(args.output)
+    # Only the directory is resolved: a link at the output path itself is refused.
+    folder, name = os.path.split(args.output)
+    out, output = os.path.realpath(args.out), os.path.join(os.path.realpath(folder), name)
+    if name in ("", ".", ".."):
+        parser.error("--output is not a regular file")
+    if os.path.islink(output):
+        parser.error("--output is a symbolic link")
     if os.path.commonpath([out, output]) == out:
         parser.error("--output is inside --out, whose files SHA256SUMS lists")
     if os.path.exists(output) and not os.path.isfile(output):
