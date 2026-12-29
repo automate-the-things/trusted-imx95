@@ -59,17 +59,20 @@ checks then judge what is left.
 
 [stages.txt](../../measured-boot/stages.txt) is the stage table below as a file, with thirteen stages:
 
-- five `named` stages, for which no event is expected: the enclave firmware, the OEI, the System Manager, the Cortex-M7
-  image and U-Boot SPL;
-- seven `event` stages: BL31, OP-TEE, the firmware TPM's trusted application, U-Boot proper, the kernel, its command
-  line and the initrd;
+- six `named` stages, for which no event of their own is expected: the enclave firmware, the OEI, the System Manager,
+  the Cortex-M7 image, U-Boot SPL and the firmware TPM's trusted application;
+- six `event` stages: BL31, OP-TEE, U-Boot proper, the kernel, its command line and the initrd;
 - one `ima-list` stage, IMA, which is recorded in the kernel's IMA list and not in this log.
 
-The stage table names the firmware TPM's trusted application with no event of its own. The file still lists it as an event
-stage; slice 10 of [plan 761](../plans/761.md) changes that.
+Nothing in the boot measures the first five named stages. The firmware TPM's trusted application is measured with the
+stage that holds it: it is an early application, and its bytes are part of `tee.bin`, which SPL measures as OP-TEE. An
+event of its own in the log belongs to no stage. `stage-events` is a `FAIL` for such an event only when every `event`
+stage of the list has its register, event type and event data. While one of them is `unset`, the check returns `UNKNOWN`
+before it reads the log. It does not judge events of the type `EV_NO_ACTION`.
 
 BL31, OP-TEE and U-Boot proper have the register, event type and event data that the U-Boot SPL patch writes. The other
-four event stages have none yet. So with this list `stage-events` is `UNKNOWN`, and the check fails on every capture. The comments of the file give its format.
+three event stages have none yet. So with this list `stage-events` is `UNKNOWN`, and the check fails on every capture.
+The comments of the file give its format.
 
 `python3 -I scripts/measured-boot-check.py gaps` reads no capture. It prints one line, which is `PASS` when the list has
 the stages of the stage table, and when the list and the stage sections of [measured-boot.md](../ftpm/measured-boot.md)
