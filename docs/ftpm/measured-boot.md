@@ -266,7 +266,7 @@ default (`core/arch/arm/plat-imx/conf.mk:718`). Two objects leave the core, `dt.
       (`core/arch/arm/tee/entry_fast.c:117-120`). The Linux driver then takes its pool from the kernel's own pages
       (linux-imx `drivers/tee/optee/smc_abi.c:1788`, `:1807`). It maps the static range only when it has no such pool
       (`:1813`, `:1828`): OP-TEE announced no dynamic shared memory, or the allocation of the pool's small descriptor
-      failed. The pinned U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
+      failed. Under `reefs` U-Boot does not build its OP-TEE driver ([below](#u-boot-proper)).
     - Linux can therefore use the static range as ordinary memory. OP-TEE accepts pages from it as shared memory like
       any other non-secure page (`core/arch/arm/mm/core_mmu.c:90-94`, `:1740-1742`).
     - The image's device tree has no OP-TEE node either (linux-imx `imx95.dtsi:368`). U-Boot adds one at boot, also
@@ -310,7 +310,8 @@ value stops the parse. The patched [SPL](#u-boot-spl) records U-Boot proper as `
 
 In uboot-imx `bb41975` the driver depends on `TEE`, `OPTEE` and `TPM_V2` (`drivers/tpm/Kconfig:179-181`) and binds to
 the `microsoft,ftpm` node (`drivers/tpm/tpm2_ftpm_tee.c:241`). Patch `0002` of the append adds the node in a file of its
-own, and only the `rpmb` fragment includes that file.
+own, and only the `rpmb` fragment includes that file. U-Boot's RPMB relay passes on only reads of the write counter and
+authenticated reads and writes, by patch `0003`.
 
 **Why `reefs` has no driver:** U-Boot's OP-TEE supplicant serves no REE FS (`drivers/tee/optee/supplicant.c:85-86`),
 only RPMB (`:89`, built with `SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the TA's NV
