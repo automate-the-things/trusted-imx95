@@ -1,0 +1,81 @@
+From: trusted-imx95 <noreply@example.invalid>
+Subject: [PATCH] tee: optee: pass on only RPMB reads and writes
+
+The RPMB relay of the supplicant looks at the request type of every data
+frame before it selects the eMMC. It passes on the read of the write
+counter, the authenticated write and the authenticated read. A request
+with another type, or without a whole number of frames, gets an error.
+
+Upstream-Status: Inappropriate [board integration]
+---
+diff --git a/drivers/tee/optee/rpmb.c b/drivers/tee/optee/rpmb.c
+index bacced6..b5d5292 100644
+--- a/drivers/tee/optee/rpmb.c
++++ b/drivers/tee/optee/rpmb.c
+@@ -7,6 +7,7 @@
+ #include <log.h>
+ #include <tee.h>
+ #include <mmc.h>
++#include <asm/unaligned.h>
+ #include <dm/device_compat.h>
+ 
+ #include "optee_msg.h"
+@@ -29,6 +30,11 @@ struct rpmb_req {
+ 
+ #define RPMB_REQ_DATA(req) ((void *)((struct rpmb_req *)(req) + 1))
+ 
++/* Request types of a data frame that are passed on to the eMMC */
++#define RPMB_FRAME_READ_COUNTER	2
++#define RPMB_FRAME_WRITE_DATA	3
++#define RPMB_FRAME_READ_DATA	4
++
+ /* Response to device info request */
+ struct rpmb_dev_info {
+ 	u8 cid[16];
+@@ -125,17 +131,46 @@ static u32 rpmb_get_dev_info(u16 dev_id, struct rpmb_dev_info *info)
+ 	return TEE_SUCCESS;
+ }
+ 
++/* Every frame must be whole and have one of the request types above. */
++static u32 rpmb_check_frames(const void *frames, ulong size)
++{
++	const u8 *type = (const u8 *)frames + offsetof(struct s_rpmb, request);
++	ulong pos;
++
++	if (!size || size % sizeof(struct s_rpmb))
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	for (pos = 0; pos < size; pos += sizeof(struct s_rpmb)) {
++		switch (get_unaligned_be16(type + pos)) {
++		case RPMB_FRAME_READ_COUNTER:
++		case RPMB_FRAME_WRITE_DATA:
++		case RPMB_FRAME_READ_DATA:
++			break;
++		default:
++			debug("RPMB request type not passed on\n");
++			return TEE_ERROR_NOT_SUPPORTED;
++		}
++	}
++
++	return TEE_SUCCESS;
++}
++
+ static u32 rpmb_process_request(struct optee_private *priv, void *req,
+ 				ulong req_size, void *rsp, ulong rsp_size)
+ {
+ 	struct rpmb_req *sreq = req;
+ 	struct mmc *mmc;
++	u32 res;
+ 
+ 	if (req_size < sizeof(*sreq))
+ 		return TEE_ERROR_BAD_PARAMETERS;
+ 
+ 	switch (sreq->cmd) {
+ 	case RPMB_CMD_DATA_REQ:
++		res = rpmb_check_frames(RPMB_REQ_DATA(req),
++					req_size - sizeof(struct rpmb_req));
++		if (res != TEE_SUCCESS)
++			return res;
+ 		mmc = get_mmc(priv, sreq->dev_id);
+ 		if (!mmc)
+ 			return TEE_ERROR_ITEM_NOT_FOUND;

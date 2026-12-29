@@ -4,7 +4,8 @@
 # digest selection and the fragments agree with the patch, the log's place agrees with
 # OP-TEE's flags and lies in the secure window, the events agree with the list of stages,
 # and the log writer, built for the host, writes logs measured-boot-check.py reads. The
-# driver and its device tree node are in the rpmb selection of the TPM's NV only. Each
+# driver and its device tree node are in the rpmb selection of the TPM's NV only, and the RPMB relay,
+# built for the host, passes on three request types. Each
 # rule also runs on a copy that breaks it. No bitbake, no network, no board.
 set -uo pipefail
 
@@ -185,6 +186,86 @@ def case_ftpm_node():
     need(not re.search(r'^\+#include .*ftpm', patch_text(), re.M), "a patch includes the node")
     users = sorted(p.name for p in FILES.glob("*.cfg") if NODE in p.read_text())
     need(users == ["ftpm-rpmb.cfg"], f"the node is included by {users}")
+
+
+RELAY = "drivers/tee/optee/rpmb.c"
+RELAY_C = """
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef unsigned long ulong;
+#define debug(...) do { } while (0)
+#define TEE_SUCCESS 0
+#define TEE_ERROR_BAD_PARAMETERS 0xffff0006
+#define TEE_ERROR_NOT_SUPPORTED 0xffff000a
+struct s_rpmb { u8 other[510]; u16 request; };
+static inline u16 get_unaligned_be16(const void *p)
+{
+	const u8 *b = p;
+	return b[0] << 8 | b[1];
+}
+@CODE@
+static u8 mem[3 * 512 + 1];
+static u32 send(ulong size, int a, int b, int c)
+{
+	int types[] = { a, b, c }, i;
+
+	memset(mem, 0, sizeof(mem));
+	for (i = 0; i < 3; i++) {
+		mem[1 + i * 512 + 510] = types[i] >> 8;
+		mem[1 + i * 512 + 511] = types[i];
+	}
+	return rpmb_check_frames(mem + 1, size);
+}
+int main(void)
+{
+	int type;
+
+	for (type = 0; type < 0x10000; type++)
+		if (!send(512, type, 0, 0))
+			printf("%d ", type);
+	printf("alone, ");
+	for (type = 0; type < 0x10000; type++)
+		if (!send(1536, 3, 3, type))
+			printf("%d ", type);
+	printf("last, ");
+	for (type = 0; type < 0x10000; type++)
+		if (!send(1536, type, 3, 3))
+			printf("%d ", type);
+	printf("first, ");
+	for (type = 0; type < 1536; type++)
+		if (!send(type, 3, 3, 3))
+			printf("%d ", type);
+	printf("bytes\\n");
+	return 0;
+}
+"""
+
+
+def case_relay(work):
+    """Patch 0003's check of the RPMB frames, built for the host, and its place before the eMMC."""
+    parts = re.findall(rf"^diff --git a/{RELAY} b/{RELAY}\n(.*?)(?=^diff --git |\Z)", patch_text(), re.M | re.S)
+    need(len(parts) == 1, f"{len(parts)} patches change the RPMB relay")
+    call = ("\n \tcase RPMB_CMD_DATA_REQ:\n"
+            "+\t\tres = rpmb_check_frames(RPMB_REQ_DATA(req),\n"
+            "+\t\t\t\t\treq_size - sizeof(struct rpmb_req));\n"
+            "+\t\tif (res != TEE_SUCCESS)\n"
+            "+\t\t\treturn res;\n"
+            " \t\tmmc = get_mmc(")
+    need(call in parts[0], "the relay does not check the frames before it selects the eMMC")
+    code = "\n".join(re.findall(r"^\+(#define RPMB_FRAME_.*)$", parts[0], re.M))
+    body = one(r"^(\+static u32 rpmb_check_frames\((?:.*\n)*?\+\}\n)", parts[0], "rpmb_check_frames")
+    need(all(line.startswith("+") for line in body.splitlines()), "rpmb_check_frames is not all added lines")
+    code += "\n" + "".join(line[1:] + "\n" for line in body.splitlines())
+    source, binary = Path(work) / "relay.c", Path(work) / "relay"
+    source.write_text(RELAY_C.replace("@CODE@", code))
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-o", str(binary), str(source)], check=True)
+    passed = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout.strip()
+    need(passed == "2 3 4 alone, 2 3 4 last, 2 3 4 first, 512 1024 bytes", f"the relay passes on {passed}")
 
 
 def case_hashes():
@@ -410,7 +491,7 @@ broken pin "$PATCH" "SECURE_RT_EL3" "SECURE_RT_EL4"
 on "$T" pin
 check "an altered patch breaks the pin" 1 "bbfatal: the U-Boot patches have the SHA-256"
 tree second
-SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0003-x.patch"
+SECOND="${T:?}/${U:?}/files/${COMMIT:?}/0004-x.patch"
 [ ! -e "$SECOND" ] || fail "second: the copy already has the file"
 echo x >"${SECOND:?}"
 [ -s "$SECOND" ] || fail "second: the copy is not altered"
@@ -558,5 +639,38 @@ if command -v cc >/dev/null 2>&1; then
 else
 	fail "the log writer: no C compiler (cc) on PATH"
 fi
+
+RELAY_PATCH="$U/files/$COMMIT/0003-tee-optee-pass-on-only-RPMB-reads-and-writes.patch"
+# relay <tree>: the relay's check of a tree, in a new directory.
+relay() { on "$1" relay "$(mktemp -d "$TMP_ROOT/relay.XXXXXX")"; }
+relay "$ROOT"
+check "the RPMB relay passes on counter reads, authenticated writes and reads only" 0
+broken relay-source "$APPEND" "SRC_URI += \"file://$COMMIT/${RELAY_PATCH##*/}\"" "#"
+on "$T" sources
+check "an append without the relay's patch is refused" 1 "SRC_URI += has"
+tree relay-none
+rm -f "${T:?}/${RELAY_PATCH:?}"
+relay "$T"
+check "a tree without the relay's patch is refused" 1 "0 patches change the RPMB relay"
+broken relay-key "$RELAY_PATCH" "+		case RPMB_FRAME_READ_COUNTER:" "+		case 1:
++		case RPMB_FRAME_READ_COUNTER:"
+relay "$T"
+check "a relay that passes on a key programming request is refused" 1 "the relay passes on 1 2 3 4 alone"
+broken relay-unknown "$RELAY_PATCH" "+			return TEE_ERROR_NOT_SUPPORTED;" "+			if (get_unaligned_be16(type + pos) == 1)
++				return TEE_ERROR_NOT_SUPPORTED;"
+relay "$T"
+check "a relay that passes on an unknown type is refused" 1 "the relay passes on 0 2 3 4 5 6"
+broken relay-first "$RELAY_PATCH" "pos < size; pos" "pos < 1; pos"
+relay "$T"
+check "a relay that looks at the first frame only is refused" 1 "the relay passes on 2 3 4 alone, 0 1 2 3"
+broken relay-order "$RELAY_PATCH" "get_unaligned_be16(type + pos)" "*(const u8 *)(type + pos)"
+relay "$T"
+check "a relay that reads another byte of the type is refused" 1 "the relay passes on 512 513"
+broken relay-short "$RELAY_PATCH" "if (!size || size % sizeof(struct s_rpmb))" "if (!size)"
+relay "$T"
+check "a relay that takes a part of a frame is refused" 1 "the relay passes on 2 3 4 alone"
+broken relay-call "$RELAY_PATCH" "+		if (res != TEE_SUCCESS)" "+		if (0)"
+relay "$T"
+check "a relay that does not act on the check is refused" 1 "does not check the frames before"
 
 finish

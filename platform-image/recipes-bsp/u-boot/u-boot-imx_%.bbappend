@@ -8,6 +8,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0001-spl-imx-measure-the-container-images.patch"
 SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
+SRC_URI += "file://bb41975aeb4cbd153b49c9fd62da1d64cd65968d/0003-tee-optee-pass-on-only-RPMB-reads-and-writes.patch"
 SRC_URI += "file://measured-boot.cfg"
 
 # The digests of the log: sha256, sha384, sha512, or two or three of them in this order
@@ -23,7 +24,7 @@ SRC_URI += "file://ftpm-${TRUSTED_IMX95_FTPM_NV}.cfg"
 OVERRIDES .= "${@'' if d.getVar('TRUSTED_IMX95_FTPM_NV') in ('reefs', 'rpmb') else bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))}"
 
 # The SHA-256 of the patches of the commit's directory, concatenated in name order.
-TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "f781ad23cb5a6764a27768cc64ef5b5a0573722c15d8943a379afe6927dc1e8e"
+TRUSTED_IMX95_UBOOT_PATCH_SHA256 = "6b0aff0d2cd5dada3cb70f23907017a2e152355b0a9b2a9735da57a10d33ab7c"
 TRUSTED_IMX95_UBOOT_FILES := "${THISDIR}/files"
 trusted_imx95_uboot_patch_check() {
 	dir="${TRUSTED_IMX95_UBOOT_FILES}/${SRCREV}"
