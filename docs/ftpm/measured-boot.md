@@ -299,27 +299,35 @@ Linux first opens the TA ([plan 761](../plans/761.md#risks)). Who can change the
 
 ## U-Boot proper
 
-**Finding:** uboot-imx `bb41975`'s `imx95_19x19_frdm_pro_defconfig` sets no
-TPM, TEE, OP-TEE, RPMB, `MEASURED_BOOT` or TCG2 option, and the i.MX 9 Kconfig
-selects none. The EFI loader is built, because it is on by default for Armv8
-(`lib/efi_loader/Kconfig:18`), but its TCG2 protocol depends on `TPM_V2`
-(`:437-440`), which is off. The fTPM driver needs `TEE`, `OPTEE` and `TPM_V2`
-(`drivers/tpm/Kconfig:179-181`) and a `microsoft,ftpm` node
-(`drivers/tpm/tpm2_ftpm_tee.c:241`); no i.MX device tree in this U-Boot has
-one. U-Boot's OP-TEE supplicant serves no REE FS
-(`drivers/tee/optee/supplicant.c:85-86`), only RPMB (`:89`, built with
-`SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the
-TA's NV setup fails and the TA panics at creation (optee_ftpm
-`fTPM.c:167-168`), so U-Boot cannot open the fTPM. The BSP does not
-build the driver either. The patched [SPL](#u-boot-spl) records U-Boot proper as `BL_33`.
+**What is built:** the U-Boot append in [`recipes-bsp/u-boot`](../../platform-image/recipes-bsp/u-boot/) takes
+the selector `TRUSTED_IMX95_FTPM_NV` of OP-TEE and the TA and adds the configuration fragment of the selection. Another
+value stops the parse. The patched [SPL](#u-boot-spl) records U-Boot proper as `BL_33` in both selections.
 
-**Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
-`TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
-the `microsoft,ftpm` node, and the NV on RPMB (the `rpmb` selection),
-which needs the RPMB key programmed: a permanent hardware change that needs
-explicit owner approval. Under `reefs` this gap cannot close, and the kernel, its
-command line and the initramfs are stated as not measured ([plan 761](../plans/761.md),
-slices 11 and 12).
+| Selection | Fragment | U-Boot proper |
+|---|---|---|
+| `reefs` (the default) | [`ftpm-reefs.cfg`](../../platform-image/recipes-bsp/u-boot/files/ftpm-reefs.cfg) | No option changes. The board's defconfig sets no TPM, TEE, OP-TEE or RPMB option, so there is no TPM driver. |
+| `rpmb` | [`ftpm-rpmb.cfg`](../../platform-image/recipes-bsp/u-boot/files/ftpm-rpmb.cfg) | The fTPM driver with what it needs: `TEE`, `OPTEE`, `TPM`, `TPM_V2`, `TPM2_FTPM_TEE` and `SUPPORT_EMMC_RPMB`. The device tree has a `microsoft,ftpm` node and U-Boot's own `linaro,optee-tz` node. |
+
+In uboot-imx `bb41975` the driver depends on `TEE`, `OPTEE` and `TPM_V2` (`drivers/tpm/Kconfig:179-181`) and binds to
+the `microsoft,ftpm` node (`drivers/tpm/tpm2_ftpm_tee.c:241`). Patch `0002` of the append adds the node in a file of its
+own, and only the `rpmb` fragment includes that file.
+
+**Why `reefs` has no driver:** U-Boot's OP-TEE supplicant serves no REE FS (`drivers/tee/optee/supplicant.c:85-86`),
+only RPMB (`:89`, built with `SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the TA's NV
+setup fails and the TA panics at creation (optee_ftpm `fTPM.c:167-168`), so U-Boot cannot open the fTPM.
+
+**What `rpmb` leaves off:** the console commands for the RPMB, OP-TEE and the TPM (`CMD_MMC_RPMB`, `CMD_OPTEE_RPMB`,
+`CMD_OPTEE`, `CMD_TPM`, `SCP03`), and `EFI_TCG2_PROTOCOL`. The EFI protocol extends PCR 0 with a version event of its own
+(`lib/efi_loader/efi_tcg2.c`), which the log of SPL does not hold.
+
+**What is still open:**
+
+- No code of U-Boot opens the fTPM yet. The kernel, its command line and the initramfs are measured by no stage until
+  slice 12 of [plan 761](../plans/761.md). Under `reefs` they stay not measured, because this gap cannot close there.
+- The `rpmb` selection needs the RPMB key programmed: a permanent hardware change that needs the explicit approval of
+  the owner. No build of this repository programs it.
+- Nothing of this section has run on the board. The resolved configuration and the device tree of both selections were
+  checked on the pinned source.
 
 ## Linux kernel and initramfs
 
