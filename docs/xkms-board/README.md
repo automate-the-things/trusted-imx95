@@ -20,7 +20,7 @@ xkmsd in `/usr/bin` and mounts a partition at `/var/lib/xkms`.
 | Step | Command | Result |
 | --- | --- | --- |
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
-| Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
+| Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running, serving `/ui/` unless the build is headless, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
 | Roll back (**erases** every key and setting made since that backup) | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored; xkmsd sealed; no new backup taken |
 | Unseal only | `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> <ssh target>` | the running xkmsd unsealed; no stop, install or backup; exit 0 only when unsealed (`--barrier-status` just reports it) |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
@@ -49,8 +49,7 @@ console. Without it the build is headless: the script adds `noui`, the tag by
 which go-xkms leaves the console out, refuses a binary that carries that
 `<title>`, and writes `ui: none` to the manifest. A checkout without
 `web/dist/index.html` is refused in both cases, because the binary could not be
-judged. The deploy still requires a console at `/ui/`, so a headless build does
-not deploy yet.
+judged. The deploy reads this `ui:` line and checks `/ui/` by it.
 
 The version is `git describe` of the commit
 and the build date is the commit date, so a rebuild at one commit gives the
@@ -111,7 +110,10 @@ copies a rollback makes beside the live trees. After a successful deploy only th
 newest 5 backups are kept. The deploy does not install the `xkmsctl` of the
 build directory; the burn-in needs one on the board
 ([user.md](user.md#test-the-board)). `--rollback` checks the unit, its listener, its
-version and that it stays up; it makes none of the HTTPS probes below. A unit
+version and that it stays up. It does not check the barrier status. It prints
+the restored build's answer to `GET /ui/` and does not judge it, because a backup
+does not say whether its build has the console. The automatic restore after a
+failed deploy does the same. A unit
 that was stopped when the backup was taken is left stopped, and the rollback
 then exits 1. `--dry-run` contacts nothing.
 xkmsd has no config validate mode, so a bad config shows as a failed start.
@@ -125,8 +127,16 @@ listener binds; xkmsd does not answer on loopback. If it listens on every
 address, the board's first address of the listener's family is used (see
 below). `XKMS_UI_HOST` replaces the listener's address in either case, and with
 `XKMS_PORT` it names the listener when no address is found.
-`GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
-restores the backup. `GET /v1/barrier/status` is called with the board's admin
+For a build with the console, `GET /ui/` must answer 200 with a `<title>`. For a
+headless build, whose manifest says `ui: none`, it must answer 404, and the log
+says `health: headless build, no console`. That request carries the board's admin
+client certificate, because an unsealed xkmsd answers 401 without one on a path it
+does not have. While the barrier is sealed, 503 passes too, for both kinds of
+build, and the log says
+`health: console not checked, the barrier is sealed (GET /ui/ answered 503)`.
+Any other answer, or none, fails the
+deploy and restores the backup. No headless build has been deployed to a board. A manifest without exactly one `ui:` line, or
+with an empty one, is refused before the board is contacted. `GET /v1/barrier/status` is called with the board's admin
 client certificate from `/var/lib/xkms/storage/` and must answer 200. A
 transfer curl does not finish (its exit status is not 0) is a failed check
 for every request, the unseal included, whatever part of the answer arrived

@@ -35,7 +35,7 @@ ok "a build that does not match its manifest is refused" [ "$RC" != 0 ]
 ok "refused build: board untouched" restored "$R" "$tmp/snapC"
 mkbuild "$tmp/b-lie2" WANTED
 mkbin "$tmp/b-lie2/xkmsd" OTHER
-printf 'go-xkms-commit: WANTED\nsha256: %s  xkmsd\n' "$(sha256sum "$tmp/b-lie2/xkmsd" | cut -d' ' -f1)" >"$tmp/b-lie2/manifest.txt"
+printf 'go-xkms-commit: WANTED\nui: none\nsha256: %s  xkmsd\n' "$(sha256sum "$tmp/b-lie2/xkmsd" | cut -d' ' -f1)" >"$tmp/b-lie2/manifest.txt"
 D "$tmp/lie2.log" board.invalid "$tmp/b-lie2"
 ok "a binary whose --version does not name the commit is refused" [ "$RC" != 0 ]
 ok "version-mismatch: board untouched and running" restored "$R" "$tmp/snapC"
@@ -68,6 +68,57 @@ D "$tmp/rb4.log" --rollback ../etc board.invalid
 ok "--rollback rejects a stamp that is a path" [ "$RC" = 2 ]
 D "$tmp/dry2.log" --rollback 20260101T000003Z --dry-run board.invalid
 ok "--rollback --dry-run prints a plan" out_has "$tmp/dry2.log" "plan:"
+
+# --- the restored build's /ui/ is printed, not judged -----------------------------
+# uiboard <root> [marker...]: a fresh board in $R whose old build has the markers
+uiboard() {
+	R=$1
+	shift
+	mkboard "$R"
+	mkbin "$R/usr/local/bin/xkmsd" OLDCOMMIT "$@"
+	export XKMS_FAKE_ROOT=$R
+	printf '%s' "$pp" >"$R/run/pass"
+	snap "$R" "$tmp/snapUI"
+}
+pp=pp-$RANDOM$RANDOM
+pf=$tmp/unseal.pp
+printf '%s\n' "$pp" >"$pf"
+chmod 600 "$pf"
+MKUI=none mkbuild "$tmp/b-hl" HLCOMMIT NOUI
+MKUI=none mkbuild "$tmp/b-hl-page" HLPAGE
+mkbuild "$tmp/b-con-none" CONNONE NOUI
+uiboard "$tmp/boardUI1"
+XKMS_STAMP=20260101T000050Z D "$tmp/ui1.log" board.invalid "$tmp/b-hl-page"
+ok "console restored after a failed headless deploy: exit 1" [ "$RC" = 1 ]
+ok "console restored after a failed headless deploy: byte for byte" restored "$R" "$tmp/snapUI"
+ok "console restored after a failed headless deploy: its /ui/ is printed" out_has "$tmp/ui1.log" "restored build: GET /ui/ answered 200; not judged"
+ok "console restored after a failed headless deploy: not called unhealthy" out_lacks "$tmp/ui1.log" "unhealthy"
+uiboard "$tmp/boardUI2" NOUI
+XKMS_STAMP=20260101T000051Z D "$tmp/ui2.log" --unseal-file "$pf" board.invalid "$tmp/b-con-none"
+ok "headless restored after a failed console deploy: exit 1" [ "$RC" = 1 ]
+ok "headless restored after a failed console deploy: the console was missing" out_has "$tmp/ui2.log" "health: GET /ui/ answered 401, not 200"
+ok "headless restored after a failed console deploy: byte for byte" restored "$R" "$tmp/snapUI"
+ok "headless restored after a failed console deploy: its /ui/ is printed" out_has "$tmp/ui2.log" "restored build: GET /ui/ answered 503; not judged"
+ok "headless restored after a failed console deploy: not called unhealthy" out_lacks "$tmp/ui2.log" "unhealthy"
+# RBUI <name> <new build> <exit status> <printed text> [marker...]: deploy the
+# build over an old one with the markers, then go back by hand
+RBUI() {
+	local name=$1 new=$2 want=$3 text=$4
+	shift 4
+	rm -rf "${tmp:?}/boardUI3"
+	uiboard "$tmp/boardUI3" "$@"
+	XKMS_STAMP=20260101T000052Z D "$tmp/ui3.log" board.invalid "$new"
+	ok "--rollback to $name: setup deployed" [ "$RC" = 0 ]
+	D "$tmp/ui3r.log" --rollback 20260101T000052Z board.invalid
+	ok "--rollback to $name: exit $want" [ "$RC" = "$want" ]
+	ok "--rollback to $name: restored byte for byte" restored "$R" "$tmp/snapUI"
+	ok "--rollback to $name: its /ui/ is printed" out_has "$tmp/ui3r.log" "restored build: GET /ui/ $text"
+}
+RBUI "a console build" "$tmp/b-hl" 0 "answered 200; not judged"
+RBUI "a headless build" "$tmp/b-new" 0 "answered 503; not judged" NOUI
+RBUI "a build whose /ui/ gives no whole answer" "$tmp/b-new" 0 "got no answer (curl exit 18); not judged" PARTIALUI
+RBUI "a build without a listener" "$tmp/b-new" 1 "got no answer (no listener address for xkmsd); not judged" NOLISTEN
+ok "--rollback to a build without a listener: the health check judges it" out_has "$tmp/ui3r.log" "but the health check failed"
 
 # --- rollback never replaces live state under a running xkmsd ------------------
 # stopfail: systemctl stop fails and the unit stays active; linger: the unit

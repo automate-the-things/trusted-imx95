@@ -23,6 +23,11 @@ XKMS_STAMP=20260101T000000Z D "$tmp/dry.log" --dry-run board.invalid "$tmp/b-new
 ok "deploy --dry-run exits 0" [ "$RC" = 0 ]
 ok "deploy --dry-run prints a plan" out_has "$tmp/dry.log" "plan:"
 ok "deploy --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
+ok "deploy --dry-run: what /ui/ must answer for each kind of build" out_has "$tmp/dry.log" "/ui/ must answer 200 with a <title> for a build with the console, or 404 for a headless one (ui: none in the manifest; asked with the admin client certificate); while the barrier is sealed 503 passes and the console is not checked"
+D "$tmp/dry-rb.log" --dry-run --rollback 20260101T000000Z board.invalid
+ok "--rollback --dry-run: /ui/ is printed, not judged" out_has "$tmp/dry-rb.log" "/ui/ of the restored build is printed, not judged"
+ok "deploy --help: a headless build must answer 404" out_has "$tmp/u.log" "for a build with the console, or 404 for a headless one"
+ok "deploy --help: a sealed barrier leaves the console unchecked" out_has "$tmp/u.log" "While the barrier is sealed 503 passes too, for both kinds,"
 D "$tmp/bad.log" onlyone
 ok "deploy with one argument is a usage error" [ "$RC" = 2 ]
 U() { # U <name> <message> <args...>: a usage error, exit 2 with the message and no ssh call
@@ -300,16 +305,24 @@ ok "fresh init, no --unseal-file: /ui/ goes to the cert's name" out_has "$R/run/
 ok "fresh init, no --unseal-file: the /ui/ check pins the bootstrap cert" ui_ca "$R/run/curl.argv" "$R" cert.pem
 ok "fresh init, no --unseal-file: no unseal request" [ "$(nposts)" = 0 ]
 ok "fresh init, no --unseal-file: no rollback" out_lacks "$tmp/fresh-sealed.log" "restoring backup"
-R=$tmp/board-fresh-noui
-fresh "$R"
-export XKMS_FAKE_ROOT=$R
-snap "$R" "$tmp/snapFN"
-mkbuild "$tmp/b-fresh-noui" NOUICOMMIT NOUI
-XKMS_STAMP=20260101T000043Z D "$tmp/fresh-noui.log" board.invalid "$tmp/b-fresh-noui"
-ok "fresh init, sealed, /ui/ 404: exit 1" [ "$RC" = 1 ]
-ok "fresh init, sealed, /ui/ 404: says why" out_has "$tmp/fresh-noui.log" "health: GET /ui/ answered 404"
-ok "fresh init, sealed, /ui/ 404: rolls back" out_has "$tmp/fresh-noui.log" "FAILED: health check failed"
-ok "fresh init, sealed, /ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapFN"
+# FRESHNOUI <sealed|unsealed> <code> [deploy option...]: a build without the console under a console manifest
+FRESHNOUI() {
+	local st=$1 code=$2
+	shift 2
+	R=$tmp/board-fresh-noui-$st
+	fresh "$R"
+	export XKMS_FAKE_ROOT=$R
+	snap "$R" "$tmp/snapFN"
+	XKMS_STAMP=20260101T000043Z D "$tmp/fresh-noui.log" "$@" board.invalid "$tmp/b-fresh-noui"
+	ok "fresh init, $st, /ui/ $code: exit 1" [ "$RC" = 1 ]
+	ok "fresh init, $st, /ui/ $code: says why" out_has "$tmp/fresh-noui.log" "health: GET /ui/ answered $code, not 200"
+	ok "fresh init, $st, /ui/ $code: rolls back" out_has "$tmp/fresh-noui.log" "FAILED: health check failed"
+	ok "fresh init, $st, /ui/ $code: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapFN"
+	ok "fresh init, $st, /ui/ $code: the restored build answers through the bootstrap pin" out_has "$tmp/fresh-noui.log" "restored build: GET /ui/ answered 200; not judged"
+}
+mkbuild "$tmp/b-fresh-noui" NOUICOMMIT NOUI SEALEDUI404
+FRESHNOUI sealed 404
+FRESHNOUI unsealed 401 --unseal-file "$pf"
 R=$tmp/board-fresh-sealed
 export XKMS_FAKE_ROOT=$R
 D "$tmp/fresh-status.log" --barrier-status board.invalid
@@ -452,17 +465,133 @@ ok "unseal dry-run: plans the UI probe" out_has "$tmp/unseal-dry.log" "plan: UI:
 ok "unseal dry-run: the passphrase is not in the plan" out_lacks "$tmp/unseal-dry.log" "$pp"
 ok "unseal dry-run: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 
-# --- a build without the console: /ui/ 404 fails the deploy and rolls back ------
-R=$tmp/board-noui
+# unsealboard <root>: a fresh board in $R that the passphrase in $pf unseals
+unsealboard() {
+	R=$1
+	rm -rf "${R:?}"
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	printf '%s' "$pp" >"$R/run/pass"
+}
+ui_auth() { # ui_auth <curl argv> <root>: there is a /ui/ request, and each carries the admin client certificate and key
+	local n
+	n=$(grep -c "/ui/" "$1")
+	[ "$n" -gt 0 ] && [ "$(grep -F "/ui/" "$1" | grep -cF -- "--cert $2/var/lib/xkms/storage/admin-cert.pem --key $2/var/lib/xkms/storage/admin-key.pem ")" = "$n" ]
+}
+ui_noauth() { # ui_noauth <curl argv>: there is a /ui/ request, and none carries a client certificate
+	grep -qF "/ui/" "$1" && ! grep -qF -- "--cert " < <(grep -F "/ui/" "$1")
+}
+
+# --- a console manifest, no console in the build: fails the deploy and rolls back
+unsealboard "$tmp/board-noui"
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-noui" NOUICOMMIT NOUI
+XKMS_STAMP=20260101T000022Z D "$tmp/noui.log" --unseal-file "$pf" board.invalid "$tmp/b-noui"
+ok "no console, unsealed: exit 1" [ "$RC" = 1 ]
+ok "no console, unsealed: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 401, not 200"
+ok "no console, unsealed: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
+ok "no console, unsealed: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+
+# --- a console build on a node left sealed that answers 503 ----------------------
+notchecked="health: console not checked, the barrier is sealed (GET /ui/ answered 503)"
+unsealboard "$tmp/board-con503"
+mkbuild "$tmp/b-con503" CON503COMMIT SEALEDUI503
+XKMS_STAMP=20260101T000062Z D "$tmp/con503.log" board.invalid "$tmp/b-con503"
+ok "console, sealed, /ui/ 503: exit 0" [ "$RC" = 0 ]
+ok "console, sealed, /ui/ 503: installed" cmp -s "$tmp/b-con503/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "console, sealed, /ui/ 503: says it was not checked" out_has "$tmp/con503.log" "$notchecked"
+ok "console, sealed, /ui/ 503: never reports the console served" out_lacks "$tmp/con503.log" "/ui/ serves the console"
+ok "console, sealed: no client certificate on /ui/" ui_noauth "$R/run/curl.argv"
+unsealboard "$tmp/board-con503"
+XKMS_STAMP=20260101T000063Z D "$tmp/con503u.log" --unseal-file "$pf" board.invalid "$tmp/b-con503"
+ok "console, unsealed: exit 0" [ "$RC" = 0 ]
+ok "console, unsealed: the console is served" out_has "$tmp/con503u.log" "health: /ui/ serves the console"
+ok "console, unsealed: no client certificate on /ui/" ui_noauth "$R/run/curl.argv"
+
+unsealboard "$tmp/board-con503"
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-con503u" CON503UCOMMIT ALWAYS503
+XKMS_STAMP=20260101T000068Z D "$tmp/con503bad.log" --unseal-file "$pf" board.invalid "$tmp/b-con503u"
+ok "console, unsealed, /ui/ 503: exit 1" [ "$RC" = 1 ]
+ok "console, unsealed, /ui/ 503: says why" out_has "$tmp/con503bad.log" "health: GET /ui/ answered 503, not 200"
+ok "console, unsealed, /ui/ 503: restored byte for byte" restored "$R" "$tmp/snapN"
+
+# --- a headless build (ui: none): 404 to the admin client certificate ------------
+unsealboard "$tmp/board-headless"
+MKUI=none mkbuild "$tmp/b-headless" HEADLESSCOMMIT NOUI
+XKMS_STAMP=20260101T000060Z D "$tmp/headless.log" --unseal-file "$pf" board.invalid "$tmp/b-headless"
+ok "headless, /ui/ 404: exit 0" [ "$RC" = 0 ]
+ok "headless, /ui/ 404: installed" cmp -s "$tmp/b-headless/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "headless, /ui/ 404: the log says so" out_has "$tmp/headless.log" "health: headless build, no console"
+ok "headless, /ui/ 404: the barrier is still checked" out_has "$tmp/headless.log" "health: barrier unsealed"
+ok "headless, /ui/ 404: the request carried the admin client certificate" ui_auth "$R/run/curl.argv" "$R"
+unsealboard "$tmp/board-headless"
+XKMS_STAMP=20260101T000064Z D "$tmp/headless503.log" board.invalid "$tmp/b-headless"
+ok "headless, sealed, /ui/ 503: exit 0" [ "$RC" = 0 ]
+ok "headless, sealed, /ui/ 503: installed" cmp -s "$tmp/b-headless/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "headless, sealed, /ui/ 503: the barrier is still checked" out_has "$tmp/headless503.log" "health: barrier sealed"
+ok "headless, sealed, /ui/ 503: says it was not checked" out_has "$tmp/headless503.log" "$notchecked"
+ok "headless, sealed, /ui/ 503: never says no console" out_lacks "$tmp/headless503.log" "no console"
+unsealboard "$tmp/board-headless"
+MKUI=none mkbuild "$tmp/b-headless404" HEADLESS404COMMIT NOUI SEALEDUI404
+XKMS_STAMP=20260101T000065Z D "$tmp/headless404.log" board.invalid "$tmp/b-headless404"
+ok "headless, sealed, /ui/ 404: exit 0" [ "$RC" = 0 ]
+ok "headless, sealed, /ui/ 404: the log says so" out_has "$tmp/headless404.log" "health: headless build, no console"
+# HLBAD <name> <reason> <sealed|unsealed> [marker...]: a headless build that fails its check and rolls back
+HLBAD() {
+	local name="$3, $1" why=$2 st=$3
+	local -a opt=()
+	shift 3
+	[ "$st" = sealed ] || opt=(--unseal-file "$pf")
+	unsealboard "$tmp/board-hlbad"
+	snap "$R" "$tmp/snapN"
+	MKUI=none mkbuild "$tmp/b-hlbad" HLBADCOMMIT "$@"
+	XKMS_STAMP=20260101T000061Z D "$tmp/hlbad.log" ${opt[@]+"${opt[@]}"} board.invalid "$tmp/b-hlbad"
+	ok "headless, $name: exit 1" [ "$RC" = 1 ]
+	ok "headless, $name: says why" out_has "$tmp/hlbad.log" "$why"
+	ok "headless, $name: rolls back" out_has "$tmp/hlbad.log" "FAILED: health check failed"
+	ok "headless, $name: restored byte for byte" restored "$R" "$tmp/snapN"
+}
+HLBAD "the board serves a page" "health: GET /ui/ answered 200, not 404" sealed
+HLBAD "the board serves a page" "health: GET /ui/ answered 200, not 404" unsealed
+HLBAD "a 404 cut short" "health: GET /ui/ failed (curl exit 18)" unsealed NOUI PARTIALUI
+HLBAD "a 503 cut short" "health: GET /ui/ failed (curl exit 18)" sealed NOUI PARTIALUI
+HLBAD "a 503 after the unseal" "health: GET /ui/ answered 503, not 404" unsealed NOUI ALWAYS503
+HLBAD "no barrier status" "health: no barrier status from https://" sealed NOUI PARTIALSTATUS
+
+# --- ui: n o n e is not ui: none -------------------------------------------------
+unsealboard "$tmp/board-spaced"
+snap "$R" "$tmp/snapN"
+MKUI="n o n e" mkbuild "$tmp/b-spaced" SPACEDCOMMIT NOUI
+XKMS_STAMP=20260101T000066Z D "$tmp/spaced.log" --unseal-file "$pf" board.invalid "$tmp/b-spaced"
+ok "ui: n o n e is not headless: exit 1" [ "$RC" = 1 ]
+ok "ui: n o n e is not headless: the console is expected" out_has "$tmp/spaced.log" "health: GET /ui/ answered 401, not 200"
+ok "ui: n o n e is not headless: restored byte for byte" restored "$R" "$tmp/snapN"
+unsealboard "$tmp/board-spaced"
+MKUI=$' none \t' mkbuild "$tmp/b-spaced" SPACEDCOMMIT NOUI
+XKMS_STAMP=20260101T000067Z D "$tmp/spaced2.log" --unseal-file "$pf" board.invalid "$tmp/b-spaced"
+ok "ui: none with blanks at both ends is headless" out_has "$tmp/spaced2.log" "health: headless build, no console"
+
+# --- the manifest must say once whether the build has the console ----------------
+R=$tmp/board-uiline
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
 snap "$R" "$tmp/snapN"
-mkbuild "$tmp/b-noui" NOUICOMMIT NOUI
-XKMS_STAMP=20260101T000022Z D "$tmp/noui.log" board.invalid "$tmp/b-noui"
-ok "/ui/ 404: exit 1" [ "$RC" = 1 ]
-ok "/ui/ 404: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 404"
-ok "/ui/ 404: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
-ok "/ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+# UILINE <name> <reason> <ui lines>: b-new with these ui lines at the end of its manifest
+UILINE() {
+	mkdir -p "$tmp/b-uiline"
+	cp "$tmp/b-new/xkmsd" "$tmp/b-uiline/xkmsd"
+	{ grep -v '^ui:' "$tmp/b-new/manifest.txt"; printf '%s' "$3"; } >"$tmp/b-uiline/manifest.txt"
+	: >"$FAKE_SSH_LOG"
+	D "$tmp/uiline.log" board.invalid "$tmp/b-uiline"
+	ok "manifest with $1: exit 1" [ "$RC" = 1 ]
+	ok "manifest with $1: says why" out_has "$tmp/uiline.log" "$2"
+	ok "manifest with $1: nothing is sent" [ ! -s "$FAKE_SSH_LOG" ]
+	ok "manifest with $1: board untouched" restored "$R" "$tmp/snapN"
+}
+UILINE "no ui: line" "manifest.txt has 0 ui: lines" ""
+UILINE "two ui: lines" "manifest.txt has 2 ui: lines" $'ui: none\nui: none'
+UILINE "an empty ui: line" "manifest.txt has an empty ui: line" $'ui: \n'
 
 # --- a transfer curl did not finish is a failed check, whatever arrived first
 R=$tmp/board-partui
