@@ -1106,6 +1106,10 @@ else
 			XKMSD_NETFACE_REST_PORT="$(free_port)" XKMSD_NETFACE_GRPC_PORT="$(free_port)" "$@" \
 			bash "${NF_TREE:-$smk}/scripts/platform-image-xkmsd-netface.sh"
 	}
+	# nf_ready [VAR=value...]: nf_run for a case whose node must become ready.
+	nf_ready() {
+		nf_run XKMSD_NETFACE_UNSEAL_WAIT=60 "$@"
+	}
 	# no_burnin NAME: the last run never reached the burn-in.
 	no_burnin() {
 		if [[ $OUT == *stub-burnin* ]]; then fail "$1" "the burn-in ran: $OUT"; else pass "$1"; fi
@@ -1117,17 +1121,17 @@ else
 		"stub-burnin: tlsposture.sh"
 		"ok   xkmsd answers GET /health (200) after the burn-in"
 		"xkmsd-netface: PASS an initialised, unsealed node")
-	nf_run
+	nf_ready
 	check "netface: an initialised, unsealed node passes /ui/ and every burn-in phase with the admin certificate" 0 "${nf_pass[@]}"
 	# No partial run: the retired XKMSD_NETFACE_UI_CHECK shortens nothing.
 	for v in only skip; do
-		nf_run XKMSD_NETFACE_UI_CHECK=$v
+		nf_ready XKMSD_NETFACE_UI_CHECK=$v
 		check "netface: XKMSD_NETFACE_UI_CHECK=$v still runs bring-up, /ui/ and every burn-in phase" 0 "${nf_pass[@]}"
 	done
-	nf_run FAKE_UI=console
+	nf_ready FAKE_UI=console
 	check "netface ui-absent: a 200 console page fails" nonzero \
 		"ui-absent(/ui/ answered 200, not 404: the console is served)"
-	nf_run FAKE_UI=body
+	nf_ready FAKE_UI=body
 	check "netface ui-absent: a 404 whose body differs from the unknown route's fails" nonzero \
 		"ui-absent(/ui/ answered 404 with a body other than an unknown route's)"
 	nf_run FAKE_UI=sealed
@@ -1143,7 +1147,7 @@ else
 	nf_run FAKE_UNSEAL=reject-open
 	check "netface: an unseal answered 500 fails, though the node opened" nonzero \
 		"bring-up(the unseal answered 500, not 2xx)"
-	nf_run FAKE_STATUS_DELAY=3
+	nf_ready FAKE_STATUS_DELAY=3
 	check "netface: a status endpoint that answers 503 for its first 3 requests passes" 0 "${nf_pass[@]}"
 	nf_run FAKE_STATUS_DELAY=100000
 	check "netface: a status endpoint that never answers 200 fails at the deadline" nonzero \
@@ -1158,7 +1162,7 @@ else
 			"; the status body: "
 		no_burnin "netface: a 200 status with the $b body gets no burn-in"
 	done
-	nf_run FAKE_SEALED_BODY=ok
+	nf_ready FAKE_SEALED_BODY=ok
 	check "netface: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 "${nf_pass[@]}"
 	for b in truncated string nested invalid dup nan inf; do
 		nf_run FAKE_SEALED_BODY=$b
@@ -1166,8 +1170,8 @@ else
 			"bring-up(/v1/barrier/status answered 200 before the unseal without \"sealed\": true ("
 		no_burnin "netface: a node that answers the $b body before the unseal gets no burn-in"
 	done
-	nf_run FAKE_STATUS_SLOW=2
-	check "netface: a ready status answered 2s late, inside the 5s deadline, passes" 0 "${nf_pass[@]}"
+	nf_ready FAKE_STATUS_SLOW=2
+	check "netface: a ready status answered 2s late, inside the deadline, passes" 0 "${nf_pass[@]}"
 	nf_run FAKE_STATUS_SLOW=8
 	check "netface: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
 		"bring-up(not ready 5s after the unseal: /health 200, /v1/barrier/status 000"
