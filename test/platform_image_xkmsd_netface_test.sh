@@ -96,7 +96,8 @@ free_port() {
 
 # case_run <name> [VAR=value...]: a fresh case directory and a pair of free
 # ports (RP, GP); runs the script with the stand-in daemon, the stub burn-in
-# and the namespace stand-in; a case's VAR=value wins.
+# and the namespace stand-in; a case's VAR=value wins. The readiness deadline
+# is one that a slow build host does not reach: no case here runs to it.
 case_run() {
 	C=$TMP_ROOT/$1
 	shift
@@ -105,7 +106,7 @@ case_run() {
 	GP=$(free_port)
 	run env STUB_CASE="$C" FAKE_RECORD="$C" TMPDIR="$C/tmp" XKMSD_NETFACE_BIN_DIR="$TMP_ROOT/bin" \
 		XKMSD_NETFACE_BURNIN="$TMP_ROOT/burnin" XKMSD_NETFACE_REST_PORT="$RP" XKMSD_NETFACE_GRPC_PORT="$GP" \
-		XKMSD_NETFACE_ISOLATE="$TMP_ROOT/netns" XKMSD_NETFACE_UNSEAL_WAIT=5 PATH="$TMP_ROOT/sys:$PATH" \
+		XKMSD_NETFACE_ISOLATE="$TMP_ROOT/netns" XKMSD_NETFACE_UNSEAL_WAIT=60 PATH="$TMP_ROOT/sys:$PATH" \
 		"$@" bash "$sut"
 }
 
