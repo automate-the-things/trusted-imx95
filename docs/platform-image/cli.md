@@ -275,7 +275,10 @@ make platform-image-audit OUT=.platform-image/out
 ### `platform-image-cyclonedx`
 
 Writes the CycloneDX 1.6 SBOM of an image from its Yocto SPDX file. It runs the SBOM check first and stops when that
-fails. After an error there is no file at the output path, also not an older one.
+fails. The manifest and layer commits of `platform-image/manifest.lock` must be those in the `build-info.txt` of `OUT`.
+After an error there is no file at the output path, also not an older one. An output path that is a symbolic link is
+refused, and the link and its target stay as they are. A `NOTE` line names the GPL and LGPL packages without a source
+location.
 [The image SBOM](../sbom/README.md#the-image-sbom) says what it holds. It works offline.
 
 Script: `python3 -I scripts/platform-image-cyclonedx.py --out DIR --output FILE [--image NAME]`.
@@ -283,8 +286,8 @@ Script: `python3 -I scripts/platform-image-cyclonedx.py --out DIR --output FILE 
 | Input | Type | Default | Meaning |
 |---|---|---|---|
 | `OUT` (`--out`) | directory | required | The output directory |
-| `SOURCE_DATE_EPOCH` | seconds | required | The time stamp of the SBOM; `build-info.txt` of the build holds it |
-| `CYCLONEDX` (`--output`) | file | `.platform-image/platform-image.cdx.json` | Where the SBOM goes; not inside `OUT`. The script has no default |
+| `SOURCE_DATE_EPOCH` | seconds | required | The time stamp of the SBOM; `build-info.txt` of the build holds it. A command-line value with a dollar sign is refused |
+| `CYCLONEDX` (`--output`) | file | `.platform-image/platform-image.cdx.json` | Where the SBOM goes; not inside `OUT` and not a symbolic link. The script has no default |
 | `IMAGE` (`--image`) | `<image>-<machine>` | the only image in `OUT` | Needed when `OUT` holds two images |
 
 The script exits 0 when the file is written, 1 on an error and 2 on wrong usage.

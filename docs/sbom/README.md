@@ -208,12 +208,24 @@ The same inputs give the same bytes.
 |---|---|
 | The image (`metadata.component`) | The `.wic` file with its SHA-256. It depends on every package and on the device tree |
 | One component per installed package | Name, version, declared licence, checksums, CPE, package URL and supplier, and for each source its download location, checksums and git commit. A field that the SPDX file does not have is absent |
-| The device tree | Its SHA-256 from `SHA256SUMS`, the kernel commit, and the licence of the kernel's row in the table |
+| The device tree | Its SHA-256 from `SHA256SUMS`, the kernel commit and repository of `platform-image/manifest.lock`, and the licence of the kernel's row in the table |
 | One component per layer, scope `excluded` | The pinned commit, the repository and the licence of its row. The image does not depend on it. A layer whose row says `NOASSERTION` has no licence and a property that says why |
 
 The kernel and its module are installed packages of the SPDX file. The device tree is in no package there, so it comes
 from the table. CycloneDX has one CPE per component. More CPEs of a package are properties named `trusted-imx95:cpe`,
 and the git commits of its sources are properties named `trusted-imx95:source-revision`.
+
+Each source of a package is an external reference of the type `vcs` for git and `distribution` for the rest. A package
+whose declared licence names the GPL or the LGPL has a second reference for each source, of the type
+`source-distribution`, with the same location, revision and checksums. Its comment says where local patches are. The
+device tree follows the same rule. A GPL or LGPL package for which the SPDX file records no source location is not an
+error: one `NOTE` line on standard error counts and names these packages.
+
+The script compares `manifest_commit` and each `layer_*_commit` of `platform-image/manifest.lock` with the
+`build-info.txt` of the output directory. `SHA256SUMS` does not list `build-info.txt`, so no checksum covers it. It does
+not hold the kernel commit. The kernel recipe is in the `meta-imx` layer and sets that commit, so the compared
+`layer_meta_imx_commit` ties the kernel pin to the build. The script does not read the recipe and does not compare the
+two kernel commits; the kernel package of the SBOM has the commit that the SPDX file records.
 
 ### What it drops
 
@@ -241,10 +253,15 @@ inside xkmsd are missing as well, because the SPDX file does not have them.
 - a number of packages that differs from the number of lines in the manifest
 - no `.wic` file of the image in `SHA256SUMS`, or more than one, and no device tree
 - a kernel or layer pin without a row, or with a row read at another commit
+- no `build-info.txt`, and a manifest or layer commit that differs between it and `platform-image/manifest.lock`, or that
+  one of them does not have exactly once
 - a source whose download location is a local path
+- a checksum of an unknown algorithm, or one that is not lower-case hexadecimal of the length of its algorithm
 - a `SOURCE_DATE_EPOCH` that is not set or not a number
+- an output path that is a symbolic link, is not a regular file or is inside the output directory
 
-After an error there is no file at the output path. `test/platform_image_cyclonedx_test.sh` checks the output against
+After an error there is no file at the output path. Only a refused output path is left as it was: a link there and the
+file it points to do not change. `test/platform_image_cyclonedx_test.sh` checks the output against
 the published schema, which is in `test/testdata/sbom/`.
 
 ## What the table leaves out
