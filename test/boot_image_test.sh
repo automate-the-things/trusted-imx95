@@ -163,10 +163,11 @@ mkdir -p "$TMP_ROOT/sm" "$TMP_ROOT/sw"
 printf 'sm' >"$TMP_ROOT/sm/m33_image.bin"
 printf 'bl31' >"$TMP_ROOT/sw/bl31.bin"
 printf 'tee' >"$TMP_ROOT/sw/tee.bin"
-# what make secure-world publishes: SHA256SUMS and build-info.txt with the lock: line
+# what make secure-world publishes: SHA256SUMS and build-info.txt with the lock: and tee-sha256: lines
 (cd "$TMP_ROOT/sw" && sha256sum bl31.bin tee.bin >SHA256SUMS)
-printf 'lock: %s\nrelease: test\ntfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)\n' \
-	"$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
+printf 'lock: %s\nrelease: test\ntfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)\ntee-sha256: %s\n' \
+	"$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" \
+	"$(sha256sum "$TMP_ROOT/sw/tee.bin" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
 # what make system-manager publishes: SHA256SUMS and sm-manifest.txt (the sm.lock lines, then the build lines)
 (cd "$TMP_ROOT/sm" && sha256sum m33_image.bin >SHA256SUMS)
 {
@@ -420,11 +421,22 @@ nv_refused "a secure-world record without the ftpm-nv: line" reefs "" "sw-nv/bui
 nv_refused "a secure-world record with two ftpm-nv: lines" reefs "ftpm-nv: rpmb (x)
 ftpm-nv: reefs (x)
 " "sw-nv/build-info.txt: ftpm-nv: appears twice"
+nv_refused "a secure-world record with an empty ftpm-nv: line before another" reefs $'ftpm-nv: \nftpm-nv: reefs (x)\n' "sw-nv/build-info.txt: ftpm-nv: appears twice"
 nv_case rpmb "" --tee "$TMP_ROOT/sw/tee.bin"
 check "fTPM storage: a --tee file has no record to compare" 0 "collected into"
 run env SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$TMP_ROOT/nv-in2" --platform-image "$pi"
 check "fTPM storage: a stand-in tee.bin has no record to compare" 0 "collected into"
 zeros=$(printf '%064d' 0)
+# The digest of tee.bin in the record of the make secure-world output.
+sw_refused "a secure-world record with no tee-sha256: line" "drop_info tee-sha256:" "no tee-sha256: line; the build must record the SHA-256 of tee.bin; rebuild with make secure-world"
+sw_refused "a secure-world record with two tee-sha256: lines" "echo \"tee-sha256: \$(sha256sum tee.bin | cut -d' ' -f1)\" >>build-info.txt" "tee-sha256: appears twice"
+sw_refused "a secure-world record with an empty tee-sha256: line before another" "{ echo tee-sha256:; cat build-info.txt; } >b.new; mv b.new build-info.txt" "tee-sha256: appears twice"
+sw_refused "a secure-world record of another tee.bin" "drop_info tee-sha256:; echo 'tee-sha256: $zeros' >>build-info.txt" "tee-sha256: $zeros is not the tee.bin entry of"
+rm -rf "${TMP_ROOT:?}/swx" "${TMP_ROOT:?}/inx"
+cp -R "$TMP_ROOT/sw" "$TMP_ROOT/swx"
+(cd "$TMP_ROOT/swx" && drop_info tee-sha256:)
+run env SW_OUT="$TMP_ROOT/swx" "$SCRIPT" --collect "$TMP_ROOT/inx" --tee "$TMP_ROOT/sw/tee.bin"
+check "collect: a --tee file needs no tee-sha256: line" 0 "collected into"
 pi_refused "a plain oei.bin" "cp '$parts/oei-m33-ddr.bin' oei.bin; resum" "the padding after the plain OEI is cut short: the file ends at 11"
 pi_refused "a plain oei.bin, padded" "{ cat '$parts/oei-m33-ddr.bin'; head -c 1 /dev/zero; } >oei.bin; resum" "the memory training firmware is missing"
 pi_refused "a build-info.txt with no part lines" "drop_info oei_part_" "no oei_part_oei line"
@@ -627,6 +639,68 @@ for spec in "u-boot.bin u-boot.bin" "u-boot-spl.bin spl.bin" "oei.bin oei.bin"; 
 	left=$(ls -A "$TMP_ROOT/swap-pi-$nm" 2>/dev/null || true)
 	expect "collect: a refused $f copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
 done
+
+# bl31.bin and tee.bin of a make secure-world output, against its record.
+for spec in "bl31.bin SHA256SUMS" "tee.bin tee-sha256:"; do
+	read -r nm by <<<"$spec"
+	rm -rf "${TMP_ROOT:?}/swap-sw"
+	cp -R "$TMP_ROOT/sw" "$TMP_ROOT/swap-sw"
+	run env SW_OUT="$TMP_ROOT/swap-sw" SWAP_NAME="$nm" REAL_CP="$(command -v cp)" PATH="$swapbin:$PATH" "$SCRIPT" \
+		--collect "$TMP_ROOT/swap-sw-$nm"
+	check "collect: a $nm copy that differs from the checked source is refused" nonzero \
+		"$TMP_ROOT/swap-sw/$nm: SHA-256" "of the copy differs from" "$by"
+	left=$(ls -A "$TMP_ROOT/swap-sw-$nm" 2>/dev/null || true)
+	expect "collect: a refused $nm copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
+
+# A complete new make secure-world output replaces the checked one. The cp on
+# PATH does it before it copies $NEW_AT, the sha256sum before it hashes bsp.lock.
+newbin=$TMP_ROOT/newbin
+mkdir -p "$newbin" "$TMP_ROOT/sw-old" "$TMP_ROOT/sw-new"
+cat >"$newbin/cp" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "${last##*/}" = "$NEW_AT" ]; then "$REAL_CP" "$NEW_SW"/* "$SW_OUT/"; fi
+exec "$REAL_CP" "$@"
+SH
+cat >"$newbin/sha256sum" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "$NEW_AT ${last##*/}" = "bsp.lock bsp.lock" ]; then "$REAL_CP" "$NEW_SW"/* "$SW_OUT/"; fi
+exec "$REAL_SHA" "$@"
+SH
+chmod +x "$newbin/cp" "$newbin/sha256sum"
+sw_output() { # sw_output <dir> <text of the files> <fTPM storage>
+	printf 'bl31 %s' "$2" >"$1/bl31.bin"
+	printf 'tee %s' "$2" >"$1/tee.bin"
+	(cd "$1" && sha256sum bl31.bin tee.bin >SHA256SUMS)
+	printf 'lock: %s\nftpm-nv: %s (x)\ntee-sha256: %s\n' "$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" \
+		"$3" "$(sha256sum "$1/tee.bin" | cut -d' ' -f1)" >"$1/build-info.txt"
+}
+sw_output "$TMP_ROOT/sw-old" old reefs
+sw_output "$TMP_ROOT/sw-new" new rpmb
+new_output() { # new_output <file at which the output is replaced> <selection of U-Boot>
+	rm -rf "${TMP_ROOT:?}/new-pi" "${TMP_ROOT:?}/new-sw" "${TMP_ROOT:?}/new-in"
+	cp -R "$pi" "$TMP_ROOT/new-pi"
+	cp -R "$TMP_ROOT/sw-old" "$TMP_ROOT/new-sw"
+	(cd "$TMP_ROOT/new-pi" && set_info uboot_ftpm_nv "$2")
+	run env SW_OUT="$TMP_ROOT/new-sw" NEW_SW="$TMP_ROOT/sw-new" NEW_AT="$1" REAL_CP="$(command -v cp)" \
+		REAL_SHA="$(command -v sha256sum)" PATH="$newbin:$PATH" "$SCRIPT" \
+		--collect "$TMP_ROOT/new-in" --platform-image "$TMP_ROOT/new-pi"
+}
+new_output none reefs
+check "collect: a secure-world output that is not replaced is collected" 0 "collected into"
+for nm in bl31.bin tee.bin; do
+	new_output "$nm" reefs
+	check "collect: a new secure-world output before the copy of $nm is refused" nonzero \
+		"$TMP_ROOT/new-sw/$nm: SHA-256" "of the copy differs from"
+	left=$(ls -A "$TMP_ROOT/new-in" 2>/dev/null || true)
+	expect "collect: a new output before the copy of $nm leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
+new_output bsp.lock rpmb
+check "collect: the storage selection is compared from the record that was checked" nonzero \
+	"uboot_ftpm_nv is rpmb, but tee.bin has ftpm-nv: reefs ("
+expect "collect: a new output during the check leaves no inputs.txt" [ ! -e "$TMP_ROOT/new-in/inputs.txt" ]
 
 # --- a copy that fails removes what the collection wrote ---
 # A cp first on PATH writes part of $FAIL_NAME and exits 1 (a full disk, an

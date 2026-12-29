@@ -139,8 +139,13 @@ names the file and writes no `inputs.txt`.
 `bl31.bin` and `tee.bin` count as real only if they come from a verified `make secure-world` output: when
 they are taken from `.secure-world/out/` (not given with `--bl31` or `--tee`), `--collect` requires
 `SHA256SUMS` there to list both files with the files' SHA-256, and the `lock:` line of `build-info.txt` to
-equal the SHA-256 of this tree's `secure-world/bsp.lock`. A file passed with `--bl31` or `--tee` is not
-checked.
+equal the SHA-256 of this tree's `secure-world/bsp.lock`. For `tee.bin`, `build-info.txt` must also have one
+`tee-sha256:` line that equals the `SHA256SUMS` entry: a record without it fails with `no tee-sha256: line; the build
+must record the SHA-256 of tee.bin; rebuild with make secure-world`, one with two with `tee-sha256: appears twice`, and
+one with another digest with `tee-sha256: <digest> is not the tee.bin entry of <file>`. The copies are checked again,
+because the output can change during the collection: `SHA-256 <digest> of the copy differs from <dir>/SHA256SUMS` for
+`bl31.bin`, and `SHA-256 <digest> of the copy differs from tee-sha256: of <dir>/build-info.txt` for `tee.bin`. A refused
+copy leaves no file of the collection. A file passed with `--bl31` or `--tee` is not checked.
 
 `m33_image.bin` counts as real only if it comes from a verified `make system-manager` output: when it is
 taken from `out/system-manager/` (not given with `--system-manager`), `--collect` reads, without sourcing
@@ -166,7 +171,8 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
 - When `tee.bin` is taken from the `make secure-world` output, the `ftpm-nv:` line of that output's `build-info.txt`
   must name the same storage: `uboot_ftpm_nv is reefs, but tee.bin has ftpm-nv: rpmb (<file>); build both with one
   TRUSTED_IMX95_FTPM_NV`. A record without the line fails with `no ftpm-nv: line`, one with two with
-  `ftpm-nv: appears twice`. A file given with `--tee` and a stand-in have no record and are not compared.
+  `ftpm-nv: appears twice`, also when one of them is empty. The line and `tee-sha256:` come from one reading of the
+  record. A file given with `--tee` and a stand-in have no record and are not compared.
 - `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
 - `oei_part_oei`, `oei_part_imem`, `oei_part_dmem`, `oei_part_imem_qb` and `oei_part_dmem_qb` must each be
   `<file name> <offset> <size> <sha256>`: `no oei_part_imem line`, or `oei_part_imem is '<value>', not ...`.
