@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# test/platform_image_cyclonedx_test.sh: scripts/platform-image-cyclonedx.py and
+# its writer scripts/cyclonedx.py on the SPDX fixture of test/testdata/sbom/.
+# The output is validated against the CycloneDX 1.6 schema there. Offline.
+set -euo pipefail
+# shellcheck source=test/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+SC="$ROOT/scripts/platform-image-cyclonedx.py"
+DATA="$ROOT/test/testdata/sbom"
+S=example-image-example-machine.rootfs-1
+T=$TMP_ROOT
+EPOCH=1767225600
+VENV=$("$ROOT/scripts/ahab/spsdk-venv.sh") || { fail "the pinned environment with fastjsonschema"; finish; }
+
+# out_dir NAME: a published output directory made from the fixture.
+out_dir() {
+	mkdir -p "$T/$1"
+	cp "$DATA/image/$S.manifest" "$DATA/image/$S.spdx.json" "$T/$1/"
+	printf 'image\n' >"$T/$1/$S.wic"
+	printf 'archive\n' >"$T/$1/$S.tar"
+	printf 'tree\n' >"$T/$1/example.dtb"
+	sums "$1"
+}
+sums() { (cd "$T/$1" && sha256sum -- *.dtb "$S".* >SHA256SUMS); }
+
+# convert NAME [option...]: runs the converter on the directory, into NAME.json.
+convert() {
+	local name=$1
+	shift
+	run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/$name" --output "$T/$name.json" "$@"
+}
+
+# refused LABEL NAME MESSAGE: the last run failed for that reason and left nothing.
+refused() {
+	check "$1" 1 "$3"
+	if [ -e "$T/$2.json" ]; then fail "$1: no output is left"; else pass "$1: no output is left"; fi
+}
+
+# edit NAME PYTHON: changes the SPDX graph g of the directory, or one element by its id, el("package/x").
+edit() {
+	python3 -I - "$T/$1/$S.spdx.json" "$2" <<'EOF'
+import json, sys
+path, code = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    doc = json.load(f)
+g = doc["@graph"]
+def el(end):
+    return next(o for o in g if o.get("spdxId", "").endswith("/image/" + end))
+exec(code)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(doc, f)
+EOF
+	sums "$1"
+}
+
+# --- the kept fields ---------------------------------------------------------
+
+out_dir ok
+convert ok
+check "the fixture converts" 0 "SUMMARY sbom: PASS" "platform-image-cyclonedx: wrote"
+
+cat >"$T/fields.py" <<'EOF'
+import hashlib, json, sys
+bom_path, out, stem, lock_path = sys.argv[1:]
+with open(bom_path, encoding="utf-8") as f:
+    bom = json.load(f)
+def digest(name):
+    with open(f"{out}/{name}", "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+with open(lock_path, encoding="utf-8") as f:
+    lock = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+with open(f"{out}/{stem}.manifest", encoding="utf-8") as f:
+    manifest = [line.split()[0] for line in f]
+parts = {c["bom-ref"]: c for c in bom["components"]}
+image = bom["metadata"]["component"]
+kernel, lib, base = (parts["package:" + n] for n in ("kernel-image-6.1.0", "libexample", "base-example"))
+tree = parts["devicetree:example.dtb"]
+layers = {r: c for r, c in parts.items() if r.startswith("layer:")}
+packages = [r for r in parts if r.startswith("package:")]
+contents = sorted(packages + ["devicetree:example.dtb"])
+revision = "0123456789abcdef" * 2 + "01234567"
+def declared(expression):
+    return [{"acknowledgement": "declared", "expression": expression}]
+text = json.dumps(bom)
+cases = [
+    ("format", (bom["bomFormat"], bom["specVersion"], bom["version"]), ("CycloneDX", "1.6", 1)),
+    ("timestamp", bom["metadata"]["timestamp"], "2026-01-01T00:00:00Z"),
+    ("image name", image["name"], stem + ".wic"),
+    ("image SHA-256", image["hashes"], [{"alg": "SHA-256", "content": digest(stem + ".wic")}]),
+    ("packages are the manifest", sorted(packages), sorted("package:" + n for n in manifest)),
+    ("the image depends on its contents", bom["dependencies"], [{"ref": image["bom-ref"], "dependsOn": contents}]),
+    ("names", (kernel["name"], lib["name"], base["name"]), ("kernel-image-6.1.0", "libexample", "base-example")),
+    ("versions", (kernel["version"], lib["version"], base["version"]), ("6.1.0", "2.4", "1.0")),
+    ("kernel licence", kernel["licenses"], declared("GPL-2.0-only WITH Linux-syscall-note")),
+    ("LicenseRef- licence", lib["licenses"], declared("MIT AND LicenseRef-Example")),
+    ("git location", kernel["externalReferences"],
+     [{"type": "vcs", "url": f"git+https://example.invalid/linux.git@{revision}"}]),
+    ("source revision and second CPE", {p["name"]: p["value"] for p in kernel["properties"]},
+     {"trusted-imx95:source-revision": revision, "trusted-imx95:cpe": "cpe:2.3:*:example:kernel:6.1.0:*:*:*:*:*:*:*"}),
+    ("archive location and checksum", lib["externalReferences"],
+     [{"type": "distribution", "url": "https://example.invalid/libexample-2.4.tar.gz",
+       "hashes": [{"alg": "SHA-256", "content": "a" * 64}]}]),
+    ("package checksum", lib["hashes"], [{"alg": "SHA-512", "content": "b" * 128}]),
+    ("CPE", (kernel["cpe"], lib["cpe"]),
+     ("cpe:2.3:*:*:example_kernel:6.1.0:*:*:*:*:*:*:*", "cpe:2.3:*:*:libexample:2.4:*:*:*:*:*:*:*")),
+    ("package URL", lib["purl"], "pkg:yocto/example/libexample@2.4"),
+    ("supplier", lib["supplier"], {"name": "Example Supplier"}),
+    ("a package without the optional fields", sorted(base), ["bom-ref", "licenses", "name", "type", "version"]),
+    ("device tree", (tree["version"], tree["hashes"][0]["content"], tree["licenses"]),
+     (lock["kernel_commit"], digest("example.dtb"), declared("GPL-2.0-only WITH Linux-syscall-note"))),
+    ("layers have their pinned commits", sorted(c["version"] for c in layers.values()),
+     sorted(v for k, v in lock.items() if k.startswith("layer_") and k.endswith("_commit"))),
+    ("layers are not contents", {c["scope"] for c in layers.values()}, {"excluded"}),
+    ("a layer's licence", layers["layer:meta-arm"]["licenses"], declared("MIT")),
+    ("a layer without a licence file", (layers["layer:meta-timesys"].get("licenses"),
+     layers["layer:meta-timesys"]["properties"][0]["value"]), (None, "no licence file in the pinned tree")),
+    ("dropped: files, licence text, build steps",
+     [w for w in ("libexample.so", "leaves out", "do_create", "formulation") if w in text], []),
+]
+wrong = [f"{name}: {got!r}, want {want!r}" for name, got, want in cases if got != want]
+print("\n".join(wrong) or f"{len(cases)} fields agree")
+sys.exit(bool(wrong))
+EOF
+run python3 -I "$T/fields.py" "$T/ok.json" "$T/ok" "$S" "$ROOT/platform-image/manifest.lock"
+check "every kept field has its value" 0 "fields agree"
+
+# --- the schema --------------------------------------------------------------
+
+cat >"$T/validate.py" <<'EOF'
+import json, os, sys
+import fastjsonschema
+folder, *paths = sys.argv[1:]
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+def local(uri):
+    return read(os.path.join(folder, os.path.basename(uri)))
+valid = fastjsonschema.compile(read(os.path.join(folder, "bom-1.6.schema.json")), handlers={"http": local})
+good = read(paths[0])
+valid(good)
+print("valid")
+def broken(change):
+    bom = read(paths[0])
+    change(bom)
+    try:
+        valid(bom)
+    except fastjsonschema.JsonSchemaValueException as err:
+        print("refused:", str(err)[:70])
+    else:
+        sys.exit("a broken copy is accepted")
+broken(lambda bom: bom["components"][0].update(type="package"))
+broken(lambda bom: bom.update(serialNumber="1"))
+broken(lambda bom: bom["metadata"]["component"]["hashes"][0].update(content="x"))
+EOF
+run "$VENV/bin/python" -I "$T/validate.py" "$DATA/cyclonedx-1.6" "$T/ok.json"
+check "the output validates and a broken copy does not" 0 "valid" "refused: data.components[0].type" "refused: data.serialNumber" "refused: data.metadata.component.hashes[0].content"
+
+# --- the same bytes ----------------------------------------------------------
+
+out_dir order
+edit order 'g.reverse(); [o["to"].reverse() for o in g if "to" in o]; [o["externalIdentifier"].reverse() for o in g if "externalIdentifier" in o]'
+convert order
+check "a graph in another order converts" 0 "wrote"
+expect "it gives the same bytes" cmp "$T/ok.json" "$T/order.json"
+EPOCH=1767225601 convert order
+if cmp -s "$T/ok.json" "$T/order.json"; then fail "the timestamp follows SOURCE_DATE_EPOCH"; else pass "the timestamp follows SOURCE_DATE_EPOCH"; fi
+
+# --- refusals ----------------------------------------------------------------
+
+out_dir none
+printf 'an older SBOM\n' >"$T/none.json"
+edit none 'el("license/libexample")["simplelicensing_licenseExpression"] = "NONE"'
+convert none
+refused "the licence NONE" none "libexample: the licence is NONE"
+
+out_dir noassertion
+edit noassertion 'el("license/libexample")["simplelicensing_licenseExpression"] = "NOASSERTION"'
+convert noassertion
+refused "the licence NOASSERTION" noassertion "libexample declares NOASSERTION"
+
+out_dir extra
+printf 'zlib aarch64 1.3-r0\n' >>"$T/extra/$S.manifest"
+convert extra
+refused "an SBOM that disagrees with the manifest" extra "zlib 1.3-r0 is not in the SBOM"
+
+out_dir twice
+printf 'libexample aarch64 2.4-r0\n' >>"$T/twice/$S.manifest"
+convert twice
+refused "a repeated manifest line" twice "3 package components, but the manifest has 4 lines"
+
+out_dir nowic
+rm "$T/nowic/$S.wic"
+sums nowic
+convert nowic
+refused "no .wic" nowic "SHA256SUMS lists 0 .wic files"
+
+out_dir twowic
+printf 'image\n' >"$T/twowic/$S.second.wic"
+sums twowic
+convert twowic
+refused "two .wic files" twowic "SHA256SUMS lists 2 .wic files"
+
+out_dir epoch
+run env -u SOURCE_DATE_EPOCH python3 "$SC" --out "$T/epoch" --output "$T/epoch.json"
+refused "no SOURCE_DATE_EPOCH" epoch "SOURCE_DATE_EPOCH is not set"
+EPOCH=today convert epoch
+refused "a malformed SOURCE_DATE_EPOCH" epoch "SOURCE_DATE_EPOCH is not a number of seconds: 'today'"
+
+out_dir nokernel
+edit nokernel 'el("package/kernel-image-6.1.0")["name"] = "other"'
+printf 'other aarch64 6.1.0-r0\nlibexample aarch64 2.4-r0\nbase-example aarch64 1.0-r0\n' >"$T/nokernel/$S.manifest"
+convert nokernel
+refused "no kernel package" nokernel "no installed kernel-image package"
+
+out_dir nodtb
+(cd "$T/nodtb" && sha256sum -- "$S".* >SHA256SUMS)
+convert nodtb
+refused "no device tree" nodtb "SHA256SUMS lists no device tree"
+
+out_dir local
+edit local 'el("source/libexample/0")["software_downloadLocation"] = "file:///example/libexample.tar.gz"'
+convert local
+refused "a source with a local path" local "libexample: a source has a local path"
+
+# pins NAME PATTERN: a tree with the pins, without the licence rows that match.
+pins() {
+	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image"
+	cp "$ROOT/platform-image/manifest.lock" "$T/$1-tree/platform-image/"
+	grep -v "$2" "$ROOT/sbom/pin-licences.txt" >"$T/$1-tree/sbom/pin-licences.txt"
+}
+for key in kernel_commit layer_meta_arm_commit; do
+	out_dir "$key"
+	pins "$key" "^platform-image/manifest.lock:$key"
+	convert "$key" --root "$T/$key-tree"
+	refused "no licence row for $key" "$key" "platform-image/manifest.lock:$key: no row in sbom/pin-licences.txt"
+done
+sed 's/^kernel_commit=.*/kernel_commit=0123456789abcdef0123456789abcdef01234567/' "$ROOT/platform-image/manifest.lock" >"$T/kernel_commit-tree/platform-image/manifest.lock"
+cp "$ROOT/sbom/pin-licences.txt" "$T/kernel_commit-tree/sbom/"
+convert kernel_commit --root "$T/kernel_commit-tree"
+refused "a licence read at another commit" kernel_commit "but its licence was read at"
+
+# --- the target and the output path ------------------------------------------
+
+out_dir two
+for suffix in manifest spdx.json wic; do cp "$T/two/$S.$suffix" "$T/two/other-example-machine.rootfs-1.$suffix"; done
+(cd "$T/two" && sha256sum -- *.dtb *.rootfs-1.* >SHA256SUMS)
+convert two
+refused "two images and no choice" two "2 targets match, want one"
+convert two --image other-example-machine
+check "--image names one of two images" 0 "wrote"
+
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/ok/$S.wic"
+check "an output inside the directory is refused" 2 "--output is inside --out"
+expect "and its files are kept" test -s "$T/ok/$S.wic"
+
+# --- the writer --------------------------------------------------------------
+
+run python3 "$ROOT/scripts/cyclonedx.py"
+check "the writer is no command" 2 "usage: a module for the SBOM scripts"
+
+cat >"$T/writer.py" <<'EOF'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("cyclonedx", sys.argv[1])
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
+def new():
+    bom = c.Bom({"bom-ref": "image", "type": "file", "name": "image"}, "0" * 64, "0")
+    bom.add_component({"bom-ref": "a", "type": "file", "name": "part-a"}, "MIT")
+    return bom
+def error(action):
+    try:
+        action(new())
+    except c.Error as err:
+        print(err)
+    else:
+        sys.exit("no error")
+error(lambda b: b.add_component({"bom-ref": "a", "type": "file", "name": "part-b"}, "MIT"))
+error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-c"}, " "))
+error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-d"}))
+error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-e"}, "MIT AND (NONE)"))
+error(lambda b: (b.add_dependency("image", "missing"), b.document()))
+error(lambda b: (b.add_dependency("lost", "a"), b.document()))
+EOF
+run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
+check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "unknown reference missing" "unknown reference lost"
+
+# --- the Makefile target -----------------------------------------------------
+
+mk() { run env SOURCE_DATE_EPOCH="$EPOCH" "$@"; }
+mk make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/make.json"
+check "make platform-image-cyclonedx" 0 "wrote $T/make.json"
+expect "it writes the same file" cmp "$T/ok.json" "$T/make.json"
+mk make -C "$ROOT" platform-image-cyclonedx
+check "make without OUT" 2 "set OUT=<output directory>"
+mk make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="\$(HOME)/x.json"
+check "a dollar sign on the command line is refused" 2 "a command-line CYCLONEDX holding a dollar sign is refused"
+mkdir "$T/a\$b"
+mk CYCLONEDX="$T/a\$b/x.json" make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok"
+check "a dollar sign in the environment is kept" 0 "wrote"
+expect "at the path as given" test -s "$T/a\$b/x.json"
+
+finish
