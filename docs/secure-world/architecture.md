@@ -100,7 +100,7 @@ step that breaks one stops; none of them is waived for a test.
 - Write access of the `V2X` domain into the window is removed by System Manager patch 0003, which splits that
   domain's DDR grant around the window; `scripts/sm-grants-check.sh --secure-window`, run by `scripts/sm-build.sh` on
   every System Manager build, fails a configuration in which any DDR grant other than the `AP-S` agent's overlaps the
-  window. The patch is proposed, pending owner question 280.
+  window. The patch is part of the accepted configuration.
 - The BL32 window lies inside the secure window. The four places that name it (the lock's `BL32_BASE`/`BL32_SIZE`,
   OP-TEE's `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`, the System Manager's `AP-S` DDR grant and the boot container's load
   addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
@@ -147,8 +147,8 @@ step that breaks one stops; none of them is waived for a test.
 - Messages between the A55 and the M7 over shared memory: every descriptor lies inside the shared pool with a fixed
   size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
   counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
-  buffer is cleared on release; the format is versioned with explicit lengths. A CRC is not authentication. The
-  shared window is kept as small as the traffic needs (proposed, pending owner question 278).
+  buffer is cleared on release; the format is versioned with explicit lengths. A CRC is not authentication. The shared
+  window is kept as small as the traffic needs ([plan 379](../plans/379.md#slices), slice 16, cuts it).
 
 ### Debug lockdown
 
@@ -164,7 +164,8 @@ step that breaks one stops; none of them is waived for a test.
   pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
 - Debug-disable fuses, the OEM locked state and field return are irreversible (life-cycle states: IMX95RM §16.2.2)
-  and are never set without the owner's explicit approval. Development boards stay OEM open (proposed, pending owner question 82).
+  and are never set without the owner's explicit approval. Development boards stay OEM open. Whether OEM locked is ever
+  used is open (owner question 82).
 
 ### TF-A release settings
 
@@ -194,9 +195,9 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - A container's software version alone is not rollback protection; rollback of the second container stays open until a
   committed version floor exists.
 - Committing a fuse version floor (`ahab_commit`) is irreversible and is never scripted; each commit needs the owner's
-  explicit approval (proposed, pending owner questions 2, 25 and 39).
-- RPMB has one owner. The SPL rollback index and OP-TEE's RPMB file system are not used together (proposed, pending
-  owner question 235).
+  explicit approval.
+- RPMB has one owner. The SPL rollback index and OP-TEE's RPMB file system are not used together: OP-TEE alone writes
+  RPMB, and SPL keeps no rollback index there.
 
 ### OP-TEE storage and TAs
 
@@ -211,7 +212,7 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - The default TA signing key is never deployed. A production build embeds only the TA public key; the private key stays
   in go-xkms custody.
 - OP-TEE derives its hardware unique key from the enclave (OP-TEE 4.9.0 or later); a constant-key fallback is never
-  built, since it leaves stored objects copyable between devices (proposed, pending owner question 195).
+  built, since it leaves stored objects copyable between devices.
 - REE FS storage alone has no rollback protection. A TA counts as revoked only after its successor has loaded and the
   new version floor has persisted in storage with rollback protection (RPMB); a floor kept on the REE file system alone
   can be rolled back with it, and revokes nothing.

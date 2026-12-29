@@ -27,9 +27,9 @@ text. A version not yet chosen is marked **to be pinned**; a fact no source read
 ## Starting point
 
 - The BSP's board image has no firmware TPM: the kernel's `CONFIG_TCG_FTPM_TEE` is off, and the
-  BSP's OP-TEE (4.10) carries the PKCS#11 TA only. The BSP release is pinned, provisionally,
-  under the `secure-world` row (`secure-world` step (a), [secure-world/build.md](../secure-world/build.md#the-pins)):
-  `lf-6.18.37-2.1.0`, whose recipe builds OP-TEE 4.10.0 (`optee-os_4.10.0.imx.bb`).
+  BSP's OP-TEE (4.10) carries the PKCS#11 TA only. The BSP release is pinned under the `secure-world` row
+  (`secure-world` step (a), [secure-world/build.md](../secure-world/build.md#the-pins)): `lf-6.18.37-2.1.0`, whose
+  recipe builds OP-TEE 4.10.0 (`optee-os_4.10.0.imx.bb`).
 - `secure-world` provides TF-A BL31 and OP-TEE ([secure-world/architecture.md](../secure-world/architecture.md)).
   This row owns what the firmware TPM adds on top: the TA, the kernel driver, the TPM's NV storage, the EK and
   measured boot.

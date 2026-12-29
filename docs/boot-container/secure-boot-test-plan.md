@@ -108,7 +108,7 @@ B1 also depends on the first open point of section 8.
 
 These steps are observations, never acceptance. An OEM-open device enforces neither the signing root, nor revocation,
 nor the version floor, so a boot does not show that the signature was accepted. An event word is recorded raw; its
-meaning is not asserted while question 4 of section 9 is open.
+meaning is not asserted before the i.MX 95 Security Reference Manual is held (question 4 of section 9).
 [boot-image.md](boot-image.md#what-step-c-on-the-board-would-check) says what
 the run would add to the host checks.
 
@@ -133,8 +133,9 @@ list what the design itself leaves open.
 
 ## 9. Open questions
 
-All six are open. They are questions 49 to 54 of [owner-questions.md](../owner-questions.md), in this order. "Today" is
-what the code does; it is not an answer.
+They are questions 49 to 54 of [owner-questions.md](../owner-questions.md), in this order. Questions 1, 2, 3, 4 and 6
+below are answered as their recommendations say, question 4 as observation only; question 5 is open for the Security
+Reference Manual. "Today" is what the code does.
 
 1. **Which host verifier do the host tests run?** (a) SPSDK's `nxpimage ahab verify`, pinned; (b) a parser written here;
    (c) both. Recommendation: (a) to start. Today: acceptance uses the pinned SPSDK. The build of the boot image also

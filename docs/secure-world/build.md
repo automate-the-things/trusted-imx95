@@ -64,8 +64,9 @@ checks the variables every stubbed make starts with.
 
 ## The pins
 
-The release is **provisional**: the owner has not chosen the BSP baseline (#14). Changing the release means re-reading
-every value below from the new release's manifest and recipes and editing the lock file. These follow the pins too:
+The release is the accepted BSP baseline ([plan 377](../plans/377.md#owner-questions)). Changing the release means
+re-reading every value below from the new release's manifest and recipes and editing the lock file. These follow the
+pins too:
 
 - the BL31 constants and the cited TF-A lines in `scripts/secure-world-build.sh`;
 - the load addresses in `scripts/ahab/boot-image.yaml` and the grant in `system-manager/ap-s-grants.txt`, if a window moves;
@@ -206,7 +207,8 @@ too (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner 
 above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) compiles mbedTLS's
 self-test functions into the TA library, though nothing calls them at run time. The hardening set turns it off, and the generated `conf.mk` shows `CFG_TA_MBEDTLS_SELF_TEST=n`.
 
-**`CFG_WITH_SOFTWARE_PRNG=y`, an open item.** The pinned tree has a hardware RNG driver for the i.MX 95: the ELE
+**`CFG_WITH_SOFTWARE_PRNG=y`.** OP-TEE keeps its software generator while Linux uses the enclave's; the enclave seeds it
+once at boot, and OP-TEE stops when that fails. The pinned tree has a hardware RNG driver for the i.MX 95: the ELE
 driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is not used, for two reasons:
 
 1. It does not build with `CFG_INSECURE=n` at this pin. With the software PRNG off, the ELE driver does not define

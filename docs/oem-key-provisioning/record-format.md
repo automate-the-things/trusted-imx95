@@ -7,10 +7,9 @@ This page is a station-side proposal. The record schema and the registry belong 
 ([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
 
 The provisioning station leaves one record per device. This page proposes the fields of that record
-and what it must never hold. Until the owner answers, the checker uses these defaults for the record's open choices: the
-enclave UID is the key, with the board serial alongside; only a hash of each wrapped blob is kept,
-never the blob; the SRK lock state and the life-cycle state before and after are mandatory. They sit
-in one table at the top of the checker `scripts/okp-record-check.py`, so another owner answer is a one-line edit.
+and what it must never hold. These rules hold, and the checker applies them: the enclave UID is the key, with the board
+serial alongside; only a hash of each wrapped blob is kept, never the blob; the SRK lock state and the life-cycle state
+before and after are mandatory. They sit in one table at the top of the checker `scripts/okp-record-check.py`.
 
 ## Station signature
 

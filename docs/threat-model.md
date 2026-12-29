@@ -78,7 +78,7 @@ some only with an account or after its terms are accepted (P2). Whether each one
 
 | Id | Threat | Attacker | Assets | Mitigated by |
 |---|---|---|---|---|
-| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. The first OEM container also holds OEI, the System Manager and SPL; the second holds BL31, OP-TEE and U-Boot ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). The planned row `boot-container-verification` (#900) has SPL stop when the check of the second one fails. Neither covers Linux: verification of the kernel and the integrity of the root filesystem are **open, owner** ([platform-image/architecture.md](platform-image/architecture.md#trust-boundaries)) |
+| TH1 | A modified container or M7 image is written to boot media | T-PHY, T-SW | A1 | `boot-container`: AHAB secure boot verifies the M7 image as a signed container before it runs. The first OEM container also holds OEI, the System Manager and SPL; the second holds BL31, OP-TEE and U-Boot ([boot-container/architecture.md](boot-container/architecture.md#ahab-container)). The planned row `boot-container-verification` (#900) has SPL stop when the check of the second one fails. Neither covers Linux: how the kernel is verified is **open, owner**, and dm-verity, whose root hash comes from the object that verifies the kernel, is not built yet ([platform-image/architecture.md](platform-image/architecture.md#trust-boundaries)) |
 | TH2 | A boot mode or the serial downloader is used to load an unsigned image | T-PHY | A1, A8 | Partly answered: the boot modes, and the fuses that can restrict them, are in UG10210 Rev. 2.0 §2 and IMX95RM §13.3 and §13.16.3. Any such restriction is a fuse write: **owner approval required, not planned**. What the ROM enforces per life-cycle state needs the Security Reference Manual, still missing (`boot-container`) |
 | TH3 | The signing keys are stolen | T-SUP, T-SW on the build host | A2 | `boot-container`: keys held in an HSM, after AN14471 §3.1, §3.6 |
 | TH4 | An insider has the HSM sign a malicious container | T-INS | A2, A1 | **Open, owner**: no row requires signing approval or an audit trail |
@@ -105,7 +105,7 @@ some only with an account or after its terms are accepted (P2). Whether each one
 
 ## Open items for the owner
 
-1. How the Linux kernel is verified and the root filesystem is protected (TH1), and the boot ROM behaviour per
+1. How the Linux kernel is verified (TH1), and the boot ROM behaviour per
    life-cycle state (TH2; the boot modes are in IMX95RM §13.3; the per-state rules need the Security Reference
    Manual, #47).
 2. Signing governance (TH4), and pinning the CST executable under `CST_PATH` by version and checksum (TH5).

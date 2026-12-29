@@ -135,18 +135,18 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - The device holds no signing key, only the fused SRK hash. Every SRK and signing key stays in the HSM
   ([Signing](#signing)); a build host holds public keys only
   ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
-- All four SRKs are generated and in custody before their hash is fused. The spare SRKs do not share custody with the
-  active one, and at least one is kept offline (proposed, not decided).
+- All four SRKs of each SRK table, the post-quantum table included, are generated and in custody before their hash is
+  fused. The spare SRKs do not share custody with the active one, and at least one is kept offline.
 - The SRK keys only certify subordinate signing keys and are otherwise kept offline; images are signed with a
-  subordinate key under the active SRK (proposed, not decided).
+  subordinate key under the active SRK.
 - No SRK hash is fused before the i.MX 95 Security Reference Manual has been read for the fuse words concerned (see
-  [Missing](#missing)) (proposed, not decided).
+  [Missing](#missing)).
 
 ### Test PKI separation
 
 - No test private key is ever committed; test keys are generated per run and deleted with the run's work directory
-  ([signing-pipeline.md](signing-pipeline.md#how-to-run)) (proposed, not decided). Every export runs without fuse scripts, and one found
-  afterwards fails the run; the ones the parser writes are deleted unread. No fuse script is ever run (proposed, not decided).
+  ([signing-pipeline.md](signing-pipeline.md#how-to-run)). Every export runs without fuse scripts, and one found
+  afterwards fails the run; the ones the parser writes are deleted unread. No fuse script is ever run.
 - Test keys and their files carry a test-only marker in their names: **not implemented yet**, the scripts name the
   files `srk0` to `srk3`, with `vnd` or `pqc-srk` for the other test sets. A test-only SRK hash is never a value for a
   device's fuses.
@@ -156,21 +156,21 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   against the OEM values ([signing-pipeline.md](signing-pipeline.md#policy-check)). Every signing run checks the
   SRK table and its hash against the deny-list of public test SRKs (`scripts/ahab/srk-denylist.txt`) before it
   signs, and `make boot-image` compares the hash with the policy file's at acceptance stage 2.2. The test list a
-  test build must match is **not implemented yet**; the deny-list and the recorded production hash are proposed, not
-  decided.
+  test build must match is **not implemented yet**, and neither is the recorded production hash: slice 5 of
+  [plan 376](../plans/376.md#slices) builds the file that holds it.
 - The test PKI mirrors the production structure (certificate-authority flags, subordinate keys), so that a test pass
-  says something about the production layout (proposed, not decided).
+  says something about the production layout.
 
 ### Release acceptance
 
 - A container is accepted on host checks against an SRK hash and policy record the owner approved independently of the build and
   kept outside it. The build's own output is never the reference, and a missing record is a rejection
   ([signing-pipeline.md](signing-pipeline.md#policy-check)). The reference values state explicitly that no SRK is
-  revoked and what the current floor is (proposed, not decided).
+  revoked and what the current floor is.
 - A container is accepted only when all three host stages pass: signature verification, the comparison with the
   approved trust anchor, and the revocation and version policy. Passing one or two of them never accepts it. The
   procedure accepts no container for a real device until every negative fixture has been rejected at its named stage,
-  with the pinned tool versions (proposed, not decided).
+  with the pinned tool versions.
 - The three host stages are: 2.1, the signature verifier (structure, payload digests and signature against the SRK
   table inside the image; it has no approved-root input); 2.2, the trust-anchor check (each container against the
   anchor the owner approved for its role, and each OEM container's image entries against the entries its role requires; it
@@ -192,23 +192,24 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
   ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
-  open and a signed image must boot with an empty enclave event log (proposed, not decided). An open part ignores
+  open and a signed image must boot with an empty enclave event log. An open part ignores
   authentication errors (IMX95RM §13.17), so a boot alone does not show that the signature was accepted; the get-event
   call is in RM00284 §3.30. Any board run is the owner's call. The enclave event expected from a board run before the
   fuses are written is recorded from that board, never assumed.
 - An event-log decoder reports an unknown event code raw, never drops it, and a pass/fail verdict fails on any unknown
-  code (proposed, not decided). The decoder uses the i.MX 95 life-cycle decode, not another chip's.
+  code. The decoder uses the i.MX 95 life-cycle decode, not another chip's.
 - Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
   SHA-256. A known-good container is kept beside every candidate. Board tooling runs with fuse scripts disabled, and
-  enclave tooling runs only read commands (information, events, fuse reads) (proposed, not decided).
+  enclave tooling runs only read commands (information, events, fuse reads).
 - A write is bound to the booted file only by the same SHA-256 and the same ROM-download session, or a fresh one
   whose log shows the ROM stage loading that file. A fastboot target that is already running proves nothing about
   what has booted, and a write through it alone is refused.
 - On a device, the first OEM container carries the OEI, the System Manager, the Cortex-M7 image and the SPL; the test
   layout of [boot-image.md](boot-image.md#containers-and-order-default) does so, and acceptance stage 2.2 rejects an
   O1 without the Cortex-M7 image (N12). The OEM
-  SRK hash is never compared with the vendor container's. Which agent loads the Cortex-M7 image is proposed, not decided.
-- The silicon revision of the target is confirmed before the first signed image is made for it (proposed, not decided).
+  SRK hash is never compared with the vendor container's. The boot ROM loads the Cortex-M7 image with the rest of that
+  container, the enclave verifies it, and the System Manager starts it.
+- The silicon revision of the target is confirmed before the first signed image is made for it.
 
 #### Negative fixtures
 
@@ -236,27 +237,27 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 - `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM §13.5). Proposed, not
   decided: it is a security epoch, raised only for a security fix, never per release. The build
-  sets `fuse_version` and `sw_version` explicitly in every container, never by default (proposed, not decided).
+  sets `fuse_version` and `sw_version` explicitly in every container, never by default.
 - A floor is committed only after the recovery image is at or above the new floor, and only after the new image has
-  booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps))
-  (proposed, not decided).
+  booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps)).
 - An SRK is revoked only on a confirmed or suspected compromise, since the number of revocations is small and each is
   permanent: the container's revoke bits cover the four SRKs, and the enclave writes them to fuses only when the commit
-  command runs (IMX95RM §13.6.1.4). A planned retirement switches the subordinate key instead (proposed, not decided). The
+  command runs (IMX95RM §13.6.1.4). A planned retirement switches the subordinate key instead. The
   revoking image is signed by a surviving SRK and has booted on every board before the commit.
-- A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask (proposed, not decided). The enclave-firmware bit is committed only with a pinned, tested firmware package.
+- A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask. The enclave-firmware bit is committed only with a pinned, tested firmware package.
   Proposed, not decided: commits come from an owner-approved release step, are never
   scripted or automatic, and are never made on development boards.
 - Open: what a revoked SRK does to debug authentication. IMX95RM Ch. 13 gives a certificate a permission for signing
   debug-authentication commands, but does not say what a revocation changes there. It is reviewed with each revocation.
-- Each release records the enclave firmware package it shipped with alongside its `fuse_version` (proposed, not decided).
+- Each release records the enclave firmware package it shipped with, and its digest, alongside the `fuse_version` and
+  `sw_version` of each OEM container ([plan 376](../plans/376.md#slices), slice 6).
 - Fuses that disable serial download or fix the boot mode are written only with the owner's approval.
 
 ### Vendor firmware
 
 - The enclave firmware binary is never committed and never released on its own. It is fetched only after explicit
   acceptance of its licence and is pinned by SHA-256 ([boot-image.md](boot-image.md#inputs-and-their-pins)); the build
-  never unpacks it by itself (proposed, not decided).
+  never unpacks it by itself.
 
 ### Cortex-M7 load path
 
@@ -323,9 +324,10 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 ## Open questions
 
-- How the anti-rollback floor is implemented on each of the two mechanisms, the enclave's monotonic counter and the
-  AHAB version field (IMX95RM §13.5), once the fuse word that holds the floor is settled. Both are
-  required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
+- Which fuse word holds the anti-rollback floor, and what enforces the software version on the device (question 1 of
+  [owner-questions.md](../owner-questions.md)): the i.MX 95 Security Reference Manual gives it. The floor rests on two
+  mechanisms, the enclave's monotonic counter and the AHAB version field (IMX95RM §13.5). Both are required (SPEC.md,
+  `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).
 - What a boot in the open life cycle writes: whether starting an image changes a fuse word

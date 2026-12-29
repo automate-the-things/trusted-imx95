@@ -3,8 +3,8 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-This page describes how the platform image is configured, built and checked. Every choice here is a provisional
-default, pending the owner's answer on #14.
+This page describes how the platform image is configured, built and checked. The choices are the accepted ones;
+[owner-questions.md](../owner-questions.md#platform-image) records each, and says which question is still open.
 
 ## What is in the tree
 
@@ -92,7 +92,7 @@ and `test/platform_image_kernel_config_test.sh`, run in `make test`.
 
 ## Build-system choices
 
-| Choice | Provisional default |
+| Choice | What is built |
 |---|---|
 | Build system | Yocto with NXP meta-imx |
 | BSP baseline | manifest imx-6.18.37-2.1.0, every layer at the manifest's commit; the release `system-manager/sm.lock` already pins |
@@ -101,7 +101,7 @@ and `test/platform_image_kernel_config_test.sh`, run in `make test`.
 
 ## The image recipes
 
-Every setting below is a provisional default, pending the owner's answer on #14. Files:
+Files:
 `platform-image/recipes-core/images/trusted-imx95-image.bb` (production) and
 `trusted-imx95-image-debug.bb` (debug, requires the production one and never
 holds production keys). `conf/layer.conf` adds the layer's recipes and its
@@ -239,11 +239,10 @@ only is a difference. A `.wic` or rootfs archive name that is a dangling link
 not an absent image.
 See also [docs/ftpm/build.md](../ftpm/build.md#reproducible-build).
 
-Open, MISSING, and deliberately not set: `BB_NO_NETWORK`, hash equivalence, the
-`SPDX_INCLUDE_*`, `SPDX_INVOKED_BY` and `SPDX_ON_BEHALF_OF` fields, the xkmsd
-package's key custody (no enclave backend at the pin; see
-[xkmsd.md](xkmsd.md)), and any login-policy image feature in the production
-image.
+Open, MISSING, and deliberately not set: `BB_NO_NETWORK`, hash equivalence, the `SPDX_INVOKED_BY` and
+`SPDX_ON_BEHALF_OF` fields (the release statement holds the build's provenance), the `SPDX_INCLUDE_*` fields
+([plan 885](../plans/885.md#slices), slice 13), the xkmsd package's key custody (no enclave backend at the pin; see
+[xkmsd.md](xkmsd.md)), and any login-policy image feature in the production image.
 
 ## Firmware TPM
 
@@ -254,7 +253,7 @@ for the build host: [ftpm/build.md](../ftpm/build.md).
 
 ## Kernel hardening fragment
 
-Proposed, pending owner approval (#14). `platform-image/recipes-kernel/linux/linux-imx_%.bbappend`
+`platform-image/recipes-kernel/linux/linux-imx_%.bbappend`
 adds five kernel-yocto fragments from `files/` to meta-imx-bsp's
 `linux-imx_6.18.bb`: `hardening.cfg`, `ftpm.cfg`, `ima.cfg`, `xkmsd-node.cfg`
 and `watchdog.cfg`. That recipe accepts fragments and rejects
@@ -265,20 +264,18 @@ fragments offline against `platform-image/kernel-required.txt`, and
 
 | Setting group | Status |
 |---|---|
-| The KSPP options with a plain value and no expected driver impact (`HARDENED_USERCOPY`, the SLAB and page-allocator randomisation, `LIST_HARDENED`, `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `DEFAULT_MMAP_MIN_ADDR=65536`, `SLAB_MERGE_DEFAULT`, `LDISC_AUTOLOAD`, `LEGACY_PTYS`, `LEGACY_TIOCSTI` off, and the rest of `hardening.cfg`) | provisional |
-| `DEVMEM`, `DEVPORT`, `KEXEC`, `KEXEC_FILE`, `CRASH_DUMP` off | provisional |
-| `PANIC_ON_OOPS=y`, `PANIC_TIMEOUT=-1`, `MAGIC_SYSRQ_DEFAULT_ENABLE=0xb0` | provisional |
+| The KSPP options with a plain value and no expected driver impact (`HARDENED_USERCOPY`, the SLAB and page-allocator randomisation, `LIST_HARDENED`, `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `DEFAULT_MMAP_MIN_ADDR=65536`, `SLAB_MERGE_DEFAULT`, `LDISC_AUTOLOAD`, `LEGACY_PTYS`, `LEGACY_TIOCSTI` off, and the rest of `hardening.cfg`) | decided |
+| `DEVMEM`, `DEVPORT`, `KEXEC`, `KEXEC_FILE`, `CRASH_DUMP` off | decided |
+| `PANIC_ON_OOPS=y`, `PANIC_TIMEOUT=-1`, `MAGIC_SYSRQ_DEFAULT_ENABLE=0xb0` | decided |
 
 Not set: `STATIC_USERMODEHELPER` (it needs a helper path; an empty path would
 block every usermode helper).
 
-Deliberately not set, left to the owner (#14): `MODULES=n` and `MODULE_SIG_FORCE`
-with its signing key (out-of-tree BSP modules, key custody and
-reproducibility); lockdown (its debugfs conflict is unconfirmed); `COMPAT=n`
-(vendor binaries may be 32-bit); the options with a runtime cost; symbols 6.18
-removed; and every toolchain-dependent option (`SHADOW_CALL_STACK`,
-`CFI_CLANG`, `ARM64_BTI_KERNEL`, `ARM64_MTE`, `KASAN_HW_TAGS`,
-`UNWIND_PATCH_PAC_INTO_SCS`), which need a real cross build.
+Deliberately not set, left to the owner (#14): `MODULES=n` and `MODULE_SIG_FORCE` with its signing key (out-of-tree BSP
+modules, key custody and reproducibility); lockdown (its debugfs conflict is unconfirmed). Deliberately not set:
+`COMPAT=n` (vendor binaries may be 32-bit); the options with a runtime cost; symbols 6.18
+removed; and every toolchain-dependent option (`SHADOW_CALL_STACK`, `CFI_CLANG`, `ARM64_BTI_KERNEL`, `ARM64_MTE`,
+`KASAN_HW_TAGS`, `UNWIND_PATCH_PAC_INTO_SCS`), which need a real cross build.
 
 Nothing in this layer disables debugfs, in either image: no fragment, recipe,
 systemd unit or kernel command line sets or masks it.
@@ -580,8 +577,8 @@ wic or rootfs image for one of its targets.
 
 The SBOM (`.spdx.json`) and the package manifest (`.manifest`) are artefacts
 like the rest: they are listed in `SHA256SUMS` and compared. Artefacts of the
-two builds are paired by their name without the build timestamp. Open: the
-form of the shipped SBOM, pending the owner's answer.
+two builds are paired by their name without the build timestamp. The shipped SBOM is CycloneDX JSON, derived from this
+record ([plan 885](../plans/885.md#slices), slice 4).
 
 `test/platform_image_repro_test.sh` and `test/platform_image_build_test.sh`
 exercise the mode against a stub bitbake.

@@ -86,8 +86,7 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 | `hash_type` | `sha384` | the default test PKI's P-384; the run writes the key set's hash (`sha256` for P-256) |
 
 The TCM lies in the M7MIX ranges the System Manager grants the M7
-([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR
-is not decided; this container uses the TCM.
+([system-manager-config/build.md](../system-manager-config/build.md) §5). The M7 image runs from the TCM.
 
 The container uses SPSDK's core and image-type names (IMX95RM §13.5) and places the M7 image in the TCM:
 the load address in the M7's own view (IMX95RM §3.2), the entry point in the Cortex-M33's (IMX95RM §3.3). The TCM split
@@ -328,7 +327,8 @@ directory, and checks the passing and each failing case. It also checks hybrid c
 `PQC_SRK_TABLE_HASH`.
 
 The real policy file is a reviewed file kept apart from the build that produces the image, and its absence
-fails the check. Where it is kept is proposed, not decided: that needs the owner's approval.
+fails the check. It lies under `docs/boot-container/`, versioned and reviewed on its own
+([plan 376](../plans/376.md#slices), slice 5).
 
 ## Acceptance
 
