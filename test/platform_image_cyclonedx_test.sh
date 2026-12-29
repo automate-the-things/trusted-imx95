@@ -229,6 +229,26 @@ edit local 'el("source/libexample/0")["software_downloadLocation"] = "file:///ex
 convert local
 refused "a source with a local path" local "libexample: a source has a local path"
 
+out_dir licences
+edit licences 'el("relationship/lic-libexample")["to"].append(el("license/base-example")["spdxId"])'
+convert licences
+refused "two declared licences" licences "libexample: 2 declared licences, want one"
+
+out_dir hash
+edit hash 'el("package/libexample")["verifiedUsing"][0]["algorithm"] = "crc32"'
+convert hash
+refused "an unknown checksum algorithm" hash "libexample: unknown checksum algorithm 'crc32'"
+
+out_dir supplier
+edit supplier 'el("package/libexample")["suppliedBy"] = "https://example.invalid/unknown"'
+convert supplier
+refused "a supplier without a name" supplier "libexample: the supplier has no name"
+
+out_dir badsums
+printf 'no checksum\n' >>"$T/badsums/SHA256SUMS"
+convert badsums
+refused "a malformed line in SHA256SUMS" badsums "SHA256SUMS: line 6 is not"
+
 # pins NAME PATTERN: a tree with the pins, without the licence rows that match.
 pins() {
 	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image"
@@ -260,6 +280,10 @@ run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/ok/$
 check "an output inside the directory is refused" 2 "--output is inside --out"
 expect "and its files are kept" test -s "$T/ok/$S.wic"
 
+mkdir "$T/folder"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/folder"
+check "an output that is a directory is refused" 2 "--output is not a regular file"
+
 # --- the writer --------------------------------------------------------------
 
 run python3 "$ROOT/scripts/cyclonedx.py"
@@ -286,6 +310,7 @@ error(lambda b: b.add_component({"bom-ref": "a", "type": "file", "name": "part-b
 error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-c"}, " "))
 error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-d"}))
 error(lambda b: b.add_component({"bom-ref": "b", "type": "file", "name": "part-e"}, "MIT AND (NONE)"))
+error(lambda b: c.Bom({"bom-ref": "image", "type": "file", "name": "image-g"}, "0" * 63, "0"))
 error(lambda b: (b.add_dependency("image", "missing"), b.document()))
 error(lambda b: (b.add_dependency("lost", "a"), b.document()))
 def listed(properties):
@@ -296,7 +321,7 @@ items = [{"name": "x", "value": "1"}, {"name": "x", "value": "2"}]
 print("lists are sorted" if listed(items) == listed(items[::-1]) else "lists keep their order")
 EOF
 run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
-check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "unknown reference missing" "unknown reference lost" "lists are sorted"
+check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "lists are sorted"
 
 # --- the Makefile target -----------------------------------------------------
 
