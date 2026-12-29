@@ -34,6 +34,7 @@ pins = load("pin-licences")
 Error = cyclonedx.Error
 
 SUM_LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
+COMMIT_KEY = re.compile(r"manifest_commit|layer_.*_commit")
 KERNEL_ROW = f"{pins.MANIFEST}:kernel_commit"
 PROPERTY = "trusted-imx95:"
 HASHES = {
@@ -136,6 +137,26 @@ def package_component(sbom, package, element):
     return {key: value for key, value in component.items() if value}
 
 
+def check_build_info(out, lock):
+    """Compares the manifest and layer commits of the lock with the build-info.txt of the output directory."""
+    path = os.path.join(out, "build-info.txt")
+    if not os.path.isfile(path):
+        raise Error("the output directory has no build-info.txt")
+    built = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle.read().splitlines():
+            key, equals, value = line.partition("=")
+            if equals and COMMIT_KEY.fullmatch(key):
+                built.setdefault(key, []).append(value)
+    pinned = {key: values for key, values in lock.items() if COMMIT_KEY.fullmatch(key)}
+    for key in sorted({"manifest_commit", *pinned, *built}):
+        for name, found in (("build-info.txt", built), (pins.MANIFEST, pinned)):
+            if len(found.get(key, [])) != 1:
+                raise Error(f"{key}: {len(found.get(key, []))} times in {name}, want once")
+        if built[key] != pinned[key]:
+            raise Error(f"{key}: build-info.txt has {built[key][0]}, {pins.MANIFEST} has {pinned[key][0]}")
+
+
 def pin_row(rows, key, value):
     """The licence row of a pin, which must have been read at the pinned value."""
     row = rows.get(key)
@@ -224,6 +245,7 @@ def convert(out, image, root, epoch):
     rows, errors = pins.read_rows(os.path.join(root, pins.TABLE))
     for error in lock_pins.errors + errors:
         raise Error(error)
+    check_build_info(out, lock)
     names = [element["name"] for element in installed.values()]
     if not any(name.startswith("kernel-image") for name in names):
         raise Error("the SPDX file has no installed kernel-image package")
@@ -244,7 +266,6 @@ def main(argv):
     parser.add_argument("--out", metavar="DIR", required=True, help="a published platform-image output directory")
     parser.add_argument("--output", metavar="FILE", required=True, help="the SBOM to write, outside DIR; replaced")
     parser.add_argument("--image", metavar="NAME", help="<image>-<machine>, needed when DIR holds several")
-    parser.add_argument("--root", metavar="DIR", default=os.path.dirname(HERE), help="the tree with the pins")
     args = parser.parse_args(argv)
     # Only the directory is resolved: a link at the output path itself is refused.
     folder, name = os.path.split(args.output)
@@ -260,7 +281,7 @@ def main(argv):
     try:
         if os.path.exists(output):
             os.unlink(output)
-        convert(out, args.image, args.root, os.environ.get("SOURCE_DATE_EPOCH", "")).write(output)
+        convert(out, args.image, os.path.dirname(HERE), os.environ.get("SOURCE_DATE_EPOCH", "")).write(output)
     except (Error, check.InputError, OSError, UnicodeDecodeError) as err:
         sys.stdout.flush()
         print(f"platform-image-cyclonedx: {err}", file=sys.stderr)

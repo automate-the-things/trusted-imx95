@@ -20,6 +20,7 @@ out_dir() {
 	printf 'image\n' >"$T/$1/$S.wic"
 	printf 'archive\n' >"$T/$1/$S.tar"
 	printf 'tree\n' >"$T/$1/example.dtb"
+	grep -E '^(manifest_commit|layer_[A-Za-z0-9_]+_commit)=' "$ROOT/platform-image/manifest.lock" >"$T/$1/build-info.txt"
 	sums "$1"
 }
 sums() { (cd "$T/$1" && sha256sum -- *.dtb "$S".* >SHA256SUMS); }
@@ -249,22 +250,59 @@ printf 'no checksum\n' >>"$T/badsums/SHA256SUMS"
 convert badsums
 refused "a malformed line in SHA256SUMS" badsums "SHA256SUMS: line 6 is not"
 
-# pins NAME PATTERN: a tree with the pins, without the licence rows that match.
+# info NAME SED: changes the build-info.txt of the directory, which SHA256SUMS does not list.
+info() {
+	sed "$2" "$T/$1/build-info.txt" >"$T/$1.info"
+	mv "${T:?}/$1.info" "${T:?}/$1/build-info.txt"
+}
+for key in manifest_commit layer_meta_arm_commit; do
+	out_dir "other-$key"
+	info "other-$key" "s/^$key=.*/$key=0123/"
+	convert "other-$key"
+	refused "a build with another $key" "other-$key" "$key: build-info.txt has 0123, platform-image/manifest.lock has"
+	out_dir "no-$key"
+	info "no-$key" "/^$key=/d"
+	convert "no-$key"
+	refused "a build-info.txt without $key" "no-$key" "$key: 0 times in build-info.txt, want once"
+	out_dir "double-$key"
+	info "double-$key" "/^$key=/p"
+	convert "double-$key"
+	refused "a build-info.txt with $key twice" "double-$key" "$key: 2 times in build-info.txt, want once"
+done
+out_dir layer
+printf 'layer_meta_example_commit=0123\n' >>"$T/layer/build-info.txt"
+convert layer
+refused "a layer that the lock does not have" layer "layer_meta_example_commit: 0 times in platform-image/manifest.lock, want once"
+out_dir noinfo
+rm "$T/noinfo/build-info.txt"
+convert noinfo
+refused "no build-info.txt" noinfo "the output directory has no build-info.txt"
+
+# pins NAME PATTERN: a tree with the scripts and the pins, without the licence rows that match.
 pins() {
-	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image"
+	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image" "$T/$1-tree/scripts"
+	for script in platform-image-cyclonedx platform-image-sbom-check cyclonedx pin-licences; do
+		cp "$ROOT/scripts/$script.py" "$T/$1-tree/scripts/"
+	done
 	cp "$ROOT/platform-image/manifest.lock" "$T/$1-tree/platform-image/"
 	grep -v "$2" "$ROOT/sbom/pin-licences.txt" >"$T/$1-tree/sbom/pin-licences.txt"
 }
 for key in kernel_commit layer_meta_arm_commit; do
 	out_dir "$key"
 	pins "$key" "^platform-image/manifest.lock:$key"
-	convert "$key" --root "$T/$key-tree"
+	SC="$T/$key-tree/scripts/platform-image-cyclonedx.py" convert "$key"
 	refused "no licence row for $key" "$key" "platform-image/manifest.lock:$key: no row in sbom/pin-licences.txt"
 done
 sed 's/^kernel_commit=.*/kernel_commit=0123456789abcdef0123456789abcdef01234567/' "$ROOT/platform-image/manifest.lock" >"$T/kernel_commit-tree/platform-image/manifest.lock"
 cp "$ROOT/sbom/pin-licences.txt" "$T/kernel_commit-tree/sbom/"
-convert kernel_commit --root "$T/kernel_commit-tree"
+SC="$T/kernel_commit-tree/scripts/platform-image-cyclonedx.py" convert kernel_commit
 refused "a licence read at another commit" kernel_commit "but its licence was read at"
+convert kernel_commit --root "$T/kernel_commit-tree"
+check "there is no option for another tree" 2 "unrecognized arguments: --root"
+
+sed '/^manifest_commit=/p' "$ROOT/platform-image/manifest.lock" >"$T/kernel_commit-tree/platform-image/manifest.lock"
+SC="$T/kernel_commit-tree/scripts/platform-image-cyclonedx.py" convert kernel_commit
+refused "a lock with manifest_commit twice" kernel_commit "manifest_commit: 2 times in platform-image/manifest.lock, want once"
 
 # --- the target and the output path ------------------------------------------
 
@@ -357,5 +395,18 @@ mkdir "$T/a\$b"
 mk CYCLONEDX="$T/a\$b/x.json" make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok"
 check "a dollar sign in the environment is kept" 0 "wrote"
 expect "at the path as given" test -s "$T/a\$b/x.json"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json" SOURCE_DATE_EPOCH="$EPOCH"
+check "SOURCE_DATE_EPOCH on the command line" 0 "wrote $T/line.json"
+expect "it gives the same bytes as in the environment" cmp "$T/ok.json" "$T/line.json"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json"
+check "make without SOURCE_DATE_EPOCH" 2 "SOURCE_DATE_EPOCH is not set"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json" SOURCE_DATE_EPOCH="\$(shell touch $T/ran; echo $EPOCH)"
+check "a dollar sign in SOURCE_DATE_EPOCH on the command line is refused" 2 "a command-line SOURCE_DATE_EPOCH holding a dollar sign is refused"
+if [ -e "$T/ran" ]; then fail "a command in it is not run"; else pass "a command in it is not run"; fi
+run env SOURCE_DATE_EPOCH="\$(shell touch $T/ran)" make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json"
+check "a dollar sign in SOURCE_DATE_EPOCH in the environment reaches the script as it is" 2 "is not a number of seconds: '\$(shell touch"
+if [ -e "$T/ran" ]; then fail "a command in the environment value is not run"; else pass "a command in the environment value is not run"; fi
+run make -C "$ROOT" -n platform-image-verify OUT="$T/ok" SOURCE_DATE_EPOCH="\$(EPOCH)"
+check "another target does not refuse it" 0 "scripts/platform-image-verify.sh"
 
 finish
