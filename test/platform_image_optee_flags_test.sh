@@ -188,6 +188,8 @@ mkconf() {
 }
 base=(CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n
 	CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y)
+no_key=("${base[@]}")
+base+=(CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n)
 read -ra ev_list <<<"$ev_words"
 no_log=("${base[@]}" CFG_TA_MBEDTLS_SELF_TEST=n CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n)
 base+=("${ev_list[@]}")
@@ -221,6 +223,15 @@ for p in "ECC RSA" "RSA ECC"; do
 	mkconf "$d-unset" "${base_ele[@]}" "$o=n"
 	expect "a conf.mk without $d is refused" conf_refused "$d-unset" \
 		"$d=<unset>, a production OP-TEE needs $d=n"
+done
+# The RPMB key settings: each one on, or missing, with the other off.
+for p in "WRITE_KEY TESTKEY" "TESTKEY WRITE_KEY"; do
+	d=CFG_RPMB_${p% *} o=CFG_RPMB_${p#* }
+	key_rest=("${no_key[@]}" "${ev_list[@]}" CFG_TA_MBEDTLS_SELF_TEST=n CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n "$o=n")
+	mkconf "$d-on" "${key_rest[@]}" "$d=y"
+	expect "a conf.mk with $d on is refused" conf_refused "$d-on" "$d=y, the reefs NV storage needs $d=n"
+	mkconf "$d-unset" "${key_rest[@]}"
+	expect "a conf.mk without $d is refused" conf_refused "$d-unset" "$d=<unset>, the reefs NV storage needs $d=n"
 done
 # The event log: every setting of the selected set, in the generated conf.mk.
 for w in "${ev_list[@]}"; do

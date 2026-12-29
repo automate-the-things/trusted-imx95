@@ -225,16 +225,16 @@ for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG
 **The gate.** After the dev kit and the OP-TEE image are built, `scripts/secure-world-build.sh` reads each generated
 `conf.mk` and publishes nothing unless it shows `CFG_IMX_ELE_ECC_DRV=n`, `CFG_IMX_ELE_RSA_DRV=n`, `CFG_ENABLE_EMBEDDED_TESTS=n`,
 `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n` and `CFG_TA_MBEDTLS_SELF_TEST=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
-`CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
-`CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. While the event log is on, it must also show
+`CFG_REE_FS=y CFG_RPMB_FS=n CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
+`CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. While the event log is on, it must also show
 `CFG_DT=n CFG_CORE_TPM_EVENT_LOG=y CFG_TPM_LOG_BASE_ADDR=0x8A300000 CFG_TPM_MAX_LOG_SIZE=0x1000`. `CFG_TZDRAM_START` and
 `CFG_TZDRAM_SIZE` must equal the lock's `BL32_BASE` and `BL32_SIZE`. A pin or platform default that changes one stops
 the build. For `reefs` it prints the line below, which does not list the event-log flags:
-`secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
+`secure-world-build: optee conf.mk: CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
 `build-info.txt` lists the hardening flags on its `optee-hardening:` line and the selection's flags on its `ftpm-nv:`
 line. `test/secure_world_build_test.sh` covers a passing `conf.mk` fixture per selection and fixtures with a test flag
 or an enclave driver option set to `y`, an enclave driver option empty, `CFG_INSECURE` or `CFG_REE_FS_INTEGRITY_RPMB`
-of the other selection, or `CFG_INSECURE` empty.
+of the other selection, `CFG_INSECURE` empty, or an RPMB key setting set to `y` or absent.
 
 **OP-TEE advisories.** Before OP-TEE is built, `scripts/optee-cve-check.py` reads the fetched tree against
 `secure-world/optee-cves.txt`. An open CVE is recorded on the `optee-cves:` line and does not stop the build; a check
@@ -317,7 +317,7 @@ The test fails when any pin, toolchain or wheel line of the lock, or any build a
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `43134cd86e06b408d0081fadaf5af23081d64ed40089fe0e0c89f865a73fe8b4`
+Build configuration digest: `6ebbf4a5b7542758bc0c9da9a74807033f3800b8422c2d931c567e4f9ed1974d`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
