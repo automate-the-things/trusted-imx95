@@ -491,6 +491,12 @@ uboot_env=$(bitbake -e u-boot-imx)
 uboot_commit=$(bbval "$uboot_env" SRCREV)
 [[ $uboot_commit =~ ^[0-9a-f]{40}$ ]] ||
 	die "bitbake -e u-boot-imx: SRCREV is '$uboot_commit', not a 40-digit lower-case commit"
+# U-Boot's fTPM NV selection must be the TA's, the comparison its do_compile
+# pre-function makes. It is recorded as uboot_ftpm_nv in build-info.txt, where
+# scripts/boot-image-inputs.sh compares it with that of tee.bin.
+uboot_ftpm_nv=$(bbval "$uboot_env" TRUSTED_IMX95_FTPM_NV)
+[ "$uboot_ftpm_nv" = "$effective_nv" ] ||
+	die "bitbake -e u-boot-imx: TRUSTED_IMX95_FTPM_NV is '$uboot_ftpm_nv', the TA (bitbake -e optee-ftpm) uses '$effective_nv'; one value must reach both recipes"
 # The machine configuration sets DDR_FIRMWARE_NAME, so every recipe shows it.
 oei_training_files "$(bbval "$uboot_env" DDR_FIRMWARE_NAME)"
 
@@ -605,6 +611,7 @@ check_oei "$out/oei.bin" "$deploy/imx-boot-tools"
 	echo "platform_image_dirty=$inputs_dirty"
 	echo "platform_image_dirty_sha256=$inputs_sha"
 	echo "uboot_commit=$uboot_commit"
+	echo "uboot_ftpm_nv=$uboot_ftpm_nv"
 	printf '%s' "$oei_part_lines"
 	[ -z "$extra_conf" ] || printf '%s\n' "$extra_conf"
 	echo "manifest_commit=$(sed -n 's/^manifest_commit=//p' "$lock")"

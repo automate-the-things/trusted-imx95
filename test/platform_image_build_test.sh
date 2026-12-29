@@ -161,11 +161,21 @@ case $1 in
 -m) exit 0 ;;
 -e) # Every metadata query's target, in order, to $BB_LOG.meta.
 	[ -z "${BB_LOG:-}" ] || echo "${2:-}" >>"$BB_LOG.meta"
-	# u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
-	# prints none), and the machine's DDR_FIRMWARE_NAME (BB_DDR).
+	# TRUSTED_IMX95_FTPM_NV: BB_NV is a conf assignment (it wins); else the
+	# environment's, only when the script passes it through to bitbake; else the
+	# recipe default, reefs.
+	nv=${BB_NV:-}
+	if [ -z "$nv" ]; then
+		case " ${BB_ENV_PASSTHROUGH_ADDITIONS:-} " in *" TRUSTED_IMX95_FTPM_NV "*) nv=${TRUSTED_IMX95_FTPM_NV:-} ;; esac
+	fi
+	nv=${nv:-reefs}
+	# u-boot-imx: its SRCREV (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
+	# prints none), the machine's DDR_FIRMWARE_NAME (BB_DDR) and its
+	# TRUSTED_IMX95_FTPM_NV (BB_UB_NV: a value for it alone; BB_NOUBNV=1 prints none).
 	if [ "${2:-}" = u-boot-imx ]; then
 		printf 'DDR_FIRMWARE_NAME="%s"\n' "${BB_DDR-lpddr5_dmem_v1.bin lpddr5_dmem_qb_v1.bin lpddr5_imem_v1.bin lpddr5_imem_qb_v1.bin}"
 		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
+		[ -n "${BB_NOUBNV:-}" ] || printf 'TRUSTED_IMX95_FTPM_NV="%s"\n' "${BB_UB_NV-$nv}"
 		exit 0
 	fi
 	# optee-os: BB_OS_FAIL makes its recipe fail to parse.
@@ -174,13 +184,6 @@ case $1 in
 		exit 1
 	fi
 	# the effective values (BB_EXTRA_FEATURES: what an auto.conf adds), then SDE.
-	# TRUSTED_IMX95_FTPM_NV: BB_NV is a conf assignment (it wins); else the
-	# environment's, only when the script passes it through to bitbake; else the
-	# recipe default, reefs.
-	nv=${BB_NV:-}
-	if [ -z "$nv" ]; then
-		case " ${BB_ENV_PASSTHROUGH_ADDITIONS:-} " in *" TRUSTED_IMX95_FTPM_NV "*) nv=${TRUSTED_IMX95_FTPM_NV:-} ;; esac
-	fi
 	# BB_OS_NV: a value set for optee-os alone (:pn-optee-os).
 	[ "${2:-}" != optee-os ] || nv=${BB_OS_NV-$nv}
 	printf '%s\n' "MACHINE=\"$BB_MACHINE\"" "DISTRO=\"trusted-imx95\"" "INIT_MANAGER=\"$BB_INIT\"" \
@@ -942,6 +945,7 @@ for nv in reefs rpmb; do
 	rm -rf "$tmp/d" "$tmp/out"
 	TRUSTED_IMX95_FTPM_NV=$nv brun "$stub:$tools"
 	check "TRUSTED_IMX95_FTPM_NV=$nv exported: reaches bitbake, build ok" 0 "OK, 13 artefacts" "fTPM NV backend $nv"
+	expect "$nv: build-info.txt records U-Boot's selection as uboot_ftpm_nv" grep -qx "uboot_ftpm_nv=$nv" "$tmp/out/build-info.txt"
 done
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
@@ -975,6 +979,18 @@ for pair in reefs:rpmb rpmb:reefs; do
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: no image target queried" no_image_queried
 	expect "TA ${pair%%:*}, optee-os ${pair##*:}: nothing published" test ! -e "$tmp/out"
 done
+# U-Boot's selection (bitbake -e u-boot-imx) must be the TA's as well.
+for pair in reefs:rpmb rpmb:reefs reefs:; do
+	rm -rf "${tmp:?}/d" "${tmp:?}/out"
+	TRUSTED_IMX95_FTPM_NV=${pair%%:*} BB_UB_NV=${pair##*:} brun "$stub:$tools"
+	check "TA ${pair%%:*}, U-Boot '${pair##*:}': fails closed, naming both values" nonzero "bitbake -e u-boot-imx: TRUSTED_IMX95_FTPM_NV is '${pair##*:}', the TA (bitbake -e optee-ftpm) uses '${pair%%:*}'"
+	expect "TA ${pair%%:*}, U-Boot '${pair##*:}': bitbake built nothing" test -z "$(bbtargets)"
+	expect "TA ${pair%%:*}, U-Boot '${pair##*:}': nothing published" test ! -e "$tmp/out"
+done
+rm -rf "${tmp:?}/d" "${tmp:?}/out"
+BB_NOUBNV=1 brun "$stub:$tools"
+check "no TRUSTED_IMX95_FTPM_NV in bitbake -e u-boot-imx: fails" nonzero "bitbake -e u-boot-imx: TRUSTED_IMX95_FTPM_NV is '', the TA"
+expect "no TRUSTED_IMX95_FTPM_NV for U-Boot: bitbake built nothing" test -z "$(bbtargets)"
 rm -rf "$tmp/d" "$tmp/out"
 BB_OS_FAIL=1 brun "$stub:$tools"
 check "a failing bitbake -e optee-os: fails closed" nonzero "bitbake -e optee-os failed"
