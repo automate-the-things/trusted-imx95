@@ -213,7 +213,7 @@ cat >"$fakebin/curl" <<'EOF'
 # kept in run/unseal.body. /ui/ of a build marked NOUI answers 503 while
 # sealed (404 when also marked SEALEDUI404); unsealed, 404 with the admin
 # client cert and 401 without it. /ui/ of any other build answers 200, but 503
-# while sealed when marked SEALEDUI503. A call
+# while sealed when marked SEALEDUI503. ALWAYS503: 503 in both states. A call
 # with -k/--insecure, or without --cacert naming the server's CA,
 # storage/unified-tls/ca-bundle.pem (present; storage/unified-tls/cert.pem and
 # storage/ca-bundle.pem do not count), fails like a certificate error: exit 60, no answer,
@@ -289,7 +289,7 @@ https://*/ui/)
 	sealed=1
 	[ ! -e "$R/run/unsealed" ] || sealed=0
 	case $sealed:$auth:$(cat "$R/usr/local/bin/xkmsd") in
-	1:*SEALEDUI503*) code=503 body='{"error":"sealed"}' ;;
+	1:*SEALEDUI503* | *ALWAYS503*) code=503 body='{"error":"sealed"}' ;;
 	1:*NOUI*SEALEDUI404* | 0:1:*NOUI*) code=404 body='404 page not found' ;;
 	1:*NOUI*) code=503 body='{"error":"sealed"}' ;;
 	0:0:*NOUI*) code=401 body='{"error":"client certificate required"}' ;;

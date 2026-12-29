@@ -508,6 +508,14 @@ ok "console, unsealed: exit 0" [ "$RC" = 0 ]
 ok "console, unsealed: the console is served" out_has "$tmp/con503u.log" "health: /ui/ serves the console"
 ok "console, unsealed: no client certificate on /ui/" ui_noauth "$R/run/curl.argv"
 
+unsealboard "$tmp/board-con503"
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-con503u" CON503UCOMMIT ALWAYS503
+XKMS_STAMP=20260101T000068Z D "$tmp/con503bad.log" --unseal-file "$pf" board.invalid "$tmp/b-con503u"
+ok "console, unsealed, /ui/ 503: exit 1" [ "$RC" = 1 ]
+ok "console, unsealed, /ui/ 503: says why" out_has "$tmp/con503bad.log" "health: GET /ui/ answered 503, not 200"
+ok "console, unsealed, /ui/ 503: restored byte for byte" restored "$R" "$tmp/snapN"
+
 # --- a headless build (ui: none): 404 to the admin client certificate ------------
 unsealboard "$tmp/board-headless"
 MKUI=none mkbuild "$tmp/b-headless" HEADLESSCOMMIT NOUI
@@ -548,6 +556,7 @@ HLBAD "the board serves a page" "health: GET /ui/ answered 200, not 404" sealed
 HLBAD "the board serves a page" "health: GET /ui/ answered 200, not 404" unsealed
 HLBAD "a 404 cut short" "health: GET /ui/ failed (curl exit 18)" unsealed NOUI PARTIALUI
 HLBAD "a 503 cut short" "health: GET /ui/ failed (curl exit 18)" sealed NOUI PARTIALUI
+HLBAD "a 503 after the unseal" "health: GET /ui/ answered 503, not 404" unsealed NOUI ALWAYS503
 HLBAD "no barrier status" "health: no barrier status from https://" sealed NOUI PARTIALSTATUS
 
 # --- ui: n o n e is not ui: none -------------------------------------------------
