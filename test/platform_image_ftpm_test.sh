@@ -288,9 +288,9 @@ expect "rpmb: make gets CFG_INSECURE=n, a production OP-TEE" test "$(nv_make_ins
 expect "the shared hardening set carries no CFG_INSECURE" test "${hard/CFG_INSECURE/}" = "$hard"
 expect "the shared conf.mk gate carries no CFG_INSECURE" test "${gate/CFG_INSECURE/}" = "$gate"
 expect "the reefs conf.mk gate requires REE FS without RPMB integrity and CFG_INSECURE=y" ncstr "$flags" \
-	"${sel}_CONF[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y\""
+	"${sel}_CONF[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y\""
 expect "the rpmb conf.mk gate requires RPMB integrity for the REE FS and CFG_INSECURE=n" ncstr "$flags" \
-	"${sel}_CONF[rpmb] = \"CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n\""
+	"${sel}_CONF[rpmb] = \"CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n\""
 # conf_check DIR [SEL]: the inc's trusted_imx95_optee_conf_check on DIR/conf.mk,
 # for the NV selection SEL (reefs by default).
 conf_check() {
@@ -321,8 +321,8 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 	mkdir -p "$d"
 	printf '%s\n' "$@" >"$d/conf.mk"
 }
-reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
-rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
+reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
 gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_IMX_ELE_ECC_DRV=n CFG_IMX_ELE_RSA_DRV=n"
 ev_conf=$(incval 'TRUSTED_IMX95_OPTEE_EVENT_LOG_FLAGS[on]' || true)
 gate_ok+=" $ev_conf"
