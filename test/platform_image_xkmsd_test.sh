@@ -793,11 +793,19 @@ smoke_run() {
 		FAKE_DAEMON_SRC="$smk/fake-xkmsd.py" "$@" \
 		bash "${SMOKE_TREE:-$smk}/scripts/platform-image-xkmsd-smoke.sh"
 }
+
+# smoke_ready NAME [VAR=value...]: smoke_run for a case whose node must become
+# ready: a readiness deadline that a slow build host does not reach.
+smoke_ready() {
+	local name=$1
+	shift
+	smoke_run "$name" XKMSD_SMOKE_UNSEAL_WAIT=60 "$@"
+}
 if [ "$(id -u)" = 0 ]; then
 	fail "the smoke script runs under stubs" "run as a non-root user: the script refuses root"
 else
 	: >"$scratch/sync.log"
-	smoke_run clean
+	smoke_ready clean
 	check "smoke: a stubbed clean build-and-start passes" 0 "xkmsd-smoke: all passed" \
 		"ok   xkmsd reaches its ready state" \
 		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
@@ -815,26 +823,26 @@ else
 	# complete'; anything else fails. A failed stop must not hide the two
 	# refusal checks: each run still prints their ok lines (steps 3b and 4
 	# ran) and fails afterwards.
-	smoke_run sigdie FAKE_DAEMON=sigterm-die
+	smoke_ready sigdie FAKE_DAEMON=sigterm-die
 	check "smoke: an unexpected exit (the SIGTERM kills it, status 143) fails both stops, after the refusal checks ran" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM with status 143, not 0" \
 		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 143, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory" \
 		"FAIL: the SIGTERM stop failed"
-	smoke_run sigsilent FAKE_DAEMON=sigterm-silent
+	smoke_ready sigsilent FAKE_DAEMON=sigterm-silent
 	check "smoke: a daemon that stops with status 0 but logs nothing fails both stops, after the refusal checks ran" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
 		"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
-	smoke_run signonzero FAKE_DAEMON=sigterm-nonzero
+	smoke_ready signonzero FAKE_DAEMON=sigterm-nonzero
 	check "smoke: a daemon that logs the right line but exits non-zero fails, after the refusal checks ran" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM with status 1, not 0" \
 		"FAIL: unsealed: xkmsd stopped on SIGTERM with status 1, not 0" \
 		"ok   xkmsd refuses the production config" \
 		"ok   xkmsd refuses to start on a read-only state directory"
-	smoke_run sealedtext FAKE_DAEMON=sealed-text
+	smoke_ready sealedtext FAKE_DAEMON=sealed-text
 	check "smoke: a sealed stop with other words for the sealed wait fails (exact text); the unsealed stop passes" nonzero \
 		"FAIL: sealed: xkmsd stopped on SIGTERM without logging 'Shutdown signal received before the server was up (sealed wait ended); exiting'" \
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
@@ -845,12 +853,12 @@ else
 	# is another message, as a plain line and as a JSON line's msg; the
 	# exact text as a JSON msg passes.
 	for m in shutdown-qualified shutdown-json-qualified; do
-		smoke_run "$m" FAKE_DAEMON=$m
+		smoke_ready "$m" FAKE_DAEMON=$m
 		check "smoke: an unsealed stop that logs 'Server shutdown complete with errors' ($m) fails; the sealed stop passes" nonzero \
 			"FAIL: unsealed: xkmsd stopped on SIGTERM without logging 'Server shutdown complete'" \
 			"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line"
 	done
-	smoke_run shutdown-json FAKE_DAEMON=shutdown-json
+	smoke_ready shutdown-json FAKE_DAEMON=shutdown-json
 	check "smoke: an unsealed stop that logs 'Server shutdown complete' as a JSON line's msg passes" 0 \
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'" "xkmsd-smoke: all passed"
 	smoke_run nounseal FAKE_UI=sealed
@@ -869,7 +877,7 @@ else
 	# Readiness: /health and /v1/barrier/status polled within one deadline;
 	# a status that fails for a while is retried, one that never reports
 	# "sealed": false fails at the deadline.
-	smoke_run statusdelay FAKE_STATUS_DELAY=3
+	smoke_ready statusdelay FAKE_STATUS_DELAY=3
 	check "smoke: a status endpoint that answers 503 for its first 3 requests passes" 0 "xkmsd-smoke: all passed" \
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
 	smoke_run neverready FAKE_STATUS_DELAY=100000
@@ -888,7 +896,7 @@ else
 			"; the status body: "
 	done
 	# Before the unseal a 200 is sealed only with a top-level "sealed": true.
-	smoke_run sealedbody-ok FAKE_SEALED_BODY=ok
+	smoke_ready sealedbody-ok FAKE_SEALED_BODY=ok
 	check "smoke: a 200 status before the unseal with a top-level \"sealed\": true counts as sealed" 0 \
 		"xkmsd-smoke: all passed"
 	for b in truncated string nested invalid dup nan inf; do
@@ -898,8 +906,8 @@ else
 	done
 	# The readiness deadline is hard: a status that answers 200 "sealed":
 	# false but only after the deadline fails; one inside it passes.
-	smoke_run statusslow FAKE_STATUS_SLOW=2
-	check "smoke: a ready status answered 2s late, inside the 5s deadline, passes" 0 "xkmsd-smoke: all passed" \
+	smoke_ready statusslow FAKE_STATUS_SLOW=2
+	check "smoke: a ready status answered 2s late, inside the deadline, passes" 0 "xkmsd-smoke: all passed" \
 		"ok   an unsealed xkmsd stops on SIGTERM with status 0 and 'Server shutdown complete'"
 	smoke_run statuslate FAKE_STATUS_SLOW=8
 	check "smoke: a ready status answered 8s late, past the 5s deadline, fails" nonzero \
@@ -941,7 +949,7 @@ else
 	fi
 	# SIGTERM proves the signal: a daemon gone before the signal, with the
 	# shutdown line already in its log, fails the unsealed stop.
-	smoke_run exitearly FAKE_DAEMON=exit-early
+	smoke_ready exitearly FAKE_DAEMON=exit-early
 	check "smoke: a daemon that exits 0 before the SIGTERM, shutdown line already logged, fails the unsealed stop" nonzero \
 		"FAIL: unsealed: xkmsd" \
 		"ok   a sealed xkmsd stops on SIGTERM with status 0 and the sealed-wait line" \
@@ -998,26 +1006,26 @@ else
 		if [ "$(fetches "$gl")" = "$1" ]; then pass "$2"; else fail "$2" "fetches: $(fetches "$gl"), want $1"; fi
 	}
 	: >"$gl"
-	smoke_run cache FAKE_GIT_LOG="$gl"
+	smoke_ready cache FAKE_GIT_LOG="$gl"
 	check "smoke: a first run fetches once" 0 "xkmsd-smoke: all passed"
-	smoke_run cache FAKE_GIT_LOG="$gl"
+	smoke_ready cache FAKE_GIT_LOG="$gl"
 	check "smoke: a clean private cache is reused" 0 "xkmsd-smoke: all passed"
 	want_fetches 1 "smoke: the clean cache was not fetched again"
-	smoke_run cache FAKE_GIT_LOG="$gl" FAKE_STATUS=$'?? planted.go\n'
+	smoke_ready cache FAKE_GIT_LOG="$gl" FAKE_STATUS=$'?? planted.go\n'
 	check "smoke: a cache with a modified tree is replaced" 0 "xkmsd-smoke: all passed"
 	want_fetches 2 "smoke: the modified tree was fetched again"
-	smoke_run cache FAKE_GIT_LOG="$gl" FAKE_STATUS=$'!! ignored.o\n'
+	smoke_ready cache FAKE_GIT_LOG="$gl" FAKE_STATUS=$'!! ignored.o\n'
 	check "smoke: a cache with an ignored file in the tree is replaced" 0 "xkmsd-smoke: all passed"
 	want_fetches 3 "smoke: the tree with an ignored file was fetched again"
 	chmod 0755 "$scratch/cache-cache"
-	smoke_run cache FAKE_GIT_LOG="$gl"
+	smoke_ready cache FAKE_GIT_LOG="$gl"
 	check "smoke: a cache of mode 0755 is emptied" 0 "xkmsd-smoke: all passed" "not 0700: emptied"
 	want_fetches 4 "smoke: the mode-0755 cache was fetched again"
 	smoke_run cache FAKE_GIT_LOG="$gl" FAKE_FETCH=fail FAKE_STATUS=$'?? planted.go\n'
 	check "smoke: a modified tree whose refetch fails fails, it is not used" nonzero "FAIL: cannot fetch go-xkms"
 	# The unit and the state mount: checked by systemd-analyze when it is there,
 	# offline (the same lines) when not or when XKMSD_SMOKE_OFFLINE_UNITS=1.
-	smoke_run offline XKMSD_SMOKE_OFFLINE_UNITS=1
+	smoke_ready offline XKMSD_SMOKE_OFFLINE_UNITS=1
 	check "smoke: the offline unit check passes on the real unit and mount" 0 "xkmsd-smoke: all passed" "the offline unit check"
 	# unit_tree NAME FILE FROM TO: a tree of its own whose FILE has FROM replaced.
 	unit_tree() {
