@@ -242,12 +242,14 @@ sw_used=()
 # check_sw_build: bl31.bin and tee.bin taken from the make secure-world output
 # count as real only if that build's SHA256SUMS lists them with the hashes of
 # the files, and build-info.txt names the SHA-256 of this tree's bsp.lock and,
-# for tee.bin, the listed hash. The record is read once into sw_info, and
-# sw_sum keeps the hashes that the copies must have.
-sw_info=()
+# for tee.bin, the listed hash, with at most one ftpm-nv: line. The record is
+# read once: sw_nv keeps its fTPM storage selection (empty without a value) and
+# sw_sum the hashes that the copies must have.
+sw_nv=
 declare -A sw_sum=()
 check_sw_build() {
-	local sums=$sw_default/SHA256SUMS info=$sw_default/build-info.txt f want got locksum infolock l n=0 teesum=
+	local sums=$sw_default/SHA256SUMS info=$sw_default/build-info.txt f want got locksum infolock l n=0 nvs=0 teesum=
+	local -a sw_info=()
 	[ -f "$sums" ] || die "$sums: missing; $sw_default is not a verified make secure-world output"
 	[ -f "$info" ] || die "$info: missing; $sw_default is not a verified make secure-world output"
 	for f in "${sw_used[@]}"; do
@@ -264,10 +266,17 @@ check_sw_build() {
 	[ "$infolock" = "$locksum" ] || die "$info: lock: $infolock is not the SHA-256 of secure-world/bsp.lock ($locksum); rebuild with make secure-world"
 	[ -n "${sw_sum[tee]:-}" ] || return 0
 	for l in "${sw_info[@]}"; do
-		case "$l" in "tee-sha256:"*)
+		case "$l" in
+		"tee-sha256:"*)
 			n=$((n + 1))
 			teesum=${l#tee-sha256:}
 			teesum=${teesum# }
+			;;
+		"ftpm-nv:"*)
+			nvs=$((nvs + 1))
+			sw_nv=${l#ftpm-nv:}
+			sw_nv=${sw_nv# }
+			sw_nv=${sw_nv%% *}
 			;;
 		esac
 	done
@@ -275,6 +284,7 @@ check_sw_build() {
 	[ "$n" -eq 1 ] || die "$info: tee-sha256: appears twice"
 	[ "$teesum" = "${sw_sum[tee]}" ] ||
 		die "$info: tee-sha256: $teesum is not the tee.bin entry of $sums (${sw_sum[tee]}); rebuild with make secure-world"
+	[ "$nvs" -le 1 ] || die "$info: ftpm-nv: appears twice"
 }
 [ "${#sw_used[@]}" -eq 0 ] || check_sw_build
 
@@ -400,20 +410,10 @@ check_oei_parts() {
 # ftpm-nv: line of the make secure-world record that check_sw_build read names
 # the same selection.
 check_ftpm_nv() {
-	local swinfo=$sw_default/build-info.txt l n=0 nv=
-	for l in "${sw_info[@]}"; do
-		case "$l" in "ftpm-nv:"*)
-			n=$((n + 1))
-			nv=${l#ftpm-nv:}
-			nv=${nv# }
-			nv=${nv%% *}
-			;;
-		esac
-	done
-	[ "$n" -le 1 ] || die "$swinfo: ftpm-nv: appears twice"
-	[ -n "$nv" ] || die "$swinfo: no ftpm-nv: line; the build must record the fTPM storage of tee.bin; rebuild with make secure-world"
-	[ "$nv" = "$2" ] ||
-		die "$1: uboot_ftpm_nv is $2, but tee.bin has ftpm-nv: $nv ($swinfo); build both with one TRUSTED_IMX95_FTPM_NV"
+	local swinfo=$sw_default/build-info.txt
+	[ -n "$sw_nv" ] || die "$swinfo: no ftpm-nv: line; the build must record the fTPM storage of tee.bin; rebuild with make secure-world"
+	[ "$sw_nv" = "$2" ] ||
+		die "$1: uboot_ftpm_nv is $2, but tee.bin has ftpm-nv: $sw_nv ($swinfo); build both with one TRUSTED_IMX95_FTPM_NV"
 }
 
 # check_pi_build: U-Boot, SPL and OEI from the platform-image build output
