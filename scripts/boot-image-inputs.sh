@@ -43,6 +43,7 @@
 #       default $SM_OUT/m33_image.bin (make system-manager) and $SW_OUT's
 #       bl31.bin and tee.bin (make secure-world) when those files exist; each
 #       is taken only if that build's SHA256SUMS and manifest match its lock.
+#       The bl31.bin and tee.bin copies are checked against that build again.
 #   --accept-ele-licence (or BI_ELE_LICENCE=accepted): the operator accepts
 #       the NXP licence of the ELE firmware. It is never on by default.
 #   --require-real: fail, before anything is copied, when any input is a
@@ -240,9 +241,13 @@ sw_used=()
 
 # check_sw_build: bl31.bin and tee.bin taken from the make secure-world output
 # count as real only if that build's SHA256SUMS lists them with the hashes of
-# the files, and build-info.txt names the SHA-256 of this tree's bsp.lock.
+# the files, and build-info.txt names the SHA-256 of this tree's bsp.lock and,
+# for tee.bin, the listed hash. The record is read once into sw_info, and
+# sw_sum keeps the hashes that the copies must have.
+sw_info=()
+declare -A sw_sum=()
 check_sw_build() {
-	local sums=$sw_default/SHA256SUMS info=$sw_default/build-info.txt f want got locksum infolock
+	local sums=$sw_default/SHA256SUMS info=$sw_default/build-info.txt f want got locksum infolock l n=0 teesum=
 	[ -f "$sums" ] || die "$sums: missing; $sw_default is not a verified make secure-world output"
 	[ -f "$info" ] || die "$info: missing; $sw_default is not a verified make secure-world output"
 	for f in "${sw_used[@]}"; do
@@ -250,11 +255,26 @@ check_sw_build() {
 		[ -n "$want" ] || die "$sums: no entry for $f"
 		got=$(sha "$sw_default/$f")
 		[ "$got" = "$want" ] || die "$f: SHA-256 $got differs from $sums ($want)"
+		sw_sum[${f%.bin}]=$want
 	done
-	infolock=$(while IFS= read -r l; do case "$l" in "lock: "*) echo "${l#lock: }" ;; esac; done <"$info")
+	mapfile -t sw_info <"$info"
+	infolock=$(for l in ${sw_info[@]+"${sw_info[@]}"}; do case "$l" in "lock: "*) echo "${l#lock: }" ;; esac; done)
 	[ -n "$infolock" ] || die "$info: no lock: line"
 	locksum=$(sha "$root/secure-world/bsp.lock")
 	[ "$infolock" = "$locksum" ] || die "$info: lock: $infolock is not the SHA-256 of secure-world/bsp.lock ($locksum); rebuild with make secure-world"
+	[ -n "${sw_sum[tee]:-}" ] || return 0
+	for l in "${sw_info[@]}"; do
+		case "$l" in "tee-sha256:"*)
+			n=$((n + 1))
+			teesum=${l#tee-sha256:}
+			teesum=${teesum# }
+			;;
+		esac
+	done
+	[ "$n" -gt 0 ] || die "$info: no tee-sha256: line; the build must record the SHA-256 of tee.bin; rebuild with make secure-world"
+	[ "$n" -eq 1 ] || die "$info: tee-sha256: appears twice"
+	[ "$teesum" = "${sw_sum[tee]}" ] ||
+		die "$info: tee-sha256: $teesum is not the tee.bin entry of $sums (${sw_sum[tee]}); rebuild with make secure-world"
 }
 [ "${#sw_used[@]}" -eq 0 ] || check_sw_build
 
@@ -377,17 +397,20 @@ check_oei_parts() {
 }
 
 # check_ftpm_nv <platform-image build-info.txt> <its uboot_ftpm_nv>: the
-# ftpm-nv: line of the make secure-world output names the same selection.
+# ftpm-nv: line of the make secure-world record that check_sw_build read names
+# the same selection.
 check_ftpm_nv() {
-	local swinfo=$sw_default/build-info.txt l nv=
-	while IFS= read -r l || [ -n "$l" ]; do
-		case "$l" in "ftpm-nv: "*)
-			[ -z "$nv" ] || die "$swinfo: ftpm-nv: appears twice"
-			nv=${l#ftpm-nv: }
+	local swinfo=$sw_default/build-info.txt l n=0 nv=
+	for l in "${sw_info[@]}"; do
+		case "$l" in "ftpm-nv:"*)
+			n=$((n + 1))
+			nv=${l#ftpm-nv:}
+			nv=${nv# }
 			nv=${nv%% *}
 			;;
 		esac
-	done <"$swinfo"
+	done
+	[ "$n" -le 1 ] || die "$swinfo: ftpm-nv: appears twice"
 	[ -n "$nv" ] || die "$swinfo: no ftpm-nv: line; the build must record the fTPM storage of tee.bin; rebuild with make secure-world"
 	[ "$nv" = "$2" ] ||
 		die "$1: uboot_ftpm_nv is $2, but tee.bin has ftpm-nv: $nv ($swinfo); build both with one TRUSTED_IMX95_FTPM_NV"
@@ -548,6 +571,16 @@ for i in "${!keys[@]}"; do
 		uboot | spl | oei)
 			[ "$got" = "${build_sum[${keys[$i]}]}" ] ||
 				refuse_copy "$label: $src: SHA-256 $got of the copy differs from $pidir/SHA256SUMS (${build_sum[${keys[$i]}]})"
+			;;
+		bl31)
+			want=${sw_sum[bl31]:-$got}
+			[ "$got" = "$want" ] ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy differs from $sw_default/SHA256SUMS ($want)"
+			;;
+		tee)
+			want=${sw_sum[tee]:-$got}
+			[ "$got" = "$want" ] ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy differs from tee-sha256: of $sw_default/build-info.txt ($want)"
 			;;
 		esac
 		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"

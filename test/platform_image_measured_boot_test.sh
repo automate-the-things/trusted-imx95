@@ -70,7 +70,7 @@ def configs(name="measured-boot.cfg"):
     """{option: value} of a fragment, None for an option that is off."""
     values = {}
     for line in (FILES / name).read_text().splitlines():
-        m = re.fullmatch(r"(CONFIG_\w+)=(\S+)|# (CONFIG_\w+) is not set", line)
+        m = re.fullmatch(r'(CONFIG_\w+)=("(?:[^"\\]|\\.)*"|\S+)|# (CONFIG_\w+) is not set', line)
         if m:
             option = m.group(1) or m.group(3)
             need(option not in values, f"{name} sets {option} twice")
@@ -622,6 +622,10 @@ tree nv-twice
 echo "CONFIG_CMD_TPM=y" >>"${T:?}/${U:?}/files/ftpm-rpmb.cfg"
 on "$T" ftpm_options
 check "a fragment that sets an option again at its end is refused" 1 "ftpm-rpmb.cfg sets CONFIG_CMD_TPM twice"
+tree nv-twice-quoted
+printf '%s\n' 'CONFIG_BOOTARGS="a b"' 'CONFIG_BOOTARGS="c d"' >>"${T:?}/${U:?}/files/ftpm-rpmb.cfg"
+on "$T" ftpm_options
+check "a fragment that sets an option with spaces in its value twice is refused" 1 "ftpm-rpmb.cfg sets CONFIG_BOOTARGS twice"
 
 NODE_PATCH="$U/files/$COMMIT/0002-arm-dts-imx95-frdm-pro-add-a-firmware-TPM-fragment.patch"
 on "$ROOT" ftpm_node

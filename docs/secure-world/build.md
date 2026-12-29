@@ -45,7 +45,7 @@ The output directory holds:
 | `bl31.bin` | TF-A BL31, `PLAT=imx95 SPD=opteed`, release build |
 | `tee.bin` | OP-TEE OS, `core/tee-raw.bin` of the build, which the release's recipe also deploys as `tee.bin` |
 | `SHA256SUMS` | `sha256sum` of the two, checkable with `sha256sum -c SHA256SUMS` |
-| `build-info.txt` | One line each: `lock` (its digest), `release`, `tfa`, `tfa-posture`, `optee`, `ftpm`, `ftpm-nv`, `toolchain`, `ta-signing`, `optee-hardening`, `optee-board`, `optee-cves`, `vendor-make-env`, `SOURCE_DATE_EPOCH`, `reproducible`, and the SHA-256 of each artefact |
+| `build-info.txt` | One line each: `lock` (its digest), `release`, `tfa`, `tfa-posture`, `optee`, `ftpm`, `ftpm-nv`, `tee-sha256` (the SHA-256 of `tee.bin`), `toolchain`, `ta-signing`, `optee-hardening`, `optee-board`, `optee-cves`, `vendor-make-env`, `SOURCE_DATE_EPOCH`, `reproducible`, and the SHA-256 of each artefact |
 
 **Host.** x86_64 Linux with glibc, with `git`, `curl`, `make`, `tar`, `xz`, `sha256sum`, CPython 3.13 and `uv` on
 `PATH`, and network access to the pinned URLs only: github.com, developer.arm.com and PyPI. The lock check refuses
