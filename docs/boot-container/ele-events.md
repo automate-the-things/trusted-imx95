@@ -13,8 +13,8 @@ These are the choices the decoder rests on:
 
 - where the log is read: from U-Boot's `ahab_status` output, or as raw words from
   `scripts/ahab/nxpele-ro.sh get-events` where U-Boot has no such command;
-- the source of the code tables: U-Boot's, kept as data with the commit they were taken from, and checked
-  against RM00284 Rev. 4.5 ([plan 376](../plans/376.md#slices), slice 7);
+- the source of the code tables: U-Boot's, kept as data with the commit they were taken from. They are not yet
+  checked against RM00284 Rev. 4.5; [plan 376](../plans/376.md#slices), slice 7, does that;
 - the pass criterion: before the SRK hash is fused, exactly the event set recorded for a signed image on an
   unfused board; after it, no event, which is when `--expect-none` applies;
 - that `--strict` fails on any event, not only on unknown codes.

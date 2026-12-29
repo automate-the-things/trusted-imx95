@@ -53,7 +53,7 @@ Nothing about retirement (E1 to E7) is scripted, and a development board's life 
 | C1 | The enrollment protocol | go-trusted-platform | (a), ACME with `device-attest-01`; the choice is go-trusted-platform's |
 | C2 | The encoding of the enclave's evidence | [evidence-bundle.md](evidence-bundle.md) | (b), inside a RATS CMW. go-xkms and go-trusted-platform define the format, and the bundle here is offered to them as input |
 | C3 | What authorises the first request | go-xkms, go-trusted-platform | Nothing does until the key of A2 is known |
-| C4 | Vendor cloud services, EdgeLock 2GO included | [oem-key-provisioning](../oem-key-provisioning/architecture.md#boundaries) | (a), none: every key and certificate comes from go-xkms |
+| C4 | Vendor cloud services, EdgeLock 2GO included | [oem-key-provisioning](../oem-key-provisioning/architecture.md#boundaries) | (a), none: no key and no certificate comes from a vendor's cloud service |
 | C5 | The SE051 in enrollment | [secure-key-handling](../secure-key-handling/architecture.md) | (a), no part: the SE051 is unused |
 | D2 | Measured-boot depth for `device-attest-01` | [ftpm, measured boot](../ftpm/README.md#measured-boot) | On development boards every stage before Linux user space is accepted as a listed gap |
 | E1 | End of life | [decommission-runbook.md](decommission-runbook.md) | (a), scrap only, until NXP's field-return facts are confirmed |
