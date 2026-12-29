@@ -2,8 +2,9 @@
 #
 #   id|class|pcr|event type|match|gap
 #
-# class       named      nothing in the boot measures the stage and no event is
-#                        expected; match holds the reason
+# class       named      no event of its own is expected: nothing in the boot
+#                        measures the stage, or its bytes are measured with the
+#                        stage that holds them; match holds the reason
 #             event      the event log holds exactly one event for the stage
 #             ima-list   the stage is recorded in the kernel's IMA list, not here
 # pcr         the event's PCR, in decimal
@@ -22,7 +23,7 @@ cortex-m7|named|-|-|in the first container, loaded by the ROM and enclave flow; 
 u-boot-spl|named|-|-|loaded by the ROM and enclave flow, and no earlier stage in this tree measures it|U-Boot SPL
 bl31|event|0|0x00000001|SECURE_RT_EL3|TF-A BL31
 op-tee|event|0|0x00000001|SECURE_RT_EL1_OPTEE|OP-TEE OS and early TAs
-ftpm-ta|event|unset|unset|unset|fTPM TA
+ftpm-ta|named|-|-|an early application of OP-TEE, its bytes are part of tee.bin, which SPL measures as the op-tee stage|fTPM TA
 u-boot|event|0|0x00000001|BL_33|U-Boot proper
 kernel|event|unset|unset|unset|Linux kernel and initramfs
 command-line|event|unset|unset|unset|Linux kernel and initramfs

@@ -371,7 +371,31 @@ rm "$D/stages.txt"
 verdicts "a missing list: UNKNOWN" "UNKNOWN stage-events" "stages.txt is missing"
 run "${CHECK[@]}" "$GOOD"
 check "the repository's list is the default and stays UNKNOWN until the chain is built" 1 "PASS log-replay:" \
-	"UNKNOWN stage-events: stages.txt does not say yet which event measures: ftpm-ta, kernel, command-line, initrd"
+	"UNKNOWN stage-events: stages.txt does not say yet which event measures: kernel, command-line, initrd"
+
+# --- The repository's lines of the firmware TPM application and of the stages SPL measures.
+SPL_EVENTS=(--event 0:0x00000001:SECURE_RT_EL3 --event 0:0x00000001:SECURE_RT_EL1_OPTEE --event 0:0x00000001:BL_33)
+# spl_stages: gives D those four lines of the repository's list.
+spl_stages() {
+	local line n=0
+	: >"$D/stages.txt"
+	while IFS= read -r line; do
+		case $line in
+		"bl31|"* | "op-tee|"* | "ftpm-ta|"* | "u-boot|"*)
+			printf '%s\n' "$line" >>"$D/stages.txt"
+			n=$((n + 1))
+			;;
+		esac
+	done <"$ROOT/measured-boot/stages.txt"
+	[ "$n" -eq 4 ] || fail "spl_stages: $n lines, want 4"
+}
+capture ftpm-ta-named "${SPL_EVENTS[@]}"
+spl_stages
+verdicts "no event for the firmware TPM application: PASS" "" "each of the 3 event stages of stages.txt has one event"
+capture ftpm-ta-event "${SPL_EVENTS[@]}" --event 0:0x00000001:FTPM_TA
+spl_stages
+verdicts "an event for the firmware TPM application: FAIL" "FAIL stage-events" \
+	"stage-events: event 4 (PCR 0, type 0x00000001) belongs to no stage"
 
 # --- gaps: the repository's list, the stage sections and the stage table.
 run "${CHECK[@]}" gaps
