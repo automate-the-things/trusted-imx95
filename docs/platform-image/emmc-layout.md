@@ -101,11 +101,13 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
 
 ## Open questions
 
-This is the owner's to answer. It is question 3 of [the row's plan](../plans/204.md#owner-questions). The production
+Question 3 of [the row's plan](../plans/204.md#owner-questions) is answered: this image is not written to the eMMC
+user area before slice 16 of that plan is on main, and then only as board step B4, with the owner's approval of the
+write. The question below is the owner's to answer. The production
 boot medium is the eMMC: `boot0` holds the boot container set, and `boot1` a second copy
 ([plan 204](../plans/204.md#slices), slice 29).
 
-1. Whether this image is written to the eMMC user area, and whether the user-area layout above is accepted.
+1. Whether the user-area layout above is accepted.
 
 
 On a development board, a test image boots from a removable microSD or by serial download to RAM, for observation

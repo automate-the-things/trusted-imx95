@@ -289,10 +289,10 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 - Proposed, not decided: the first release signs and does not encrypt, and boot images
   therefore carry no secret and no non-public code.
-- No encrypted boot is planned, so no data-encryption key blob is made. If it is ever adopted, the clear key is never on
-  a field device or in an image; that choice is the owner's. Whether the life cycle must be closed first is unconfirmed:
-  IMX95RM §13.17 refers to the Security Reference Manual for encrypted boot (see [Missing](#missing)). Encryption gives
-  no rollback protection, and a boot-time measurement stays a release gate either way.
+- If encrypted boot is adopted later: the data-encryption key blobs are made at factory provisioning (proposed, not decided), the clear key is
+  never on a field device or in an image; that choice is the owner's. Whether the life cycle must be closed first is
+  unconfirmed: IMX95RM §13.17 refers to the Security Reference Manual for encrypted boot (see [Missing](#missing)).
+  Encryption gives no rollback protection, and a boot-time measurement stays a release gate either way.
 
 ## Boundaries
 
