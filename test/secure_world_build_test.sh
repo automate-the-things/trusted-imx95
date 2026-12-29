@@ -608,6 +608,9 @@ check "the build prints the imx-atf tag peel and cites lines" 0 \
 expect "the artefacts are published" test -s "$TMP_ROOT/ok/out/bl31.bin" -a -s "$TMP_ROOT/ok/out/tee.bin" -a -s "$TMP_ROOT/ok/out/build-info.txt"
 sums_verify() { (cd "$1" && sha256sum -c --quiet SHA256SUMS); }
 expect "the published SHA256SUMS verifies" sums_verify "$TMP_ROOT/ok/out"
+tee_records=$(while IFS= read -r l; do case "$l" in "tee-sha256:"*) echo "$l" ;; esac; done <"$TMP_ROOT/ok/out/build-info.txt")
+expect "build-info.txt has one tee-sha256: line, the digest of the published tee.bin" \
+	[ "$tee_records" = "tee-sha256: $(sha256sum <"$TMP_ROOT/ok/out/tee.bin" | cut -d' ' -f1)" ]
 
 mlog=$(<"$TMP_ROOT/ok/make.log")
 optee_line=$(printf '%s\n' "$mlog" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all" ]] && echo "$l"; done || true)
