@@ -290,8 +290,12 @@ at its reset value.
 `CFG_TA_MEASURED_BOOT=y CFG_TA_EVENT_LOG_SIZE=4096`, not run on the board. The size is at least OP-TEE's
 `CFG_TPM_MAX_LOG_SIZE`, and `scripts/secure-world-build.sh` refuses a smaller one. With a smaller buffer the TA replays
 nothing: the buffer is 1024 bytes by default (`sub.mk:102`), OP-TEE refuses one below `CFG_TPM_MAX_LOG_SIZE` (OP-TEE
-`core/kernel/tpm.c:118-121`), and the TA goes on without the log (`fTPM.c:235`). The TA has no event of its own: it is
-named as covered by OP-TEE's measurement.
+`core/kernel/tpm.c:118-121`), and the TA goes on without the log (`fTPM.c:235`).
+
+**Its own measurement:** the TA has no event of its own. It is an early TA, so its bytes are part of `tee.bin`, which SPL
+measures as `SECURE_RT_EL1_OPTEE`. The [list of stages](../../measured-boot/stages.txt) names the TA with this reason and
+expects no event. `scripts/secure-world-build.sh` writes the SHA-256 of `tee.bin` to `SHA256SUMS`, and the TA's UUID and
+source commit to `build-info.txt`. It records no digest of the TA itself.
 
 **The log until its replay.** The replay is late: it runs when the TA instance first starts, with the NV on REE FS when
 Linux first opens the TA ([plan 761](../plans/761.md#risks)). Who can change the log until then is stated
@@ -356,7 +360,7 @@ a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
 | U-Boot SPL | No; the patched SPL writes the log and extends nothing | Nothing measures SPL itself; OP-TEE and the fTPM TA read its log | No: decided, plan 761 Q1 |
 | TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | SPL's event covers it; no patch on TF-A | No: decided, plan 761 Q3 |
 | OP-TEE OS, early TAs | No; forwards SPL's log to the TA | On in the configuration; the board run is open | No: plan 761, slice 9 |
-| fTPM TA | Yes: extends the events of SPL's log | On in the configuration; the board run is open. Named, covered by OP-TEE's measurement | No: plan 761, slice 9 |
+| fTPM TA | Yes: extends the events of SPL's log | On in the configuration; the board run is open. The list of stages names the TA: its bytes are in `tee.bin`, which SPL measures | No: plan 761, slice 9 |
 | U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
 | Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
 | Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
