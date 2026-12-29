@@ -328,7 +328,8 @@ download cache) and its own Go home, all three removed before and after the
 build, into `repro-1/<commit>/` and `repro-2/<commit>/`
 under the output root, and exits 1 unless `xkmsd`, `xkmsctl` and, with
 `XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two (`cmp`,
-and both SHA-256 values printed).
+and both SHA-256 values printed). One `--repro` run at a time is possible in
+a clone; a second is refused.
 
 `python3 scripts/xkmsd-build-check.py --repro <output root>` then checks
 that output root offline. Each of `repro-1/` and `repro-2/` must hold exactly
