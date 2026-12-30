@@ -142,7 +142,8 @@ they are taken from `.secure-world/out/` (not given with `--bl31` or `--tee`), `
 equal the SHA-256 of this tree's `secure-world/bsp.lock`. For `tee.bin`, `build-info.txt` must also have one
 `tee-sha256:` line that equals the `SHA256SUMS` entry: a record without it fails with `no tee-sha256: line; the build
 must record the SHA-256 of tee.bin; rebuild with make secure-world`, one with two with `tee-sha256: appears twice`, and
-one with another digest with `tee-sha256: <digest> is not the tee.bin entry of <file>`. The copies are checked again,
+one with another digest with `tee-sha256: <digest> is not the tee.bin entry of <file>`. A record with two `ftpm-nv:`
+lines fails with `ftpm-nv: appears twice`, also when one of them is empty. The copies are checked again,
 because the output can change during the collection: `SHA-256 <digest> of the copy differs from <dir>/SHA256SUMS` for
 `bl31.bin`, and `SHA-256 <digest> of the copy differs from tee-sha256: of <dir>/build-info.txt` for `tee.bin`. A refused
 copy leaves no file of the collection. A file passed with `--bl31` or `--tee` is not checked.
@@ -170,8 +171,8 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
   `uboot_ftpm_nv is '<value>', not reefs or rpmb`. The output of an older build has no such line and is refused.
 - When `tee.bin` is taken from the `make secure-world` output, the `ftpm-nv:` line of that output's `build-info.txt`
   must name the same storage: `uboot_ftpm_nv is reefs, but tee.bin has ftpm-nv: rpmb (<file>); build both with one
-  TRUSTED_IMX95_FTPM_NV`. A record without the line fails with `no ftpm-nv: line`, one with two with
-  `ftpm-nv: appears twice`, also when one of them is empty. The line and `tee-sha256:` come from one reading of the
+  TRUSTED_IMX95_FTPM_NV`. A record without the line fails with `no ftpm-nv: line`; without
+  `--platform-image` it is accepted. The line and `tee-sha256:` come from one reading of the
   record. A file given with `--tee` and a stand-in have no record and are not compared.
 - `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
 - `oei_part_oei`, `oei_part_imem`, `oei_part_dmem`, `oei_part_imem_qb` and `oei_part_dmem_qb` must each be

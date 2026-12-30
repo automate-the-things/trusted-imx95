@@ -1484,6 +1484,35 @@ fullrun badhash "$oklock" STUB_CORRUPT_CP=1
 check "a wrong artefact hash stops the build" nonzero "differs from the build output" "nothing published"
 expect "a wrong artefact hash publishes nothing" nothing_published badhash
 
+# A sha256sum whose list of the staged artefacts has an unusable tee.bin entry
+# (STUB_TEE_ENTRY) and still verifies; every other call is the real one.
+sumstub=$TMP_ROOT/sumstub
+mkdir -p "$sumstub"
+cat >"$sumstub/sha256sum" <<'EOF'
+#!/bin/bash
+case "$*" in
+"bl31.bin tee.bin")
+	"$REAL_SHA256SUM" bl31.bin
+	[ -z "$STUB_TEE_ENTRY" ] || echo "$STUB_TEE_ENTRY"
+	;;
+"-c --quiet SHA256SUMS") ;;
+*) exec "$REAL_SHA256SUM" "$@" ;;
+esac
+EOF
+chmod +x "$sumstub/sha256sum"
+# teeentry <name> <label> <tee.bin entry of the staged SHA256SUMS>
+teeentry() {
+	fullrun "$1" "$oklock" PATH="$sumstub:$fp" REAL_SHA256SUM="$(command -v sha256sum)" STUB_TEE_ENTRY="$3"
+	check "$2 stops the build" nonzero "SHA256SUMS: no single SHA-256 entry for tee.bin; nothing published"
+	expect "$2 publishes nothing" nothing_published "$1"
+}
+zeros=$(printf '0%.0s' {1..64})
+teeentry teenone "a staged SHA256SUMS without tee.bin" ""
+teeentry teeempty "a staged SHA256SUMS with an empty digest of tee.bin" "  tee.bin"
+teeentry teeshort "a staged SHA256SUMS with a short digest of tee.bin" "0123abcd  tee.bin"
+teeentry teetwice "a staged SHA256SUMS with two entries of tee.bin" "$zeros  tee.bin
+$zeros  tee.bin"
+
 # --- build.md records the script's build configuration -------------------------
 # The artefact hashes in docs/secure-world/build.md hold for one build
 # configuration. build.md records the SHA-256 of that configuration: every

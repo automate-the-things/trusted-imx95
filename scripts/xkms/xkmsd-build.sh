@@ -70,7 +70,8 @@ SHA-256 in the manifest. Off by default.
               Go home, all three removed before and after the build, into
               build/xkms/repro-1/<commit>/ and build/xkms/repro-2/<commit>/,
               and fail unless every binary is byte-identical between the two.
-              Prints each binary's two SHA-256 values.
+              Prints each binary's two SHA-256 values. One --repro run at a
+              time is possible in a clone; a second is refused.
 EOF
 }
 
@@ -293,13 +294,19 @@ rm_repro_dirs() {
 	done
 }
 if [ "$repro" = 1 ]; then
+	# Two runs would remove each other's per-run directories, so one run holds the
+	# lock until it ends. The builds run with descriptor 9 closed and cannot keep it.
+	command -v flock >/dev/null || refuse "flock is not available; --repro needs it"
+	mkdir -p "$root/$gobase_rel"
+	exec 9>>"$root/$gobase_rel/repro.lock"
+	flock -n 9 || refuse "another --repro run of this clone is active"
 	echo "xkmsd-build: repro: go-xkms $commit with $go_pin, two builds"
 	for n in 1 2; do
 		rm -rf "$outroot/repro-$n"
 		rm_repro_dirs "$n"
 		echo "xkmsd-build: repro: build $n of 2 into $outroot/repro-$n/$commit"
 		XKMS_OUT="$outroot/repro-$n" XKMS_REPRO_RUN=$n XKMS_SRC="$src" XKMS_REPO="$repo" \
-			"${BASH_SOURCE[0]}" "$commit" || {
+			"${BASH_SOURCE[0]}" "$commit" 9>&- || {
 			echo "xkmsd-build: repro: build $n failed" >&2
 			rm_repro_dirs "$n"
 			exit 1
@@ -375,6 +382,11 @@ uititle=${uititles[0]}
 
 out=$outroot/$commit
 mkdir -p "$out" "$root/$gobase_rel/$home_rel" "$root/$gobase_rel/$gopath_rel" "$root/$gobase_rel/$gocache_rel"
+# The outputs of an earlier build go before the first go build, the manifest
+# first, so that a build that stops leaves no manifest beside other binaries.
+rm -f "${out:?}/manifest.txt"
+rm -rf "${out:?}/host"
+rm -f "${out:?}/xkmsd" "${out:?}/xkmsctl"
 for b in xkmsd xkmsctl; do
 	(
 		cd "$work"
@@ -382,8 +394,6 @@ for b in xkmsd xkmsctl; do
 			-ldflags "$ldflags" -o "$out/$b" "./cmd/$b"
 	)
 done
-# A host client of an earlier build goes first, so that no refusal below leaves it.
-rm -rf "${out:?}/host"
 # grep answers 0 for a match and 1 for none; any other status proves neither.
 scan=0
 grep -qaF -- "$uititle" "$out/xkmsd" || scan=$?

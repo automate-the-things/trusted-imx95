@@ -851,6 +851,12 @@ cp "$bld/optee/core/tee-raw.bin" "$stage/tee.bin"
 	die "tee.bin: the staged artefact's SHA-256 differs from the build output; nothing published"
 (cd "$stage" && sha256sum bl31.bin tee.bin >SHA256SUMS)
 (cd "$stage" && sha256sum -c --quiet SHA256SUMS) || die "SHA256SUMS does not verify; nothing published"
+# The recorded digest of tee.bin is its one entry in the verified SHA256SUMS.
+tee_sum=
+while read -r entry_sum entry_name; do
+	[ "${entry_name#\*}" != tee.bin ] || tee_sum+=$entry_sum
+done <"$stage/SHA256SUMS"
+[[ "$tee_sum" =~ ^[0-9a-f]{64}$ ]] || die "SHA256SUMS: no single SHA-256 entry for tee.bin; nothing published"
 cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 {
 	echo "lock: $(sha256sum "$lock" | cut -d' ' -f1)"
@@ -860,7 +866,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "optee: ${pin[OPTEE_COMMIT]} ${optee_flags[*]//CROSS_COMPILE*=*/} CFG_EARLY_TA=y early TAs $ftpm_uuid (fTPM) $pkcs11_uuid (PKCS#11)"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage $nv_sid"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
-	echo "tee-sha256: $(sha256sum <"$stage/tee.bin" | cut -d' ' -f1)"
+	echo "tee-sha256: $tee_sum"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
 	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"

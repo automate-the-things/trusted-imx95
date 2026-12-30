@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT=$ROOT/scripts/boot-image-inputs.sh
 LOCK=$ROOT/boot-container/inputs.lock
+# the test must not pick up a real make system-manager / secure-world output
+export SM_OUT=$TMP_ROOT/no-sm SW_OUT=$TMP_ROOT/no-sw
 
 # --- the committed lock ---
 run "$SCRIPT" --check
@@ -81,8 +83,6 @@ check "check: meta-imx pin differing from secure-world/bsp.lock is refused" nonz
 cp "$LOCK" "$FXLOCK"
 
 # --- collect ---
-# the test must not pick up a real make system-manager / secure-world output
-export SM_OUT=$TMP_ROOT/no-sm SW_OUT=$TMP_ROOT/no-sw
 out=$TMP_ROOT/in
 run "$SCRIPT" --collect "$out" --system-manager "$TMP_ROOT/none.bin"
 check "collect: a named file that is missing is refused" nonzero "no such file"
@@ -432,6 +432,11 @@ sw_refused "a secure-world record with no tee-sha256: line" "drop_info tee-sha25
 sw_refused "a secure-world record with two tee-sha256: lines" "echo \"tee-sha256: \$(sha256sum tee.bin | cut -d' ' -f1)\" >>build-info.txt" "tee-sha256: appears twice"
 sw_refused "a secure-world record with an empty tee-sha256: line before another" "{ echo tee-sha256:; cat build-info.txt; } >b.new; mv b.new build-info.txt" "tee-sha256: appears twice"
 sw_refused "a secure-world record of another tee.bin" "drop_info tee-sha256:; echo 'tee-sha256: $zeros' >>build-info.txt" "tee-sha256: $zeros is not the tee.bin entry of"
+# The storage line is counted without --platform-image too.
+sw_refused "without --platform-image, a secure-world record with two ftpm-nv: lines" \
+	"printf 'ftpm-nv: %s (x)\\n' rpmb reefs >>build-info.txt" "swx/build-info.txt: ftpm-nv: appears twice"
+sw_refused "without --platform-image, a secure-world record with an empty ftpm-nv: line before another" \
+	"printf 'ftpm-nv: \\nftpm-nv: reefs (x)\\n' >>build-info.txt" "swx/build-info.txt: ftpm-nv: appears twice"
 rm -rf "${TMP_ROOT:?}/swx" "${TMP_ROOT:?}/inx"
 cp -R "$TMP_ROOT/sw" "$TMP_ROOT/swx"
 (cd "$TMP_ROOT/swx" && drop_info tee-sha256:)
