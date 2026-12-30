@@ -34,10 +34,11 @@ tree() {
 	printf 'boot-container/inputs.lock:m7_commit\texample-m7\t%s %s\tMIT\tLICENSE\tshipped\tCortex-M7 image\n' "$M7_COMMIT" "$m7" >>"$dir/$TABLE"
 }
 
-# set_dir NAME: a copy of the fixture set.
+# set_dir NAME: a copy of the fixture set, with its boot-image.bin, which the repository does not hold.
 set_dir() {
 	mkdir -p "$T/$1"
 	cp "$DATA/boot-image"/* "$T/$1/"
+	printf 'example boot container, not firmware\n' >"$T/$1/boot-image.bin"
 }
 sums() { (cd "$T/$1" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS); }
 
@@ -258,7 +259,7 @@ convert pins ok
 refused "changed patches" ok "system-manager/patches: the patches have the SHA-256"
 
 printf 'old\n' >"$T/real.json"
-run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --set "$DATA/boot-image" --output "$T/real.json"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --set "$T/ok" --output "$T/real.json"
 refused "the pins of this repository do not hold the invented digests" real "is not an ele_container_sha256 line"
 
 # --- the command line --------------------------------------------------------
