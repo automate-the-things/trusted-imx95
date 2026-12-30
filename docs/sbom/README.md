@@ -243,7 +243,8 @@ CycloneDX 1.6 schema has for them.
 
 The SPDX file also has the state of known vulnerabilities. That is left out too.
 
-U-Boot, SPL and OEI are not in this SBOM. They are in the boot container, which has no SBOM yet. The Go modules
+U-Boot, SPL and OEI are not in this SBOM. They are in the boot container, which has
+[its own SBOM](#the-boot-container-sbom). The Go modules
 inside xkmsd are missing as well, because the SPDX file does not have them.
 
 ### What it refuses
@@ -264,6 +265,70 @@ After an error there is no file at the output path. Only a refused output path i
 file it points to do not change. `test/platform_image_cyclonedx_test.sh` checks the output against
 the published schema, which is in `test/testdata/sbom/`.
 
+## The boot container SBOM
+
+`make boot-image-cyclonedx` writes a CycloneDX 1.6 JSON file for the signed boot container that `make boot-image`
+published in `BI_OUT/current`:
+
+```sh
+make boot-image-cyclonedx BI_OUT=<directory> SOURCE_DATE_EPOCH=<seconds> CYCLONEDX=<file>
+```
+
+[The commands page](../boot-container/cli.md) has every input.
+[`scripts/boot-image-cyclonedx.py`](../../scripts/boot-image-cyclonedx.py) makes the file from `inputs.txt`,
+`record.txt` and `SHA256SUMS` of the set, the lock files and the rows of the table. The same inputs give the same bytes.
+
+The container (`metadata.component`) is `boot-image.bin` with its SHA-256. It depends on eight payloads, each a
+component of the type `firmware` with its SHA-256, the version and licence of its row, and the row's key in the
+property `trusted-imx95:pin`:
+
+| Payload | Pin | Parts from other rows |
+|---|---|---|
+| `ele.bin` | `boot-container/inputs.lock:ele_version` | |
+| `oei.bin` | `platform-image/manifest.lock:layer_meta_imx_commit#imx-oei` | the four `lpddr5` files of the same layer |
+| `m33_image.bin` | `system-manager/sm.lock:sm_commit` | libgcc and newlib of `toolchain_version` |
+| `m7_image.bin` | `boot-container/inputs.lock:m7_commit` | |
+| `spl.bin`, `u-boot.bin` | `boot-container/inputs.lock:uboot_commit` | |
+| `bl31.bin` | `secure-world/bsp.lock:TFA_COMMIT` | |
+| `tee.bin` | `secure-world/bsp.lock:OPTEE_COMMIT` | `FTPM_COMMIT` and `MSTPM_COMMIT` of the same file |
+
+The version of `oei.bin` is the commit of the `meta-imx` layer, because no lock file pins a commit of the OEI source.
+The System Manager component lists each file of `system-manager/patches/` with its SHA-256. The signing tools of
+`record.txt` are components of the scope `excluded`: the container does not depend on them.
+
+A payload or part whose licence names the GPL or the LGPL has a source reference of the type `source-distribution`.
+libgcc is the exception: it comes from the binary toolchain archive, and `system-manager/sm.lock` pins no address of its
+source. Its property `trusted-imx95:source` says so.
+
+### Which commit a payload comes from
+
+Run the target in the checkout that built the set. The set holds digests and no commits, so every version is the pin
+of the checkout in which the script runs.
+
+- `ele.bin` and `m7_image.bin`: the digest must be one that the tree pins.
+- `m33_image.bin`, `bl31.bin` and `tee.bin`: `make boot-image` checks the outputs of `make system-manager` and
+  `make secure-world` against their lock files. `boot-image-inputs.sh` takes a file given with `--system-manager`,
+  `--bl31` or `--tee` as it is. `inputs.txt` does not tell the two apart, so the set does not prove the commit. The property
+  `trusted-imx95:commit-source` of these components says so.
+- `spl.bin`, `u-boot.bin` and `oei.bin`: the SBOM names the pin of the tree. The script does not compare it with a build.
+
+### What the boot container SBOM refuses
+
+- a set without one of its five files, and a file that `SHA256SUMS` lists with another digest or does not list
+- a stand-in, and a payload that is missing, repeated or unknown
+- a payload whose digest differs between `inputs.txt` and `record.txt`
+- a line of `inputs.txt` or `record.txt` that does not have the form of its kind
+- a payload or part without a row, or with a row that was not read or was read at another commit
+- a Cortex-M7 image whose digest has no row, and enclave firmware whose digest is on no `ele_container_sha256` line
+- System Manager patches that do not have the digest `sm_patch_sha256`
+- a `SOURCE_DATE_EPOCH` that is not set or not a number
+- an output path that is a symbolic link, is not a regular file or is inside the set
+
+The committed table has no row for a Cortex-M7 image, so a set gets an SBOM only after its image is pinned and has a
+row. The script does not verify the signature of the container. After an error there is no file at the output path; only
+a refused output path is left as it was. `test/boot_image_cyclonedx_test.sh` runs the target on an invented set. It has
+not been run on a real one.
+
 ## What the table leaves out
 
 - the distribution packages in the base images, and those the Dockerfile installs into them
@@ -271,5 +336,4 @@ the published schema, which is in `test/testdata/sbom/`.
   the SBOM of that image
 - whether a licence row is right: the check compares values, and a person reads the licence
 
-The [plan](../plans/885.md) also has a CycloneDX file for the boot container and a release bundle that holds the SBOMs.
-Neither is built yet.
+The [plan](../plans/885.md) also has a release bundle that holds the SBOMs. It is not built yet.

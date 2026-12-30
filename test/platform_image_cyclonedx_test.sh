@@ -436,6 +436,43 @@ EOF
 run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
 check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "part-h: unknown checksum algorithm 'CRC-32'" "part-h: not a MD5 of 32" "part-h: not a SHA-1 of 40" "GPL and LGPL need a source" "lists are sorted"
 
+cat >"$T/algorithms.py" <<'EOF'
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("cyclonedx", sys.argv[1])
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
+with open(sys.argv[2], encoding="utf-8") as f:
+    wanted = json.load(f)["definitions"]["hash-alg"]["enum"]
+differ = sorted(set(wanted) ^ set(c.HASH_DIGITS))
+print(f"differ: {differ}" if differ else "every algorithm of the schema")
+EOF
+run python3 -I "$T/algorithms.py" "$ROOT/scripts/cyclonedx.py" "$DATA/cyclonedx-1.6/bom-1.6.schema.json"
+check "the writer knows the checksum algorithms of the schema" 0 "every algorithm of the schema"
+
+# The converter runs with a conversion that also makes a link at the output path.
+cat >"$T/late.py" <<'EOF'
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+script, link, target, *args = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("converter", script)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+convert = m.convert
+def late(*given):
+    bom = convert(*given)
+    os.symlink(target, link)
+    return bom
+m.convert = late
+sys.exit(m.main(args))
+EOF
+mkdir "$T/late"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 -I "$T/late.py" "$SC" "$T/late/x.json" "$T/target" --out "$T/ok" --output "$T/late/x.json"
+check "a link made during the conversion is refused" 1 "a file or link appeared there during the conversion"
+expect "that link is kept" test "$(readlink "$T/late/x.json")" = "$T/target"
+expect "the file it points to is kept" test "$(cat "$T/target")" = "another file"
+expect "no partial file stays" test "$(ls -A "$T/late")" = x.json
+
 # --- the Makefile target -----------------------------------------------------
 
 mk() { run env SOURCE_DATE_EPOCH="$EPOCH" "$@"; }

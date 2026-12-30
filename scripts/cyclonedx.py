@@ -31,6 +31,10 @@ HASH_DIGITS = {
     "SHA3-256": 64,
     "SHA3-384": 96,
     "SHA3-512": 128,
+    "BLAKE2b-256": 64,
+    "BLAKE2b-384": 96,
+    "BLAKE2b-512": 128,
+    "BLAKE3": 64,
 }
 # A GPL or LGPL identifier. A name outside the SPDX list has the prefix LicenseRef-.
 GPL = re.compile(r"(?:LicenseRef-)?L?GPL(?:-.*|v?[0-9].*)?", re.IGNORECASE)
@@ -143,7 +147,7 @@ class Bom:
         }
 
     def write(self, path):
-        """Writes the SBOM. The path holds the whole file or nothing new."""
+        """Writes the SBOM to a path where nothing is. The path holds the whole file or nothing new."""
         text = json.dumps(self.document(), indent=2, sort_keys=True) + "\n"
         folder = os.path.dirname(os.path.abspath(path))
         os.makedirs(folder, exist_ok=True)
@@ -152,10 +156,11 @@ class Bom:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
                 out.write(text)
             os.chmod(partial, 0o644)
-            os.replace(partial, path)
-        except BaseException:
+            os.link(partial, path)
+        except FileExistsError as err:
+            raise Error(f"{path}: a file or link appeared there during the conversion; it is kept") from err
+        finally:
             os.unlink(partial)
-            raise
 
 
 if __name__ == "__main__":

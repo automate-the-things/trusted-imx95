@@ -78,7 +78,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager sm-console-capture sm-console-check integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place boot-image-cyclonedx ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check manifest-evidence-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check okp-record-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
@@ -481,14 +481,21 @@ endif
 endif
 ifeq ($(origin CYCLONEDX),command line)
 ifneq ($(findstring $$,$(value CYCLONEDX)),)
-$(error platform-image-cyclonedx: a command-line CYCLONEDX holding a dollar sign is refused, Make would expand it; set it in the environment instead: CYCLONEDX='<file>' make platform-image-cyclonedx)
+$(error cyclonedx targets: a command-line CYCLONEDX holding a dollar sign is refused, Make would expand it; set it in the environment instead: CYCLONEDX='<file>' make <target>)
 endif
 endif
-# Other targets use SOURCE_DATE_EPOCH too, so its rule is for this goal only.
-ifneq ($(filter platform-image-cyclonedx,$(MAKECMDGOALS)),)
+# Other targets use SOURCE_DATE_EPOCH too, so its rule is for these goals only.
+ifneq ($(filter platform-image-cyclonedx boot-image-cyclonedx,$(MAKECMDGOALS)),)
 ifeq ($(origin SOURCE_DATE_EPOCH),command line)
 ifneq ($(findstring $$,$(value SOURCE_DATE_EPOCH)),)
-$(error platform-image-cyclonedx: a command-line SOURCE_DATE_EPOCH holding a dollar sign is refused, Make would expand it; give the number of seconds: make platform-image-cyclonedx SOURCE_DATE_EPOCH=<seconds>)
+$(error cyclonedx targets: a command-line SOURCE_DATE_EPOCH holding a dollar sign is refused, Make would expand it; give the number of seconds: make <target> SOURCE_DATE_EPOCH=<seconds>)
+endif
+endif
+endif
+ifneq ($(filter boot-image-cyclonedx,$(MAKECMDGOALS)),)
+ifeq ($(origin BI_OUT),command line)
+ifneq ($(findstring $$,$(value BI_OUT)),)
+$(error boot-image-cyclonedx: a command-line BI_OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: BI_OUT='<dir>' make boot-image-cyclonedx)
 endif
 endif
 endif
@@ -632,6 +639,16 @@ boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with 
 boot-image-place: ## Put a signed boot container in a built image file in place of the wks u-boot part (BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file>, BI_MANIFEST optional; no defaults): refuses a device, a container accept.sh rejects or one that does not fit before the U-Boot environment; reads back, re-runs accept.sh, prints the image digest before and after (host only, never a device)
 	@[ -n "$${BI_WIC:-}" ] && [ -n "$${BI_CONTAINER:-}" ] && [ -n "$${BI_POLICY:-}" ] || { echo "boot-image-place: set BI_WIC, BI_CONTAINER and BI_POLICY"; exit 2; }
 	@scripts/ahab/wic-place.sh "$$BI_WIC" "$$BI_CONTAINER" "$$BI_POLICY" $${BI_MANIFEST:+"$$BI_MANIFEST"}
+
+ifneq ($(origin BI_OUT),file)
+boot-image-cyclonedx: export BI_OUT := $(value BI_OUT)
+else
+boot-image-cyclonedx: export BI_OUT := $(BI_OUT)
+endif
+boot-image-cyclonedx: export CYCLONEDX := $(value CYCLONEDX)
+boot-image-cyclonedx: export SOURCE_DATE_EPOCH := $(value SOURCE_DATE_EPOCH)
+boot-image-cyclonedx: ## Write the CycloneDX 1.6 SBOM of the signed boot container in BI_OUT/current with its eight payloads (SOURCE_DATE_EPOCH=<seconds>, CYCLONEDX=<file> outside BI_OUT/current, default BI_OUT/boot-image.cdx.json; run it in the checkout that built the set; docs/sbom/README.md; offline)
+	@python3 -I scripts/boot-image-cyclonedx.py --set "$$BI_OUT/current" --output "$${CYCLONEDX:-$$BI_OUT/boot-image.cdx.json}"
 
 okp-keyexchange-test: ## Build and verify a key_exchange_req signed message on a throwaway test SRK set (pinned SPSDK; message format only, sends nothing, no board, no fuse)
 	@test/key_exchange_test.sh
