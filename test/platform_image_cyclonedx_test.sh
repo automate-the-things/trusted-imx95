@@ -20,6 +20,7 @@ out_dir() {
 	printf 'image\n' >"$T/$1/$S.wic"
 	printf 'archive\n' >"$T/$1/$S.tar"
 	printf 'tree\n' >"$T/$1/example.dtb"
+	grep -E '^(manifest_commit|layer_[A-Za-z0-9_]+_commit)=' "$ROOT/platform-image/manifest.lock" >"$T/$1/build-info.txt"
 	sums "$1"
 }
 sums() { (cd "$T/$1" && sha256sum -- *.dtb "$S".* >SHA256SUMS); }
@@ -80,6 +81,8 @@ layers = {r: c for r, c in parts.items() if r.startswith("layer:")}
 packages = [r for r in parts if r.startswith("package:")]
 contents = sorted(packages + ["devicetree:example.dtb"])
 revision = "0123456789abcdef" * 2 + "01234567"
+patches = "Local patches are in the layers of this SBOM and in platform-image/ of trusted-imx95."
+kernel_source = f"git+{lock['kernel_repo']}@{lock['kernel_commit']}"
 def declared(expression):
     return [{"acknowledgement": "declared", "expression": expression}]
 text = json.dumps(bom)
@@ -95,7 +98,12 @@ cases = [
     ("kernel licence", kernel["licenses"], declared("GPL-2.0-only WITH Linux-syscall-note")),
     ("LicenseRef- licence", lib["licenses"], declared("MIT AND LicenseRef-Example")),
     ("git location", kernel["externalReferences"],
-     [{"type": "vcs", "url": f"git+https://example.invalid/linux.git@{revision}"}]),
+     [{"type": "source-distribution", "url": f"git+https://example.invalid/linux.git@{revision}", "comment": patches},
+      {"type": "vcs", "url": f"git+https://example.invalid/linux.git@{revision}"}]),
+    ("device tree source", tree["externalReferences"],
+     [{"type": "source-distribution", "url": kernel_source, "comment": patches}, {"type": "vcs", "url": kernel_source}]),
+    ("only GPL components have a source distribution", sorted(r for r, c in parts.items() if "source-distribution" in
+     [e["type"] for e in c.get("externalReferences", [])]), ["devicetree:example.dtb", "package:kernel-image-6.1.0"]),
     ("source revision and second CPE", {p["name"]: p["value"] for p in kernel["properties"]},
      {"trusted-imx95:source-revision": revision, "trusted-imx95:cpe": "cpe:2.3:*:example:kernel:6.1.0:*:*:*:*:*:*:*"}),
     ("archive location and checksum", lib["externalReferences"],
@@ -155,6 +163,27 @@ broken(lambda bom: bom["metadata"]["component"]["hashes"][0].update(content="x")
 EOF
 run "$VENV/bin/python" -I "$T/validate.py" "$DATA/cyclonedx-1.6" "$T/ok.json"
 check "the output validates and a broken copy does not" 0 "valid" "refused: data.components[0].type" "refused: data.serialNumber" "refused: data.metadata.component.hashes[0].content"
+
+# --- the source of GPL and LGPL packages --------------------------------------
+
+out_dir lgpl
+edit lgpl 'el("license/libexample")["simplelicensing_licenseExpression"] = "MIT AND (BSD-3-Clause OR LGPL-2.1-or-later)"; el("license/base-example")["simplelicensing_licenseExpression"] = "GPL-3.0-only"'
+convert lgpl
+check "a GPL package without a source is named and is no error" 0 "NOTE 1 GPL or LGPL package(s) without a source location: base-example" "wrote"
+cat >"$T/source.py" <<'EOF'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    parts = {c["name"]: c for c in json.load(f)["components"]}
+hashes = [{"alg": "SHA-256", "content": "a" * 64}]
+url = "https://example.invalid/libexample-2.4.tar.gz"
+comment = "Local patches are in the layers of this SBOM and in platform-image/ of trusted-imx95."
+want = [{"type": "distribution", "url": url, "hashes": hashes},
+        {"type": "source-distribution", "url": url, "hashes": hashes, "comment": comment}]
+got = sorted(parts["libexample"]["externalReferences"], key=lambda r: r["type"])
+sys.exit(f"{got!r}" if got != want or "externalReferences" in parts["base-example"] else 0)
+EOF
+expect "an LGPL archive is a source distribution with its checksum" python3 -I "$T/source.py" "$T/lgpl.json"
+expect "that SBOM validates too" "$VENV/bin/python" -I "$T/validate.py" "$DATA/cyclonedx-1.6" "$T/lgpl.json"
 
 # --- the same bytes ----------------------------------------------------------
 
@@ -239,6 +268,21 @@ edit hash 'el("package/libexample")["verifiedUsing"][0]["algorithm"] = "crc32"'
 convert hash
 refused "an unknown checksum algorithm" hash "libexample: unknown checksum algorithm 'crc32'"
 
+# The element, its algorithm in the message, and a value that is wrong only in length or in one character.
+n=0
+while read -r element name algorithm value; do
+	n=$((n + 1))
+	out_dir "digest$n"
+	edit "digest$n" "el('$element')['verifiedUsing'][0]['hashValue'] = $value"
+	convert "digest$n"
+	refused "the checksum $value of $element" "digest$n" "$name: not a $algorithm of"
+done <<'EOF'
+package/libexample libexample SHA-512 'b'*127
+package/libexample libexample SHA-512 'b'*127+'B'
+source/libexample/0 libexample SHA-256 'a'*63
+source/libexample/0 libexample SHA-256 'a'*63+'g'
+EOF
+
 out_dir supplier
 edit supplier 'el("package/libexample")["suppliedBy"] = "https://example.invalid/unknown"'
 convert supplier
@@ -249,22 +293,59 @@ printf 'no checksum\n' >>"$T/badsums/SHA256SUMS"
 convert badsums
 refused "a malformed line in SHA256SUMS" badsums "SHA256SUMS: line 6 is not"
 
-# pins NAME PATTERN: a tree with the pins, without the licence rows that match.
+# info NAME SED: changes the build-info.txt of the directory, which SHA256SUMS does not list.
+info() {
+	sed "$2" "$T/$1/build-info.txt" >"$T/$1.info"
+	mv "${T:?}/$1.info" "${T:?}/$1/build-info.txt"
+}
+for key in manifest_commit layer_meta_arm_commit; do
+	out_dir "other-$key"
+	info "other-$key" "s/^$key=.*/$key=0123/"
+	convert "other-$key"
+	refused "a build with another $key" "other-$key" "$key: build-info.txt has 0123, platform-image/manifest.lock has"
+	out_dir "no-$key"
+	info "no-$key" "/^$key=/d"
+	convert "no-$key"
+	refused "a build-info.txt without $key" "no-$key" "$key: 0 times in build-info.txt, want once"
+	out_dir "double-$key"
+	info "double-$key" "/^$key=/p"
+	convert "double-$key"
+	refused "a build-info.txt with $key twice" "double-$key" "$key: 2 times in build-info.txt, want once"
+done
+out_dir layer
+printf 'layer_meta_example_commit=0123\n' >>"$T/layer/build-info.txt"
+convert layer
+refused "a layer that the lock does not have" layer "layer_meta_example_commit: 0 times in platform-image/manifest.lock, want once"
+out_dir noinfo
+rm "$T/noinfo/build-info.txt"
+convert noinfo
+refused "no build-info.txt" noinfo "the output directory has no build-info.txt"
+
+# pins NAME PATTERN: a tree with the scripts and the pins, without the licence rows that match.
 pins() {
-	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image"
+	mkdir -p "$T/$1-tree/sbom" "$T/$1-tree/platform-image" "$T/$1-tree/scripts"
+	for script in platform-image-cyclonedx platform-image-sbom-check cyclonedx pin-licences; do
+		cp "$ROOT/scripts/$script.py" "$T/$1-tree/scripts/"
+	done
 	cp "$ROOT/platform-image/manifest.lock" "$T/$1-tree/platform-image/"
 	grep -v "$2" "$ROOT/sbom/pin-licences.txt" >"$T/$1-tree/sbom/pin-licences.txt"
 }
 for key in kernel_commit layer_meta_arm_commit; do
 	out_dir "$key"
 	pins "$key" "^platform-image/manifest.lock:$key"
-	convert "$key" --root "$T/$key-tree"
+	SC="$T/$key-tree/scripts/platform-image-cyclonedx.py" convert "$key"
 	refused "no licence row for $key" "$key" "platform-image/manifest.lock:$key: no row in sbom/pin-licences.txt"
 done
 sed 's/^kernel_commit=.*/kernel_commit=0123456789abcdef0123456789abcdef01234567/' "$ROOT/platform-image/manifest.lock" >"$T/kernel_commit-tree/platform-image/manifest.lock"
 cp "$ROOT/sbom/pin-licences.txt" "$T/kernel_commit-tree/sbom/"
-convert kernel_commit --root "$T/kernel_commit-tree"
+SC="$T/kernel_commit-tree/scripts/platform-image-cyclonedx.py" convert kernel_commit
 refused "a licence read at another commit" kernel_commit "but its licence was read at"
+convert kernel_commit --root "$T/kernel_commit-tree"
+check "there is no option for another tree" 2 "unrecognized arguments: --root"
+
+sed '/^manifest_commit=/p' "$ROOT/platform-image/manifest.lock" >"$T/kernel_commit-tree/platform-image/manifest.lock"
+SC="$T/kernel_commit-tree/scripts/platform-image-cyclonedx.py" convert kernel_commit
+refused "a lock with manifest_commit twice" kernel_commit "manifest_commit: 2 times in platform-image/manifest.lock, want once"
 
 # --- the target and the output path ------------------------------------------
 
@@ -283,6 +364,26 @@ expect "and its files are kept" test -s "$T/ok/$S.wic"
 mkdir "$T/folder"
 run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/folder"
 check "an output that is a directory is refused" 2 "--output is not a regular file"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/newfolder/"
+check "an output that ends in a slash is refused" 2 "--output is not a regular file"
+
+# A link at the output path: neither the link nor its target changes, whatever the inputs are.
+printf 'another file\n' >"$T/target"
+for name in ok none; do
+	ln -s "$T/target" "$T/$name-link.json"
+	run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/$name" --output "$T/$name-link.json"
+	check "an output that is a link is refused ($name)" 2 "--output is a symbolic link"
+	expect "the link is kept ($name)" test "$(readlink "$T/$name-link.json")" = "$T/target"
+	expect "the linked file is kept ($name)" test "$(cat "$T/target")" = "another file"
+done
+ln -s "$T/absent" "$T/dangling.json"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/dangling.json"
+check "an output that is a dangling link is refused" 2 "--output is a symbolic link"
+expect "the dangling link is kept" test -L "$T/dangling.json"
+if [ -e "$T/absent" ]; then fail "the target of a dangling link is not made"; else pass "the target of a dangling link is not made"; fi
+ln -s "$T/ok" "$T/linked-out"
+run env SOURCE_DATE_EPOCH="$EPOCH" python3 "$SC" --out "$T/ok" --output "$T/linked-out/x.json"
+check "an output inside the directory through a link is refused" 2 "--output is inside --out"
 
 # --- the writer --------------------------------------------------------------
 
@@ -318,10 +419,22 @@ def listed(properties):
     bom.add_component({"bom-ref": "b", "type": "file", "name": "part-f", "properties": properties}, "MIT")
     return bom.document()
 items = [{"name": "x", "value": "1"}, {"name": "x", "value": "2"}]
+def hashed(algorithm, content):
+    return {"bom-ref": "b", "type": "file", "name": "part-h", "hashes": [{"alg": algorithm, "content": content}]}
+error(lambda b: b.add_component(hashed("CRC-32", "0" * 8), "MIT"))
+error(lambda b: b.add_component(hashed("MD5", None), "MIT"))
+error(lambda b: c.Bom({**hashed("MD5", ""), "externalReferences": [hashed("SHA-1", "0" * 41)]}, "0" * 64, "0"))
+for algorithm, digits in c.HASH_DIGITS.items():
+    new().add_component(hashed(algorithm, "0f" * (digits // 2)), "MIT")
+gpl = ["GPL-2.0-only", "GPL-2.0+", "GPL-3.0-or-later WITH GCC-exception-3.1", "LGPL-2.1-only", "LGPL-3.0-or-later",
+       "MIT AND (Zlib OR GPL-2.0-or-later)", "gpl-2.0-only", "LicenseRef-GPL-2.0-with-OpenSSL-exception", "GPL"]
+other = ["MIT", "AGPL-3.0-only", "GFDL-1.3-only", "NGPL", "LicenseRef-Example", "Apache-2.0 WITH LLVM-exception"]
+wrong = [e for e in gpl if not c.needs_source(e)] + [e for e in other if c.needs_source(e)]
+print("GPL and LGPL need a source" if not wrong else f"wrong: {wrong}")
 print("lists are sorted" if listed(items) == listed(items[::-1]) else "lists keep their order")
 EOF
 run python3 -I "$T/writer.py" "$ROOT/scripts/cyclonedx.py"
-check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "lists are sorted"
+check "the writer refuses bad components and references" 0 "part-b: a second component with the reference a" "part-c: the licence is empty" "part-d: the licence is empty" "part-e: the licence is NONE" "image-g: not a SHA-256" "unknown reference missing" "unknown reference lost" "part-h: unknown checksum algorithm 'CRC-32'" "part-h: not a MD5 of 32" "part-h: not a SHA-1 of 40" "GPL and LGPL need a source" "lists are sorted"
 
 # --- the Makefile target -----------------------------------------------------
 
@@ -337,5 +450,18 @@ mkdir "$T/a\$b"
 mk CYCLONEDX="$T/a\$b/x.json" make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok"
 check "a dollar sign in the environment is kept" 0 "wrote"
 expect "at the path as given" test -s "$T/a\$b/x.json"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json" SOURCE_DATE_EPOCH="$EPOCH"
+check "SOURCE_DATE_EPOCH on the command line" 0 "wrote $T/line.json"
+expect "it gives the same bytes as in the environment" cmp "$T/ok.json" "$T/line.json"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json"
+check "make without SOURCE_DATE_EPOCH" 2 "SOURCE_DATE_EPOCH is not set"
+run env -u SOURCE_DATE_EPOCH make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json" SOURCE_DATE_EPOCH="\$(shell touch $T/ran; echo $EPOCH)"
+check "a dollar sign in SOURCE_DATE_EPOCH on the command line is refused" 2 "a command-line SOURCE_DATE_EPOCH holding a dollar sign is refused"
+if [ -e "$T/ran" ]; then fail "a command in it is not run"; else pass "a command in it is not run"; fi
+run env SOURCE_DATE_EPOCH="\$(shell touch $T/ran)" make -C "$ROOT" platform-image-cyclonedx OUT="$T/ok" CYCLONEDX="$T/line.json"
+check "a dollar sign in SOURCE_DATE_EPOCH in the environment reaches the script as it is" 2 "is not a number of seconds: '\$(shell touch"
+if [ -e "$T/ran" ]; then fail "a command in the environment value is not run"; else pass "a command in the environment value is not run"; fi
+run make -C "$ROOT" -n platform-image-verify OUT="$T/ok" SOURCE_DATE_EPOCH="\$(EPOCH)"
+check "another target does not refuse it" 0 "scripts/platform-image-verify.sh"
 
 finish

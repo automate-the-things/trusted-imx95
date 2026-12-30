@@ -424,6 +424,7 @@ platform-image-audit: ## Run every image checker on an output directory (OUT=dir
 platform-image-cyclonedx: export OUT := $(value OUT)
 platform-image-cyclonedx: export CYCLONEDX := $(value CYCLONEDX)
 platform-image-cyclonedx: export IMAGE := $(value IMAGE)
+platform-image-cyclonedx: export SOURCE_DATE_EPOCH := $(value SOURCE_DATE_EPOCH)
 platform-image-cyclonedx: ## Write the CycloneDX 1.6 SBOM of an output directory's image from its Yocto SPDX file (OUT=<dir> SOURCE_DATE_EPOCH=<seconds>, CYCLONEDX=<file> outside OUT, default .platform-image/platform-image.cdx.json; IMAGE=<image>-<machine> when OUT holds two images; docs/sbom/README.md; offline)
 	@[ -n "$$OUT" ] || { echo "platform-image-cyclonedx: set OUT=<output directory>" >&2; exit 2; }
 	@set --; if [ -n "$$IMAGE" ]; then set -- --image "$$IMAGE"; fi; python3 -I scripts/platform-image-cyclonedx.py --out "$$OUT" --output "$${CYCLONEDX:-.platform-image/platform-image.cdx.json}" "$$@"
@@ -455,7 +456,7 @@ ROUTE ?= media
 # expanded into a recipe's shell source (the HSD_ROOT pattern): LOG, OUT and ROUTE
 # (bootlog-check), OUT (verify, audit), OUT, PI_SD_DEVICE and PI_SD_IMAGE (write-sd),
 # REPRO_A and REPRO_B (repro-check), OUT, BUNDLE and IMAGE (ram-bundle), OUT,
-# CYCLONEDX and IMAGE (cyclonedx). A command-line
+# CYCLONEDX, IMAGE and SOURCE_DATE_EPOCH (cyclonedx). A command-line
 # value holding a dollar sign is refused before anything runs, an environment value
 # is passed on as it is.
 ifeq ($(origin LOG),command line)
@@ -481,6 +482,14 @@ endif
 ifeq ($(origin CYCLONEDX),command line)
 ifneq ($(findstring $$,$(value CYCLONEDX)),)
 $(error platform-image-cyclonedx: a command-line CYCLONEDX holding a dollar sign is refused, Make would expand it; set it in the environment instead: CYCLONEDX='<file>' make platform-image-cyclonedx)
+endif
+endif
+# Other targets use SOURCE_DATE_EPOCH too, so its rule is for this goal only.
+ifneq ($(filter platform-image-cyclonedx,$(MAKECMDGOALS)),)
+ifeq ($(origin SOURCE_DATE_EPOCH),command line)
+ifneq ($(findstring $$,$(value SOURCE_DATE_EPOCH)),)
+$(error platform-image-cyclonedx: a command-line SOURCE_DATE_EPOCH holding a dollar sign is refused, Make would expand it; give the number of seconds: make platform-image-cyclonedx SOURCE_DATE_EPOCH=<seconds>)
+endif
 endif
 endif
 ifeq ($(origin REPRO_A),command line)
