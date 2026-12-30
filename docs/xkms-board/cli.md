@@ -32,7 +32,7 @@ the Go release of `GO_VERSION` in `scripts/tool-pins.sh` and the network.
 | --- | --- | --- | --- |
 | `<go-xkms commit>` | commit | the tip of `main` | the commit to build |
 | `--dry-run` | switch | off | print the plan and build nothing; without a commit it still asks the repository for the tip of `main` |
-| `--repro` | switch | off | build twice and compare; **erases** `repro-1/` and `repro-2/` under the output root first |
+| `--repro` | switch | off | build twice and compare; **erases** `repro-1/` and `repro-2/` under the output root first; one `--repro` run at a time is possible in a clone, a second is refused |
 | `-h`, `--help` | switch | | print the usage |
 
 | Variable | Default | Meaning |
@@ -54,7 +54,7 @@ last line is
 | Exit | Meaning |
 | --- | --- |
 | 0 | built; with `--repro`, both builds are identical |
-| 1 | refused (the wrong Go release, a `go.mod` that asks for a newer one, a missing core tag, a console that disagrees with the tags), failed, or the two builds differ |
+| 1 | refused (the wrong Go release, a `go.mod` that asks for a newer one, a missing core tag, a console that disagrees with the tags, a second `--repro` run in the clone), failed, or the two builds differ |
 | 2 | unknown option, or a bad `XKMSCTL_HOST` or `XKMS_REPRO_RUN` |
 | other | the status of a git or go command that failed |
 

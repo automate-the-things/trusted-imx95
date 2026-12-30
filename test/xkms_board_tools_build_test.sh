@@ -38,6 +38,8 @@ build)
 			;; esac
 		# the fail2 file fails the second repro build
 		case "\$GOCACHE" in *-repro-2) [ ! -e "$gobin/fail2" ] || exit 1 ;; esac
+		# the failbuild file fails every build after it wrote its output
+		[ ! -e "$gobin/failbuild" ] || exit 1
 		pwd >>"$gobin/build.pwd"
 		shift ;; esac; shift; done
 	;;
@@ -298,6 +300,29 @@ set -e
 ok "repro dry-run: exits 0" [ "$RC" = 0 ]
 ok "repro dry-run: plans two builds and the byte comparison" out_has "$tmp/rp-dry.log" "plan: --repro: build the commit twice"
 ok "repro dry-run: wrote nothing" [ ! -e "$tmp/rp-dry" ]
+
+# --- one --repro run at a time in a clone ----------------------------------------
+repro_lock=$here/build/go-xkms/repro.lock
+mkdir -p "$tmp/rp-lock/repro-1"
+echo marker >"$tmp/rp-lock/repro-1/marker"
+exec 8>>"$repro_lock"
+ok "repro lock: the test holds the lock" flock -n 8
+RP "$tmp/rp-lock.log" "$tmp/rp-lock" "$pin"
+ok "repro lock: a second run is refused" [ "$RC" = 1 ]
+ok "repro lock: the refusal names the active run" out_has "$tmp/rp-lock.log" "another --repro run of this clone is active"
+ok "repro lock: no build ran" [ ! -s "$gobin/build.args" ]
+ok "repro lock: nothing was removed" [ -s "$tmp/rp-lock/repro-1/marker" ]
+set +e
+env PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$tmp/rp-lock" \
+	"$here/scripts/xkms/xkmsd-build.sh" --repro --dry-run "$gxc" >"$tmp/rp-lock-dry.log" 2>&1
+RC=$?
+set -e
+ok "repro lock: --dry-run takes no lock" [ "$RC" = 0 ]
+exec 8>&-
+RP "$tmp/rp-lock2.log" "$tmp/rp-lock" "$pin"
+ok "repro lock: a run passes after the lock is released" [ "$RC" = 0 ]
+ok "repro lock: the lock file stays" [ -e "$repro_lock" ]
+ok "repro lock: no per-run directory is left" no_repro_dirs
 set +e
 env XKMS_REPRO_RUN=3 PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$tmp/rp-bad" \
 	"$here/scripts/xkms/xkmsd-build.sh" "$gxc" >"$tmp/rp-bad.log" 2>&1
@@ -360,6 +385,32 @@ ok "headless: a console scan that fails refuses the build" [ "$RC" != 0 ]
 ok "headless: and the failed scan is named" out_has "$tmp/bld-hls.log" "the scan of the built xkmsd for the console (<title>xKMS Test Console</title>) failed (grep exit 2)"
 for f in host xkmsd xkmsctl manifest.txt; do
 	ok "headless: a failed scan leaves no $f" [ ! -e "$tmp/bld-hls/$gxc/$f" ]
+done
+
+# --- a build that stops leaves no manifest of an earlier build -------------------
+BLD "$tmp/bld-rmh0.log" "$tmp/bld-rmh" "$pin" XKMSCTL_HOST=1
+ok "stopped: a build with the host client comes before the failed removal" test "$RC" = 0 -a -s "$tmp/bld-rmh/$gxc/manifest.txt" -a -s "$tmp/bld-rmh/$gxc/host/xkmsctl"
+# an rm that cannot remove host/, for root too
+realrm=$(command -v rm)
+cat >"$gobin/rm" <<EOF
+#!/bin/bash
+for a; do case \$a in */host) exit 1 ;; esac; done
+exec "$realrm" "\$@"
+EOF
+chmod +x "$gobin/rm"
+BLD "$tmp/bld-rmh.log" "$tmp/bld-rmh" "$pin"
+"$realrm" -f "${gobin:?}/rm"
+ok "stopped: a failed removal of host/ stops the build" [ "$RC" != 0 ]
+ok "stopped: and no go build ran" [ ! -s "$gobin/build.args" ]
+ok "stopped: and no manifest of the earlier build is left" [ ! -e "$tmp/bld-rmh/$gxc/manifest.txt" ]
+BLD "$tmp/bld-gof0.log" "$tmp/bld-gof" "$pin" XKMSCTL_HOST=1
+ok "stopped: a build with the host client comes before the failed go build" test "$RC" = 0 -a -s "$tmp/bld-gof/$gxc/manifest.txt" -a -s "$tmp/bld-gof/$gxc/host/xkmsctl"
+touch "$gobin/failbuild"
+BLD "$tmp/bld-gof.log" "$tmp/bld-gof" "$pin"
+rm -f "${gobin:?}/failbuild"
+ok "stopped: a failed go build stops the build" test "$RC" != 0 -a -s "$gobin/build.args"
+for f in manifest.txt host xkmsctl; do
+	ok "stopped: a failed go build leaves no $f of the earlier build" [ ! -e "$tmp/bld-gof/$gxc/$f" ]
 done
 RP "$tmp/rp-hl.log" "$tmp/rp-hl" "$pin" XKMSD_TAGS="$core"
 ok "headless: --repro passes" [ "$RC" = 0 ]
