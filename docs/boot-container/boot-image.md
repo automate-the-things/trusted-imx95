@@ -254,6 +254,14 @@ hash checks are real for it, but the image is not bootable. `inputs.txt` labels 
 `make system-manager` and `make secure-world` output when it is there. The other five inputs stay
 stand-ins until they are given with `BI_PLATFORM_IMAGE`, `BI_M7` and `BI_ELE`.
 
+## The SBOM of the container
+
+`make boot-image-cyclonedx` writes a CycloneDX 1.6 SBOM of a set that `make boot-image` published, with the
+version, licence and SHA-256 of each payload. It refuses a stand-in, a payload that is missing or repeated, a
+digest that differs between the files of the set, and a payload without a licence row. The committed tree pins no
+Cortex-M7 image, so it refuses every set until one is pinned.
+[The boot container SBOM](../sbom/README.md#the-boot-container-sbom) has the details.
+
 ## The Cortex-M7 image is external
 
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the

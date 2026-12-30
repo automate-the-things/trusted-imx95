@@ -164,6 +164,21 @@ make boot-image-place BI_WIC=/path/to/image.wic \
   BI_POLICY=/path/to/policy.txt
 ```
 
+**`boot-image-cyclonedx`** writes the CycloneDX 1.6 SBOM of the container in
+`BI_OUT/current` with its eight payloads. Run it in the checkout that built the
+set. [The boot container SBOM](../sbom/README.md#the-boot-container-sbom) says what
+it holds and refuses.
+
+| Variable | Type | Default | Meaning |
+|---|---|---|---|
+| `BI_OUT` | directory | `out/boot-image` in the clone | the set is read from `BI_OUT/current/` |
+| `SOURCE_DATE_EPOCH` | seconds | none, required | the timestamp of the SBOM |
+| `CYCLONEDX` | file | `BI_OUT/boot-image.cdx.json` | the SBOM to write, outside `BI_OUT/current/`; a file there is replaced |
+
+```sh
+make boot-image-cyclonedx SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+```
+
 ## Building and signing
 
 ### `boot-image-inputs.sh`
