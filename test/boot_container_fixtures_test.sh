@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The release acceptance's negative fixture matrix (docs/boot-container/architecture.md,
-# "Negative fixtures"): the table defines N1 to N13 and P1, each with a defect and the
+# "Negative fixtures"): the table defines N1 to N17, P1 and P2, each with a defect and the
 # host stage (2.1, 2.2 or 2.3) that must reject it, or "none" for a control. Every other
 # docs page that cites a fixture names one the table defines and links the matrix, so a
 # release gate that cites a fixture can always find it. Reads files only.
@@ -12,7 +12,7 @@ DOCS=${FIXTURE_DOCS_DIR:-$ROOT/docs}
 ARCH_REL=boot-container/architecture.md
 ANCHOR=negative-fixtures
 # The fixtures the release acceptance requires.
-REQUIRED=(N1 N2 N3 N4 N5 N6 N7 N8 N9 N10 N11 N12 N13 P1)
+REQUIRED=(N1 N2 N3 N4 N5 N6 N7 N8 N9 N10 N11 N12 N13 N14 N15 N16 N17 P1 P2)
 # A page that held the matrix before it moved; naming it points at nothing.
 REMOVED=dev-boot-workflow-survey
 
@@ -171,7 +171,7 @@ check() {
 SCRATCH=$TMP_ROOT
 
 if OUT=$(check "$DOCS"); then
-	pass "the matrix defines N1 to N13 and P1 with stages, and every citation links it"
+	pass "the matrix defines N1 to N17, P1 and P2 with stages, and every citation links it"
 else
 	fail "the fixture matrix or a citation of it is wrong" "$OUT"
 fi
@@ -273,8 +273,8 @@ expect_fail "a row id that is not N<n> or P<n> fails" "fixture \"X1\" is not N<n
 # A citation of a fixture the matrix does not define fails.
 fresh
 edit "$D/$PIPELINE" '*fixtures N4 and N5*' \
-	'Release acceptance needs fixtures N14 and N5 rejected as signature failures at stage 2.1'
-expect_fail "a citation of an undefined fixture fails" "cites fixture N14, which the matrix does not define" "$D"
+	'Release acceptance needs fixtures N99 and N5 rejected as signature failures at stage 2.1'
+expect_fail "a citation of an undefined fixture fails" "cites fixture N99, which the matrix does not define" "$D"
 
 # A citation without a link to the matrix, or with a link to another page's anchor.
 fresh

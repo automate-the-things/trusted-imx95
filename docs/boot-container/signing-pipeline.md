@@ -343,15 +343,15 @@ at the first rejection:
 
 | Stage | Checks | Rejects |
 |---|---|---|
-| 2.1 | `nxpimage ahab verify` (structure, payload digests, each signature against the SRK table inside the image), and every container signed: an unsigned container passes `verify` and is refused here | N1 (unsigned, `signature`), N3 (payload changed, `digest`), N4 and N5 (`signature`) |
-| 2.2 | the trust anchor: each container against the anchor of its role (the OEM SRK table hashes of the policy, the second table's included, the vendor container's pin) and each OEM container's image entries against the manifest (`policy-check.sh`) | N2 and N10 (`anchor`), N11, N12 (O1 without the Cortex-M7 image) and N13 (`contents`) |
+| 2.1 | `nxpimage ahab verify` (structure, payload digests, each signature against the SRK table inside the image), and every container signed: an unsigned container passes `verify` and is refused here, and so is an OEM container with two SRK tables and fewer than two signatures. Both signatures of an OEM container with two SRK tables are checked a second time with `msg-sig-check.py`, against the public keys its tables hold | N1 (unsigned, `signature`), N3 (payload changed, `digest`), N4 and N5 (`signature`), N14 (ML-DSA signature changed, `signature`) |
+| 2.2 | the trust anchor: each container against the anchor of its role (the OEM SRK table hash of the policy and, for the second SRK table, its `PQC_SRK_TABLE_HASH`; the vendor container's pin) and each OEM container's image entries against the manifest (`policy-check.sh`) | N2, N10, N15, N16 and N17 (`anchor`), N11, N12 (O1 without the Cortex-M7 image) and N13 (`contents`) |
 | 2.3 | revocation and both version floors (`used_srk_id`, `srk_revoke_mask`, `fuse_version`, `sw_version` from `policy-check.sh`), and the used SRK index not revoked by the policy's own mask | N7, N8 and N9 (`policy`) |
 
 Each stage prints one line, `stage 2.x: PASS` or `stage 2.x: REJECT <class>: <reason>`, the class one
 of `structure`, `digest`, `signature`, `anchor`, `contents` or `policy`, so a rejection names its stage
 and why; the evidence it rests on goes to standard error. Only when all three pass does the run end
 with `accept: OK` (exit 0). A rejection exits 1; a usage error or a missing image, policy file or
-manifest exits 2 before any stage runs. N6 and P1 are accepted.
+manifest exits 2 before any stage runs. N6, P1 and P2 are accepted.
 
 `--stage <id>` runs one stage alone, for diagnosis. It prints no `accept:` verdict, and its exit 0
 is not acceptance: a stage alone leaves the other stages' checks undone (an image whose anchor fails
