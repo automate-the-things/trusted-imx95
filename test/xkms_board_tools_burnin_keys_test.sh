@@ -127,10 +127,17 @@ for p in abc "" 0.005; do
 	ok "soak, --max-error-pct '$p': says why" out_has "$tmp/pct.log" "--max-error-pct takes a number from 0 to 100 with at most two decimals, got '$p'"
 	ok "soak, --max-error-pct '$p': no call is made" [ ! -s "$FAKE_CTL_LOG" ]
 done
+# On a slow host the second can end before a client's first call, so that no
+# call has failed: the soak is then run again for longer, and the last run is
+# checked. The encrypt calls that write the key set do not count.
+encrypted() { grep -q '^key encrypt bi-soak-.*-aes soak-' "$FAKE_CTL_LOG"; }
 for p in 0.08 100; do
 	want=FAIL
 	[ "$p" != 100 ] || want=PASS
-	K "$tmp/pct.log" FAKE_CTL_FAIL=encrypt soak.sh --seconds 1 --sample-secs 1 --max-error-pct "$p" board.invalid
+	for secs in 1 30 120; do
+		K "$tmp/pct.log" FAKE_CTL_FAIL=encrypt soak.sh --seconds "$secs" --sample-secs 1 --max-error-pct "$p" board.invalid
+		! encrypted || break
+	done
 	ok "soak, failed calls at $p%: $want" grep -q "^$want error rate [1-9][0-9]*/[1-9][0-9]* within $p%" "$tmp/pct.log"
 done
 
